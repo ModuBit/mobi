@@ -1449,3 +1449,81 @@ Desktop 对照结论（REA Round 14/18，桌面 4.4212.0 静态实锤，笔记�
   `<system-reminder>` 前置注入；resume 时从 transcript 扫 `<system-reminder>` 块
   回填队列（即时状态类排除回放）；配套撤销机制（状态回滚时撤掉挂起提醒）
 - 收编机会：落地时把跨会话信封 / quote 的注入时机顺手收编统一
+
+## 132. MCP 启用/禁用归位到 project / session 管理页（2026-11-19 本期不做）
+
+MCP 管理页（mcp-mgmt）立项讨论时裁决：**全局 MCP 管理页不做启用/禁用**——三档 scope
+里只有 project 档有 CC 原生持久化语义，user 档只能 mobi 会话级补刀（语义降级），
+放全局页既做不干净又误导；后续归位到 project 管理页（批准流）与 session 管理页（会话级
+toggle）更合适。
+
+机制事实（CLI 2.1.289 实测 + `~/.claude.json` 键实锤）：
+
+- **project 档有真名单**：`projects["<cwd>"].enabledMcpjsonServers` /
+  `disabledMcpjsonServers` 两数组，CLI 启动自查，禁用 = 往数组写名字；配套
+  `claude mcp reset-project-choices`。UI 应呈现为批准流（⏸ Pending / ✘ Disabled）。
+- **user/local 档无对应键**：`claude mcp` 子命令族无 enable/disable，`mcpServers`
+  语义为存在即启用。可行绕法 = mobi 自记禁用清单 + 每次会话 init 后发 SDK 控制请求
+  `mcp_toggle{serverName,enabled:false}` 补刀——会话级不持久，且**只对 mobi 起的会话
+  生效**（终端 claude 不受控）。备选 `--strict-mcp-config` + 重组 `--mcp-config`
+  副作用大（排除插件 MCP），物理删除+备份恢复有竞态，均不取。
+- 对照：skill 启停写 `skillOverrides`（CC 原生全局键，所有入口生效）——MCP user 档
+  缺的就是这个键。
+
+后续做法建议：project 管理页做批准流（写名单）；session 管理页做会话级 toggle
+（`mcp_toggle`，语义标注"仅本会话"）；user 档若最终要做，接受降级并明示生效范围。
+
+## 133. .mcp.json 对话内批准门（2026-11-19 本期不做，含安全缺口记录）
+
+MCP 管理页（mcp-mgmt）grilling 调研实锤的缺口：CC 的 `.mcp.json` 批准提示**只存在于
+交互式终端**；`claude -p` / Agent SDK 会话（mobi 全部会话）官方文档明示 "loads
+project-scoped servers **without asking**"。mobi 会话 settingSources 全加载 →
+repo 里 `.mcp.json` 声明的 server 今天就是**静默加载直接跑**（stdio = 直接起本机进程）。
+
+门是存在的、但要 mobi 自己装：SDK 每会话 `settings` 可携带
+`enabledMcpjsonServers` / `disabledMcpjsonServers`（决定该会话启动加载哪些 `.mcp.json`
+server；`enableAllProjectMcpServers` 为全批准开关）。可行设计草图：
+
+- 会话启动发现有未批准的 `.mcp.json` server → 会话 settings 注入
+  `disabledMcpjsonServers` 压制 → 聊天流弹批准卡（对齐权限审批卡形态）
+- 批准 → 写 user `~/.claude/settings.json` 的 `enabledMcpjsonServers`（跨入口生效）
+  或继续逐会话注入；拒绝 → 写 `disabledMcpjsonServers`
+- 注意 workspace trust 交互：repo 内 settings 的批准在未信任目录会被忽略（文档实锤），
+  mobi 落点应在 user 层 settings
+
+无成熟对照可抄：Desktop 管理页只管自己的 `claude_desktop_config.json` 宇宙（见 #134），
+其 Code tab 会话同为 SDK 宿主同样静默加载。归位：project 管理页批准流，与 #132 同批。
+
+## 134. mobi 自有 MCP 配置宇宙 mobi_config.json（2026-11-19 立意记录，未立项）
+
+用户方向：仿 Claude Desktop「管理页只管自己的 `claude_desktop_config.json`」模式，
+mobi 建一层自有配置宇宙（`mobi_config.json` 或类似）。Desktop 先例的完整形态
+（REA Round 19 实锤）：自有配置直写（setMcpServerConfigs）+ 主进程自连（凭据在
+safeStorage/MSAL broker，CLI 子进程拿不到）+ 无损编辑（连接归它所有，不吞授权）+
+拨测器状态 + 与 CC 文件宇宙经 `claude mcp add-from-claude-desktop` 桥接。
+
+mobi 收益：无损编辑（CC 官方编辑语义 = remove+re-add，remove 连带删 token/客户端注册，
+文档背书）、mobi 掌握控制权、为跨设备同步留路。待定问题：注入通道（`--mcp-config`
+重组 vs settings 层）、scope 语义与 CC 优先级链（local > project > user > plugins >
+connectors，mobi 层插哪）、凭据托管（mobi 无 safeStorage 等价物，OAuth token 仍归
+CLI Keychain）。前置：#132/#133 批次落地后按需求强度再裁。
+
+## 135. 通用定时器基建（2026-11-19 设计定调，随 mcp-mgmt 拆票一并落）
+
+动机：daemon/node-core 常驻 interval 已 6 处各自实现同形状（sseManager 心跳 /
+executor pruneStaleSessions / sessionGovernor 内存扫描 / syncEngine inactivity /
+supervisor restart+kill timer / sdkMetadataRefresher 节流表清理），每处自管
+setInterval + clear + unref + 错误隔离；MCP OAuth（TTL timer + sweep）与 #130 归档
+还要再加。用户裁决：不做「一个通用 Timer」，**拆两层**：
+
+1. **进程内周期任务原语**（~50 行，落 `packages/node-core/src/utils/`）：
+   `recurringTask({ name, intervalMs, unref, tick, onTickError })` → 可 stop 句柄。
+   统一三件事：unref 纪律、tick 抛错不掀翻进程（错误隔离 + 日志）、注册皆可逆
+   （#366 句柄即 disposer）。**不含调度语义**——deadline 判定留在各自的事实源
+   字段（IdleTimer 教训：事实源是字段不是 timer，timer 只做驱动）。
+2. **持久化调度器**（自动化档位，#130 的家，独立 spec）：cron 解析 + SQLite 持久化
+   + nextRun 计算 + 错过触发策略（补跑 vs 跳过，与进程内 timer 的本质分界）+
+   时区 + 执行编排。是层 1 的消费者不是被统一对象。
+
+共享核心：时间源注入（`now()` fake clock，`SupervisorDeps.now` 先例）供测试。
+首个消费者：mcp-mgmt 票 07（OAuth pending TTL/sweep）；现有 6 处渐进迁移不强制。
