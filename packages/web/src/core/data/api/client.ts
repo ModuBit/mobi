@@ -17,7 +17,7 @@
 import { useMemo } from 'react'
 import axios, { type AxiosInstance, type AxiosError } from 'axios'
 import type { Session, DecryptedMessage, MessagesResponse, DaemonStatus, ListDirectoryResponse, ListFilesResponse, Workspace, WorkspaceFolder, WorkspaceSessionsResponse, ArchivedSessionsPage, ArchivedBatchResponse, ArchivedBatchItemResult } from './types'
-import type { RedactedMemorySettings, MemorySettingsSubmission, MemoryEndpointCheckResult, RedactedTelemetrySettings, TelemetrySettingsSubmission, MapSettingsSubmission, MapSettingsView, PermissionAnnotations, PermissionAnswers, PermissionMode, PermissionUpdate, RedactedWebToolsConfig, WebToolsConfigSubmission, WebToolProviderId, StopKind, UserMessageContent, ClearableRuntimeStateField, DiffTarget, ReviewActionResult, ReviewCommitsResult, ReviewContentsResult, ReviewFilesResult, ReviewOverview, ReviewPatchResult, UiMessageOrigin, WorktreeListResponse, MergeBackResult, MergeBackRequest, DiscardResult, DeleteSessionResponse, SkillListResponse, SkillInfo, BundledSkillsResponse, SkillDetailResponse, SkillAvailableResponse, SkillRegistrySearchResponse } from '@mobi/shared'
+import type { RedactedMemorySettings, MemorySettingsSubmission, MemoryEndpointCheckResult, RedactedTelemetrySettings, TelemetrySettingsSubmission, MapSettingsSubmission, MapSettingsView, PermissionAnnotations, PermissionAnswers, PermissionMode, PermissionUpdate, RedactedWebToolsConfig, WebToolsConfigSubmission, WebToolProviderId, StopKind, UserMessageContent, ClearableRuntimeStateField, DiffTarget, ReviewActionResult, ReviewCommitsResult, ReviewContentsResult, ReviewFilesResult, ReviewOverview, ReviewPatchResult, UiMessageOrigin, WorktreeListResponse, MergeBackResult, MergeBackRequest, DiscardResult, DeleteSessionResponse, SkillListResponse, SkillInfo, BundledSkillsResponse, SkillDetailResponse, SkillAvailableResponse, SkillRegistrySearchResponse, McpServerListResponse, McpStatusResponse } from '@mobi/shared'
 import type { ReadFileMetaResponse } from '@mobi/shared/fileMeta'
 import { encodeArchivedWorkspaceId } from '@mobi/shared'
 
@@ -509,6 +509,22 @@ export function createMobiApi() {
             occupancy: () => client.get<{ workspaceIds: string[] }>('/api/skills/occupancy'),
             // CC 内置名单（daemon 自采 + 版本化缓存；首访可能秒级采集等待）
             bundled: () => client.get<BundledSkillsResponse>('/api/skills/bundled'),
+        },
+
+        // MCP 管理页（mcp-mgmt 票 01 读面 / 票 02 拨测状态；写通道归票 04/05，OAuth 归票 08）
+        mcp: {
+            // 配置清单（global=个人视角 + 系统名单尾部恒量追加；workspaceId=该项目
+            // project + local + user 合并，同名按 local > project > user 取生效定义）
+            servers: (workspaceId: string) =>
+                client.get<McpServerListResponse>('/api/mcp/servers', {
+                    params: { workspaceId },
+                }),
+            // 拨测状态（同缓存的手动刷新入口：重发 GET 即触发重拨；冷启动行态 pending，
+            // 前端轮询取结果）
+            status: (workspaceId: string) =>
+                client.get<McpStatusResponse>('/api/mcp/status', {
+                    params: { workspaceId },
+                }),
         },
 
         // Host / daemon（单机：daemon 即宿主；机器列表这一层随 machine 概念移除退场）

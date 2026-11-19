@@ -1,0 +1,132 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * MCP 列表行（mcp-mgmt 票 03）：ManageRow 槽位结构上的语义皮肤——scope / transport
+ * / 冲突徽标 + 拨测状态徽标；needs-auth 行带「授权」占位钮（disabled，票 08 接通）。
+ * 行点击展开/收起只读详情（内容归 McpServerDetail）；系统行（mobi 注入名单）静态
+ * 只读：职责说明作描述行展示，不可展开、无状态徽标、无任何操作。
+ * data-mcp-name 供测试按行锚定（SkillRow 的 data-skill-name 同手势）。
+ */
+import { theme as antTheme } from 'antd'
+import { useTranslation } from 'react-i18next'
+import styled from '@emotion/styled'
+import type { McpServerInfo, McpStatusRow } from '@mobi/shared'
+import { Button } from '@/ui/base/interactive/button/Button'
+import { ManageRow, ManageRowTag } from '@/features/settings/blocks/ManageRow'
+import { McpStatusBadge } from './McpStatusBadge'
+import { McpServerDetail } from './McpServerDetail'
+import { scopeTagKey } from './mcpView'
+
+const { useToken } = antTheme
+type Token = ReturnType<typeof useToken>['token']
+
+/** 冲突徽标（警示档，与中性 ManageRowTag 区分） */
+const ConflictTag = styled.span<{ $token: Token }>`
+    font-size: 11px;
+    line-height: 1;
+    padding: 3px 7px;
+    border-radius: var(--radius-square);
+    white-space: nowrap;
+    color: ${p => p.$token.colorWarning};
+    background: ${p => p.$token.colorWarningBg};
+`
+
+/** 右槽容器：内交互（授权钮）不触发行点击展开（SkillRow 右槽同手势） */
+const RightSlot = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+`
+
+export interface McpServerRowProps {
+    server: McpServerInfo
+    /** 拨测结果（缺 = 拨测未出该行结果：状态槽留空，详情不含失败原因与工具段） */
+    status?: McpStatusRow
+    /** 详情展开态（受控——展开集合归列表持有，搜索过滤/切 tab 时状态不漂移） */
+    expanded: boolean
+    onToggleExpand: () => void
+}
+
+export function McpServerRow({ server, status, expanded, onToggleExpand }: McpServerRowProps) {
+    const { token } = useToken()
+    const { t } = useTranslation()
+
+    // 系统行（mobi 注入名单）：静态只读——职责说明即描述行，轻弱化表示不可管理
+    if (server.system) {
+        return (
+            <ManageRow
+                name={server.name}
+                description={server.description}
+                opacity={0.75}
+                data-mcp-name={server.name}
+                data-mcp-system="true"
+                badges={<ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>}
+            />
+        )
+    }
+
+    return (
+        <>
+            <ManageRow
+                name={server.name}
+                interactive
+                data-glide-row=""
+                data-mcp-name={server.name}
+                role="button"
+                tabIndex={0}
+                aria-expanded={expanded}
+                onClick={onToggleExpand}
+                onKeyDown={e => {
+                    // 只接管「行自身」获焦时的 Enter/Space：焦点在右槽授权钮等交互后代上时
+                    // 事件属于它们（行级再拦会吞掉按钮的键盘操作）
+                    if (e.target !== e.currentTarget) return
+                    if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onToggleExpand()
+                    }
+                }}
+                badges={
+                    <>
+                        <ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>
+                        <ManageRowTag>{server.transport}</ManageRowTag>
+                        {server.conflictScopes.length > 0 && (
+                            <ConflictTag $token={token}>{t('settings.mcp.conflict')}</ConflictTag>
+                        )}
+                    </>
+                }
+                right={
+                    <RightSlot onClick={e => e.stopPropagation()} role="presentation">
+                        {status && <McpStatusBadge status={status.status} error={status.error} />}
+                        {/* 授权占位钮：needs-auth 行专属，票 08 接通 OAuth 发起链路 */}
+                        {status?.status === 'needs-auth' && (
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled
+                                title={t('settings.mcp.authorizeHint')}
+                            >
+                                {t('settings.mcp.authorize')}
+                            </Button>
+                        )}
+                    </RightSlot>
+                }
+            />
+            {expanded && <McpServerDetail server={server} status={status} />}
+        </>
+    )
+}

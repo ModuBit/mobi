@@ -29,6 +29,9 @@ const workspaceSessionsRoot = ['workspaceSessions'] as const
 /** skill 查询族根前缀（单独导出供跨视角批量失效，同 workspaceSessionsRoot 手势） */
 const skillsRoot = ['skills'] as const
 
+/** mcp 查询族根前缀（写面票 04/05 落盘后批量失效，同 skillsRoot 手势） */
+const mcpRoot = ['mcp'] as const
+
 /**
  * React Query 查询键定义
  * 用于缓存键的一致性管理
@@ -99,4 +102,10 @@ export const queryKeys = {
     skillsOccupancy: [...skillsRoot, 'occupancy'] as const,
     /** CC 内置名单（独立顶层键：与 skill 变更无因果关系，不被 skillsRoot 前缀失效连带重拉） */
     skillsBundled: ['skills-bundled'] as const,
+    /** mcp 查询族根前缀（批量失效所有视角的清单/拨测查询；写面票 04/05 接入时复用） */
+    mcpRoot,
+    /** mcp 配置清单（mcp-mgmt 票 01；global | workspaceId 视角；前缀失效走 mcpRoot） */
+    mcpServers: (workspaceId: string) => [...mcpRoot, 'servers', workspaceId] as const,
+    /** mcp 拨测状态（票 02；冷启动行态 pending，前端轮询至 resolved） */
+    mcpStatus: (workspaceId: string) => [...mcpRoot, 'status', workspaceId] as const,
 }

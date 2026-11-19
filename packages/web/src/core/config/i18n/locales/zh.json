@@ -746,6 +746,10 @@
         "title": "技能",
         "desc": "个人与项目 skill 的查看与启停"
       },
+      "mcp": {
+        "title": "MCP",
+        "desc": "MCP 服务器的状态与配置"
+      },
       "memory": {
         "title": "长期记忆",
         "desc": "让 mobi 越聊越了解你"
@@ -1070,6 +1074,53 @@
         "compatibility": "环境要求",
         "update": "更新",
         "delete": "卸载"
+      }
+    },
+    "mcp": {
+      "tabsAria": "MCP 作用域",
+      "tabGlobal": "个人",
+      "tabSystem": "系统",
+      "searchPlaceholder": "搜索 server",
+      "searchEmpty": "没有匹配的 server",
+      "empty": "没有 MCP server",
+      "emptySystem": "没有系统 server",
+      "personalHint": "个人 server 可在此管理，新增 / 编辑 / 删除入口即将开放",
+      "refresh": "重新检测",
+      "scope": {
+        "user": "个人",
+        "project": "项目",
+        "local": "本地",
+        "system": "系统"
+      },
+      "status": {
+        "connected": "已连接",
+        "failed": "失败",
+        "needsAuth": "待授权",
+        "pending": "拨测中",
+        "disabled": "已停用"
+      },
+      "conflict": "同名冲突",
+      "conflictDetail": "同名 server 也定义于 {{others}}，此处展示实际生效的 {{effective}} 定义",
+      "authorize": "授权",
+      "authorizeHint": "OAuth 授权即将开放",
+      "detail": {
+        "error": "失败原因",
+        "approval": "批准状态",
+        "config": "配置",
+        "tools": "工具",
+        "noTools": "未提供工具",
+        "security": "安全提示"
+      },
+      "approval": {
+        "pending": "待批准",
+        "approved": "已批准",
+        "rejected": "已拒绝",
+        "guide": "批准与拒绝目前需在终端 claude 会话中完成"
+      },
+      "security": {
+        "stdio": "在本机以子进程运行，享有你的用户权限",
+        "remote": "外部服务，凭据与数据经其转发",
+        "sdk": "Mobi 进程内注入，随会话宿主运行"
       }
     }
   },

@@ -278,3 +278,7 @@ export type FileNode = {
     /** 修改时间（毫秒时间戳） */
     modified?: number
 }
+
+// ============ MCP 管理页（mcp-mgmt 票 02 拨测状态面） ============
+// 状态协议已随票 02 落 shared 单源（mcpStatus.ts）：McpStatusState / McpStatusRow /
+// McpStatusResponse（phase 三相 discriminated union）直引 @mobi/shared，web 侧不持副本。

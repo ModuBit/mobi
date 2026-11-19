@@ -1,0 +1,196 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * 设置页 MCP 分区（mcp-mgmt 票 03）：scope-tabbed 骨架上的域特有呈现——tabs 三档
+ * （个人 / 每工作区 / 系统）+ 搜索过滤 + server 列表（拨测状态徽标 + 行内详情展开）。
+ * 结构（tabs + 内容区）与列表行为延续 skill 管理页范式（ScopeTabbedSection /
+ * SettingGroupCard / ManageRow；骨架为迭代 3 plugin 管理页预留同构，此处零 MCP 专属
+ * 逻辑下沉到骨架）。
+ *
+ * 数据视角与 daemon 口径一致（票 01 路由语义）：个人与系统两档共用 global 清单
+ * （系统名单随其尾部恒量下发，客户端按 scope 分流）；项目档按 workspaceId 逐个拉。
+ * 个人 tab 是可写区（新增/编辑/删除入口归票 05，本票先放提示标记）；系统 tab 静态
+ * 只读；「重新检测」钮失效当前视角的清单 + 拨测缓存（读面动作，不属于写面）。
+ */
+import { useMemo, useRef, useState } from 'react'
+import { theme as antTheme } from 'antd'
+import { RefreshCw } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import styled from '@emotion/styled'
+import { MCP_SCOPE_GLOBAL } from '@mobi/shared'
+import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
+import { useMcpRefresh, useMcpServers, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
+import { Button } from '@/ui/base/interactive/button/Button'
+import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
+import { SettingGroupCard } from '@/features/settings/blocks/SettingGroupCard'
+import { SettingsHeaderActions } from '@/features/settings/blocks/settingsHeaderSlot'
+import { ScopeTabbedSection } from '@/features/settings/blocks/ScopeTabbedSection'
+import { Skeleton } from '@/ui/shadcn/skeleton/skeleton'
+import { HoverGlideLayer } from '@/ui/base/motion/GlideLayer'
+import { McpServerRow } from '@/features/settings/mcp/McpServerRow'
+import { MCP_TAB_SYSTEM, belongsToTab, serverMatchesNeedle, statusIndex, statusKey } from '@/features/settings/mcp/mcpView'
+
+const { useToken } = antTheme
+type Token = ReturnType<typeof useToken>['token']
+
+const Wrap = styled.div<{ $token: Token }>`
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+`
+
+/** tabs 下方的内容列：搜索框 / 个人 tab 可写区标记 / 列表纵向排布 */
+const Content = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+`
+
+/** 个人 tab 可写区标记（操作入口归票 05） */
+const WritableHint = styled.div<{ $token: Token }>`
+    font-size: 12px;
+    color: ${p => p.$token.colorTextTertiary};
+    line-height: 1.5;
+`
+
+const EmptyHint = styled.div<{ $token: Token }>`
+    padding: 24px 16px;
+    font-size: 13px;
+    color: ${p => p.$token.colorTextTertiary};
+    text-align: center;
+`
+
+/** 列表加载骨架行：内衬对齐 ManageRow（10px 16px），占位形状对齐行内容（名字+徽标两行） */
+const SkeletonRow = styled.div`
+    padding: 10px 16px;
+`
+
+/** 列表容器：滑移底色层（HoverGlideLayer）的定位与指针监听范围 */
+const ListArea = styled.div`
+    position: relative;
+`
+
+export function McpSection() {
+    const { token } = useToken()
+    const { t } = useTranslation()
+    const [tab, setTab] = useState<string>(MCP_SCOPE_GLOBAL)
+    const [keyword, setKeyword] = useState('')
+    /** 展开中的行（按 name；跨搜索/切 tab 保持，行重挂由 key 稳定性保证） */
+    const [expandedNames, setExpandedNames] = useState<ReadonlySet<string>>(() => new Set())
+    const listAreaRef = useRef<HTMLDivElement>(null)
+
+    const { data: workspaces } = useWorkspaces()
+
+    // 系统 tab 是纯前端视角：清单与拨测请求恒落 global（系统名单随 global 清单尾部下发）
+    const listScope = tab === MCP_TAB_SYSTEM ? MCP_SCOPE_GLOBAL : tab
+    const { servers, isLoading } = useMcpServers(listScope)
+    const { statuses } = useMcpStatus(listScope)
+    const refresh = useMcpRefresh(listScope)
+
+    const statusMap = useMemo(() => statusIndex(statuses), [statuses])
+
+    const tabOptions = useMemo(() => [
+        { value: MCP_SCOPE_GLOBAL, label: t('settings.mcp.tabGlobal') },
+        ...(workspaces ?? []).map(w => ({ value: w.id, label: w.name })),
+        { value: MCP_TAB_SYSTEM, label: t('settings.mcp.tabSystem') },
+    ], [workspaces, t])
+
+    /** scope 视角过滤 + 当前 tab 搜索过滤（两步走，空词全过） */
+    const visible = useMemo(
+        () => servers.filter(s => belongsToTab(s, tab) && serverMatchesNeedle(s, keyword)),
+        [servers, tab, keyword],
+    )
+
+    const isPersonal = tab === MCP_SCOPE_GLOBAL
+    const isSystem = tab === MCP_TAB_SYSTEM
+    const searching = keyword.trim().length > 0
+
+    const toggleExpand = (name: string) => {
+        setExpandedNames(prev => {
+            const next = new Set(prev)
+            if (next.has(name)) next.delete(name)
+            else next.add(name)
+            return next
+        })
+    }
+
+    /** 列表壳：加载骨架 / 空态提示（搜索无命中与视角空名单文案区分） */
+    const loadingCard = (
+        <SettingGroupCard>
+            {Array.from({ length: 4 }, (_, i) => (
+                <SkeletonRow key={i}>
+                    <Skeleton lines={2} label={t('common.loading')} />
+                </SkeletonRow>
+            ))}
+        </SettingGroupCard>
+    )
+    const emptyCard = (message: string) => (
+        <SettingGroupCard>
+            <EmptyHint $token={token}>{message}</EmptyHint>
+        </SettingGroupCard>
+    )
+
+    return (
+        <Wrap $token={token}>
+            {/* 页级动作进标题行：「重新检测」= 失效当前视角的清单 + 拨测缓存（读面动作） */}
+            <SettingsHeaderActions>
+                <Button variant="ghost" size="sm" onClick={refresh} data-testid="mcp-refresh">
+                    <RefreshCw size={13} />
+                    {t('settings.mcp.refresh')}
+                </Button>
+            </SettingsHeaderActions>
+            <ScopeTabbedSection
+                options={tabOptions}
+                activeScope={tab}
+                onScopeChange={setTab}
+                tabsTestId="mcp-tabs"
+                tabsAriaLabel={t('settings.mcp.tabsAria')}
+            >
+                <Content>
+                    <SearchField
+                        value={keyword}
+                        onValueChange={setKeyword}
+                        placeholder={t('settings.mcp.searchPlaceholder')}
+                        aria-label={t('settings.mcp.searchPlaceholder')}
+                    />
+                    {/* 个人 tab 可写区标记：新增/编辑/删除入口归票 05，先交代归属 */}
+                    {isPersonal && <WritableHint $token={token}>{t('settings.mcp.personalHint')}</WritableHint>}
+                    <ListArea ref={listAreaRef}>
+                        {/* 滑移底色层：hover 最淡一档跨行弹簧滑移（skill 管理页同款；可点行才标记 data-glide-row） */}
+                        <HoverGlideLayer containerRef={listAreaRef} $background={token.colorBgTextHover} $radius="var(--radius-control-sm)" />
+                        {isLoading ? loadingCard
+                            : visible.length > 0 ? (
+                                <SettingGroupCard>
+                                    {visible.map(server => (
+                                        <McpServerRow
+                                            key={`${server.scope}:${server.name}`}
+                                            server={server}
+                                            status={statusMap[statusKey(server.scope, server.name)]}
+                                            expanded={expandedNames.has(server.name)}
+                                            onToggleExpand={() => toggleExpand(server.name)}
+                                        />
+                                    ))}
+                                </SettingGroupCard>
+                            ) : emptyCard(searching
+                                ? t('settings.mcp.searchEmpty')
+                                : isSystem ? t('settings.mcp.emptySystem') : t('settings.mcp.empty'))}
+                    </ListArea>
+                </Content>
+            </ScopeTabbedSection>
+        </Wrap>
+    )
+}

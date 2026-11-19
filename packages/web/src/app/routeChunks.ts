@@ -51,6 +51,7 @@ export const routeChunkLoaders = {
     SettingsIndex: defineLoader(() => import('@/features/settings/sections/SettingsIndex'), 'SettingsIndex'),
     WebToolsSection: defineLoader(() => import('@/features/settings/sections/WebToolsSection'), 'WebToolsSection'),
     SkillsSection: defineLoader(() => import('@/features/settings/sections/SkillsSection'), 'SkillsSection'),
+    McpSection: defineLoader(() => import('@/features/settings/sections/McpSection'), 'McpSection'),
     MemorySection: defineLoader(() => import('@/features/settings/sections/MemorySection'), 'MemorySection'),
     TelemetrySection: defineLoader(() => import('@/features/settings/sections/TelemetrySection'), 'TelemetrySection'),
     MapSection: defineLoader(() => import('@/features/settings/sections/MapSection'), 'MapSection'),

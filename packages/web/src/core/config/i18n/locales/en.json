@@ -755,6 +755,10 @@
         "title": "Skills",
         "desc": "View and toggle personal and project skills"
       },
+      "mcp": {
+        "title": "MCP",
+        "desc": "Status and configuration of MCP servers"
+      },
       "memory": {
         "title": "Long-term Memory",
         "desc": "Mobi remembers across sessions"
@@ -1079,6 +1083,53 @@
         "compatibility": "Compatibility",
         "update": "Update",
         "delete": "Uninstall"
+      }
+    },
+    "mcp": {
+      "tabsAria": "MCP scopes",
+      "tabGlobal": "Personal",
+      "tabSystem": "System",
+      "searchPlaceholder": "Search servers",
+      "searchEmpty": "No matching servers",
+      "empty": "No MCP servers",
+      "emptySystem": "No system servers",
+      "personalHint": "Personal servers are managed here; add / edit / delete are coming soon",
+      "refresh": "Re-probe",
+      "scope": {
+        "user": "Personal",
+        "project": "Project",
+        "local": "Local",
+        "system": "System"
+      },
+      "status": {
+        "connected": "Connected",
+        "failed": "Failed",
+        "needsAuth": "Auth required",
+        "pending": "Probing",
+        "disabled": "Disabled"
+      },
+      "conflict": "Name conflict",
+      "conflictDetail": "Also defined in {{others}}; showing the effective {{effective}} definition",
+      "authorize": "Authorize",
+      "authorizeHint": "OAuth authorization coming soon",
+      "detail": {
+        "error": "Failure reason",
+        "approval": "Approval",
+        "config": "Configuration",
+        "tools": "Tools",
+        "noTools": "No tools provided",
+        "security": "Security note"
+      },
+      "approval": {
+        "pending": "Pending approval",
+        "approved": "Approved",
+        "rejected": "Rejected",
+        "guide": "Approve or reject in a terminal claude session for now"
+      },
+      "security": {
+        "stdio": "Runs locally as a subprocess with your user permissions",
+        "remote": "External service; credentials and data pass through it",
+        "sdk": "Injected in-process by Mobi, runs with the session host"
       }
     }
   },

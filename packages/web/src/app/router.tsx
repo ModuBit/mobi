@@ -37,6 +37,7 @@ const NotificationsSection = lazyRoute(routeChunkLoaders.NotificationsSection)
 const SettingsIndex = lazyRoute(routeChunkLoaders.SettingsIndex)
 const WebToolsSection = lazyRoute(routeChunkLoaders.WebToolsSection)
 const SkillsSection = lazyRoute(routeChunkLoaders.SkillsSection)
+const McpSection = lazyRoute(routeChunkLoaders.McpSection)
 const MemorySection = lazyRoute(routeChunkLoaders.MemorySection)
 const TelemetrySection = lazyRoute(routeChunkLoaders.TelemetrySection)
 const MapSection = lazyRoute(routeChunkLoaders.MapSection)
@@ -165,6 +166,12 @@ const settingsSkillsRoute = createRoute({
     path: 'skills',
     component: SkillsSection,
 })
+// MCP 管理分区（mcp-mgmt 迭代 2）
+const settingsMcpRoute = createRoute({
+    getParentRoute: () => settingsRoute,
+    path: 'mcp',
+    component: McpSection,
+})
 // 长期记忆分区
 const settingsMemoryRoute = createRoute({
     getParentRoute: () => settingsRoute,
@@ -229,6 +236,7 @@ export const router = createRouter({
                 settingsNotificationsRoute,
                 settingsWebToolsRoute,
                 settingsSkillsRoute,
+                settingsMcpRoute,
                 settingsMemoryRoute,
                 settingsArchivedRoute,
                 settingsTelemetryRoute,
