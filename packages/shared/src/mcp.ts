@@ -15,7 +15,8 @@
  */
 
 /**
- * MCP 管理页读面协议（mcp-mgmt 票 01）：GET /api/mcp/servers 的行与响应形状单源。
+ * MCP 管理页协议（mcp-mgmt 票 01 读面 + 票 04 写面）：GET /api/mcp/servers 的行与
+ * 响应形状、写面（add / remove / edit）请求与响应形状的单源。
  *
  * 领域术语见 .scratch/mcp-mgmt/spec.md 术语表——scope 三档（user / project+local /
  * system）与批准态（.mcp.json 准入）是两个概念；启停态（disabledMcpServers）不在此
@@ -88,3 +89,126 @@ export const McpServerListResponseSchema = z.object({
 })
 
 export type McpServerListResponse = z.infer<typeof McpServerListResponseSchema>
+
+// ── 写面协议（mcp-mgmt 票 04：daemon 包装 claude mcp CLI 的 add / add-json / remove） ──
+
+/**
+ * 写面 scope：user（全局，`--scope user`）/ local（workspace 本地，cwd 语义）。
+ * project 档不在写面——`.mcp.json` 是 repo 文件，mobi 不直写（spec 决策 1）。
+ */
+export const MCP_WRITE_SCOPES = ['user', 'local'] as const
+export type McpWriteScope = (typeof MCP_WRITE_SCOPES)[number]
+
+/**
+ * 表单路径配置（新增/编辑的 mode=form 分支）：三形态各字段必填约束在 schema 层钉死
+ * （stdio 必须有 command；http/sse 必须有 url，type 即 transport 判别值——对齐 CLI 实测）。
+ * `${VAR}` 引用原样透传，不在 schema 层展开（对齐 CLI 防泄露语义）。
+ */
+export const McpServerFormConfigSchema = z.discriminatedUnion('transport', [
+    z.object({
+        transport: z.literal('stdio'),
+        command: z.string().min(1),
+        args: z.array(z.string()).optional(),
+        env: z.record(z.string(), z.string()).optional(),
+    }),
+    z.object({
+        transport: z.literal('http'),
+        url: z.string().min(1),
+        headers: z.record(z.string(), z.string()).optional(),
+    }),
+    z.object({
+        transport: z.literal('sse'),
+        url: z.string().min(1),
+        headers: z.record(z.string(), z.string()).optional(),
+    }),
+])
+
+export type McpServerFormConfig = z.infer<typeof McpServerFormConfigSchema>
+
+/** 写面请求公共段（scope + local 落盘所需的 workspaceId） */
+const McpServerWriteBaseSchema = z.object({
+    scope: z.enum(MCP_WRITE_SCOPES),
+    /** local scope 必带：daemon 解析成 workspace 主目录作为 CLI 执行 cwd；user scope 忽略 */
+    workspaceId: z.string().optional(),
+})
+
+/**
+ * server 名合法性单源（与 CLI 实测对齐）：仅 `[A-Za-z0-9_-]`。
+ * zod schema 只钉 min(1)——精确错误文案（含保留名提示）由 daemon 侧 validateMcpServerName
+ * 给出，web 表单（票 05）内联校验复用同一函数，两端文案一致。
+ */
+export const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
+
+/**
+ * 保留名黑名单（2026-11-19 CLI 2.1.289 实测：add 直接拒绝，stderr
+ * `Cannot add MCP server "<name>": this name is reserved.`——CC 自带 server 占位名）。
+ */
+export const MCP_RESERVED_SERVER_NAMES: readonly string[] = [
+    'workspace',
+    'computer-use',
+    'claude-in-chrome',
+    'Claude Preview',
+    'Claude Browser',
+]
+
+/**
+ * 写面名称校验（charset + 保留名单源；create / edit re-add 同用）。
+ * 返回 null = 合法；非空字符串 = 面向用户的错误文案（与 CLI stderr 文本同源）。
+ */
+export function validateMcpServerName(name: string): string | null {
+    if (!MCP_SERVER_NAME_PATTERN.test(name)) {
+        return `Invalid name ${name}. Names can only contain letters, numbers, hyphens, and underscores.`
+    }
+    if (MCP_RESERVED_SERVER_NAMES.includes(name)) {
+        return `Cannot add MCP server "${name}": this name is reserved.`
+    }
+    return null
+}
+
+/**
+ * 新增请求（POST /api/mcp/servers）。mode=form 走 `claude mcp add`（stdio/http/sse 表单）；
+ * mode=json 走 `claude mcp add-json`（ws / oauth 对象 / 预注册凭据等复杂配置），json 即
+ * server 配置对象原样（形状校验由 CLI 的 zod 继承，daemon 不复制第二份）。
+ */
+export const McpServerCreateRequestSchema = z.discriminatedUnion('mode', [
+    McpServerWriteBaseSchema.extend({
+        mode: z.literal('form'),
+        name: z.string().min(1),
+        form: McpServerFormConfigSchema,
+    }),
+    McpServerWriteBaseSchema.extend({
+        mode: z.literal('json'),
+        name: z.string().min(1),
+        json: z.record(z.string(), z.unknown()),
+    }),
+])
+
+export type McpServerCreateRequest = z.infer<typeof McpServerCreateRequestSchema>
+
+/**
+ * 编辑请求（POST /api/mcp/servers/<name>/edit）：与新增同形但名字取 URL 路径段。
+ * 编辑 = remove + re-add（CC 官方语义，会清除该 server 已保存的 OAuth 授权）。
+ */
+export const McpServerEditRequestSchema = z.discriminatedUnion('mode', [
+    McpServerWriteBaseSchema.extend({ mode: z.literal('form'), form: McpServerFormConfigSchema }),
+    McpServerWriteBaseSchema.extend({ mode: z.literal('json'), json: z.record(z.string(), z.unknown()) }),
+])
+
+export type McpServerEditRequest = z.infer<typeof McpServerEditRequestSchema>
+
+/** 删除请求（POST /api/mcp/servers/<name>/remove）：只需 scope 定位从哪层移除 */
+export const McpServerRemoveRequestSchema = McpServerWriteBaseSchema
+
+export type McpServerRemoveRequest = z.infer<typeof McpServerRemoveRequestSchema>
+
+/**
+ * 写面响应：成功或失败都带写后重扫清单（失败时清单 = 如实反映的当前状态——
+ * CLI 无真事务，daemon 保证错误不静默、状态可见）；失败多一个 error 字段。
+ */
+export const McpServerWriteResponseSchema = z.object({
+    servers: z.array(McpServerInfoSchema),
+    /** 仅失败时出现（HTTP 状态码区分成败：校验拦截 400 / CLI 失败 502） */
+    error: z.string().optional(),
+})
+
+export type McpServerWriteResponse = z.infer<typeof McpServerWriteResponseSchema>
