@@ -156,8 +156,12 @@ async function probeClaudeVersionCached(): Promise<string> {
 /**
  * 真拨测器：一次性 headless SDK query（cwd 即拨测 cwd——workspace 拨测直接用
  * workspace 路径，托管目录的建删归服务层，本函数不清理任何目录）。
- * 读完整个流再取 mcpServerStatus（此时 MCP 连接已收束，同 bundled 的收尾纪律——
- * break 断流会留下未收尾子进程，daemon 长驻进程不能漏）。
+ *
+ * mcpServerStatus 是 control request（需活着的 CLI 传输通道），与 supportedCommands
+ * 的 SDK 端缓存不同——必须在流关闭前采样。实现：读完整个流（防断流漏子进程），
+ * 在首个模型回帧处就地采样——await 卡在 drain 循环内，迭代器未走完 = 流必然未闭，
+ * control request 有活进程可答；连接在 CLI 启动期发起，经一次完整 LLM 往返后
+ * 快速失败态已收束，慢连接以 pending 呈现（五态词汇本义）。
  */
 export async function probeMcpServers(cwd: string): Promise<McpServerStatus[]> {
     // 编译态二进制内没有 node_modules，SDK 自动解析 native CLI 必失败——必须显式传
@@ -177,13 +181,17 @@ export async function probeMcpServers(cwd: string): Promise<McpServerStatus[]> {
 
     let frames = 0
     let initVersion: string | null = null
+    let rows: McpServerStatus[] | null = null
     for await (const message of q) {
         frames += 1
         if (message.type === 'system' && message.subtype === 'init') {
             initVersion = (message as { claude_code_version?: string }).claude_code_version ?? null
         }
+        if (!rows && (message.type === 'assistant' || message.type === 'result')) {
+            rows = await q.mcpServerStatus()
+        }
     }
-    const rows = await q.mcpServerStatus()
+    if (!rows) throw new Error('probe: 流在模型回帧前结束，未取得 MCP 状态（拨测会话本身失败）')
     daemonLogger.info(`[mcp] 拨测完成（cwd=${cwd}）：CLI v${initVersion ?? '?'}，${frames} 帧，${rows.length} server`)
     return rows
 }
