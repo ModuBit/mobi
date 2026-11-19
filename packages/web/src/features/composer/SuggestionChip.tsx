@@ -50,16 +50,19 @@ export function SuggestionChip({ text, hidden, onAccept, onDismiss }: Suggestion
         <div
             style={{
                 // 内衬基准收口在 composerSurface.styles 的 COMPOSER_CARD_HEADER_INSET
-                //（同心规则注释见该常量）
+                //（同心规则注释见该常量）。hidden 态垂直 padding 显式归零覆盖：border-box 的
+                // max-height:0 并不会把 padding 塌掉（Chrome 实测仍渲染 12px 顶衬，即
+                // 「有 suggestion 时输入后 header 留白」的根因），手法同 CommandHintBar。
+                // longhand 只覆盖垂直方向——简写值含 var(--composer-rail)，cssstyle/jsdom
+                // 不展开，longhand 覆盖才能在两端都精确生效
                 padding: COMPOSER_CARD_HEADER_INSET,
-                // border-box：maxHeight 收缩时把 padding 也算进盒高，hidden 态彻底塌缩、
-                // 不残留上内衬的缝
+                ...(hidden ? { paddingTop: 0, paddingBottom: 0 } : null),
                 boxSizing: 'border-box',
                 opacity: hidden ? 0 : 1,
                 transform: hidden ? 'translateY(-4px)' : 'translateY(0)',
                 maxHeight: hidden ? 0 : 60,
                 overflow: 'hidden',
-                transition: 'opacity .2s ease, transform .2s ease, max-height .2s ease',
+                transition: 'opacity .2s ease, transform .2s ease, max-height .2s ease, padding .2s ease',
             }}
         >
             <Tag

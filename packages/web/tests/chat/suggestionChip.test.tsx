@@ -46,13 +46,15 @@ describe('SuggestionChip', () => {
         expect(onAccept).not.toHaveBeenCalled()
     })
 
-    it('hidden 时外层彻底塌缩（box-sizing border-box，padding 不留缝）', () => {
+    it('hidden 时彻底塌缩（max-height 与垂直 padding 同步归零，不残留空白）', () => {
         const { container } = render(
             <SuggestionChip text="建议" hidden onAccept={vi.fn()} onDismiss={vi.fn()} />,
         )
         const wrapper = container.firstElementChild as HTMLElement
         expect(wrapper.style.maxHeight).toBe('0px')
-        // border-box 保证 maxHeight:0 时 padding 计入盒高、整体塌缩，不残留 4px 透明缝
-        expect(wrapper.style.boxSizing).toBe('border-box')
+        // border-box 的 max-height:0 不会塌掉 padding（Chrome 实测残留 12px 顶衬，
+        // 即「有 suggestion 时输入后 header 留白」的根因），垂直 padding 必须随 hidden 归零
+        expect(wrapper.style.paddingTop).toBe('0px')
+        expect(wrapper.style.paddingBottom).toBe('0px')
     })
 })
