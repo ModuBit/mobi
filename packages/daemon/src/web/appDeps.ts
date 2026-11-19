@@ -31,6 +31,7 @@ import type { VisibilityTracker } from '../visibility/visibilityTracker'
 import type { Store } from '../store'
 import type { BackgroundTaskTracker } from '../sync/backgroundTaskTracker'
 import type { SkillsDeps } from '../skills/skillDeps'
+import type { McpDeps } from '../mcp/mcpDeps'
 import type { EmbeddedWebAsset } from './embeddedAssets'
 
 /** warm-on-open 信号出口（WarmOnOpenCoordinator 的消费面；装配缺省 noop） */
@@ -56,4 +57,6 @@ export type WebAppDeps = {
     backgroundTaskTracker?: BackgroundTaskTracker
     /** skills 域可注入依赖（候选⑤打包单源：扫描根/CLI 执行器/bundled 名单；缺省生产值由路由解析） */
     skills?: SkillsDeps
+    /** mcp 域可注入依赖（读面扫描根 fixture；缺省生产值由路由解析） */
+    mcp?: McpDeps
 }

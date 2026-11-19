@@ -38,6 +38,7 @@ import { createHostRoutes } from './routes/host'
 import { createWebToolsRoutes } from './routes/webTools'
 import { createWorktreesRoutes } from './routes/worktrees'
 import { createSkillsRoutes } from './routes/skills'
+import { createMcpRoutes } from './routes/mcp'
 import { createMemoryRoutes } from './routes/memory'
 import { createTelemetryRoutes } from './routes/telemetry'
 import { createMapRoutes } from './routes/map'
@@ -161,6 +162,7 @@ export function createWebApp(options: WebAppDeps): Hono<WebAppEnv> {
     app.route('/api', createSessionsRoutes(options))
     app.route('/api', createWorkspacesRoutes(options.getSyncEngine))
     app.route('/api', createSkillsRoutes(options.getSyncEngine, options.skills))
+    app.route('/api', createMcpRoutes(options.getSyncEngine, options.mcp))
     app.route('/api', createWorktreesRoutes(options))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))

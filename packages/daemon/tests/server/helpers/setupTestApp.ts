@@ -21,7 +21,8 @@ import type { SSEManager } from '../../../src/sse/sseManager'
 import type { VisibilityTracker } from '../../../src/visibility/visibilityTracker'
 import type { SyncEngine } from '../../../src/sync/syncEngine'
 import type { SkillsDeps } from '../../../src/skills/skillDeps'
-import { mkdtempSync, rmSync } from 'node:fs'
+import type { McpDeps } from '../../../src/mcp/mcpDeps'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -47,6 +48,7 @@ export async function setupTestApp(
         distDirOverride?: string
         store?: Store
         skills?: SkillsDeps
+        mcp?: McpDeps
     } = {},
 ) {
     // 需要「路由 deps.store 与 engine 同库」的测试可注入共享 Store（缺省独立内存库）
@@ -95,6 +97,11 @@ export async function setupTestApp(
                 reinstallSkill: async () => { throw new Error('skills api not injected for test') },
                 searchRegistrySkills: async () => { throw new Error('skills api not injected for test') },
             },
+        },
+        // mcp 域依赖（读面扫描根）：不注入时路由按生产缺省读真实 ~/.claude.json——
+        // mcp 路由测试必须显式注入 fixture，其余路由测试不打此端点不受影响
+        mcp: {
+            scanRoots: opts.mcp?.scanRoots,
         },
     })
 
