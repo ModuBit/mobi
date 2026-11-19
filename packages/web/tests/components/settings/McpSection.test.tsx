@@ -285,13 +285,24 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         renderSection()
 
         fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
-        await waitFor(() => expect(openSpy).toHaveBeenCalledWith('https://idp.test/authorize?client_id=abc', '_blank', 'noopener'))
+        await waitFor(() => expect(openSpy).toHaveBeenCalledWith('https://idp.test/authorize?client_id=abc', '_blank'))
         // 发起视角：user scope server 恒走 global（workspaceId undefined）
         expect(mockAuthorizeAsync).toHaveBeenCalledWith({ name: 'linear', workspaceId: undefined })
         // 等待态：钮转「授权中…」并 disabled（原页面轮询直至翻转）
         await waitFor(() => expect(within(rowOf('linear')).getByTestId('mcp-row-authorize')).toBeDisabled())
         expect(within(rowOf('linear')).getByTestId('mcp-row-authorize').textContent).toContain('settings.mcp.authorizing')
         openSpy.mockRestore()
+    })
+
+    it('新窗口被拦（open 返回 null）→ 自动降级手动授权弹窗（方案 C）', async () => {
+        mockByScope()
+        // 不带 noopener 特性时 open 返回 null 才是真实的「被拦」信号（票 09 发现的恒假分支修复）
+        vi.spyOn(window, 'open').mockReturnValue(null)
+        renderSection()
+
+        fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
+        expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=xyz')
+        expect(mockLoginStartMutate.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
     })
 
     it('发起失败（SDK 控制请求失败）→ 自动降级手动授权弹窗（方案 C）', async () => {

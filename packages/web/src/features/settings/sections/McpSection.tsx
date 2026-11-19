@@ -155,12 +155,14 @@ export function McpSection() {
                 name: server.name,
                 workspaceId: mcpAuthorizeWorkspaceId(server, tab),
             })
-            const win = window.open(authUrl, '_blank', 'noopener')
+            // 不带 features：被拦时可靠返回 null（'noopener' 特性下规范恒返回 null，误判成被拦）
+            const win = window.open(authUrl, '_blank')
             if (!win) {
                 // 新窗口被拦：用户浏览器拒绝弹窗 → 手动授权通路不依赖弹窗放行
                 setLoginTarget(server)
                 return
             }
+            win.opener = null // 手动切断 opener（与 noopener 特性安全性等价，防授权页反控本页）
             setAuthorizingName(server.name)
         } catch {
             // 方案 D 发起失败（SDK 控制请求失败）→ 自动降级方案 C
