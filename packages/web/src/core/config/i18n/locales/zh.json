@@ -1084,7 +1084,10 @@
       "searchEmpty": "没有匹配的 server",
       "empty": "没有 MCP server",
       "emptySystem": "没有系统 server",
-      "personalHint": "个人 server 可在此管理，新增 / 编辑 / 删除入口即将开放",
+      "personalHint": "个人 server 可在此管理：新增、编辑或删除",
+      "addServer": "新增 Server",
+      "actionEdit": "编辑",
+      "actionDelete": "删除",
       "refresh": "重新检测",
       "scope": {
         "user": "个人",
@@ -1121,7 +1124,57 @@
         "stdio": "在本机以子进程运行，享有你的用户权限",
         "remote": "外部服务，凭据与数据经其转发",
         "sdk": "Mobi 进程内注入，随会话宿主运行"
-      }
+      },
+      "form": {
+        "createTitle": "新增 Server",
+        "editTitle": "编辑 Server",
+        "createBtn": "新增",
+        "name": "名称",
+        "namePlaceholder": "例如 my-server",
+        "nameFixed": "编辑不改名（编辑 = 同名重建）",
+        "transport": "传输类型",
+        "modeAria": "配置模式",
+        "modeForm": "表单",
+        "modeJson": "JSON",
+        "jsonHint": "JSON 模式：配置对象原样提交，传输类型由其中的 type 字段决定（stdio / http / sse / ws）",
+        "jsonInvalid": "JSON 无法解析",
+        "jsonNotFormable": "当前 JSON 不是表单可表达的配置，请留在 JSON 模式编辑",
+        "command": "命令",
+        "commandPlaceholder": "例如 npx",
+        "commandRequired": "stdio server 必须填写命令",
+        "args": "参数",
+        "argsPlaceholder": "参数",
+        "argsAdd": "添加参数",
+        "env": "环境变量",
+        "envKeyPlaceholder": "键",
+        "envValuePlaceholder": "值",
+        "envAdd": "添加环境变量",
+        "url": "URL",
+        "urlPlaceholder": "例如 https://example.com/mcp",
+        "urlRequired": "必须填写 URL",
+        "headers": "请求头",
+        "headerKeyPlaceholder": "键",
+        "headerValuePlaceholder": "值",
+        "headersAdd": "添加请求头",
+        "keyRequired": "有值行的键不能为空",
+        "removeRow": "移除本行"
+      },
+      "editConfirm": {
+        "title": "确认编辑",
+        "warning": "编辑 = 移除并重新添加该 server：将清除该 server 已保存的 OAuth 授权（官方语义），需要重新登录。",
+        "back": "返回修改",
+        "confirm": "确认编辑"
+      },
+      "delete": {
+        "title": "删除 Server",
+        "confirm": "确定要删除 server「{{name}}」吗？",
+        "logoutHint": "如需在授权服务器侧吊销授权，请先执行 claude mcp logout（CLI 不代吊销）。",
+        "confirmBtn": "删除"
+      },
+      "toastCreated": "已新增 server",
+      "toastSaved": "已保存",
+      "toastDeleted": "已删除 server",
+      "toastFailed": "操作失败"
     }
   },
   "debug": {

@@ -1093,7 +1093,10 @@
       "searchEmpty": "No matching servers",
       "empty": "No MCP servers",
       "emptySystem": "No system servers",
-      "personalHint": "Personal servers are managed here; add / edit / delete are coming soon",
+      "personalHint": "Personal servers are managed here: add, edit, or delete",
+      "addServer": "Add Server",
+      "actionEdit": "Edit",
+      "actionDelete": "Delete",
       "refresh": "Re-probe",
       "scope": {
         "user": "Personal",
@@ -1130,7 +1133,57 @@
         "stdio": "Runs locally as a subprocess with your user permissions",
         "remote": "External service; credentials and data pass through it",
         "sdk": "Injected in-process by Mobi, runs with the session host"
-      }
+      },
+      "form": {
+        "createTitle": "Add Server",
+        "editTitle": "Edit Server",
+        "createBtn": "Add",
+        "name": "Name",
+        "namePlaceholder": "e.g. my-server",
+        "nameFixed": "Name is fixed when editing (edit = remove and re-add)",
+        "transport": "Transport",
+        "modeAria": "Config mode",
+        "modeForm": "Form",
+        "modeJson": "JSON",
+        "jsonHint": "JSON mode: the config object is submitted as-is; the transport is its type field (stdio / http / sse / ws)",
+        "jsonInvalid": "Invalid JSON",
+        "jsonNotFormable": "This JSON is not form-expressible; keep editing it in JSON mode",
+        "command": "Command",
+        "commandPlaceholder": "e.g. npx",
+        "commandRequired": "stdio servers require a command",
+        "args": "Arguments",
+        "argsPlaceholder": "Argument",
+        "argsAdd": "Add argument",
+        "env": "Environment variables",
+        "envKeyPlaceholder": "Key",
+        "envValuePlaceholder": "Value",
+        "envAdd": "Add variable",
+        "url": "URL",
+        "urlPlaceholder": "e.g. https://example.com/mcp",
+        "urlRequired": "URL is required",
+        "headers": "Headers",
+        "headerKeyPlaceholder": "Key",
+        "headerValuePlaceholder": "Value",
+        "headersAdd": "Add header",
+        "keyRequired": "Rows with a value need a key",
+        "removeRow": "Remove row"
+      },
+      "editConfirm": {
+        "title": "Confirm edit",
+        "warning": "Editing removes and re-adds this server: its saved OAuth authorization will be cleared (official semantics) and you will need to sign in again.",
+        "back": "Back to editing",
+        "confirm": "Confirm edit"
+      },
+      "delete": {
+        "title": "Delete Server",
+        "confirm": "Delete server \"{{name}}\"?",
+        "logoutHint": "To revoke on the authorization server side, run claude mcp logout first (the CLI does not revoke for you).",
+        "confirmBtn": "Delete"
+      },
+      "toastCreated": "Server added",
+      "toastSaved": "Saved",
+      "toastDeleted": "Server deleted",
+      "toastFailed": "Operation failed"
     }
   },
   "debug": {

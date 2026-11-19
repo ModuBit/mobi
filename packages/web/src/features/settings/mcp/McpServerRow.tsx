@@ -15,10 +15,11 @@
  */
 
 /**
- * MCP 列表行（mcp-mgmt 票 03）：ManageRow 槽位结构上的语义皮肤——scope / transport
- * / 冲突徽标 + 拨测状态徽标；needs-auth 行带「授权」占位钮（disabled，票 08 接通）。
- * 行点击展开/收起只读详情（内容归 McpServerDetail）；系统行（mobi 注入名单）静态
- * 只读：职责说明作描述行展示，不可展开、无状态徽标、无任何操作。
+ * MCP 列表行（mcp-mgmt 票 03 + 票 05）：ManageRow 槽位结构上的语义皮肤——scope /
+ * transport / 冲突徽标 + 拨测状态徽标；needs-auth 行带「授权」占位钮（disabled，
+ * 票 08 接通）。行点击展开/收起详情（内容归 McpServerDetail；可写行经 actions 槽
+ * 注入编辑/删除入口——票 05，个人 tab 可写区由调用方传入）；系统行（mobi 注入名单）
+ * 静态只读：职责说明作描述行展示，不可展开、无状态徽标、无任何操作。
  * data-mcp-name 供测试按行锚定（SkillRow 的 data-skill-name 同手势）。
  */
 import { theme as antTheme } from 'antd'
@@ -53,6 +54,13 @@ const RightSlot = styled.div`
     flex-shrink: 0;
 `
 
+/** 详情操作区按钮组（票 05：编辑 / 删除） */
+const ActionsGroup = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+`
+
 export interface McpServerRowProps {
     server: McpServerInfo
     /** 拨测结果（缺 = 拨测未出该行结果：状态槽留空，详情不含失败原因与工具段） */
@@ -60,9 +68,12 @@ export interface McpServerRowProps {
     /** 详情展开态（受控——展开集合归列表持有，搜索过滤/切 tab 时状态不漂移） */
     expanded: boolean
     onToggleExpand: () => void
+    /** 写面入口（票 05）：仅个人 tab 可写行传入；缺省无操作区（详情保持只读） */
+    onEdit?: () => void
+    onDelete?: () => void
 }
 
-export function McpServerRow({ server, status, expanded, onToggleExpand }: McpServerRowProps) {
+export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit, onDelete }: McpServerRowProps) {
     const { token } = useToken()
     const { t } = useTranslation()
 
@@ -126,7 +137,26 @@ export function McpServerRow({ server, status, expanded, onToggleExpand }: McpSe
                     </RightSlot>
                 }
             />
-            {expanded && <McpServerDetail server={server} status={status} />}
+            {expanded && (
+                <McpServerDetail
+                    server={server}
+                    status={status}
+                    actions={onEdit || onDelete ? (
+                        <ActionsGroup>
+                            {onEdit && (
+                                <Button variant="secondary" size="sm" onClick={onEdit} data-testid="mcp-row-edit">
+                                    {t('settings.mcp.actionEdit')}
+                                </Button>
+                            )}
+                            {onDelete && (
+                                <Button variant="ghost" danger size="sm" onClick={onDelete} data-testid="mcp-row-delete">
+                                    {t('settings.mcp.actionDelete')}
+                                </Button>
+                            )}
+                        </ActionsGroup>
+                    ) : undefined}
+                />
+            )}
         </>
     )
 }

@@ -96,3 +96,11 @@ export function serverMatchesNeedle(server: McpServerInfo, keyword: string): boo
         field => typeof field === 'string' && field.toLocaleLowerCase().includes(needle),
     )
 }
+
+/**
+ * 行的写面可写判定（票 05）：个人 tab（user scope 生效行）可增删改；系统名单
+ * （mobi 注入）静态只读；project/local 行的项目 tab 写入口归后续票。
+ */
+export function isWritableServer(server: McpServerInfo): boolean {
+    return server.scope === 'user' && !server.system
+}

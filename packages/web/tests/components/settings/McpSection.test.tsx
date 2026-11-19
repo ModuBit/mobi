@@ -16,7 +16,16 @@
 
 import { describe, expect, it, vi, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
+import { App as AntdApp } from 'antd'
 import type { McpServerInfo, McpStatusRow } from '@mobi/shared'
+
+/** 票 05 写面 mutation 桩（写流程用例覆盖 reject / 断言入参；vi.hoisted 先于工厂） */
+const { mockCreateAsync, mockEditAsync, mockRemoveAsync } = vi.hoisted(() => ({
+    mockCreateAsync: vi.fn(async () => ({ data: { servers: [] } })),
+    mockEditAsync: vi.fn(async () => ({ data: { servers: [] } })),
+    mockRemoveAsync: vi.fn(async () => ({ data: { servers: [] } })),
+}))
 
 vi.mock('react-i18next', () => ({
     // t 带 interpolation 投影：冲突提示的 effective/others 值进断言（键 + 参数一并可见）
@@ -30,6 +39,10 @@ vi.mock('@/core/data/hooks/queries/useMcp', () => ({
     useMcpServers: vi.fn(),
     useMcpStatus: vi.fn(),
     useMcpRefresh: vi.fn(() => () => {}),
+    // 票 05：写面 mutation（弹窗常驻挂载，钩子必须齐备）
+    useMcpCreate: vi.fn(() => ({ mutateAsync: mockCreateAsync, isPending: false })),
+    useMcpEdit: vi.fn(() => ({ mutateAsync: mockEditAsync, isPending: false })),
+    useMcpRemove: vi.fn(() => ({ mutateAsync: mockRemoveAsync, isPending: false })),
 }))
 
 import { McpSection } from '@/features/settings/sections/McpSection'
@@ -39,7 +52,7 @@ import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
 afterEach(() => {
     cleanup()
     // resetAllMocks（非 clearAllMocks）：mockImplementation 的用例级覆盖必须随用例结束
-    // 恢复工厂原始实现，避免按视角回数据的桩泄漏进后续用例（SkillsSection 同手势）
+    // 恢复工厂原始实现（写面桩的 reject 覆盖同样随之还原），避免泄漏进后续用例
     vi.resetAllMocks()
 })
 
@@ -362,5 +375,104 @@ describe('McpSection（票 03：搜索过滤与空态/loading）', () => {
         render(<McpSection />)
 
         expect(screen.getAllByRole('status').length).toBeGreaterThan(0)
+    })
+})
+
+describe('McpSection（票 05：写面入口与弹窗）', () => {
+    /** 新用例包 AntdApp：弹窗的 message toast 走 App 上下文（WorkspaceFormModal 测试同手势） */
+    function renderSection() {
+        return render(
+            <AntdApp>
+                <McpSection />
+            </AntdApp>,
+        )
+    }
+
+    it('个人 tab 可写区：新增入口在位（替换「入口即将开放」占位语义），点击打开新建弹窗', () => {
+        mockByScope()
+        renderSection()
+
+        const addBtn = screen.getByTestId('mcp-add-server')
+        expect(addBtn).toBeTruthy()
+        expect(screen.getByText('settings.mcp.personalHint')).toBeTruthy()
+
+        fireEvent.click(addBtn)
+        expect(screen.getByText('settings.mcp.form.createTitle')).toBeTruthy()
+    })
+
+    it('可写行详情展开：编辑 / 删除入口在位；点击删除打开确认弹窗（远程行附 logout 提示）', () => {
+        mockByScope()
+        renderSection()
+
+        fireEvent.click(screen.getByText('context7'))
+        const detail = screen.getByTestId('mcp-server-detail')
+        expect(within(detail).getByTestId('mcp-row-edit')).toBeTruthy()
+        expect(within(detail).getByTestId('mcp-row-delete')).toBeTruthy()
+
+        // context7 是 http（远程）：删除弹窗附 claude mcp logout 提示
+        fireEvent.click(within(detail).getByTestId('mcp-row-delete'))
+        expect(screen.getByText('settings.mcp.delete.title')).toBeTruthy()
+        expect(screen.getByText('settings.mcp.delete.logoutHint')).toBeTruthy()
+    })
+
+    it('stdio 行删除弹窗不附 logout 提示（本机进程无授权服务器）', () => {
+        mockByScope()
+        renderSection()
+
+        fireEvent.click(screen.getByText('files'))
+        fireEvent.click(within(screen.getByTestId('mcp-server-detail')).getByTestId('mcp-row-delete'))
+        expect(screen.getByText('settings.mcp.delete.title')).toBeTruthy()
+        expect(screen.queryByText('settings.mcp.delete.logoutHint')).toBeNull()
+    })
+
+    it('确认删除：按名单发 remove 请求（user scope / 个人视角缓存定位）', async () => {
+        mockByScope()
+        renderSection()
+
+        fireEvent.click(screen.getByText('files'))
+        fireEvent.click(within(screen.getByTestId('mcp-server-detail')).getByTestId('mcp-row-delete'))
+        fireEvent.click(screen.getByTestId('mcp-delete-confirm'))
+
+        await waitFor(() => expect(mockRemoveAsync).toHaveBeenCalledTimes(1))
+        expect(mockRemoveAsync).toHaveBeenCalledWith({ name: 'files', viewId: 'global' })
+    })
+
+    it('点击编辑：预填弹窗（编辑标题 + 名单回显），保存进确认步', () => {
+        mockByScope()
+        renderSection()
+
+        fireEvent.click(screen.getByText('files'))
+        fireEvent.click(within(screen.getByTestId('mcp-server-detail')).getByTestId('mcp-row-edit'))
+
+        expect(screen.getByText('settings.mcp.form.editTitle')).toBeTruthy()
+        const nameInput = screen.getByLabelText('settings.mcp.form.name') as HTMLInputElement
+        expect(nameInput.value).toBe('files')
+        expect(nameInput.disabled).toBe(true)
+
+        fireEvent.click(screen.getByTestId('mcp-form-submit'))
+        expect(screen.getByText('settings.mcp.editConfirm.warning')).toBeTruthy()
+    })
+
+    it('新建表单校验拦截：空名提交不发请求，错误就地展示', async () => {
+        mockByScope()
+        renderSection()
+
+        fireEvent.click(screen.getByTestId('mcp-add-server'))
+        fireEvent.click(screen.getByTestId('mcp-form-submit'))
+
+        // 字段错误经 FieldMessage 渲染（sr-only 副本 + 可见词组两份），用 findAllByText
+        expect((await screen.findAllByText('settings.mcp.form.nameRequired')).length).toBeGreaterThan(0)
+        expect(mockCreateAsync).not.toHaveBeenCalled()
+    })
+
+    it('项目 tab 为只读区：行详情无编辑 / 删除入口', async () => {
+        mockByScope()
+        renderSection()
+        fireEvent.click(within(screen.getByTestId('mcp-tabs')).getByText('Demo Workspace'))
+        await waitFor(() => expect(screen.getByText('repo-docs')).toBeTruthy())
+
+        fireEvent.click(screen.getByText('repo-docs'))
+        expect(within(screen.getByTestId('mcp-server-detail')).queryByTestId('mcp-row-edit')).toBeNull()
+        expect(within(screen.getByTestId('mcp-server-detail')).queryByTestId('mcp-row-delete')).toBeNull()
     })
 })

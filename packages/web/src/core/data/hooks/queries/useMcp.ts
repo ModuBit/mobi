@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { McpServerInfo, McpStatusRow } from '@mobi/shared'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { McpServerCreateRequest, McpServerEditRequest, McpServerInfo, McpServerWriteResponse, McpStatusRow } from '@mobi/shared'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
 
@@ -80,4 +80,63 @@ export function useMcpRefresh(workspaceId: string): () => void {
         void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers(workspaceId) })
         void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(workspaceId) })
     }
+}
+
+// ── 写面 mutation（mcp-mgmt 票 05：create / edit / remove，包装票 04 路由） ──
+
+/**
+ * 写面结果落缓存：响应自带写后重扫清单（票 04 协议），直写 acted 视角的清单缓存
+ * （免一次往返）；其余视角（user 定义会合并进各 workspace 视角）与拨测族走
+ * mcpRoot 前缀失效——拨测缓存靠配置指纹变化自然重拨（票 02 语义）。
+ */
+function applyWriteResult(
+    queryClient: ReturnType<typeof useQueryClient>,
+    viewId: string,
+    data: McpServerWriteResponse,
+) {
+    queryClient.setQueryData(queryKeys.mcpServers(viewId), data.servers)
+    void queryClient.invalidateQueries({
+        queryKey: queryKeys.mcpRoot,
+        predicate: query => query.queryKey[1] !== 'servers' || query.queryKey[2] !== viewId,
+    })
+}
+
+/** 新增（表单走 add / JSON 走 add-json，模式由请求体判别） */
+export function useMcpCreate() {
+    const api = useMobiApi()
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (vars: { request: McpServerCreateRequest; viewId: string }) => {
+            const res = await api.mcp.create(vars.request)
+            return res.data
+        },
+        onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
+    })
+}
+
+/** 编辑（= remove + re-add 编排；请求体与新增同形但不带 name——名字取 URL 路径段） */
+export function useMcpEdit() {
+    const api = useMobiApi()
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (vars: { name: string; request: McpServerEditRequest; viewId: string }) => {
+            const res = await api.mcp.edit(vars.name, vars.request)
+            return res.data
+        },
+        onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
+    })
+}
+
+/** 删除（scope 定位从哪层移除；远程 server 的 logout 提示归删除弹窗文案） */
+export function useMcpRemove() {
+    const api = useMobiApi()
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (vars: { name: string; viewId: string }) => {
+            // 写目标恒 user scope（本票入口只在个人 tab；local 写入口归项目 tab 后续票）
+            const res = await api.mcp.remove(vars.name, { scope: 'user' })
+            return res.data
+        },
+        onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
+    })
 }

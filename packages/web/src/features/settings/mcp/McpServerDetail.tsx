@@ -18,9 +18,11 @@
  * MCP 行详情（mcp-mgmt 票 03）：行内展开的只读回显——失败原因 / 批准态（只读，
  * v1 引导终端 claude，#133 落地后换对话内批准卡）/ 同名冲突与实际生效 / 配置原样
  * （`${VAR}` 不展开）/ 工具清单及描述（来自拨测）/ 安全提示一句话。
- * 无任何操作入口：写面归票 05，批准流归 #133，授权发起归票 08。
+ * 操作区由票 05 经 actions 槽注入（仅个人 tab 可写行；系统行不可展开无此段）。
+ * 批准流归 #133，授权发起归票 08。
  * 各段「有才显示」：无失败原因 / 无批准态 / 无冲突 / 空配置 / 拨测未出工具时整段隐藏。
  */
+import type { ReactNode } from 'react'
 import { theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
@@ -126,13 +128,22 @@ const ToolDesc = styled.div<{ $token: Token }>`
     color: ${p => p.$token.colorTextTertiary};
 `
 
+/** 操作区（actions 槽）：按钮横排，收在详情末尾 */
+const ActionsRow = styled.div`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+`
+
 export interface McpServerDetailProps {
     server: McpServerInfo
     /** 拨测结果（缺 = 拨测未出该行结果：失败原因与工具两段不渲染） */
     status?: McpStatusRow
+    /** 写面操作区（票 05 经行注入：编辑 / 删除；可写行才传） */
+    actions?: ReactNode
 }
 
-export function McpServerDetail({ server, status }: McpServerDetailProps) {
+export function McpServerDetail({ server, status, actions }: McpServerDetailProps) {
     const { token } = useToken()
     const { t } = useTranslation()
 
@@ -209,6 +220,12 @@ export function McpServerDetail({ server, status }: McpServerDetailProps) {
                 <SectionLabel $token={token}>{t('settings.mcp.detail.security')}</SectionLabel>
                 <HintText $token={token}>{t(securityHintKey(server.transport))}</HintText>
             </Section>
+
+            {actions && (
+                <Section>
+                    <ActionsRow>{actions}</ActionsRow>
+                </Section>
+            )}
         </Panel>
     )
 }

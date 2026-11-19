@@ -15,23 +15,24 @@
  */
 
 /**
- * 设置页 MCP 分区（mcp-mgmt 票 03）：scope-tabbed 骨架上的域特有呈现——tabs 三档
- * （个人 / 每工作区 / 系统）+ 搜索过滤 + server 列表（拨测状态徽标 + 行内详情展开）。
+ * 设置页 MCP 分区（mcp-mgmt 票 03 + 05）：scope-tabbed 骨架上的域特有呈现——tabs
+ * 三档（个人 / 每工作区 / 系统）+ 搜索过滤 + server 列表（拨测状态徽标 + 行内详情
+ * 展开）+ 写面入口（票 05：个人 tab 新增钮 + 可写行编辑/删除 → 表单/删除弹窗）。
  * 结构（tabs + 内容区）与列表行为延续 skill 管理页范式（ScopeTabbedSection /
  * SettingGroupCard / ManageRow；骨架为迭代 3 plugin 管理页预留同构，此处零 MCP 专属
  * 逻辑下沉到骨架）。
  *
  * 数据视角与 daemon 口径一致（票 01 路由语义）：个人与系统两档共用 global 清单
  * （系统名单随其尾部恒量下发，客户端按 scope 分流）；项目档按 workspaceId 逐个拉。
- * 个人 tab 是可写区（新增/编辑/删除入口归票 05，本票先放提示标记）；系统 tab 静态
- * 只读；「重新检测」钮失效当前视角的清单 + 拨测缓存（读面动作，不属于写面）。
+ * 个人 tab 是可写区（写目标恒 user scope）；系统 tab 静态只读；「重新检测」钮失效
+ * 当前视角的清单 + 拨测缓存（读面动作，不属于写面）。
  */
 import { useMemo, useRef, useState } from 'react'
 import { theme as antTheme } from 'antd'
-import { RefreshCw } from 'lucide-react'
+import { Plus, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import { MCP_SCOPE_GLOBAL } from '@mobi/shared'
+import { MCP_SCOPE_GLOBAL, type McpServerInfo } from '@mobi/shared'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
 import { useMcpRefresh, useMcpServers, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -41,8 +42,10 @@ import { SettingsHeaderActions } from '@/features/settings/blocks/settingsHeader
 import { ScopeTabbedSection } from '@/features/settings/blocks/ScopeTabbedSection'
 import { Skeleton } from '@/ui/shadcn/skeleton/skeleton'
 import { HoverGlideLayer } from '@/ui/base/motion/GlideLayer'
+import { McpServerFormDialog } from '@/features/settings/mcp/McpServerFormDialog'
+import { McpServerDeleteDialog } from '@/features/settings/mcp/McpServerDeleteDialog'
 import { McpServerRow } from '@/features/settings/mcp/McpServerRow'
-import { MCP_TAB_SYSTEM, belongsToTab, serverMatchesNeedle, statusIndex, statusKey } from '@/features/settings/mcp/mcpView'
+import { MCP_TAB_SYSTEM, belongsToTab, isWritableServer, serverMatchesNeedle, statusIndex, statusKey } from '@/features/settings/mcp/mcpView'
 
 const { useToken } = antTheme
 type Token = ReturnType<typeof useToken>['token']
@@ -60,7 +63,15 @@ const Content = styled.div`
     gap: 10px;
 `
 
-/** 个人 tab 可写区标记（操作入口归票 05） */
+/** 个人 tab 可写区：说明文案 + 新增入口（票 05）；窄屏允许换行防挤压 */
+const WritableBar = styled.div<{ $token: Token }>`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+`
+
 const WritableHint = styled.div<{ $token: Token }>`
     font-size: 12px;
     color: ${p => p.$token.colorTextTertiary};
@@ -91,6 +102,10 @@ export function McpSection() {
     const [keyword, setKeyword] = useState('')
     /** 展开中的行（按 name；跨搜索/切 tab 保持，行重挂由 key 稳定性保证） */
     const [expandedNames, setExpandedNames] = useState<ReadonlySet<string>>(() => new Set())
+    /** 写面弹窗目标（票 05：新建开关 + 编辑/删除目标行；写目标恒 user scope） */
+    const [creating, setCreating] = useState(false)
+    const [editTarget, setEditTarget] = useState<McpServerInfo | null>(null)
+    const [deleteTarget, setDeleteTarget] = useState<McpServerInfo | null>(null)
     const listAreaRef = useRef<HTMLDivElement>(null)
 
     const { data: workspaces } = useWorkspaces()
@@ -167,8 +182,21 @@ export function McpSection() {
                         placeholder={t('settings.mcp.searchPlaceholder')}
                         aria-label={t('settings.mcp.searchPlaceholder')}
                     />
-                    {/* 个人 tab 可写区标记：新增/编辑/删除入口归票 05，先交代归属 */}
-                    {isPersonal && <WritableHint $token={token}>{t('settings.mcp.personalHint')}</WritableHint>}
+                    {/* 个人 tab 可写区（票 05）：说明 + 新增入口；写目标恒 user scope */}
+                    {isPersonal && (
+                        <WritableBar $token={token}>
+                            <WritableHint $token={token}>{t('settings.mcp.personalHint')}</WritableHint>
+                            <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => setCreating(true)}
+                                data-testid="mcp-add-server"
+                            >
+                                <Plus size={13} />
+                                {t('settings.mcp.addServer')}
+                            </Button>
+                        </WritableBar>
+                    )}
                     <ListArea ref={listAreaRef}>
                         {/* 滑移底色层：hover 最淡一档跨行弹簧滑移（skill 管理页同款；可点行才标记 data-glide-row） */}
                         <HoverGlideLayer containerRef={listAreaRef} $background={token.colorBgTextHover} $radius="var(--radius-control-sm)" />
@@ -182,6 +210,8 @@ export function McpSection() {
                                             status={statusMap[statusKey(server.scope, server.name)]}
                                             expanded={expandedNames.has(server.name)}
                                             onToggleExpand={() => toggleExpand(server.name)}
+                                            onEdit={isPersonal && isWritableServer(server) ? () => setEditTarget(server) : undefined}
+                                            onDelete={isPersonal && isWritableServer(server) ? () => setDeleteTarget(server) : undefined}
                                         />
                                     ))}
                                 </SettingGroupCard>
@@ -191,6 +221,20 @@ export function McpSection() {
                     </ListArea>
                 </Content>
             </ScopeTabbedSection>
+
+            {/* 写面弹窗（票 05）：写目标恒 user scope，缓存直写个人视角（global） */}
+            <McpServerFormDialog
+                open={creating || editTarget !== null}
+                server={editTarget}
+                viewId={MCP_SCOPE_GLOBAL}
+                onClose={() => { setCreating(false); setEditTarget(null) }}
+            />
+            <McpServerDeleteDialog
+                open={deleteTarget !== null}
+                server={deleteTarget}
+                viewId={MCP_SCOPE_GLOBAL}
+                onClose={() => setDeleteTarget(null)}
+            />
         </Wrap>
     )
 }
