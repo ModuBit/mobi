@@ -30,3 +30,6 @@ export type {
     PermissionBehavior,
     PermissionUpdateDestination,
 } from '@anthropic-ai/claude-agent-sdk'
+
+// SDK undocumented OAuth 控制面补声明（import 本文件即激活 augmentation，见文件内实证记录）
+export type { McpAuthenticateResult } from './oauthControlApi'
