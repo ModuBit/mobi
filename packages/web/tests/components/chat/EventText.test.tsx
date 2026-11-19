@@ -58,7 +58,7 @@ describe('formatEvent turn-result', () => {
         expect(screen.getByText(/13\.2s · 263 tokens/)).toBeInTheDocument()
     })
 
-    it('点击概要展开详情（耗时/首token/轮次/模型/成本/token 细分）', () => {
+    it('点击概要展开详情（耗时/首token/轮次/模型/token 细分）', () => {
         renderEvent(baseEvent)
         fireEvent.click(screen.getByRole('button'))
         // 标签
@@ -66,11 +66,10 @@ describe('formatEvent turn-result', () => {
         expect(screen.getByText('首 token')).toBeInTheDocument()
         expect(screen.getByText('轮次')).toBeInTheDocument()
         expect(screen.getByText('模型')).toBeInTheDocument()
-        expect(screen.getByText('成本')).toBeInTheDocument()
         expect(screen.getByText('缓存读')).toBeInTheDocument()
         // 值
         expect(screen.getByText('glm-5.2')).toBeInTheDocument()
-        expect(screen.getByText(/\$0\.0010/)).toBeInTheDocument()
+        expect(screen.queryByText(/\$0\.0010/)).not.toBeInTheDocument() // 成本行已下线
         expect(screen.getByText(/46k/)).toBeInTheDocument()
     })
 

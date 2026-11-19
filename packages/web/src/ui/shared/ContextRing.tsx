@@ -218,10 +218,6 @@ export function ContextRing({ usage, size = 20, placement = 'top', onCompact, co
                             <span style={{ fontVariantNumeric: 'tabular-nums' }}>{formatTokens(usage.autoCompactAtTokens)}</span>
                         </div>
                     )}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
-                        <span style={{ color: token.colorTextTertiary }}>{t('session.contextUsage.cost')}</span>
-                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>${usage.costUsd.toFixed(2)}</span>
-                    </div>
                     <ContextBreakdown usage={usage} />
                 </div>
             )}

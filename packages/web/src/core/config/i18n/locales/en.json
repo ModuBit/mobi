@@ -196,7 +196,6 @@
     "contextUsage": {
       "title": "Context Usage",
       "used": "Used",
-      "cost": "Total Cost",
       "remaining": "Remaining",
       "modelLimit": "Model Limit",
       "autoCompact": "Auto-compact",
@@ -357,7 +356,6 @@
       "ttft": "First token",
       "turns": "Turns",
       "model": "Model",
-      "cost": "Cost",
       "input": "Input",
       "output": "Output",
       "cacheRead": "Cache read",

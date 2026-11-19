@@ -16,7 +16,7 @@
 
 /**
  * turn 结束概要（可折叠）。收起态保持「duration · N tokens · time」一行概要，
- * 展开态显示 result 完整详情（耗时/首 token/轮次/模型/成本/token 细分）。
+ * 展开态显示 result 完整详情（耗时/首 token/轮次/模型/token 细分）。
  * 数据全部来自 CLI 透传的 result 消息，零额外采集。
  * （src 分层治理票 01 自 domain/chat/eventFormatter.tsx 迁入——UI 组件归位业务域。）
  *
@@ -54,7 +54,7 @@ export function TurnResultMeta({ event, createdAt, actions }: { event: TurnResul
     const time = createdAt ? formatMessageTime(createdAt) : null
     // 无 LLM 调用的本地命令：tokens===0，精简显示（只耗时+时间），不可展开
     const noTokens = event.tokens === 0
-    const hasDetail = !noTokens && (event.numTurns != null || event.ttftMs !== undefined || event.costUsd !== undefined
+    const hasDetail = !noTokens && (event.numTurns != null || event.ttftMs !== undefined
         || event.inputTokens !== undefined || event.model !== undefined
         || event.cacheReadTokens !== undefined || event.cacheCreationTokens !== undefined)
 
@@ -88,7 +88,6 @@ export function TurnResultMeta({ event, createdAt, actions }: { event: TurnResul
                             {event.ttftMs !== undefined && <DetailRow label={t('chat.turnDetail.ttft')} value={formatDurationMs(event.ttftMs)} />}
                             {event.numTurns != null && <DetailRow label={t('chat.turnDetail.turns')} value={event.numTurns} />}
                             {event.model && <DetailRow label={t('chat.turnDetail.model')} value={event.model} />}
-                            {event.costUsd !== undefined && <DetailRow label={t('chat.turnDetail.cost')} value={`$${event.costUsd.toFixed(4)}`} />}
                             {event.inputTokens !== undefined && <DetailRow label={t('chat.turnDetail.input')} value={formatTokens(event.inputTokens)} />}
                             {event.outputTokens !== undefined && <DetailRow label={t('chat.turnDetail.output')} value={formatTokens(event.outputTokens)} />}
                             {event.cacheReadTokens !== undefined && <DetailRow label={t('chat.turnDetail.cacheRead')} value={formatTokens(event.cacheReadTokens)} />}

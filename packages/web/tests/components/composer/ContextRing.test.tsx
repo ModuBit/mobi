@@ -40,7 +40,6 @@ vi.mock('react-i18next', () => ({
                 'session.contextUsage.modelLimit': '模型上限',
                 'session.contextUsage.autoCompact': '自动压缩',
                 'session.contextUsage.compact': '立即压缩',
-                'session.contextUsage.cost': '累计成本',
                 'session.contextUsage.input': '输入',
                 'session.contextUsage.output': '输出',
                 'session.contextUsage.cacheRead': '缓存读',
@@ -134,14 +133,13 @@ describe('ContextRing', () => {
         expect(ring.tagName.toLowerCase()).toBe('svg')
     })
 
-    it('点击后 Popover 展示已用/上限/百分比/成本（数字 k/m 归一）', async () => {
+    it('点击后 Popover 展示已用/剩余/百分比（数字 k/m 归一）', async () => {
         render(<ContextRing usage={makeUsage()} />)
         fireEvent.click(screen.getByRole('button', { name: '13%' }))
         // Popover 内容 portal 到 body，异步挂载
         await waitFor(() => {
             expect(document.body.textContent).toContain('13k / 100k (13%)')
         })
-        expect(document.body.textContent).toContain('$0.42')
         // 剩余行：label + 归一数值（87,000 → 87k）
         expect(document.body.textContent).toContain('剩余')
         expect(document.body.textContent).toContain('87k')
@@ -181,7 +179,7 @@ describe('ContextRing', () => {
         render(<ContextRing usage={makeUsage()} />)
         fireEvent.click(screen.getByRole('button'))
         await waitFor(() => {
-            expect(document.body.textContent).toContain('累计成本')
+            expect(document.body.textContent).toContain('剩余')
         })
         expect(document.body.textContent).not.toContain('自动压缩')
     })
@@ -204,7 +202,7 @@ describe('ContextRing', () => {
         // 13% → idle：不渲染
         render(<ContextRing usage={makeUsage()} onCompact={onCompact} />)
         fireEvent.click(screen.getByRole('button', { name: '13%' }))
-        await waitFor(() => expect(document.body.textContent).toContain('累计成本'))
+        await waitFor(() => expect(document.body.textContent).toContain('剩余'))
         expect(screen.queryByRole('button', { name: '立即压缩' })).toBeNull()
         cleanup()
 
@@ -213,7 +211,7 @@ describe('ContextRing', () => {
         fireEvent.click(screen.getByRole('button', { name: '60%' }))
         fireEvent.click(await screen.findByRole('button', { name: '立即压缩' }))
         expect(onCompact).toHaveBeenCalledTimes(1)
-        await waitFor(() => expect(screen.queryByText('累计成本')).toBeNull())
+        await waitFor(() => expect(screen.queryByText('剩余')).toBeNull())
     })
 
     it('压缩按钮：running 中置灰；未注入 onCompact 时不渲染', async () => {
@@ -226,7 +224,7 @@ describe('ContextRing', () => {
         // 未提供回调 → 即使高水位也没有动作可执行
         render(<ContextRing usage={makeUsage({ totalTokens: 60_000, maxTokens: 100_000, percentage: 60 })} />)
         fireEvent.click(screen.getByRole('button', { name: '60%' }))
-        await waitFor(() => expect(document.body.textContent).toContain('累计成本'))
+        await waitFor(() => expect(document.body.textContent).toContain('剩余'))
         expect(screen.queryByRole('button', { name: '立即压缩' })).toBeNull()
     })
 
@@ -241,7 +239,7 @@ describe('ContextRing', () => {
         })
         const text = document.body.textContent!
         // 细分五行都是单轮瞬时数字，放水位视图说明不了什么（命中率也只是本轮 prompt 内的
-        // 缓存覆盖比、非累计命中率）——整组移除，只留水位/剩余/成本概要
+        // 缓存覆盖比、非累计命中率）——整组移除，只留水位/剩余概要
         expect(text).not.toContain('输入')
         expect(text).not.toContain('输出')
         expect(text).not.toContain('缓存读')
@@ -268,7 +266,7 @@ describe('ContextRing', () => {
         })
         fireEvent.click(ring)
         await waitFor(() => {
-            expect(document.body.textContent).toContain('累计成本') // Popover 已开
+            expect(document.body.textContent).toContain('剩余') // Popover 已开
         })
         await waitFor(() => {
             expect(document.querySelectorAll('[role="tooltip"][data-state$="open"]').length).toBe(0)

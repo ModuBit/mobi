@@ -196,7 +196,6 @@
     "contextUsage": {
       "title": "上下文水位",
       "used": "已用",
-      "cost": "累计成本",
       "remaining": "剩余",
       "modelLimit": "模型上限",
       "autoCompact": "自动压缩",
@@ -357,7 +356,6 @@
       "ttft": "首 token",
       "turns": "轮次",
       "model": "模型",
-      "cost": "成本",
       "input": "输入",
       "output": "输出",
       "cacheRead": "缓存读",
