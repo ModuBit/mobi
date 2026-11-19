@@ -15,9 +15,10 @@
  */
 
 /**
- * MCP 列表行（mcp-mgmt 票 03 + 票 05）：ManageRow 槽位结构上的语义皮肤——scope /
- * transport / 冲突徽标 + 拨测状态徽标；needs-auth 行带「授权」占位钮（disabled，
- * 票 08 接通）。行点击展开/收起详情（内容归 McpServerDetail；可写行经 actions 槽
+ * MCP 列表行（mcp-mgmt 票 03 + 05 + 08）：ManageRow 槽位结构上的语义皮肤——scope /
+ * transport / 冲突徽标 + 拨测状态徽标；needs-auth 行带「授权」钮（票 08 接通 OAuth
+ * 发起链路，等待态转「授权中…」disabled）；个人 tab 远程行带「清除授权」入口（确认
+ * 弹窗归调用方）。行点击展开/收起详情（内容归 McpServerDetail；可写行经 actions 槽
  * 注入编辑/删除入口——票 05，个人 tab 可写区由调用方传入）；系统行（mobi 注入名单）
  * 静态只读：职责说明作描述行展示，不可展开、无状态徽标、无任何操作。
  * data-mcp-name 供测试按行锚定（SkillRow 的 data-skill-name 同手势）。
@@ -71,9 +72,15 @@ export interface McpServerRowProps {
     /** 写面入口（票 05）：仅个人 tab 可写行传入；缺省无操作区（详情保持只读） */
     onEdit?: () => void
     onDelete?: () => void
+    /** OAuth 发起（票 08）：needs-auth 行专属；缺省不渲染授权钮 */
+    onAuthorize?: () => void
+    /** 发起后的等待态：钮转「授权中…」disabled（原页面轮询拨测直至翻转，归 section 编排） */
+    authorizing?: boolean
+    /** 清除授权入口（票 08）：个人 tab 远程行专属（logout 语义，确认弹窗归调用方） */
+    onClearAuth?: () => void
 }
 
-export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit, onDelete }: McpServerRowProps) {
+export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth }: McpServerRowProps) {
     const { token } = useToken()
     const { t } = useTranslation()
 
@@ -123,15 +130,29 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
                 right={
                     <RightSlot onClick={e => e.stopPropagation()} role="presentation">
                         {status && <McpStatusBadge status={status.status} error={status.error} />}
-                        {/* 授权占位钮：needs-auth 行专属，票 08 接通 OAuth 发起链路 */}
-                        {status?.status === 'needs-auth' && (
+                        {/* 授权钮（票 08）：needs-auth 行专属；等待态转「授权中…」disabled */}
+                        {status?.status === 'needs-auth' && onAuthorize && (
                             <Button
                                 variant="secondary"
                                 size="sm"
-                                disabled
+                                disabled={authorizing}
+                                onClick={onAuthorize}
                                 title={t('settings.mcp.authorizeHint')}
+                                data-testid="mcp-row-authorize"
                             >
-                                {t('settings.mcp.authorize')}
+                                {authorizing ? t('settings.mcp.authorizing') : t('settings.mcp.authorize')}
+                            </Button>
+                        )}
+                        {/* 清除授权入口（票 08）：个人 tab 远程行专属（logout 语义） */}
+                        {onClearAuth && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={onClearAuth}
+                                title={t('settings.mcp.clearAuth.hint')}
+                                data-testid="mcp-row-clear-auth"
+                            >
+                                {t('settings.mcp.clearAuth.action')}
                             </Button>
                         )}
                     </RightSlot>

@@ -98,9 +98,10 @@ export async function setupTestApp(
                 searchRegistrySkills: async () => { throw new Error('skills api not injected for test') },
             },
         },
-        // mcp 域依赖（读面扫描根 + 写面 CLI runner + 票 02 拨测）：不注入时路由按生产
-        // 缺省读真实 ~/.claude.json / spawn 真 claude——mcp 路由测试必须显式注入 fixture
-        // 与 fake，其余路由测试不打此端点不受影响；status 桩 fail-fast 同 skills 范式
+        // mcp 域依赖（读面扫描根 + 写面 CLI runner + 票 02 拨测 + 票 08 OAuth）：
+        // 不注入时路由按生产缺省读真实 ~/.claude.json / spawn 真 claude——mcp 路由测试
+        // 必须显式注入 fixture 与 fake，其余路由测试不打此端点不受影响；status/oauth
+        // 桩 fail-fast 同 skills 范式；OAuth 启动清孤儿测试默认关（防测试碰 /tmp 真目录）
         mcp: {
             scanRoots: opts.mcp?.scanRoots,
             cliRunner: opts.mcp?.cliRunner,
@@ -112,6 +113,17 @@ export async function setupTestApp(
                 versionProber: async () => {
                     throw new Error('mcp version prober not injected for test')
                 },
+            },
+            oauth: {
+                sweepOrphansOnStart: false,
+                callbackBaseUrl: 'http://localhost:2222',
+                spawnSession: async () => {
+                    throw new Error('mcp oauth spawnSession not injected for test')
+                },
+                loginSpawn: async () => {
+                    throw new Error('mcp oauth loginSpawn not injected for test')
+                },
+                ...opts.mcp?.oauth,
             },
         },
     })

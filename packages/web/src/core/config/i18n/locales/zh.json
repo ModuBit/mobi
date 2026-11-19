@@ -1105,7 +1105,31 @@
       "conflict": "同名冲突",
       "conflictDetail": "同名 server 也定义于 {{others}}，此处展示实际生效的 {{effective}} 定义",
       "authorize": "授权",
-      "authorizeHint": "OAuth 授权即将开放",
+      "authorizeHint": "在新窗口完成 OAuth 登录授权",
+      "authorizing": "授权中…",
+      "authorizeSuccess": "{{name}} 授权成功",
+      "authorizeTimeout": "等待 {{name}} 授权超时，请重试",
+      "clearAuth": {
+        "action": "清除授权",
+        "title": "清除授权",
+        "confirm": "确定清除 server「{{name}}」已保存的 OAuth 授权吗？",
+        "hint": "清除后需要重新登录授权（logout 语义）。",
+        "confirmBtn": "清除",
+        "toastCleared": "已清除授权",
+        "toastFailed": "清除授权失败"
+      },
+      "login": {
+        "title": "手动授权",
+        "fallbackHint": "自动发起授权失败或弹窗被拦，已切换为手动授权：打开下方链接完成登录，再把浏览器最终停留的完整回调地址粘贴回来。",
+        "step1": "1. 打开授权链接并完成登录",
+        "starting": "正在获取授权链接…",
+        "startFailed": "获取授权链接失败",
+        "step2": "2. 把浏览器最终跳转的完整地址粘贴到下面",
+        "pastePlaceholder": "http://localhost:…/callback?code=…",
+        "submit": "提交回调地址",
+        "pasteFailed": "回调地址提交失败",
+        "toastDone": "授权信息已提交"
+      },
       "detail": {
         "error": "失败原因",
         "approval": "批准状态",

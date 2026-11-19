@@ -39,7 +39,9 @@ const RENEW_THRESHOLD_MS = (SESSION_TTL_SECONDS / 2) * 1000
 export function createAuthMiddleware(jwtSecret: Uint8Array): MiddlewareHandler<WebAppEnv> {
     return async (c, next) => {
         const path = c.req.path
-        if (path === '/api/auth' || path === '/api/bind') {
+        // /api/mcp/oauth/callback：IdP 302 浏览器重定向落点，不带鉴权头——豁免；安全
+        // 凭据 = 回调 URL 里的 flow UUID（不可猜的 daemon 内存键，mcp-mgmt 票 08）
+        if (path === '/api/auth' || path === '/api/bind' || path === '/api/mcp/oauth/callback') {
             await next()
             return
         }

@@ -140,3 +140,67 @@ export function useMcpRemove() {
         onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
     })
 }
+
+// ── OAuth 授权面 mutation（mcp-mgmt 票 08：方案 D 发起 + 方案 C 兜底 + 清除授权） ──
+
+/** server.scope → 发起视角（user scope 全局可见恒走 global probe；project/local 落所在 workspace） */
+export function mcpAuthorizeWorkspaceId(server: Pick<McpServerInfo, 'scope'>, viewId: string): string | undefined {
+    return server.scope === 'user' ? undefined : viewId
+}
+
+/**
+ * OAuth 发起（方案 D）：POST authenticate → { authUrl } 交新窗口打开。失败（SDK 控制
+ * 请求 reject → 502）由调用方降级方案 C；成功后原页面轮询拨测状态直至翻转（轮询与
+ * 超时归 McpSection 编排）。
+ */
+export function useMcpAuthorize() {
+    const api = useMobiApi()
+    return useMutation({
+        mutationFn: async (vars: { name: string; workspaceId?: string }) => {
+            const res = await api.mcp.authenticate(vars.name, vars.workspaceId)
+            return res.data
+        },
+    })
+}
+
+/**
+ * 清除授权（mcpClearAuth logout 语义）：daemon 侧成功后已触发状态重拨，前端失效
+ * 拨测缓存取回翻转后的状态。
+ */
+export function useMcpClearAuth(viewId: string) {
+    const api = useMobiApi()
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (name: string) => {
+            await api.mcp.clearAuth(name)
+        },
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(viewId) })
+        },
+    })
+}
+
+/** 方案 C 发起：`claude mcp login --no-browser` → 授权 URL（web 弹窗展示） */
+export function useMcpLoginStart() {
+    const api = useMobiApi()
+    return useMutation({
+        mutationFn: async (vars: { name: string; workspaceId?: string }) => {
+            const res = await api.mcp.loginStart(vars.name, vars.workspaceId)
+            return res.data
+        },
+    })
+}
+
+/** 方案 C 回填：粘贴的回调 URL 交 daemon 写 CLI stdin（paste-back），成功即取新状态 */
+export function useMcpLoginPasteback(viewId: string) {
+    const api = useMobiApi()
+    const queryClient = useQueryClient()
+    return useMutation({
+        mutationFn: async (vars: { name: string; callbackUrl: string; workspaceId?: string }) => {
+            await api.mcp.loginPasteback(vars.name, vars.callbackUrl, vars.workspaceId)
+        },
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(viewId) })
+        },
+    })
+}

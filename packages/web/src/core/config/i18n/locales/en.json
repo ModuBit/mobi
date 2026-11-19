@@ -1114,7 +1114,31 @@
       "conflict": "Name conflict",
       "conflictDetail": "Also defined in {{others}}; showing the effective {{effective}} definition",
       "authorize": "Authorize",
-      "authorizeHint": "OAuth authorization coming soon",
+      "authorizeHint": "Complete OAuth sign-in in a new window",
+      "authorizing": "Authorizing…",
+      "authorizeSuccess": "{{name}} authorized",
+      "authorizeTimeout": "Timed out waiting for {{name}} authorization, please retry",
+      "clearAuth": {
+        "action": "Clear auth",
+        "title": "Clear authorization",
+        "confirm": "Clear the saved OAuth authorization for server \"{{name}}\"?",
+        "hint": "You will need to sign in again after clearing (logout semantics).",
+        "confirmBtn": "Clear",
+        "toastCleared": "Authorization cleared",
+        "toastFailed": "Failed to clear authorization"
+      },
+      "login": {
+        "title": "Manual authorization",
+        "fallbackHint": "Automatic authorization failed or the popup was blocked. Switched to manual mode: open the link below to sign in, then paste the full callback URL your browser ends up on.",
+        "step1": "1. Open the authorization link and sign in",
+        "starting": "Fetching the authorization link…",
+        "startFailed": "Failed to fetch the authorization link",
+        "step2": "2. Paste the final URL your browser lands on below",
+        "pastePlaceholder": "http://localhost:…/callback?code=…",
+        "submit": "Submit callback URL",
+        "pasteFailed": "Failed to submit the callback URL",
+        "toastDone": "Authorization submitted"
+      },
       "detail": {
         "error": "Failure reason",
         "approval": "Approval",

@@ -48,7 +48,12 @@
  * - `redirectUriOnly: true` 实测使 CLI 走自身 loopback 随机端口回调的
  *   native 注册（application_type: "native"），与宿主回调流分叉；
  *   mobi / Desktop 均不传该参数
+ * - `Options.onProcessSpawned`（undocumented，见下方类型）实测在 CLI 子进程 spawn
+ *   完成时以 `(pid, { spawnSyncMs })` 回调——OAuth 长驻 probe 会话经它拿 CLI pid
+ *   落 pidfile（孤儿回收凭据，mcp-mgmt 票 08）
  */
+
+import type { Options } from '@anthropic-ai/claude-agent-sdk'
 
 /** mcpAuthenticate 成功响应（2026-11-19 真机实锤形状） */
 export interface McpAuthenticateResult {
@@ -97,4 +102,17 @@ declare module '@anthropic-ai/claude-agent-sdk' {
          */
         mcpClearAuth(serverName: string): Promise<object>
     }
+}
+
+/**
+ * query options 的 undocumented 进程回调（`Options` 是 type alias 非 interface，
+ * 无法 module augmentation——以交叉类型提供，调用方构造 options 后断言传入）。
+ *
+ * 实证（2026-11-19，SDK 0.3.328 sdk.mjs ProcessTransport.spawnLocalProcess）：
+ * CLI 子进程 spawn 完成即以 `(pid, { spawnSyncMs })` 调用；pid 用于 OAuth 长驻
+ * probe 会话的 pidfile 落盘（daemon 重启孤儿回收的凭据，mcp-mgmt 票 08）。
+ * 防漂移同上：上游进 sdk.d.ts 后删除本类型改用官方声明。
+ */
+export type QueryOptionsWithProcessHook = Options & {
+    onProcessSpawned?: (pid: number, info: { spawnSyncMs: number }) => void
 }
