@@ -98,10 +98,19 @@ export async function setupTestApp(
                 searchRegistrySkills: async () => { throw new Error('skills api not injected for test') },
             },
         },
-        // mcp 域依赖（读面扫描根）：不注入时路由按生产缺省读真实 ~/.claude.json——
-        // mcp 路由测试必须显式注入 fixture，其余路由测试不打此端点不受影响
+        // mcp 域依赖（读面扫描根 + 票 02 拨测）：不注入时路由按生产缺省读真实
+        // ~/.claude.json / 真 spawn claude 拨测——mcp 路由测试必须显式注入 fixture 与
+        // fake 拨测器，其余路由测试不打此端点不受影响；status 桩 fail-fast 同 skills 范式
         mcp: {
             scanRoots: opts.mcp?.scanRoots,
+            status: opts.mcp?.status ?? {
+                prober: async () => {
+                    throw new Error('mcp status prober not injected for test')
+                },
+                versionProber: async () => {
+                    throw new Error('mcp version prober not injected for test')
+                },
+            },
         },
     })
 

@@ -23,18 +23,22 @@
  * - 批准态从 settings 各层归并（enabled/disabled 名单）
  * - 坏 JSON / 缺文件容错（缺文件 = 空，不报错）
  * - 响应整体过 shared McpServerListResponseSchema（协议守卫）
+ *
+ * GET /api/mcp/status 集成测试（mcp-mgmt 票 02）：注入 fake 拨测器，断言
+ * 冷启动 pending → 轮询 resolved、缓存命中 / refresh=1 强制重拨、清单对齐。
  */
 import { homedir, tmpdir } from 'node:os'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import type { Server } from 'socket.io'
+import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import { SyncEngine } from '../../../src/sync/syncEngine'
 import { Store } from '../../../src/store'
 import type { RpcRegistry } from '../../../src/socket/rpcRegistry'
 import type { SSEManager } from '../../../src/sse/sseManager'
 import { setupTestApp, getAuthToken } from '../helpers/setupTestApp'
-import { McpServerListResponseSchema, type McpServerInfo } from '@mobi/shared'
+import { McpServerListResponseSchema, McpStatusResponseSchema, type McpServerInfo, type McpStatusResponse } from '@mobi/shared'
 
 /** workspaces 路由校验 folders 须落在宿主 home 内（401 起硬约束，同 skills 路由测试） */
 const HOST_HOME = homedir()
@@ -245,6 +249,171 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
         expect(res.status).toBe(200)
         expect(byName(servers, 'user-web')).toBeDefined()
         expect(byName(servers, 'proj-approved')).toBeUndefined()
+    })
+
+    // ── 票 02：拨测状态面（独立 app 实例，注入 fake 拨测器） ──
+
+    describe('GET /api/mcp/status（拨测状态面）', () => {
+        /** 拨测后台任务异步收尾：留一个宏任务跑完 */
+        const settle = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0))
+
+        /** fake SDK 全表：含清单外行（ghost）与系统行（mobi-core），验证对齐丢弃 */
+        const fakeRows: McpServerStatus[] = [
+            { name: 'user-web', status: 'connected', tools: [{ name: 'fetch_page', description: '抓取网页' }] },
+            { name: 'user-stdio', status: 'needs-auth' },
+            { name: 'shadowed', status: 'failed', error: 'connect ECONNREFUSED 127.0.0.1:9' },
+            { name: 'ws-local', status: 'connected', tools: [{ name: 'local_tool' }] },
+            { name: 'proj-approved', status: 'needs-auth' },
+            { name: 'ghost', status: 'connected' },
+            { name: 'mobi-core', status: 'connected' },
+        ]
+
+        let app2: ReturnType<typeof import('../../../src/web/server').createWebApp>
+        let cleanupApp2: () => void
+        let authHeaders2: Record<string, string>
+        let workspaceId2: string
+        let probeCount: number
+        let seenCwds: string[]
+        let versionBroken: boolean
+
+        beforeAll(async () => {
+            probeCount = 0
+            seenCwds = []
+            versionBroken = false
+            const store2 = new Store(':memory:')
+            const io2 = { of() { return { sockets: new Map() } } } as unknown as Server
+            const registry2 = { getSocketIdForMethod() { return null } } as unknown as RpcRegistry
+            const sse2 = { broadcast: () => {} } as unknown as SSEManager
+            const engine2 = new SyncEngine(store2, io2, registry2, sse2)
+
+            const setup = await setupTestApp(engine2, {
+                store: store2,
+                mcp: {
+                    scanRoots: { claudeJsonPath, claudeConfigDir: claudeDir },
+                    status: {
+                        prober: async (cwd: string) => {
+                            probeCount += 1
+                            seenCwds.push(cwd)
+                            return fakeRows
+                        },
+                        versionProber: async () => {
+                            if (versionBroken) throw new Error('claude --version exited 1')
+                            return '2.1.999-test'
+                        },
+                    },
+                },
+            })
+            app2 = setup.app
+            cleanupApp2 = () => {
+                setup.cleanup()
+                engine2.stop()
+            }
+            const token = await getAuthToken(app2)
+            authHeaders2 = { Authorization: `Bearer ${token}` }
+
+            const res = await app2.request('/api/workspaces', {
+                method: 'POST',
+                headers: { ...authHeaders2, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: 'mcp-status-ws', folders: [{ path: wsDir, primary: true }] }),
+            })
+            const data = await res.json() as { workspace?: { id: string } }
+            expect(data.workspace).toBeDefined()
+            workspaceId2 = data.workspace!.id
+        })
+
+        afterAll(() => {
+            cleanupApp2()
+        })
+
+        async function fetchStatus(query: string): Promise<{ res: Response; body: McpStatusResponse }> {
+            const res = await app2.request(`/api/mcp/status${query}`, { headers: authHeaders2 })
+            const raw = await res.json() as unknown
+            // 协议守卫：200 响应整体必须过 shared schema（非 200 = 错误体，不走状态协议）
+            if (res.status !== 200) return { res, body: raw as McpStatusResponse }
+            const parsed = McpStatusResponseSchema.safeParse(raw)
+            expect(parsed.success).toBe(true)
+            return { res, body: parsed.success ? parsed.data : (raw as McpStatusResponse) }
+        }
+
+        test('冷启动 pending → 轮询 resolved；行按 name+scope 对齐清单，清单外与系统行丢弃', async () => {
+            const first = await fetchStatus('?workspaceId=global')
+            expect(first.res.status).toBe(200)
+            expect(first.body).toEqual({ phase: 'pending' })
+
+            await settle()
+            const second = await fetchStatus('?workspaceId=global')
+            expect(second.res.status).toBe(200)
+            if (second.body.phase !== 'resolved') throw new Error('expected resolved')
+            expect(second.body.servers).toEqual([
+                { name: 'shadowed', scope: 'user', status: 'failed', error: 'connect ECONNREFUSED 127.0.0.1:9' },
+                { name: 'user-stdio', scope: 'user', status: 'needs-auth' },
+                { name: 'user-web', scope: 'user', status: 'connected', tools: [{ name: 'fetch_page', description: '抓取网页' }] },
+            ])
+            expect(typeof second.body.probedAt).toBe('number')
+            // global 拨测 cwd = mobi-probe-mcp 托管目录（$TMPDIR 下按进程隔离）
+            expect(seenCwds[0]!.startsWith(join(tmpdir(), 'mobi-probe-mcp-'))).toBe(true)
+        })
+
+        test('缓存命中：同键再查不重拨，且与清单响应 name+scope 逐行一致', async () => {
+            const countBefore = probeCount
+            const { body } = await fetchStatus('?workspaceId=global')
+            if (body.phase !== 'resolved') throw new Error('expected resolved')
+            expect(probeCount).toBe(countBefore)
+
+            // 与票 01 清单按 name+scope 对齐：状态行都能在清单（去掉系统行）里找到同键行
+            const res = await app2.request('/api/mcp/servers?workspaceId=global', { headers: authHeaders2 })
+            const listRaw = await res.json() as unknown
+            const list = McpServerListResponseSchema.parse(listRaw).servers.filter(s => !s.system)
+            for (const row of body.servers) {
+                const info = list.find(s => s.name === row.name)
+                expect(info).toBeDefined()
+                expect(row.scope).toBe(info!.scope)
+            }
+        })
+
+        test('workspace 视角：project/local 行按清单 scope 对齐；cwd 用 workspace 自身目录', async () => {
+            const first = await fetchStatus(`?workspaceId=${workspaceId2}`)
+            expect(first.body.phase).toBe('pending')
+            await settle()
+
+            const { body } = await fetchStatus(`?workspaceId=${workspaceId2}`)
+            if (body.phase !== 'resolved') throw new Error('expected resolved')
+            expect(body.servers).toEqual([
+                { name: 'proj-approved', scope: 'project', status: 'needs-auth' },
+                { name: 'shadowed', scope: 'local', status: 'failed', error: 'connect ECONNREFUSED 127.0.0.1:9' },
+                { name: 'user-stdio', scope: 'user', status: 'needs-auth' },
+                { name: 'user-web', scope: 'user', status: 'connected', tools: [{ name: 'fetch_page', description: '抓取网页' }] },
+                { name: 'ws-local', scope: 'local', status: 'connected', tools: [{ name: 'local_tool' }] },
+            ])
+            expect(seenCwds[seenCwds.length - 1]!).toBe(wsDir)
+        })
+
+        test('refresh=1 强制重拨（无视缓存）', async () => {
+            const countBefore = probeCount
+            const first = await fetchStatus('?workspaceId=global&refresh=1')
+            expect(first.body.phase).toBe('pending')
+            await settle()
+            expect(probeCount).toBe(countBefore + 1)
+            const second = await fetchStatus('?workspaceId=global')
+            expect(second.body.phase).toBe('resolved')
+        })
+
+        test('无效 workspaceId → 404', async () => {
+            const { res } = await fetchStatus('?workspaceId=nope')
+            expect(res.status).toBe(404)
+        })
+
+        test('版本探针失败 → 502 明确报错（不伪装 pending）', async () => {
+            versionBroken = true
+            try {
+                const res = await app2.request('/api/mcp/status?workspaceId=global', { headers: authHeaders2 })
+                expect(res.status).toBe(502)
+                const body = await res.json() as { error?: string }
+                expect(body.error).toContain('claude --version exited 1')
+            } finally {
+                versionBroken = false
+            }
+        })
     })
 
     describe('容错：坏 JSON / 缺文件 = 空清单不报错', () => {

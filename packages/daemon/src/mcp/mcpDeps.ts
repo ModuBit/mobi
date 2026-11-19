@@ -16,12 +16,15 @@
 
 /**
  * mcp 域可注入依赖的单一声明源（同构先例：SkillsDeps）：
- * appDeps / 路由工厂 / 测试装置三处共引此类型。纯依赖聚合——读面扫描无外部
- * 进程依赖（直读 JSON 文件），只需扫描根 fixture 注入即测。
+ * appDeps / 路由工厂 / 测试装置三处共引此类型。读面（票 01）注入扫描根 fixture
+ * 即测；状态面（票 02）注入 fake 拨测器 / 版本探针即测，缺省生产真实现。
  */
 import type { McpScanRoots } from './mcpScanner'
+import type { McpStatusDeps } from './mcpProber'
 
 export type McpDeps = {
     /** 扫描根 fixture（缺省生产值由路由内部解析） */
     scanRoots?: McpScanRoots
+    /** 拨测依赖（票 02；测试必须显式注入 fake，防 DI 断链时真 spawn claude 拨测） */
+    status?: McpStatusDeps
 }

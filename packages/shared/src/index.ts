@@ -17,6 +17,7 @@
 export * from './schemas'
 export * from './skills'
 export * from './mcp'
+export * from './mcpStatus'
 export * from './snapshotDelta'
 export * from './socket'
 export * from './modes'
