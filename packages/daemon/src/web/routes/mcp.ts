@@ -15,7 +15,7 @@
  */
 
 /**
- * MCP 管理路由（mcp-mgmt 票 01 读面 + 票 02 状态面）。
+ * MCP 管理路由（mcp-mgmt 票 01 读面 + 票 02 状态面 + 票 04 写面）。
  *
  * - GET /api/mcp/servers?workspaceId=global|<id>：配置清单。global 只扫 user scope；
  *   项目视角扫该 workspace 的 project + local + user 三层（同名 local > project > user
@@ -24,17 +24,29 @@
  * - GET /api/mcp/status?workspaceId=...[&refresh=1]：拨测状态（票 02）。缓存键 =
  *   claude CLI 版本 + 三档文件内容指纹；冷启动 / 重拨中返回 pending（前端轮询），
  *   refresh=1 无视缓存强制重拨，无自动轮询；管理页无「重连」按钮（归 pending #132）。
+ * - POST /api/mcp/servers、/servers/<name>/remove、/servers/<name>/edit：写面（票 04），
+ *   一律包装 `claude mcp` CLI 不直写 CC 文件（继承 CLI 校验/原子写/OAuth 注册清理语义）。
+ *   cwd 语义：local scope = 目标 workspace 主目录（CLI 把 local 定义落到 projects[cwd]）；
+ *   user scope = `--scope user`，cwd 无关。成功/失败都触发清单重扫并随响应下发（CLI 无
+ *   真事务，错误不静默）；拨测缓存靠配置指纹变化自然失效，此处不显式清缓存（票 02 语义）。
  *
  * workspaceId 解析与 skills 路由的 resolveScope 同规则（primary folder 为扫描根），
- * mcp 域不引 skills 域模块，本地同语义实现；写通道（CLI 包装）归票 04。
+ * mcp 域不引 skills 域模块，本地同语义实现。
  */
-import { Hono } from 'hono'
-import { MCP_SCOPE_GLOBAL } from '@mobi/shared'
+import { Hono, type Context } from 'hono'
+import {
+    MCP_SCOPE_GLOBAL,
+    McpServerCreateRequestSchema,
+    McpServerEditRequestSchema,
+    McpServerRemoveRequestSchema,
+    type McpWriteScope,
+} from '@mobi/shared'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
 import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, type McpScanRoots } from '../../mcp/mcpScanner'
 import { createMcpStatusService, type McpProbeView } from '../../mcp/mcpProber'
+import { addMcpServer, editMcpServer, removeMcpServer, type McpWriteOutcome } from '../../mcp/mcpWriter'
 import type { McpDeps } from '../../mcp/mcpDeps'
 
 export function createMcpRoutes(
@@ -53,7 +65,7 @@ export function createMcpRoutes(
      * workspaceId → 视角（global 哨兵直通；workspace 取 primary folder 优先回退首个，
      * 404/400 语义同前）。两个 GET 共用同一解析，清单与拨测视角恒一致。
      */
-    function resolveView(c: Parameters<Parameters<Hono<WebAppEnv>['get']>[1]>[0], engine: SyncEngine, workspaceId: string): McpProbeView | Response {
+    function resolveView(c: Context<WebAppEnv>, engine: SyncEngine, workspaceId: string): McpProbeView | Response {
         if (workspaceId === MCP_SCOPE_GLOBAL) return { kind: 'global' }
         const workspace = engine.getWorkspace(workspaceId)
         if (!workspace) return c.json({ error: 'Workspace not found' }, 404)
@@ -89,6 +101,97 @@ export function createMcpRoutes(
             // 版本探针失败等启动期异常：明确报错不伪装 pending（同 bundled 名单 502 语义）
             return c.json({ error: error instanceof Error ? error.message : String(error) }, 502)
         }
+    })
+
+    // ── 写面（票 04）：add / remove / edit（= remove + re-add 编排，见 mcpWriter） ──
+
+    /**
+     * 写目标定位：user scope cwd 无关（undefined）；local scope 解析 body 里的
+     * workspaceId 为主目录（404/400 同读面翻译；global 哨兵落 local 属无效请求）。
+     * 返回的 path 同时是 CLI cwd 与项目视角扫描根。
+     */
+    const locateWriteTarget = (c: Context<WebAppEnv>, engine: SyncEngine, scope: McpWriteScope, workspaceId?: string): string | undefined | Response => {
+        if (scope === 'user') return undefined
+        // 缺 workspaceId 是输入缺失（400），先于「id 不存在」（404）判定
+        if (!workspaceId) return c.json({ error: 'local scope requires workspaceId' }, 400)
+        const view = resolveView(c, engine, workspaceId)
+        if (view instanceof Response) return view
+        if (view.kind !== 'workspace') return c.json({ error: 'local scope requires workspaceId' }, 400)
+        return view.path
+    }
+
+    /** 统一写响应：成功 200；validate 拦截 400；CLI 失败 502。失败也带写后重扫清单（状态可见） */
+    const writeResponse = (c: Context<WebAppEnv>, outcome: McpWriteOutcome, scope: McpWriteScope, wsPath: string | undefined) => {
+        const servers = scope === 'user'
+            ? listGlobalMcpServers(scanRoots())
+            : listWorkspaceMcpServers(scanRoots(), wsPath!)
+        if (outcome.ok) return c.json({ servers })
+        return c.json({ servers, error: outcome.message }, outcome.step === 'validate' ? 400 : 502)
+    }
+
+    /** 解析请求体（写面三端点共用；坏体按 skills 路由同款 400 短路） */
+    const parseBody = async <T>(c: Context<WebAppEnv>, schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } }) => {
+        const body = await c.req.json().catch(() => null)
+        const parsed = schema.safeParse(body)
+        if (!parsed.success) return c.json({ error: 'Invalid body' }, 400)
+        return parsed.data
+    }
+
+    app.post('/mcp/servers', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const req = await parseBody(c, McpServerCreateRequestSchema)
+        if (req instanceof Response) return req
+
+        const wsPath = locateWriteTarget(c, engine, req.scope, req.workspaceId)
+        if (wsPath instanceof Response) return wsPath
+
+        const outcome = await addMcpServer({ cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath }, {
+            name: req.name,
+            scope: req.scope,
+            cwd: wsPath,
+            form: req.mode === 'form' ? req.form : undefined,
+            json: req.mode === 'json' ? req.json : undefined,
+        })
+        return writeResponse(c, outcome, req.scope, wsPath)
+    })
+
+    app.post('/mcp/servers/:name/remove', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const req = await parseBody(c, McpServerRemoveRequestSchema)
+        if (req instanceof Response) return req
+
+        const wsPath = locateWriteTarget(c, engine, req.scope, req.workspaceId)
+        if (wsPath instanceof Response) return wsPath
+
+        const outcome = await removeMcpServer(
+            { cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath },
+            { name: c.req.param('name'), scope: req.scope, cwd: wsPath },
+        )
+        return writeResponse(c, outcome, req.scope, wsPath)
+    })
+
+    app.post('/mcp/servers/:name/edit', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const req = await parseBody(c, McpServerEditRequestSchema)
+        if (req instanceof Response) return req
+
+        const wsPath = locateWriteTarget(c, engine, req.scope, req.workspaceId)
+        if (wsPath instanceof Response) return wsPath
+
+        const outcome = await editMcpServer({ cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath }, {
+            name: c.req.param('name'),
+            scope: req.scope,
+            cwd: wsPath,
+            form: req.mode === 'form' ? req.form : undefined,
+            json: req.mode === 'json' ? req.json : undefined,
+        })
+        return writeResponse(c, outcome, req.scope, wsPath)
     })
 
     return app

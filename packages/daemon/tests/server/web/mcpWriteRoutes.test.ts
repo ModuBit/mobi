@@ -1,0 +1,408 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * MCP 写面路由集成测试（mcp-mgmt 票 04）：POST /api/mcp/servers、/remove、/edit。
+ *
+ * 走真实 fs fixture + 注入 fake CLI runner（模拟 `claude mcp` 的落盘行为：直接改写
+ * fixture claude.json 的顶层/项目段），断言外部 HTTP 行为——
+ * - 新增（form http user / form stdio local）：落盘生效、cwd 语义（local 把 workspace
+ *   主目录传给 runner）、写后重扫清单随响应下发
+ * - 编辑 = remove + re-add：fixture 最终态 = 新配置；re-add 失败时如实上报且状态可见
+ *   （部分状态不静默：已删除的 server 从重扫清单里消失）
+ * - 校验拦截：保留名 / 非法体 400；local 缺 workspaceId 400；未知 workspace 404
+ * - CLI 失败透传：exit≠0 → 502 + stderr 原文 + 重扫清单
+ * - 响应整体过 shared McpServerWriteResponseSchema（协议守卫）
+ */
+import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
+import type { Server } from 'socket.io'
+import { SyncEngine } from '../../../src/sync/syncEngine'
+import { Store } from '../../../src/store'
+import type { RpcRegistry } from '../../../src/socket/rpcRegistry'
+import type { SSEManager } from '../../../src/sse/sseManager'
+import { setupTestApp, getAuthToken } from '../helpers/setupTestApp'
+import { McpServerWriteResponseSchema, type McpServerInfo } from '@mobi/shared'
+import type { McpCliRunner, McpCliSpawnResult } from '../../../src/mcp/mcpWriter'
+
+/** workspaces 路由校验 folders 须落在宿主 home 内（同读面路由测试） */
+const HOST_HOME = homedir()
+
+/** fixture claude.json 文档形状（fake runner 与断言共用） */
+interface FixtureClaudeJson {
+    mcpServers: Record<string, Record<string, unknown>>
+    projects: Record<string, { mcpServers: Record<string, Record<string, unknown>> }>
+}
+
+/**
+ * fake CLI runner：按 `claude mcp` argv 语义改写 fixture claude.json（fake 到足以验证
+ * 路由层的组装/cwd/重扫管线；CLI 自身的 zod 校验已由 writer 单测透传覆盖）。
+ * failScript 注入失败：第 N 次调用起按脚本返回（exitCode/stderr），不再落盘。
+ */
+function fakeClaudeMcp(
+    readFixture: () => FixtureClaudeJson,
+    writeFixture: (doc: FixtureClaudeJson) => void,
+    wsDir: string,
+    failScript: Array<{ exitCode: number; stderr: string; stdout?: string }> = [],
+): { runner: McpCliRunner; calls: Array<{ exe: string; args: string[]; cwd: string | undefined }> } {
+    const calls: Array<{ exe: string; args: string[]; cwd: string | undefined }> = []
+    const runner: McpCliRunner = async (exe, args, cwd) => {
+        calls.push({ exe, args, cwd })
+        // 注入脚本：exit≠0 直接返回（不落盘——CLI 失败态）；exit=0 继续按 argv 落盘
+        const scripted = failScript.shift()
+        if (scripted && scripted.exitCode !== 0) {
+            return { exitCode: scripted.exitCode, stdout: '', stderr: scripted.stderr } satisfies McpCliSpawnResult
+        }
+
+        const doc = readFixture()
+        const sub = args[1]
+        const scopeFlag = args.indexOf('-s')
+        const scope = scopeFlag >= 0 ? args[scopeFlag + 1] : 'local'
+        const target = scope === 'user'
+            ? doc.mcpServers
+            : (doc.projects[cwd ?? wsDir] ??= { mcpServers: {} }).mcpServers
+
+        if (sub === 'remove') {
+            const name = args[2]
+            if (!(name in target)) {
+                return { exitCode: 1, stdout: '', stderr: `No MCP server named "${name}" in ${scope} scope` }
+            }
+            delete target[name]
+        } else if (sub === 'add-json') {
+            target[args[2]] = JSON.parse(args[3]) as Record<string, unknown>
+        } else if (sub === 'add') {
+            const tIdx = args.indexOf('--transport')
+            if (tIdx >= 0) {
+                // http/sse 表单：mcp add --transport <t> <name> <url> -H "K: V"… -s <scope>
+                const name = args[tIdx + 2]
+                const url = args[tIdx + 3]
+                const headers: Record<string, string> = {}
+                for (let i = 0; i < args.length; i++) {
+                    if (args[i] === '-H') {
+                        const [key, ...rest] = args[i + 1].split(': ')
+                        headers[key] = rest.join(': ')
+                    }
+                }
+                target[name] = { type: args[tIdx + 1], url, headers }
+            } else {
+                // stdio 表单：mcp add <name> -e K=V… -s <scope> -- <command> [args…]
+                const name = args[2]
+                const dashDash = args.indexOf('--')
+                const command = args[dashDash + 1]
+                const cmdArgs = args.slice(dashDash + 2)
+                const env: Record<string, string> = {}
+                for (let i = 0; i < args.length; i++) {
+                    if (args[i] === '-e') {
+                        const [key, ...rest] = args[i + 1].split('=')
+                        env[key] = rest.join('=')
+                    }
+                }
+                const entry: Record<string, unknown> = { type: 'stdio', command }
+                if (cmdArgs.length) entry.args = cmdArgs
+                if (Object.keys(env).length) entry.env = env
+                target[name] = entry
+            }
+        }
+        writeFixture(doc)
+        return {
+            exitCode: scripted?.exitCode ?? 0,
+            stdout: scripted?.stdout ?? 'ok',
+            stderr: scripted?.stderr ?? '',
+        }
+    }
+    return { runner, calls }
+}
+
+function byName(servers: McpServerInfo[], name: string): McpServerInfo | undefined {
+    return servers.find(s => s.name === name)
+}
+
+describe('MCP 写面路由（POST servers / remove / edit）', () => {
+    let app: ReturnType<typeof import('../../../src/web/server').createWebApp>
+    let cleanupApp: () => void
+    let authHeaders: Record<string, string>
+    let workspaceId: string
+
+    let fixtureRoot: string
+    let wsDir: string
+    let claudeDir: string
+    let claudeJsonPath: string
+
+    let fake: ReturnType<typeof fakeClaudeMcp>
+
+    function readFixture(): FixtureClaudeJson {
+        const raw = JSON.parse(readFileSync(claudeJsonPath, 'utf-8')) as Partial<FixtureClaudeJson>
+        return {
+            mcpServers: raw.mcpServers ?? {},
+            projects: raw.projects ?? {},
+        }
+    }
+
+    function writeFixture(doc: FixtureClaudeJson): void {
+        writeFileSync(claudeJsonPath, JSON.stringify(doc))
+    }
+
+    /** 以当前 fake runner 起一个新 app（每段用例独立装配，失败脚本可注入） */
+    async function startAppWith(runner: McpCliRunner): Promise<void> {
+        const store = new Store(':memory:')
+        const io = { of() { return { sockets: new Map() } } } as unknown as Server
+        const registry = { getSocketIdForMethod() { return null } } as unknown as RpcRegistry
+        const sseManager = { broadcast: () => {} } as unknown as SSEManager
+        const engine = new SyncEngine(store, io, registry, sseManager)
+
+        const setup = await setupTestApp(engine, {
+            store,
+            mcp: {
+                scanRoots: { claudeJsonPath, claudeConfigDir: claudeDir },
+                cliRunner: runner,
+                claudeExecutablePath: async () => '/fake/claude',
+            },
+        })
+        app = setup.app
+        cleanupApp = () => {
+            setup.cleanup()
+            engine.stop()
+        }
+        const token = await getAuthToken(app)
+        authHeaders = { Authorization: `Bearer ${token}` }
+
+        const res = await app.request('/api/workspaces', {
+            method: 'POST',
+            headers: { ...authHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: 'mcp-write-ws', folders: [{ path: wsDir, primary: true }] }),
+        })
+        const data = await res.json() as { workspace?: { id: string } }
+        expect(data.workspace).toBeDefined()
+        workspaceId = data.workspace!.id
+    }
+
+    beforeAll(() => {
+        fixtureRoot = mkdtempSync(join(tmpdir(), 'mobi-mcp-write-fx-'))
+        claudeDir = join(fixtureRoot, 'claude')
+        mkdirSync(claudeDir, { recursive: true })
+        claudeJsonPath = join(claudeDir, '.claude.json')
+        wsDir = mkdtempSync(join(HOST_HOME, 'mobi-mcp-write-ws-'))
+        writeFixture({
+            mcpServers: { 'pre-existing': { type: 'http', url: 'https://example.com/mcp' } },
+            projects: { [wsDir]: { mcpServers: {} } },
+        })
+    })
+
+    afterAll(() => {
+        if (cleanupApp) cleanupApp()
+        rmSync(fixtureRoot, { recursive: true, force: true })
+        rmSync(wsDir, { recursive: true, force: true })
+    })
+
+    async function post(path: string, body: unknown): Promise<{ status: number; data: Record<string, unknown> }> {
+        const res = await app.request(path, {
+            method: 'POST',
+            headers: { ...authHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        })
+        const data = await res.json() as Record<string, unknown>
+        return { status: res.status, data }
+    }
+
+    /** 协议守卫：写面响应整体必须过 shared schema；返回 servers 便于行断言 */
+    function guard(data: Record<string, unknown>): McpServerInfo[] {
+        const parsed = McpServerWriteResponseSchema.safeParse(data)
+        expect(parsed.success).toBe(true)
+        return parsed.success ? parsed.data.servers : []
+    }
+
+    /** 还原 fixture（段间隔离；workspaceId 由各段自建 app 重新创建） */
+    function resetFixture(): void {
+        writeFixture({
+            mcpServers: { 'pre-existing': { type: 'http', url: 'https://example.com/mcp' } },
+            projects: { [wsDir]: { mcpServers: {} } },
+        })
+    }
+
+    test('新增 form http（user scope）：落盘生效 + 写后重扫清单随响应 + ${VAR} 原样', async () => {
+        await startAppWith(fakeClaudeMcp(readFixture, writeFixture, wsDir).runner)
+        try {
+            const { status, data } = await post('/api/mcp/servers', {
+                mode: 'form', scope: 'user', name: 'new-web',
+                form: { transport: 'http', url: 'https://example.com/new', headers: { Authorization: 'Bearer ${T}' } },
+            })
+            expect(status).toBe(200)
+            const servers = guard(data)
+            expect(data.error).toBeUndefined()
+            expect(byName(servers, 'new-web')).toMatchObject({
+                scope: 'user', transport: 'http', conflictScopes: [], system: false,
+            })
+            expect(byName(servers, 'new-web')!.config).toEqual({
+                type: 'http', url: 'https://example.com/new', headers: { Authorization: 'Bearer ${T}' },
+            })
+            // 落盘真身（fake runner 模拟 CLI 写的 fixture）同样生效
+            expect(readFixture().mcpServers['new-web']).toEqual({
+                type: 'http', url: 'https://example.com/new', headers: { Authorization: 'Bearer ${T}' },
+            })
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('新增 form stdio（local scope）：cwd 语义（runner 收到 workspace 主目录）+ 项目视角清单', async () => {
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(runner)
+        try {
+            const { status, data } = await post('/api/mcp/servers', {
+                mode: 'form', scope: 'local', workspaceId, name: 'ws-stdio',
+                form: { transport: 'stdio', command: 'npx', args: ['-y', 'm'], env: { K: '${V}' } },
+            })
+            expect(status).toBe(200)
+            const servers = guard(data)
+            // local 写入的项目视角清单含 project/local 两层结构（此处 user 行也在）
+            expect(byName(servers, 'ws-stdio')).toMatchObject({ scope: 'local', transport: 'stdio' })
+            // cwd 语义：runner 收到 workspace 主目录
+            expect(calls).toHaveLength(1)
+            expect(calls[0].cwd).toBe(wsDir)
+            expect(readFixture().projects[wsDir].mcpServers['ws-stdio']).toMatchObject({ command: 'npx' })
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('校验拦截：保留名 400（CLI 同源文案）+ 非法体 400 + local 缺 workspaceId 400 + 未知 workspace 404', async () => {
+        await startAppWith(fakeClaudeMcp(readFixture, writeFixture, wsDir).runner)
+        try {
+            const reserved = await post('/api/mcp/servers', {
+                mode: 'form', scope: 'user', name: 'workspace',
+                form: { transport: 'stdio', command: 'echo' },
+            })
+            expect(reserved.status).toBe(400)
+            expect(reserved.data.error).toBe('Cannot add MCP server "workspace": this name is reserved.')
+            guard(reserved.data) // 失败也带重扫清单
+
+            const invalidBody = await post('/api/mcp/servers', {
+                mode: 'form', scope: 'user', name: 'x', form: { transport: 'stdio' },
+            })
+            expect(invalidBody.status).toBe(400)
+
+            const noWs = await post('/api/mcp/servers', {
+                mode: 'form', scope: 'local', name: 'x', form: { transport: 'stdio', command: 'echo' },
+            })
+            expect(noWs.status).toBe(400)
+
+            const badWs = await post('/api/mcp/servers', {
+                mode: 'form', scope: 'local', workspaceId: 'nope', name: 'x',
+                form: { transport: 'stdio', command: 'echo' },
+            })
+            expect(badWs.status).toBe(404)
+
+            // 校验拦截全程零落盘
+            expect(Object.keys(readFixture().mcpServers)).toEqual(['pre-existing'])
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('CLI 失败透传：exit≠0 → 502 + stderr 原文 + 重扫清单（状态可见）', async () => {
+        // 不注入失败脚本：remove 不存在的 server 走 fake 的内置 not-found 分支
+        // （复刻 CLI 实测 stderr：`No MCP server named "gone" in user scope` + exit 1）
+        const { runner } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(runner)
+        try {
+            // 名字 charset 在 writer 层先拦（400）；让 CLI 失败需绕过本地校验——
+            // 用 remove 一个不存在的 server 触发 CLI not-found（stderr 透传通道同 add）
+            const { status, data } = await post('/api/mcp/servers/gone/remove', { scope: 'user' })
+            expect(status).toBe(502)
+            expect(data.error).toBe('No MCP server named "gone" in user scope')
+            const servers = guard(data)
+            expect(byName(servers, 'pre-existing')).toBeDefined()
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('删除（user scope）：落盘生效 + 响应清单不含被删行', async () => {
+        await startAppWith(fakeClaudeMcp(readFixture, writeFixture, wsDir).runner)
+        try {
+            const { status, data } = await post('/api/mcp/servers/pre-existing/remove', { scope: 'user' })
+            expect(status).toBe(200)
+            const servers = guard(data)
+            expect(data.error).toBeUndefined()
+            expect(byName(servers, 'pre-existing')).toBeUndefined()
+            expect(readFixture().mcpServers['pre-existing']).toBeUndefined()
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('编辑（local scope）= remove + re-add：runner 两步顺序、fixture 终态 = 新配置', async () => {
+        writeFixture({
+            mcpServers: {},
+            projects: { [wsDir]: { mcpServers: { 'old-cli': { type: 'stdio', command: 'old-cmd' } } } },
+        })
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(runner)
+        try {
+            const { status, data } = await post('/api/mcp/servers/old-cli/edit', {
+                mode: 'form', scope: 'local', workspaceId,
+                form: { transport: 'stdio', command: 'new-cmd', args: ['--fast'] },
+            })
+            expect(status).toBe(200)
+            const servers = guard(data)
+            expect(byName(servers, 'old-cli')!.config).toEqual({ type: 'stdio', command: 'new-cmd', args: ['--fast'] })
+            // 两步编排：先 remove 后 add，同 cwd
+            expect(calls.map(c => c.args[1])).toEqual(['remove', 'add'])
+            expect(calls[0].cwd).toBe(wsDir)
+            expect(calls[1].cwd).toBe(wsDir)
+            expect(readFixture().projects[wsDir].mcpServers['old-cli'])
+                .toEqual({ type: 'stdio', command: 'new-cmd', args: ['--fast'] })
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('编辑 re-add 失败：502 如实交代已删除的部分状态（清单里 server 消失——不静默）', async () => {
+        writeFixture({
+            mcpServers: {},
+            projects: { [wsDir]: { mcpServers: { 'doomed': { type: 'stdio', command: 'x' } } } },
+        })
+        const { runner } = fakeClaudeMcp(readFixture, writeFixture, wsDir, [
+            { exitCode: 0, stderr: '' }, // remove 成功
+            { exitCode: 1, stderr: 'Invalid configuration: : Invalid input' }, // re-add 失败
+        ])
+        await startAppWith(runner)
+        try {
+            const { status, data } = await post('/api/mcp/servers/doomed/edit', {
+                mode: 'form', scope: 'local', workspaceId,
+                form: { transport: 'stdio', command: 'echo' },
+            })
+            expect(status).toBe(502)
+            expect(String(data.error)).toContain('was removed but re-adding the new config failed')
+            expect(String(data.error)).toContain('Invalid configuration: : Invalid input')
+            // 部分状态如实可见：重扫清单里 doomed 已消失
+            const servers = guard(data)
+            expect(byName(servers, 'doomed')).toBeUndefined()
+            expect(readFixture().projects[wsDir].mcpServers['doomed']).toBeUndefined()
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+})
