@@ -31,7 +31,7 @@
  * 票 02 合入后确认指纹源覆盖 local scope 落盘（projects[cwd] 键在同一 claude.json 内，
  * 内容指纹天然覆盖）。
  */
-import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
+import { prepareClaudeSpawn } from '@mobi/node-core/claudeSdk/claudeSpawn'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
 import {
     McpServerFormConfigSchema,
@@ -52,8 +52,8 @@ export interface McpCliSpawnResult {
 }
 
 /**
- * CLI 执行器 seam：注入 fake 即零进程单测；生产实现走 Bun.spawn（同 probeClaudeVersion
- * 手势）。cwd 语义在此收口：local scope 传 workspace 主目录，user scope 传 undefined。
+ * CLI 执行器 seam：注入 fake 即零进程单测；生产实现走 Bun.spawn（同版本探针手势）。
+ * cwd 语义在此收口：local scope 传 workspace 主目录，user scope 传 undefined。
  */
 export type McpCliRunner = (
     exe: string,
@@ -110,12 +110,12 @@ export interface McpRemoveTarget {
 
 // ── 内部原子 ──
 
-/** 可执行路径解析：编译态显式提取路径 / dev 态裸 claude 走 PATH（getClaudeExecutablePath 语义） */
+/** 可执行路径解析：注入桩优先；缺省 = spawn 前奏单源（编译态提取路径 / dev 态裸 claude 走 PATH） */
 async function resolveClaudeExe(deps: McpWriteDeps): Promise<string> {
-    const resolved = deps.claudeExecutablePath
-        ? await deps.claudeExecutablePath()
-        : await getClaudeExecutablePath()
-    return resolved ?? 'claude'
+    if (deps.claudeExecutablePath) {
+        return (await deps.claudeExecutablePath()) ?? 'claude'
+    }
+    return (await prepareClaudeSpawn()).executablePath
 }
 
 /**

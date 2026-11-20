@@ -44,11 +44,17 @@
  * 防线是管道断裂自退（spec 实测 ~2s），本层是保险。
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { killProcess, isProcessAlive } from '@mobi/node-core/utils/process'
-import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
+import { prepareClaudeSpawn } from '@mobi/node-core/claudeSdk/claudeSpawn'
+import {
+    openPerProcessProbeArea,
+    openProbeAreaAt,
+    type ManagedProbeDir,
+    type ProbeArea,
+} from '@mobi/node-core/utils/managedProbeDir'
 import { recurringTask, type RecurringTaskHandle } from '@mobi/node-core/utils/recurringTask'
 import { daemonLogger } from '../logger'
 import { configuration } from '../configuration'
@@ -168,9 +174,10 @@ export async function sweepOrphanProbeSessions(tmpRoot: string, seams: OrphanSwe
 
 // ── 服务 ──
 
-/** 托管产物：flow 目录（global 视角 probe 的 cwd）+ pidfile（孤儿回收凭据），创建时即定形 */
+/** 托管产物：flow 目录（global 视角 probe 的 cwd，原语托管形态）+ pidfile（孤儿回收
+ * 凭据，OAuth 协议特有——不属于目录原语，路径落托管区根），创建时即定形 */
 interface ManagedArtifacts {
-    dir: string
+    dir: ManagedProbeDir
     pidfilePath: string
 }
 
@@ -309,11 +316,14 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
     const spawnSession = deps.spawnSession ?? ((cwd, onPid) => spawnOAuthProbeSession(cwd, { initTimeoutMs, onPid }))
     const loginSpawn = deps.loginSpawn ?? ((exe, args, cwd) => spawnCliLoginProcess(exe, args, cwd, { loginUrlTimeoutMs }))
     const resolveClaudeExe = async (): Promise<string> =>
-        (await deps.claudeExecutablePath?.()) ?? (await getClaudeExecutablePath()) ?? 'claude'
+        (await deps.claudeExecutablePath?.()) ?? (await prepareClaudeSpawn()).executablePath
     const callbackBaseUrl = (): string =>
         typeof deps.callbackBaseUrl === 'function' ? deps.callbackBaseUrl() : deps.callbackBaseUrl ?? configuration.publicUrl
     const refreshStatus = deps.refreshStatus ?? (() => {})
-    const probeRoot = deps.probeRoot ?? join(tmpdir(), `mobi-probe-oauth-${process.pid}`)
+    // 托管区（invariant 单源 = node-core managedProbeDir 原语）：区根按进程隔离命名，
+    // 只 mkdir 不重建（并发流共存）；测试经 deps.probeRoot 注入显式根。区根本身原语
+    // 永不删——上一任 daemon 的陈旧区归孤儿回收协议（start → sweepOrphanProbeSessions）
+    const area: ProbeArea = deps.probeRoot ? openProbeAreaAt(deps.probeRoot) : openPerProcessProbeArea('mobi-probe-oauth')
 
     // 两方案各一份到期注册表（键序不变量单源，见 ExpiringRegistry 注释）+ 方案 D 的
     // 顶替索引（serverKey → flowId；CLI login 直接以 serverKey 为注册键，无二级索引）
@@ -336,11 +346,10 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
 
     // ── 托管产物 ──
 
+    /** flow 目录经原语开辟（mkdir 区根 + 子目录）；pidfile 是 OAuth 特有产物，落区根 */
     function createManagedArtifacts(tag: string): ManagedArtifacts {
-        mkdirSync(probeRoot, { recursive: true })
-        const pidfilePath = join(probeRoot, `${tag}.pid`)
-        const dir = join(probeRoot, tag)
-        mkdirSync(dir, { recursive: true })
+        const dir = area.createDir(tag)
+        const pidfilePath = join(area.root, `${tag}.pid`)
         return { dir, pidfilePath }
     }
 
@@ -353,9 +362,10 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         }
     }
 
+    /** 流程结束清理：目录走原语 dispose（只删自己开辟的路径），pidfile 定点 rm */
     function cleanupArtifacts(managed: ManagedArtifacts | null | undefined): void {
         if (!managed) return
-        rmSync(managed.dir, { recursive: true, force: true })
+        managed.dir.dispose()
         rmSync(managed.pidfilePath, { force: true })
     }
 
@@ -392,7 +402,7 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         const managed = createManagedArtifacts(flowId)
         // cwd 规则：user scope → 托管目录（token 落 Keychain 按 endpoint 全局共享，cwd
         // 只影响可见性）；local/project → 该 workspace cwd（用户目录绝不创建/清理文件）
-        const cwd = view.kind === 'global' ? managed.dir : view.path
+        const cwd = view.kind === 'global' ? managed.dir.path : view.path
         let session: McpOAuthProbeSession | null = null
         try {
             session = await spawnSession(cwd, pid => writePidfile(managed, pid))
@@ -486,7 +496,7 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
 
     async function clearAuth(serverName: string, view: McpProbeView): Promise<void> {
         const managed = createManagedArtifacts(`clear-${randomUUID()}`)
-        const cwd = view.kind === 'global' ? managed.dir : view.path
+        const cwd = view.kind === 'global' ? managed.dir.path : view.path
         let session: McpOAuthProbeSession | null = null
         try {
             session = await spawnSession(cwd, () => {})

@@ -89,7 +89,7 @@ export interface McpOAuthDeps {
     loginUrlTimeoutMs?: number
     /** 时间源注入（fake clock 测试口；缺省 Date.now） */
     now?: () => number
-    /** probe 托管根目录（缺省 $TMPDIR/mobi-probe-oauth-<pid>；测试注入 fixture） */
+    /** probe 托管根目录（缺省 = managedProbeDir 原语按进程命名 $TMPDIR/mobi-probe-oauth-<pid>；测试注入 fixture 根） */
     probeRoot?: string
 }
 

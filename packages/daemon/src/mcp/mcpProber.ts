@@ -21,11 +21,10 @@
  * 会话登记管线，同 skill 内置名单采集形态）→ `mcpServerStatus()` 全表（含
  * tools / error / needs-auth）。
  *
- * - cwd 规则：global（user scope）→ `$TMPDIR/mobi-probe-mcp-<pid>` 按进程隔离托管
- *   目录，采前重建清孤儿、用完即删（与 skills/bundledSkills 的 mobi-probe-<pid>
- *   同款语义的本地实现——mcp 域不引 skills 域模块；后缀区分域，避免同进程两个
- *   采集器共用一个「采前 rm 重建」目录互相拆台）；workspace 视角 → 该 workspace
- *   自己的 cwd（用户目录绝不清理）
+ * - cwd 规则（invariant 单源 = node-core managedProbeDir 原语）：global（user scope）
+ *   → `$TMPDIR/mobi-probe-mcp-<pid>` 按进程隔离托管目录，采前重建清孤儿、用完即删
+ *   （原语 managed kind，独占形态）；workspace 视角 → 该 workspace 自己的 cwd
+ *   （原语 unmanaged kind：接口上没有删除入口，类型钉死用户目录绝不清理）
  * - 缓存键 = claude CLI 版本 + 三档文件内容指纹（claude.json / .mcp.json / settings
  *   批准层；票 04 写面落盘后指纹自然变化触发重拨）。缓存为进程内存态——连接状态
  *   非版本确定量（依赖网络 / 凭据 / 远端健康），不落盘，冷启动恒 pending（前端轮询）
@@ -35,14 +34,15 @@
  *   claude.ai connector / 系统名单）丢弃不猜（spec 决策 2）
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServerInfo, McpStatusResponse, McpStatusRow } from '@mobi/shared'
 import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
+import { createRebuiltProbeDir, openUnmanagedProbeDir } from '@mobi/node-core/utils/managedProbeDir'
+import { probeClaudeCliVersionCached } from '@mobi/node-core/claudeSdk/claudeVersion'
 import { daemonLogger } from '../logger'
 import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, type McpScanRoots } from './mcpScanner'
 
@@ -108,47 +108,6 @@ function readFingerprint(roots: McpScanRoots, view: McpProbeView): string {
         }
     })
     return configFingerprint(contents)
-}
-
-// ── 托管探针目录 ──
-
-/** mobi-probe 托管目录：按进程隔离（同机生产 + E2E 双 daemon 并存互不 rm），采前重建清孤儿 */
-function createMcpProbeDir(): string {
-    const dir = join(tmpdir(), `mobi-probe-mcp-${process.pid}`)
-    rmSync(dir, { recursive: true, force: true })
-    mkdirSync(dir, { recursive: true })
-    return dir
-}
-
-// ── 版本探针 ──
-
-/** 版本探针：spawn claude --version（秒级；CLI 独立升级后自然触发重拨）——与 skills/bundledSkills 同款语义的本地实现 */
-export async function probeClaudeVersion(): Promise<string> {
-    const claudePath = (await getClaudeExecutablePath()) ?? 'claude'
-    // claude 是 bun-compile 二进制，会读 BUN_INSPECT 尝试开 inspector——调试态
-    // daemon 的 env 里该 socket 已被本进程占用，子进程 bind 即 EADDRINUSE 退出 1
-    const proc = Bun.spawn([claudePath, '--version'], {
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: childEnvWithoutDebugger(),
-    })
-    const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
-    if (exitCode !== 0) throw new Error(`claude --version exited ${exitCode}`)
-    // 输出形如 "2.1.312 (Claude Code)"——取首个空白前 token
-    const version = stdout.trim().split(/\s+/)[0]
-    if (!version) throw new Error('claude --version returned empty output')
-    return version
-}
-
-/** 版本探针短 TTL memo：状态轮询路径不必每请求 spawn 子进程。窗口内 CLI 升级至多延迟一个窗口感知，可接受 */
-const VERSION_TTL_MS = 60_000
-let versionMemo: { value: string; at: number } | null = null
-async function probeClaudeVersionCached(): Promise<string> {
-    if (versionMemo && Date.now() - versionMemo.at < VERSION_TTL_MS) return versionMemo.value
-    const value = await probeClaudeVersion()
-    versionMemo = { value, at: Date.now() }
-    return value
 }
 
 // ── 真拨测器 ──
@@ -243,7 +202,7 @@ function viewKey(view: McpProbeView): string {
 export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusService {
     const roots = (): McpScanRoots => deps.roots ?? defaultMcpScanRoots()
     const prober = deps.prober ?? probeMcpServers
-    const versionProber = deps.versionProber ?? probeClaudeVersionCached
+    const versionProber = deps.versionProber ?? probeClaudeCliVersionCached
 
     const cache = new Map<string, McpStatusCacheEntry>()
     const inflight = new Map<string, Promise<void>>()
@@ -251,21 +210,24 @@ export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusServi
     /** 启动一次拨测（后台跑，不阻塞本次响应）：结果写缓存，托管目录用完即删 */
     function startProbe(key: string, view: McpProbeView): void {
         const task = (async () => {
-            // global 拨测用按进程隔离的托管目录（采前重建清孤儿）；workspace 拨测
-            // 直接以 workspace 为 cwd（用户目录绝不 rm）
-            const cwd = view.kind === 'workspace' ? view.path : createMcpProbeDir()
+            // cwd 视角规则收口在原语形状上：global → 按进程隔离托管目录（managed kind，
+            // 开辟即重建清孤儿）；workspace → 用户目录直用（unmanaged kind，接口上没有
+            // 删除入口——「用户目录绝不 rm」由类型钉死，不再靠 view.kind 判断兜底）
+            const cwd = view.kind === 'workspace'
+                ? openUnmanagedProbeDir(view.path)
+                : createRebuiltProbeDir('mobi-probe-mcp')
             try {
-                const probeRows = await prober(cwd)
+                const probeRows = await prober(cwd.path)
                 const r = roots()
                 const inventory = view.kind === 'global' ? listGlobalMcpServers(r) : listWorkspaceMcpServers(r, view.path)
                 cache.set(key, { phase: 'resolved', probedAt: Date.now(), servers: alignStatusRows(probeRows, inventory) })
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error)
-                daemonLogger.warn(`[mcp] 拨测失败（cwd=${cwd}）：${message}`)
+                daemonLogger.warn(`[mcp] 拨测失败（cwd=${cwd.path}）：${message}`)
                 // error 相缓存：轮询得到确定失败而非无限 pending，refresh 才重试
                 cache.set(key, { phase: 'error', error: message })
             } finally {
-                if (view.kind !== 'workspace') rmSync(cwd, { recursive: true, force: true })
+                if (cwd.kind === 'managed') cwd.dispose()
                 inflight.delete(key)
             }
         })()

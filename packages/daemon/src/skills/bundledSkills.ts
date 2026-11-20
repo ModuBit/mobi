@@ -26,17 +26,18 @@
  * 注：spec 原稿的 usage 帧 `skills.skillFrontmatter` 路线已否决——其宿主 getContextUsage
  * 会真调 LLM API（memory 实锤），init.skills 交集法同等效力且全程免费。
  *
- * 缓存键 = claude CLI 版本（`<claude> --version` 秒级探针）：CLI 升级自然 miss 重采，
- * 同版本后续请求纯缓存命中。采集 cwd = $TMPDIR/mobi-probe-<pid> 按进程隔离（采前 rm 重建
- * 清孤儿、用完即删；同机生产 + E2E 双 daemon 并存时互不 rm 对方正在使用的目录）。
+ * 缓存键 = claude CLI 版本（`<claude> --version` 秒级探针，node-core claudeVersion
+ * 单源）：CLI 升级自然 miss 重采，同版本后续请求纯缓存命中。采集 cwd = 按进程隔离
+ * 的托管目录（node-core managedProbeDir 原语独占形态：采前 rm 重建清孤儿、用完即删；
+ * 同机生产 + E2E 双 daemon 并存时互不 rm 对方正在使用的目录）。
  */
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { BundledSkillInfo, SlashCommand } from '@mobi/shared'
 import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
+import { createRebuiltProbeDir } from '@mobi/node-core/utils/managedProbeDir'
+import { probeClaudeCliVersionCached } from '@mobi/node-core/claudeSdk/claudeVersion'
 import { writeFileAtomic } from '@mobi/node-core/git/atomicWrite'
 import { daemonLogger } from '../logger'
 
@@ -93,20 +94,13 @@ export async function writeBundledCache(cachePath: string, data: BundledSkillsCa
     await writeFileAtomic(cachePath, `${JSON.stringify(data, null, 2)}\n`)
 }
 
-/** mobi-probe 临时目录：按进程隔离（同机生产 + E2E 双 daemon 并存时互不 rm 对方 cwd），采前重建清孤儿 */
-function createProbeDir(): string {
-    const dir = join(tmpdir(), `mobi-probe-${process.pid}`)
-    rmSync(dir, { recursive: true, force: true })
-    mkdirSync(dir, { recursive: true })
-    return dir
-}
-
 /**
  * 真采集器：一次性 headless SDK query（进程内直连、不经会话登记管线、不留在会话列表）。
  * init 帧（skills + claude_code_version）+ supportedCommands() → 交集；用完即删临时目录。
  */
 export async function probeBundledSkills(): Promise<BundledProbeResult> {
-    const probeDir = createProbeDir()
+    // 独占托管目录（原语 managed kind）：开辟即重建清孤儿，finally 用完即删
+    const probeDir = createRebuiltProbeDir('mobi-probe')
     try {
         // 编译态二进制内没有 node_modules，SDK 自动解析 native CLI 必失败
         // （"Native CLI binary not found"）——必须显式传提取路径（session 侧同款先例；
@@ -116,7 +110,7 @@ export async function probeBundledSkills(): Promise<BundledProbeResult> {
             // 一轮极短 turn：只求 init 帧 + supportedCommands，不消耗结果内容
             prompt: 'Reply with just: OK',
             options: {
-                cwd: probeDir,
+                cwd: probeDir.path,
                 permissionMode: 'bypassPermissions',
                 maxTurns: 1,
                 pathToClaudeCodeExecutable: claudeExecutable,
@@ -142,41 +136,8 @@ export async function probeBundledSkills(): Promise<BundledProbeResult> {
         daemonLogger.info(`[skills] bundled 自采完成：v${claudeVersion}，${skills.length} 项`)
         return { claudeVersion, skills }
     } finally {
-        rmSync(probeDir, { recursive: true, force: true })
+        probeDir.dispose()
     }
-}
-
-/** 版本探针：spawn claude --version（秒级；CLI 独立升级后自然触发重采） */
-export async function probeClaudeVersion(): Promise<string> {
-    const claudePath = (await getClaudeExecutablePath()) ?? 'claude'
-    // claude 是 bun-compile 二进制，会读 BUN_INSPECT 尝试开 inspector——调试态
-    // daemon 的 env 里该 socket 已被本进程占用，子进程 bind 即 EADDRINUSE 退出 1
-    const proc = Bun.spawn([claudePath, '--version'], {
-        stdin: 'ignore',
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env: childEnvWithoutDebugger(),
-    })
-    const [stdout, exitCode] = await Promise.all([new Response(proc.stdout).text(), proc.exited])
-    if (exitCode !== 0) throw new Error(`claude --version exited ${exitCode}`)
-    // 输出形如 "2.1.312 (Claude Code)"——取首个空白前 token
-    const version = stdout.trim().split(/\s+/)[0]
-    if (!version) throw new Error('claude --version returned empty output')
-    return version
-}
-
-/**
- * 版本探针短 TTL memo：缓存命中路径不必每请求 spawn 子进程（打开设置页/refocus/
- * 前缀失效都会触发 bundled query）。TTL 窗口内 CLI 升级至多延迟一个窗口感知，可接受。
- * 探针失败不缓存（下次请求重试）。
- */
-const VERSION_TTL_MS = 60_000
-let versionMemo: { value: string; at: number } | null = null
-async function probeClaudeVersionCached(): Promise<string> {
-    if (versionMemo && Date.now() - versionMemo.at < VERSION_TTL_MS) return versionMemo.value
-    const value = await probeClaudeVersion()
-    versionMemo = { value, at: Date.now() }
-    return value
 }
 
 /** miss 并发去重：按 cachePath 键控（同缓存共享一次采集；不同 deps 实例各自独立，
@@ -199,7 +160,9 @@ export interface SkillsBundledDeps {
  */
 export async function getBundledSkills(deps: SkillsBundledDeps): Promise<BundledProbeResult> {
     const prober = deps.prober ?? probeBundledSkills
-    const versionProber = deps.versionProber ?? probeClaudeVersionCached
+    // 版本探针缺省 = node-core 单源 memo（缓存命中路径不必每请求 spawn 子进程；打开
+    // 设置页/refocus/前缀失效都会触发 bundled query）
+    const versionProber = deps.versionProber ?? probeClaudeCliVersionCached
 
     const currentVersion = await versionProber()
     const cached = readBundledCache(deps.cachePath)
