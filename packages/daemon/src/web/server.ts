@@ -38,7 +38,7 @@ import { createHostRoutes } from './routes/host'
 import { createWebToolsRoutes } from './routes/webTools'
 import { createWorktreesRoutes } from './routes/worktrees'
 import { createSkillsRoutes } from './routes/skills'
-import { createMcpRoutes } from './routes/mcp'
+import { createMcpRoutes, type McpRoutesAssembly } from './routes/mcp'
 import { createMemoryRoutes } from './routes/memory'
 import { createTelemetryRoutes } from './routes/telemetry'
 import { createMapRoutes } from './routes/map'
@@ -84,7 +84,17 @@ function serveEmbeddedAsset(asset: EmbeddedWebAsset): Response {
     })
 }
 
-export function createWebApp(options: WebAppDeps): Hono<WebAppEnv> {
+/**
+ * 装配期出口（可选第二参）：路由工厂组装出的服务生命周期交装配层自行接线。
+ * 测试装配（setupTestApp 等）不传即完全不触发——start 的副作用（孤儿清扫扫盘/
+ * 杀进程）只属于生产 daemon。
+ */
+export interface WebAppAssembly {
+    /** MCP OAuth 流服务生命周期：装配层拿到句柄自行决定何时 start（stop 留待 daemon 关停接线） */
+    onMcpOAuthLifecycle?: (lifecycle: McpRoutesAssembly['oauth']) => void
+}
+
+export function createWebApp(options: WebAppDeps, assembly: WebAppAssembly = {}): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     app.use('*', logger())
@@ -162,7 +172,10 @@ export function createWebApp(options: WebAppDeps): Hono<WebAppEnv> {
     app.route('/api', createSessionsRoutes(options))
     app.route('/api', createWorkspacesRoutes(options.getSyncEngine))
     app.route('/api', createSkillsRoutes(options.getSyncEngine, options.skills))
-    app.route('/api', createMcpRoutes(options.getSyncEngine, options.mcp))
+    const mcp = createMcpRoutes(options.getSyncEngine, options.mcp)
+    app.route('/api', mcp.app)
+    // 服务生命周期交装配层（不传即不触发——测试装配不扫盘）
+    assembly.onMcpOAuthLifecycle?.(mcp.oauth)
     app.route('/api', createWorktreesRoutes(options))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
@@ -330,7 +343,12 @@ export async function startWebServer(options: WebAppDeps & {
     // spread 透传（架构深化候选①）：字段清单不手抄——WebAppDeps 加字段自动到达
     // createWebApp，漏字段由类型约束在编译期暴露（getWarmOnOpen 漏抄前科的根治）
     const { socketEngine, ...appDeps } = options
-    const app = createWebApp({ ...appDeps, embeddedAssetMap })
+    const app = createWebApp({ ...appDeps, embeddedAssetMap }, {
+        // MCP OAuth 流服务生命周期接线（daemon web 装配期，唯一生产路径）：显式 start
+        // 启动孤儿清扫保险层。不放进 createWebApp——路由测试（setupTestApp）直构 app，
+        // 不能连带扫盘/杀进程；stop 的 daemon 关停接线留待后续。
+        onMcpOAuthLifecycle: lifecycle => lifecycle.start(),
+    })
 
     const socketHandler = options.socketEngine.handler()
 

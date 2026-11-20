@@ -179,7 +179,6 @@ describe('MCP OAuth 授权面（票 08）', () => {
                     callbackBaseUrl: CALLBACK_BASE,
                     refreshStatus: view => refreshViews.push(view),
                     now: () => fakeNowBox.value,
-                    sweepOrphansOnStart: false,
                 },
             },
         })

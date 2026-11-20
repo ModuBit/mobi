@@ -55,7 +55,7 @@ import { requireSyncEngine } from './guards'
 import { configuration } from '../../configuration'
 import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, type McpScanRoots } from '../../mcp/mcpScanner'
 import { createMcpStatusService, type McpProbeView } from '../../mcp/mcpProber'
-import { createMcpOAuthService } from '../../mcp/mcpOAuth'
+import { createMcpOAuthService, type McpOAuthService } from '../../mcp/mcpOAuth'
 import { addMcpServer, editMcpServer, removeMcpServer, type McpWriteOutcome } from '../../mcp/mcpWriter'
 import type { McpDeps } from '../../mcp/mcpDeps'
 
@@ -64,10 +64,17 @@ const OAUTH_CALLBACK_SUCCESS_HTML = '<!doctype html><html lang="zh-CN"><head><me
 const OAUTH_CALLBACK_FAILED_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权失败</title></head><body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding-top:18vh"><h2>⚠️ 授权失败</h2><p>授权交换未完成，请回 mobi 重新发起授权。</p></body></html>'
 const OAUTH_CALLBACK_EXPIRED_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权请求已过期</title></head><body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding-top:18vh"><h2>⏳ 授权请求已过期</h2><p>请回 mobi 重试。</p></body></html>'
 
+/** 路由工厂装配产物：可挂载的 app + OAuth 流服务生命周期出口（daemon 装配期显式 start） */
+export interface McpRoutesAssembly {
+    app: Hono<WebAppEnv>
+    /** OAuth 流服务生命周期（start = 孤儿清扫保险层；stop = 测试收尾 / 未来 daemon 关停接线） */
+    oauth: Pick<McpOAuthService, 'start' | 'stop'>
+}
+
 export function createMcpRoutes(
     getSyncEngine: () => SyncEngine | null,
     deps: McpDeps = {},
-): Hono<WebAppEnv> {
+): McpRoutesAssembly {
     const app = new Hono<WebAppEnv>()
     const scanRoots = (): McpScanRoots => deps.scanRoots ?? defaultMcpScanRoots()
     const statusService = createMcpStatusService({
@@ -303,5 +310,5 @@ export function createMcpRoutes(
             return { ok: true }
         }))
 
-    return app
+    return { app, oauth: oauthService }
 }

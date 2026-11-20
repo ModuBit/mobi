@@ -38,9 +38,10 @@
  * - 迟到回调 flow 未命中 → 失败页语义（不 500）；daemon 重启 = 全部作废
  *
  * probe 孤儿回收：spawn 时 CLI pid 落 pidfile（托管根 $TMPDIR/mobi-probe-oauth-<
- * daemonPid>/）；新 daemon 启动扫 pidfile → owner daemon 已死的目录才处理 →
- * isProcessAlive 且 **ppid==1（已 reparent 才是真孤儿）** → 按 pid 精确杀（防误杀
- * 并存 daemon / pid 复用）。第一道防线是管道断裂自退（spec 实测 ~2s），本层是保险。
+ * daemonPid>/）；daemon 装配期显式 start() 扫 pidfile（构造纯函数语义——创建服务对象
+ * 不扫盘/杀进程）→ owner daemon 已死的目录才处理 → isProcessAlive 且 **ppid==1（已
+ * reparent 才是真孤儿）** → 按 pid 精确杀（防误杀并存 daemon / pid 复用）。第一道
+ * 防线是管道断裂自退（spec 实测 ~2s），本层是保险。
  */
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -88,6 +89,11 @@ export interface McpOAuthService {
     clearAuth(serverName: string, view: McpProbeView): Promise<void>
     /** 过期流惰性回收（回调 / 顶替读路径先判；sweep tick 与测试直调同一实现） */
     reapExpired(): void
+    /**
+     * 显式启动（daemon 装配期接线，见 web/server.ts startWebServer）：孤儿清扫保险层。
+     * 构造保持纯函数语义——创建服务对象不扫盘/杀进程（路由测试构造 service 即可单测）。
+     */
+    start(): void
     /** 停 sweep + 杀全部在途流（测试收尾；未来 daemon stop 接线） */
     stop(): void
 }
@@ -500,8 +506,9 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
     }
 
     // 启动清孤儿（保险层）：扫上一任 daemon 的托管根，真孤儿按 pid 精确杀。fire-and-forget，
-    // 失败只记日志（孤儿还有管道断裂自退兜着）
-    if (deps.sweepOrphansOnStart !== false) {
+    // 失败只记日志（孤儿还有管道断裂自退兜着）。显式 start() 而非构造内嵌——构造保持纯
+    // 函数语义（创建服务对象不扫盘/杀进程），由 daemon 装配层（web/server.ts 接线）调用
+    function start(): void {
         void sweepOrphanProbeSessions(tmpdir(), {
             isAlive: pid => isProcessAlive(pid),
             readPpid: pid => readPpidViaPs(pid),
@@ -522,6 +529,7 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         submitCliLoginPasteback,
         clearAuth,
         reapExpired,
+        start,
         stop,
     }
 }

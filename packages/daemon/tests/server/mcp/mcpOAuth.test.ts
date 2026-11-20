@@ -195,7 +195,7 @@ function makeHarness(): ServiceHarness {
                 // fake 时钟注入（bun fake timers 不 patch Date.now，时钟与 timers 双轨推进）
                 now: () => fakeNowBox.value,
                 probeRoot,
-                sweepOrphansOnStart: false,
+                // 孤儿清扫移至显式 start()（生产装配层接线）——测试不调 start，构造纯函数
             })
             cleanupFns.push(() => service.stop())
             return service

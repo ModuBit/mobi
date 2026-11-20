@@ -101,7 +101,8 @@ export async function setupTestApp(
         // mcp 域依赖（读面扫描根 + 写面 CLI runner + 票 02 拨测 + 票 08 OAuth）：
         // 不注入时路由按生产缺省读真实 ~/.claude.json / spawn 真 claude——mcp 路由测试
         // 必须显式注入 fixture 与 fake，其余路由测试不打此端点不受影响；status/oauth
-        // 桩 fail-fast 同 skills 范式；OAuth 启动清孤儿测试默认关（防测试碰 /tmp 真目录）
+        // 桩 fail-fast 同 skills 范式；OAuth 孤儿清扫只由生产装配层（startWebServer）
+        // 显式 start 触发，测试直构 app 不经该路径，不碰 /tmp 真目录
         mcp: {
             scanRoots: opts.mcp?.scanRoots,
             cliRunner: opts.mcp?.cliRunner,
@@ -115,7 +116,6 @@ export async function setupTestApp(
                 },
             },
             oauth: {
-                sweepOrphansOnStart: false,
                 callbackBaseUrl: 'http://localhost:2222',
                 spawnSession: async () => {
                     throw new Error('mcp oauth spawnSession not injected for test')
