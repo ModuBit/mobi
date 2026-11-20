@@ -22,9 +22,13 @@
  * description、损坏 skill 扫描期自动跳过（不进清单 → 不存在「勾了坏的装一半」）、
  * 单 skill 失败落结构化 failed 数组。daemon 已无线 spawn skills CLI 的路径。
  *
- * 实测语义锚点（2026-11-17，skills@1.9.0）：
+ * 实测语义锚点（2026-11-17，skills@1.9.0；2026-11-20 复核补 mode）：
  * - global 安装 = symlink + ~/.agents 中央仓 + ~/.agents/.skill-lock.json；
  *   project 安装 = 拷贝 + <cwd>/skills-lock.json（无中央仓）
+ * - ⚠️ 上述 symlink 形态**必须显式传 mode:'symlink'**：包默认 mode 'auto' 在单目标
+ *   agent 下强制 copy（resolveConfig + defaultInstallMode 源码实锤），copy 会把真目录
+ *   写进 ~/.claude/skills 顶掉既有 symlink、canonical 真身永不更新。mobi 恒
+ *   agents:['claude-code']（单 agent），不传 mode 必然 copy——安装/更新两路都要钉死
  * - listSkills 的 project 侧 sourceUrl 为 null、source（owner/repo 短名）有值；
  *   global 侧两者都有——已装判定键统一用 (source, name)
  * - 重装同名 skill 会整目录覆盖真身（cleanAndCreateDirectory，源码实锤）——
@@ -254,6 +258,7 @@ export async function installSelectedSkills(
     return defaultSourceCache.withSource(source, async (handle) => {
         const result = await installSkills(handle, {
             agents: ['claude-code'],
+            mode: 'symlink',
             ...toSkillsCallOptions(options),
             ...(skillNames ? { skills: skillNames } : {}),
         })
@@ -339,6 +344,7 @@ export async function reinstallSkill(
     if (!source) return { ok: false, error: `Skill has no recorded source: ${name}` }
     const result = await installSkills(source, {
         agents: ['claude-code'],
+        mode: 'symlink',
         ...toSkillsCallOptions(options),
         skills: [name],
     })

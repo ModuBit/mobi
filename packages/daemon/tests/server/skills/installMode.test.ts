@@ -1,0 +1,82 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * 安装形态契约（恒 symlink）：installSelectedSkills / reinstallSkill 调 skills 包
+ * installSkills 时必须显式携带 mode: 'symlink'。
+ *
+ * 背景：包默认 mode 'auto' 在「单目标 agent」下强制 copy——真目录写进
+ * ~/.claude/skills 并顶掉既有 symlink，canonical 真身（~/.agents/skills）永不更新。
+ * mobi 只面向 claude-code（恒单 agent），故必须显式钉死 symlink（真身 + agent 链接，
+ * 与 skills CLI 的默认语义一致）。
+ *
+ * 注意：bun 的 mock.module 全局生效且不可还原——本文件必须在被测模块 import 前
+ * 完成 mock（顶部静态 mock + 动态 import），且同 worker 后续文件对 'skills' 的
+ * 解析都会命中 mock（现有测试均注入 fake api，不触真包，无副作用）。
+ */
+import { describe, test, expect, mock } from 'bun:test'
+
+/** installSkills 收到的调用参数存档（每用例重建） */
+let captured: Array<{ source: unknown; options: Record<string, unknown> }> = []
+
+mock.module('skills', () => ({
+    installSkills: async (source: unknown, options: Record<string, unknown>) => {
+        captured.push({ source, options })
+        return {
+            installed: [{ skill: 'demo', agent: 'claude-code', scope: 'global', mode: 'symlink', path: '/tmp/x' }],
+            skipped: [],
+            failed: [],
+        }
+    },
+    listSkills: async () => ({ skills: [] }),
+    removeSkills: async () => ({ removed: [], failed: [], notFound: [] }),
+    resolveSource: async (source: string) => source,
+}))
+
+// 动态 import：确保 mock.module 先于 skillInventoryClient 的模块解析生效
+const { installSelectedSkills, reinstallSkill } = await import('../../../src/skills/skillInventoryClient')
+
+describe('安装形态契约（mode: symlink 恒定）', () => {
+    test('installSelectedSkills → installSkills 显式携带 mode symlink（global）', async () => {
+        captured = []
+        const result = await installSelectedSkills('octocat/repo', ['demo'], { global: true })
+        expect(captured).toHaveLength(1)
+        expect(captured[0].options).toMatchObject({ mode: 'symlink', agents: ['claude-code'], scope: 'global' })
+        expect(result.installed).toEqual(['demo'])
+    })
+
+    test('installSelectedSkills（project + cwd）→ mode symlink 与 cwd 透传并存', async () => {
+        captured = []
+        await installSelectedSkills('octocat/repo', null, { global: false, cwd: '/tmp/ws' })
+        expect(captured[0].options).toMatchObject({ mode: 'symlink', scope: 'project', cwd: '/tmp/ws' })
+    })
+
+    test('reinstallSkill → installSkills 显式携带 mode symlink', async () => {
+        captured = []
+        const result = await reinstallSkill('demo', 'octocat/repo', { global: true })
+        expect(captured).toHaveLength(1)
+        expect(captured[0].options).toMatchObject({ mode: 'symlink', agents: ['claude-code'], scope: 'global' })
+        expect(result.ok).toBe(true)
+    })
+
+    test('reinstallSkill 无来源 → 明确失败（不触 installSkills）', async () => {
+        captured = []
+        const result = await reinstallSkill('demo', null, { global: true })
+        expect(result.ok).toBe(false)
+        expect(result.error).toContain('no recorded source')
+        expect(captured).toHaveLength(0)
+    })
+})
