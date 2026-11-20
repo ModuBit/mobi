@@ -33,7 +33,12 @@
  */
 import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
-import { validateMcpServerName, type McpServerFormConfig, type McpWriteScope } from '@mobi/shared'
+import {
+    McpServerFormConfigSchema,
+    validateMcpServerName,
+    type McpServerFormConfig,
+    type McpWriteScope,
+} from '@mobi/shared'
 import { buildMcpFormAddArgs, buildMcpJsonAddArgs, buildMcpRemoveArgs } from './mcpCommands'
 import { daemonLogger } from '../logger'
 
@@ -153,9 +158,26 @@ function validateScope(scope: McpWriteScope): string | null {
 }
 
 /**
- * 写入内容校验（名字 charset/保留名 + scope 值域 + form/json 恰一侧在位 + form 必填字段）。
- * form 深校验与 shared schema 规则同源（stdio 必有 command / http·sse 必有 url）——
- * edit 的 fail-fast 依赖这里：schema 层拦不到路由外直调，且校验必须先于 remove。
+ * form 深校验（shared schema 单源）：McpServerFormConfigSchema 驱动——stdio 必有
+ * command / http·sse 必有 url 与 web 表单（票 05）同一份规则，不再手写第二份。
+ * zod error 翻译成面向用户的文案（对齐 CLI 术语：transport + 缺失字段名；此前两条
+ * 手写文案原样保留，schema 独有的拦截如传输类型越界落通用兜底文案）。
+ */
+function validateFormConfig(form: McpServerFormConfig): string | null {
+    const parsed = McpServerFormConfigSchema.safeParse(form)
+    if (parsed.success) return null
+    const issue = parsed.error.issues[0]
+    if (issue?.path[0] === 'command') return 'stdio server requires a command.'
+    if (issue?.path[0] === 'url' && (form.transport === 'http' || form.transport === 'sse')) {
+        return `${form.transport} server requires a url.`
+    }
+    return `Invalid form config: ${parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; ')}`
+}
+
+/**
+ * 写入内容校验（名字 charset/保留名 + scope 值域 + form/json 恰一侧在位 + form 深校验）。
+ * form 深校验走 shared schema 单源（见 validateFormConfig）——edit 的 fail-fast 依赖
+ * 这里：schema 层拦不到路由外直调，且校验必须先于 remove。
  */
 function validateWriteInput(input: McpServerWriteInput): string | null {
     const nameError = validateMcpServerName(input.name)
@@ -171,12 +193,8 @@ function validateWriteInput(input: McpServerWriteInput): string | null {
         return 'Exactly one of form config or json config is required.'
     }
     if (input.form) {
-        if (input.form.transport === 'stdio' && !input.form.command) {
-            return 'stdio server requires a command.'
-        }
-        if ((input.form.transport === 'http' || input.form.transport === 'sse') && !input.form.url) {
-            return `${input.form.transport} server requires a url.`
-        }
+        const formError = validateFormConfig(input.form)
+        if (formError) return formError
     }
     return null
 }

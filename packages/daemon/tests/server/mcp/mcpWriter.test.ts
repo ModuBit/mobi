@@ -137,6 +137,19 @@ describe('addMcpServer', () => {
         expect(calls).toHaveLength(0)
     })
 
+    test('form 深校验（shared schema 单源）：http 缺 url → validate 拦截 + 面向用户文案，零 spawn', async () => {
+        const { runner, calls } = fakeRunner([])
+        const outcome = await addMcpServer(depsWith(runner), {
+            name: 'srv-b', scope: 'user', form: { transport: 'http', url: '' },
+        })
+        expect(outcome.ok).toBe(false)
+        if (!outcome.ok) {
+            expect(outcome.step).toBe('validate')
+            expect(outcome.message).toBe('http server requires a url.')
+        }
+        expect(calls).toHaveLength(0)
+    })
+
     test('CLI stderr 失败透传：exit≠0 → step=add，message 含 stderr 原文', async () => {
         const { runner } = fakeRunner([{ exitCode: 1, stderr: 'No MCP server named "x" in local scope' }])
         const outcome = await addMcpServer(depsWith(runner), stdioLocal())
@@ -234,6 +247,19 @@ describe('editMcpServer（remove + re-add 编排）', () => {
         if (!outcome.ok) {
             expect(outcome.step).toBe('validate')
             expect(outcome.message).toContain('command')
+        }
+        expect(calls).toHaveLength(0)
+    })
+
+    test('form 传输类型越界（ws 形态直调 writer）：shared schema 单源拦截（此前手写深校验会放行），零 spawn', async () => {
+        const { runner, calls } = fakeRunner([])
+        const outcome = await editMcpServer(depsWith(runner), {
+            name: 'srv-c', scope: 'user', form: { transport: 'ws' } as unknown as McpServerFormConfig,
+        })
+        expect(outcome.ok).toBe(false)
+        if (!outcome.ok) {
+            expect(outcome.step).toBe('validate')
+            expect(outcome.message).toContain('Invalid form config')
         }
         expect(calls).toHaveLength(0)
     })
