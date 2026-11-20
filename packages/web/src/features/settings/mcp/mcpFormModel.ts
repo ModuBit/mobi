@@ -149,7 +149,7 @@ export function formConfigFromDraft(draft: McpFormDraft): Record<string, unknown
 
 /**
  * 表单字段 → CC 原生配置（判别键 `type`；JSON 模式文本的序列化源）。
- * 与 formConfigFromDraft 只差判别键名——两处保持镜像，改一处必改另一处。
+ * 即 formConfigFromDraft 的产物改判别键名（transport → type）——单源派生，非镜像复制。
  */
 export function ccConfigFromDraft(draft: McpFormDraft): Record<string, unknown> | null {
     const dto = formConfigFromDraft(draft)
@@ -196,6 +196,28 @@ function rowsFromRecord(record: Record<string, string> | undefined): KeyValueRow
     return Object.entries(record ?? {}).map(([key, value]) => ({ key, value }))
 }
 
+/**
+ * 可表单配置 → 该传输分支携带的表单字段组（编辑回填 draftFromServer 与 JSON 切回
+ * applyJsonToForm 的共用投影，只此一处逐字段映射）。只投影分支相关字段，调用方按需
+ * spread：编辑回填铺在空白 base 上，JSON 切回铺在旧 draft 上，未携带字段各归其位
+ * （切传输不丢已填数据）。前置守卫 isFormExpressibleConfig 已保证形状，此处只投影。
+ */
+function formFieldsFromConfig(config: Record<string, unknown>): Pick<McpFormDraft, 'transport'> & Partial<Pick<McpFormDraft, 'command' | 'args' | 'env' | 'url' | 'headers'>> {
+    if (config.type === 'stdio') {
+        return {
+            transport: 'stdio',
+            command: config.command as string,
+            args: isStringArray(config.args) ? [...config.args] : [],
+            env: rowsFromRecord(isStringRecord(config.env) ? config.env : undefined),
+        }
+    }
+    return {
+        transport: config.type as 'http' | 'sse',
+        url: config.url as string,
+        headers: rowsFromRecord(isStringRecord(config.headers) ? config.headers : undefined),
+    }
+}
+
 /** 编辑回填：可表单配置进表单模式（JSON 文本同步序列化.latest 供切换）；其余进 JSON 模式 */
 export function draftFromServer(server: McpServerInfo): McpFormDraft {
     const config = server.config
@@ -211,24 +233,7 @@ export function draftFromServer(server: McpServerInfo): McpFormDraft {
         mode: 'json',
     }
     if (!isFormExpressibleConfig(config)) return base
-
-    if (config.type === 'stdio') {
-        return {
-            ...base,
-            transport: 'stdio',
-            command: config.command as string,
-            args: isStringArray(config.args) ? [...config.args] : [],
-            env: rowsFromRecord(isStringRecord(config.env) ? config.env : undefined),
-            mode: 'form',
-        }
-    }
-    return {
-        ...base,
-        transport: config.type as 'http' | 'sse',
-        url: config.url as string,
-        headers: rowsFromRecord(isStringRecord(config.headers) ? config.headers : undefined),
-        mode: 'form',
-    }
+    return { ...base, ...formFieldsFromConfig(config), mode: 'form' }
 }
 
 function isWritableTransport(value: unknown): value is WritableTransport {
@@ -261,26 +266,7 @@ export function parseJsonDraft(jsonText: string): JsonParseOutcome {
 export function applyJsonToForm(draft: McpFormDraft, jsonText: string): McpFormDraft | null {
     const parsed = parseJsonDraft(jsonText)
     if (!parsed.ok || !isFormExpressibleConfig(parsed.config)) return null
-    const config = parsed.config
-    if (config.type === 'stdio') {
-        return {
-            ...draft,
-            transport: 'stdio',
-            command: config.command as string,
-            args: isStringArray(config.args) ? [...config.args] : [],
-            env: rowsFromRecord(isStringRecord(config.env) ? config.env : undefined),
-            jsonText,
-            mode: 'form',
-        }
-    }
-    return {
-        ...draft,
-        transport: config.type as 'http' | 'sse',
-        url: config.url as string,
-        headers: rowsFromRecord(isStringRecord(config.headers) ? config.headers : undefined),
-        jsonText,
-        mode: 'form',
-    }
+    return { ...draft, ...formFieldsFromConfig(parsed.config), jsonText, mode: 'form' }
 }
 
 /**
