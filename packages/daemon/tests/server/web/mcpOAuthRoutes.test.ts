@@ -27,7 +27,7 @@
  * - 方案 C：POST /servers/:name/login → { loginUrl }；POST .../login/pasteback →
  *   { ok: true } + 状态重拨；无流程 502；坏 body 400
  * - 清除授权：POST /servers/:name/clear-auth → { ok: true } + 状态重拨；会话失败 502
- * - 状态轮询读路径惰性回收：时钟越过 TTL 后 GET /status → 回调转过期页
+ * - TTL 过期兜底：时钟越过 TTL 后 GET /status（拨测不参与回收）→ 回调惰性判定转过期页
  */
 import { homedir, tmpdir } from 'node:os'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -389,9 +389,9 @@ describe('MCP OAuth 授权面（票 08）', () => {
         }
     })
 
-    // ── 状态轮询读路径惰性回收 ──
+    // ── TTL 过期兜底（回收不依赖拨测路由） ──
 
-    test('GET /status 轮询读路径先判过期：时钟越过 TTL 后回调转过期页', async () => {
+    test('时钟越过 TTL 后回调惰性回收转过期页（status 路由不再有第三回收入口）', async () => {
         await app.request('/api/mcp/servers/user-web/authenticate', {
             method: 'POST',
             headers: authHeaders,
@@ -399,7 +399,8 @@ describe('MCP OAuth 授权面（票 08）', () => {
         })
         const flow = lastFlowId()
 
-        // 时钟越过 TTL（10 分钟），再打一次 status（轮询读路径 reapExpired）
+        // 时钟越过 TTL（10 分钟），打一次 status（拨测不读 pending 流表、不参与回收）——
+        // 回调读路径惰性判定兜住过期
         fakeNowBox.value += 601_000
         const status = await app.request('/api/mcp/status?workspaceId=global', { headers: authHeaders })
         expect(status.status).toBe(200)

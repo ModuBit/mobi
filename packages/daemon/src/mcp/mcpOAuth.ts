@@ -28,8 +28,8 @@
  *
  * pending 流生命周期（纯内存不持久化——verifier 随进程亡，持久化无意义）：
  * - TTL 10 分钟；expiresAt 为唯一事实源（recurringTask 原语哲学：timer 只做驱动），
- *   惰性判定为主（回调 / 顶替 / 状态轮询各读路径先 reap）+ 单发 timer 及时驱动 +
- *   60s sweep 兜底（票 06 原语）
+ *   惰性判定为主（回调 / 顶替读路径先 reap）+ 单发 timer 及时驱动 + 60s sweep 兜底
+ *   （票 06 原语；拨测 status 路由不参与回收——拨测不读 pending 流表，无时序依赖）
  * - 方案 D / C 两套条目同构，共用同一份到期注册表（ExpiringRegistry：register →
  *   同键顶替杀旧 → expiresAt 惰性判定 + 单发 timer 身份守卫驱动 → dispose 顺序
  *   不变量的唯一实现，两方案不再各自手写）
@@ -86,7 +86,7 @@ export interface McpOAuthService {
     submitCliLoginPasteback(serverName: string, view: McpProbeView, callbackUrl: string): Promise<void>
     /** 清除授权：短命 probe 会话 mcpClearAuth（logout 语义）→ 状态重拨 */
     clearAuth(serverName: string, view: McpProbeView): Promise<void>
-    /** 过期流惰性回收（回调 / 顶替 / 状态轮询读路径先判） */
+    /** 过期流惰性回收（回调 / 顶替读路径先判；sweep tick 与测试直调同一实现） */
     reapExpired(): void
     /** 停 sweep + 杀全部在途流（测试收尾；未来 daemon stop 接线） */
     stop(): void

@@ -20,7 +20,7 @@
  * probe 会话 / CLI login 进程全部注入 fake，fake timers 驱动 TTL：
  * - 发起链路：redirectUri 携带 flow 键、cwd 规则（global → 托管目录 / workspace → 自身）、
  *   pidfile 落盘、发起失败不留残留
- * - pending 流生命周期：TTL 过期惰性判定（回调 / 顶替 / 状态轮询读路径）、同 server
+ * - pending 流生命周期：TTL 过期惰性判定（回调 / 顶替读路径）、同 server
  *   顶替（杀旧 probe + 清条目）、迟到回调未命中、单发 timer 及时驱动、sweep 兜底、
  *   daemon 重启（新实例）全部作废
  * - 统一到期注册表不变量（expiring registry）：到期恰一次 dispose（惰性回收后残响
@@ -374,7 +374,7 @@ describe('createMcpOAuthService — pending 流生命周期', () => {
         expect(sessions[0]!.calls).toContain('kill')
     })
 
-    test('状态轮询读路径惰性判定：reapExpired 清过期流（回调读路径之外的第三个入口）', async () => {
+    test('reapExpired 惰性回收清过期流（回调 / 顶替读路径先判与 sweep tick 的同一实现）', async () => {
         vi.useFakeTimers()
         harness = makeHarness()
         const { sessions, factory } = makeSessionFactory()
