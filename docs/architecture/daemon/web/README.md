@@ -30,6 +30,7 @@ HTTP 服务器，使用 Hono 框架。
 | `/api/files/*`、`/api/web-tools` | [JWT](./auth.md) | [宿主文件域](./api/web-tools.md)与 Web 工具配置 |
 | `/api/git/*` | [JWT](./auth.md) | [Git 与文件操作](./api/git.md) |
 | `/api/push/*` | [JWT](./auth.md) | [推送订阅](./api/push.md) |
+| `/api/mcp/*` | [JWT](./auth.md)（回调端点免鉴权） | [MCP 管理](./api/mcp.md) |
 | `/*` | - | 静态资源（Web UI） |
 
 ## 路由注册顺序
@@ -55,6 +56,7 @@ flowchart TB
     submatch -->|/api/files| files[文件域]
     submatch -->|/api/git| git[Git]
     submatch -->|/api/push| push[推送]
+    submatch -->|/api/mcp| mcp[MCP 管理]
 
     match -->|/manifest.webmanifest| manifest[PWA Manifest]
     match -->|其他| static[静态资源]
@@ -64,8 +66,8 @@ flowchart TB
 
 | 函数 | 作用 |
 |------|------|
-| `createWebApp()` | 创建 Hono 应用，配置路由 |
-| `startWebServer()` | 启动服务器，分发请求 |
+| `createWebApp()` | 创建 Hono 应用，配置路由；可选第二参 `WebAppAssembly`（如 `onMcpOAuthLifecycle` 出口——测试装配不传即不触发） |
+| `startWebServer()` | 启动服务器，分发请求；装配期显式调用 MCP OAuth 生命周期 `start()`（孤儿 probe 清扫） |
 
 ## 请求分发逻辑
 

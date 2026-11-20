@@ -153,6 +153,7 @@ packages/daemon/src/
 ├── daemonEntry.ts                # 主入口（mobi daemon start-sync 经动态 import 启动），组件组装 + 同进程 executor 编排
 ├── server.ts                     # 主端口 + 宿主通道双 listener 装配
 ├── configuration.ts              # 配置管理
+├── mcp/                          # MCP 管理域（扫描 / 拨测 / 写面 / OAuth，见 web/api/mcp.md）
 ├── executor/                     # 进程内执行器（spawn 管线 / controlServer / worktree / spawnDedup / ExecutorHost+LocalExecutor）
 ├── config/
 │   ├── jwtSecret.ts             # JWT 密钥
@@ -167,7 +168,8 @@ packages/daemon/src/
 ├── web/
 │   ├── server.ts                # HTTP 服务器
 │   └── routes/
-│       └── manifest.ts          # PWA Manifest 路由
+│       ├── manifest.ts          # PWA Manifest 路由
+│       └── mcp.ts               # MCP 管理路由（读面/状态面/写面/OAuth 面）
 ├── sse/
 │   └── sseManager.ts            # SSE 管理器
 ├── visibility/
