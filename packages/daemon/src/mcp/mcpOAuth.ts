@@ -30,6 +30,9 @@
  * - TTL 10 分钟；expiresAt 为唯一事实源（recurringTask 原语哲学：timer 只做驱动），
  *   惰性判定为主（回调 / 顶替 / 状态轮询各读路径先 reap）+ 单发 timer 及时驱动 +
  *   60s sweep 兜底（票 06 原语）
+ * - 方案 D / C 两套条目同构，共用同一份到期注册表（ExpiringRegistry：register →
+ *   同键顶替杀旧 → expiresAt 惰性判定 + 单发 timer 身份守卫驱动 → dispose 顺序
+ *   不变量的唯一实现，两方案不再各自手写）
  * - 同 server 重复发起 → 新流顶替（杀旧 probe + 清条目）；不同视角（global 与各
  *   workspace）同名互不顶替
  * - 迟到回调 flow 未命中 → 失败页语义（不 500）；daemon 重启 = 全部作废
@@ -165,27 +168,130 @@ interface ManagedArtifacts {
     pidfilePath: string
 }
 
-/** 方案 D pending 流条目 */
-interface SdkFlowEntry {
+/** 方案 D pending 流载荷（注册键 = flowId） */
+interface SdkFlow {
     flowId: string
     serverName: string
     view: McpProbeView
     session: McpOAuthProbeSession
-    expiresAt: number
-    timer: ReturnType<typeof setTimeout>
     managed: ManagedArtifacts
-}
-
-/** 方案 C CLI login 条目 */
-interface CliLoginEntry {
-    proc: McpCliLoginProcess
-    expiresAt: number
-    timer: ReturnType<typeof setTimeout>
 }
 
 /** 视角 + server 名 → 顶替键（global 与各 workspace 同名互不顶替） */
 function serverKey(view: McpProbeView, serverName: string): string {
     return `${view.kind === 'global' ? 'global' : `ws:${view.path}`}|${serverName}`
+}
+
+// ── 统一到期注册表（expiring registry）──
+
+/** 注册表条目（键 → 载荷 + 到期事实源 + 驱动 timer） */
+interface ExpiringEntry<T> {
+    key: string
+    value: T
+    expiresAt: number
+    timer: ReturnType<typeof setTimeout>
+}
+
+/**
+ * 文件内私有到期注册表（不导出不进 node-core——单消费者模块的内部结构）：方案 D
+ * （SDK flow，键 = flowId）与方案 C（CLI login，键 = serverKey）两套平行的到期
+ * 生命周期收口为一份顺序不变量——
+ *
+ * register（同键登记）→ disposeAt（同键顶替杀旧）→ expireIfPast（expiresAt 惰性
+ * 判定，唯一事实源；单发 timer 只做及时驱动）→ take（摘除不 dispose，喂回 /
+ * pasteback 先消费后杀的收尾时序）→ disposeAll（stop 收口）。
+ *
+ * 身份守卫（timer 回调先验「键下条目仍是自己」）内建为唯一实现：条目被顶替/消费/
+ * 回收摘走后的残响 timer 不再杀进程——两方案不再各自手写这套约定（此前 SdkFlow 的
+ * timer 不查身份，安全依赖「摘除恒先 clearTimeout」的跨函数约定）。dispose 动作由
+ * 两方案各自提供（SDK flow：杀 probe 会话 + 清托管产物；CLI login：杀进程）。
+ */
+interface ExpiringRegistry<T> {
+    register(key: string, value: T): void
+    /** 同键顶替：键下条目摘除并 dispose（无条目时 no-op） */
+    disposeAt(key: string): void
+    /** 到期惰性判定：键下条目已过期 → 摘除并 dispose；返回是否发生了回收 */
+    expireIfPast(key: string): boolean
+    /** 摘除不 dispose（消费方自管收尾时序） */
+    take(key: string): T | undefined
+    /** 摘除后的值补 dispose（take 消费方的收尾出口） */
+    disposeValue(value: T): void
+    /** 全表惰性回收（sweep tick 与读路径先判共用同一实现） */
+    reapExpired(): void
+    /** 停全部：清 timer + dispose（stop 接线） */
+    disposeAll(): void
+}
+
+function createExpiringRegistry<T>(opts: {
+    /** TTL：register 起算的到期窗（毫秒） */
+    ttlMs: number
+    /** 时间源（fake clock 直测口；expiresAt 判定的唯一事实源） */
+    now: () => number
+    /** 条目终局动作（两方案各自的 dispose） */
+    dispose: (value: T) => void
+}): ExpiringRegistry<T> {
+    const { ttlMs, now, dispose } = opts
+    const entries = new Map<string, ExpiringEntry<T>>()
+
+    const remove = (entry: ExpiringEntry<T>): void => {
+        clearTimeout(entry.timer)
+        entries.delete(entry.key)
+    }
+
+    const disposeAt = (key: string): void => {
+        const entry = entries.get(key)
+        if (!entry) return
+        remove(entry)
+        dispose(entry.value)
+    }
+
+    const expireIfPast = (key: string): boolean => {
+        const entry = entries.get(key)
+        if (!entry) return false
+        if (now() < entry.expiresAt) return false // expiresAt 是唯一事实源，timer 只做驱动
+        remove(entry)
+        dispose(entry.value)
+        return true
+    }
+
+    return {
+        register(key, value) {
+            const entry: ExpiringEntry<T> = {
+                key,
+                value,
+                expiresAt: now() + ttlMs,
+                timer: null as unknown as ReturnType<typeof setTimeout>,
+            }
+            entry.timer = setTimeout(() => {
+                // 身份守卫：条目已被顶替/消费/回收摘走 → 残响 timer 直接退场
+                if (entries.get(key) !== entry) return
+                if (now() >= entry.expiresAt) {
+                    remove(entry)
+                    dispose(entry.value)
+                }
+            }, ttlMs)
+            entry.timer.unref?.()
+            entries.set(key, entry)
+        },
+        disposeAt,
+        expireIfPast,
+        take(key) {
+            const entry = entries.get(key)
+            if (!entry) return undefined
+            remove(entry)
+            return entry.value
+        },
+        disposeValue: dispose,
+        reapExpired() {
+            for (const key of [...entries.keys()]) expireIfPast(key)
+        },
+        disposeAll() {
+            for (const entry of [...entries.values()]) {
+                remove(entry)
+                dispose(entry.value)
+            }
+        },
+    }
 }
 
 export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService {
@@ -203,9 +309,24 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
     const refreshStatus = deps.refreshStatus ?? (() => {})
     const probeRoot = deps.probeRoot ?? join(tmpdir(), `mobi-probe-oauth-${process.pid}`)
 
-    const flows = new Map<string, SdkFlowEntry>() // flowId → 条目
+    // 两方案各一份到期注册表（键序不变量单源，见 ExpiringRegistry 注释）+ 方案 D 的
+    // 顶替索引（serverKey → flowId；CLI login 直接以 serverKey 为注册键，无二级索引）
     const flowsByServer = new Map<string, string>() // serverKey → flowId（顶替索引）
-    const cliLogins = new Map<string, CliLoginEntry>() // serverKey → 条目
+    const sdkFlows = createExpiringRegistry<SdkFlow>({
+        ttlMs,
+        now,
+        dispose: flow => {
+            try {
+                flow.session.kill()
+            } catch { /* 已终止 */ }
+            cleanupArtifacts(flow.managed)
+        },
+    })
+    const cliLogins = createExpiringRegistry<McpCliLoginProcess>({
+        ttlMs,
+        now,
+        dispose: proc => proc.kill(),
+    })
 
     // ── 托管产物 ──
 
@@ -232,40 +353,11 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         rmSync(managed.pidfilePath, { force: true })
     }
 
-    // ── 生命周期原语 ──
-
-    function detachSdkEntry(entry: SdkFlowEntry): void {
-        clearTimeout(entry.timer)
-        flows.delete(entry.flowId)
-        flowsByServer.delete(serverKey(entry.view, entry.serverName))
-    }
-
-    function killSdkEntry(entry: SdkFlowEntry): void {
-        detachSdkEntry(entry)
-        try {
-            entry.session.kill()
-        } catch { /* 已终止 */ }
-        cleanupArtifacts(entry.managed)
-    }
-
-    /** 到期判定：expiresAt 是唯一事实源，timer 只做驱动（recurringTask 原语哲学） */
-    function expireIfPast(entry: SdkFlowEntry): boolean {
-        if (now() < entry.expiresAt) return false
-        killSdkEntry(entry)
-        return true
-    }
-
-    function expireCliIfPast(key: string, entry: CliLoginEntry): boolean {
-        if (now() < entry.expiresAt) return false
-        clearTimeout(entry.timer)
-        entry.proc.kill()
-        cliLogins.delete(key)
-        return true
-    }
+    // ── 到期回收（两注册表统一遍历） ──
 
     function reapExpired(): void {
-        for (const entry of [...flows.values()]) expireIfPast(entry)
-        for (const [key, entry] of [...cliLogins]) expireCliIfPast(key, entry)
+        sdkFlows.reapExpired()
+        cliLogins.reapExpired()
     }
 
     // sweep 兜底：60s 一拍，按时钟判定回收（票 06 原语；tick 抛错已隔离）
@@ -285,11 +377,9 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         // 同 server 顶替：杀旧 probe + 清条目（授权码 verifier 随旧进程亡，状态回 needs-auth）
         const oldId = flowsByServer.get(key)
         if (oldId) {
-            const old = flows.get(oldId)
-            if (old) {
-                daemonLogger.info(`[mcp] OAuth 重发顶替旧流：${serverName}（flow=${old.flowId}）`)
-                killSdkEntry(old)
-            }
+            daemonLogger.info(`[mcp] OAuth 重发顶替旧流：${serverName}（flow=${oldId}）`)
+            sdkFlows.disposeAt(oldId)
+            flowsByServer.delete(key)
         }
 
         const flowId = randomUUID()
@@ -303,21 +393,9 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
             const redirectUri = `${callbackBaseUrl()}/api/mcp/oauth/callback?flow=${encodeURIComponent(flowId)}`
             const result = await session.authenticate(serverName, redirectUri)
 
-            // 登记 pending 流：TTL 单发 timer 及时驱动（到期判定仍走 expiresAt）
-            const entry: SdkFlowEntry = {
-                flowId,
-                serverName,
-                view,
-                session,
-                expiresAt: now() + ttlMs,
-                timer: null as unknown as ReturnType<typeof setTimeout>,
-                managed,
-            }
-            entry.timer = setTimeout(() => {
-                if (now() >= entry.expiresAt) killSdkEntry(entry)
-            }, ttlMs)
-            entry.timer.unref?.()
-            flows.set(flowId, entry)
+            // 登记 pending 流：TTL 单发 timer 及时驱动（到期判定仍走 expiresAt；
+            // 顶替/消费/回收摘走后的残响 timer 由注册表身份守卫挡下）
+            sdkFlows.register(flowId, { flowId, serverName, view, session, managed })
             flowsByServer.set(key, flowId)
             daemonLogger.info(`[mcp] OAuth 发起：${serverName}（flow=${flowId}，view=${view.kind}）`)
             return { authUrl: result.authUrl }
@@ -339,27 +417,24 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         } catch {
             flowId = null
         }
-        const entry = flowId ? flows.get(flowId) : undefined
-        if (!entry) {
+        // 先摘条目（幂等防双回调双喂回）；喂回需要会话活着，喂完再 dispose
+        const flow = flowId ? sdkFlows.take(flowId) : undefined
+        if (!flow) {
             daemonLogger.warn(`[mcp] OAuth 回调未命中（flow=${flowId ?? '∅'}）——已过期或不存在`)
             return 'expired-or-unknown'
         }
-
-        // 先摘条目（幂等防双回调双喂回）；喂回需要会话活着，喂完再杀
-        detachSdkEntry(entry)
+        flowsByServer.delete(serverKey(flow.view, flow.serverName))
         try {
-            await entry.session.submitCallbackUrl(entry.serverName, rawUrl)
+            await flow.session.submitCallbackUrl(flow.serverName, rawUrl)
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
-            daemonLogger.warn(`[mcp] OAuth 回调喂回失败：${entry.serverName}：${message}`)
-            entry.session.kill()
-            cleanupArtifacts(entry.managed)
+            daemonLogger.warn(`[mcp] OAuth 回调喂回失败：${flow.serverName}：${message}`)
+            sdkFlows.disposeValue(flow)
             return 'failed'
         }
-        entry.session.kill()
-        cleanupArtifacts(entry.managed)
-        daemonLogger.info(`[mcp] OAuth 回调喂回成功：${entry.serverName}（flow=${entry.flowId}）→ 状态重拨`)
-        refreshStatus(entry.view)
+        sdkFlows.disposeValue(flow)
+        daemonLogger.info(`[mcp] OAuth 回调喂回成功：${flow.serverName}（flow=${flow.flowId}）→ 状态重拨`)
+        refreshStatus(flow.view)
         return 'success'
     }
 
@@ -369,29 +444,14 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         const key = serverKey(view, serverName)
         reapExpired()
 
-        const old = cliLogins.get(key)
-        if (old) {
-            clearTimeout(old.timer)
-            old.proc.kill()
-            cliLogins.delete(key)
-        }
+        // 同 server 顶替：杀旧 CLI 进程 + 清条目（注册表 disposeAt 单源）
+        cliLogins.disposeAt(key)
 
         const exe = await resolveClaudeExe()
         const proc = await loginSpawn(exe, ['mcp', 'login', serverName, '--no-browser'], view.kind === 'workspace' ? view.path : undefined)
         try {
             const loginUrl = await proc.readLoginUrl()
-            const entry: CliLoginEntry = { proc, expiresAt: now() + ttlMs, timer: null as unknown as ReturnType<typeof setTimeout> }
-            entry.timer = setTimeout(() => {
-                // 到期判定走 expiresAt（事实源），timer 只做驱动；条目可能已被 pasteback/顶替清走
-                const current = cliLogins.get(key)
-                if (current === entry && now() >= entry.expiresAt) {
-                    clearTimeout(entry.timer)
-                    entry.proc.kill()
-                    cliLogins.delete(key)
-                }
-            }, ttlMs)
-            entry.timer.unref?.()
-            cliLogins.set(key, entry)
+            cliLogins.register(key, proc)
             daemonLogger.info(`[mcp] 方案 C CLI login 发起：${serverName}（view=${view.kind}）`)
             return { loginUrl }
         } catch (error) {
@@ -404,14 +464,13 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
 
     async function submitCliLoginPasteback(serverName: string, view: McpProbeView, callbackUrl: string): Promise<void> {
         const key = serverKey(view, serverName)
-        const entry = cliLogins.get(key)
-        if (!entry) throw new Error('无进行中的手动授权流程（可能已超时或 daemon 重启），请重新发起')
-        clearTimeout(entry.timer)
-        cliLogins.delete(key)
+        // 先摘条目（幂等防重复 pasteback）；pasteback 需要 CLI 进程活着，喂完再 dispose
+        const proc = cliLogins.take(key)
+        if (!proc) throw new Error('无进行中的手动授权流程（可能已超时或 daemon 重启），请重新发起')
         try {
-            await entry.proc.pasteback(callbackUrl)
+            await proc.pasteback(callbackUrl)
         } finally {
-            entry.proc.kill()
+            cliLogins.disposeValue(proc)
         }
         daemonLogger.info(`[mcp] 方案 C pasteback 成功：${serverName} → 状态重拨`)
         refreshStatus(view)
@@ -436,12 +495,8 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
 
     function stop(): void {
         sweepHandle.stop()
-        for (const entry of [...flows.values()]) killSdkEntry(entry)
-        for (const [key, entry] of [...cliLogins]) {
-            clearTimeout(entry.timer)
-            entry.proc.kill()
-            cliLogins.delete(key)
-        }
+        sdkFlows.disposeAll()
+        cliLogins.disposeAll()
     }
 
     // 启动清孤儿（保险层）：扫上一任 daemon 的托管根，真孤儿按 pid 精确杀。fire-and-forget，

@@ -23,6 +23,9 @@
  * - pending 流生命周期：TTL 过期惰性判定（回调 / 顶替 / 状态轮询读路径）、同 server
  *   顶替（杀旧 probe + 清条目）、迟到回调未命中、单发 timer 及时驱动、sweep 兜底、
  *   daemon 重启（新实例）全部作废
+ * - 统一到期注册表不变量（expiring registry）：到期恰一次 dispose（惰性回收后残响
+ *   timer 不再杀）、顶替竞态（旧 timer 触发不误伤新流——身份守卫内建）、方案 C
+ *   单发 timer 驱动
  * - 回调链路：同一 fake session 实例喂回完整回调 URL、成功后杀 probe + 状态重拨、
  *   喂回失败如实报 failed
  * - 方案 C：CLI login 进程登记 / pasteback 回填 / 顶替 / 无流程报错
@@ -220,6 +223,11 @@ async function advance(harness: ServiceHarness, ms: number): Promise<void> {
 
 const GLOBAL_VIEW: McpProbeView = { kind: 'global' }
 const WS_VIEW = (path: string): McpProbeView => ({ kind: 'workspace', path })
+
+/** 会话 / CLI 进程的被杀次数（「到期恰一次 dispose」不变量断言用） */
+function killCount(target: { calls: string[] }): number {
+    return target.calls.filter(c => c === 'kill').length
+}
 
 // fake timers 用完即还：本文件与 mcp 域其余测试共用 bun test 进程，泄漏 fake timers
 // 会让后续文件的真实定时器（settle 等）永久挂起（同进程运行实测踩过）
@@ -437,6 +445,77 @@ describe('createMcpOAuthService — pending 流生命周期', () => {
         await service.startFlow('linear', WS_VIEW(wsDir))
         expect(sessions).toHaveLength(2)
         expect(sessions.every(s => !s.calls.includes('kill'))).toBe(true)
+    })
+})
+
+describe('统一到期注册表不变量（expiring registry）', () => {
+    let harness: ServiceHarness
+    afterEach(() => harness?.cleanup())
+
+    test('方案 D 到期恰一次 dispose：惰性 reap 杀一次后，残响单发 timer 触发不再杀（身份守卫内建）', async () => {
+        vi.useFakeTimers()
+        harness = makeHarness()
+        const { sessions, factory } = makeSessionFactory()
+        const service = harness.makeService({ spawnSession: factory, ttlMs: 600_000, sweepIntervalMs: 3_600_000 })
+
+        await service.startFlow('linear', GLOBAL_VIEW)
+        // 只推时钟：惰性 reap 回收（杀 + 摘条目 + 清 timer）
+        harness.fakeNow += 601_000
+        service.reapExpired()
+        expect(killCount(sessions[0]!)).toBe(1)
+        // 再推 timers 越过原 TTL：残响 timer 已随摘除清掉 / 即便触发也被身份守卫挡下
+        await advance(harness, 600_000)
+        expect(killCount(sessions[0]!)).toBe(1)
+    })
+
+    test('方案 D 顶替竞态：旧流被顶替后残响 timer 触发不误伤新流（顶替索引不被旧 timer 破坏）', async () => {
+        vi.useFakeTimers()
+        harness = makeHarness()
+        const { sessions, factory } = makeSessionFactory()
+        const service = harness.makeService({ spawnSession: factory, ttlMs: 600_000, sweepIntervalMs: 3_600_000 })
+
+        await service.startFlow('linear', GLOBAL_VIEW) // A
+        await service.startFlow('linear', GLOBAL_VIEW) // B 顶替 A
+        expect(killCount(sessions[0]!)).toBe(1) // A 被顶替杀
+
+        // 推过 TTL：B 的单发 timer 到期杀 B（恰一次）；A 的残响 timer 被身份守卫挡下
+        await advance(harness, 600_000)
+        expect(killCount(sessions[0]!)).toBe(1)
+        expect(killCount(sessions[1]!)).toBe(1)
+        // 两个 flow 的回调都打不中（条目均已清，B 的顶替索引未被 A 的残响 timer 清掉）
+        const flowA = new URL(sessions[0]!.redirectUris[0]!).searchParams.get('flow')!
+        const flowB = new URL(sessions[1]!.redirectUris[0]!).searchParams.get('flow')!
+        expect(await service.handleCallbackUrl(`http://daemon.test/api/mcp/oauth/callback?flow=${flowA}&code=x`)).toBe('expired-or-unknown')
+        expect(await service.handleCallbackUrl(`http://daemon.test/api/mcp/oauth/callback?flow=${flowB}&code=x`)).toBe('expired-or-unknown')
+    })
+
+    test('方案 C TTL：时钟与 timers 一同推过 TTL → 进程被杀恰一次（单发 timer 驱动）', async () => {
+        vi.useFakeTimers()
+        harness = makeHarness()
+        const login = makeLoginSessionFactory()
+        const service = harness.makeService({ loginSpawn: login.factory, ttlMs: 600_000, sweepIntervalMs: 3_600_000 })
+
+        await service.startCliLogin('linear', GLOBAL_VIEW)
+        expect(login.processes[0]!.calls).not.toContain('kill')
+        await advance(harness, 600_000)
+        expect(killCount(login.processes[0]!)).toBe(1)
+        // 残响不再杀：再推一轮（sweep 也在窗外）仍恰一次
+        await advance(harness, 600_000)
+        expect(killCount(login.processes[0]!)).toBe(1)
+    })
+
+    test('方案 C 到期恰一次 dispose：惰性 reap 杀一次后，残响单发 timer 触发不再杀', async () => {
+        vi.useFakeTimers()
+        harness = makeHarness()
+        const login = makeLoginSessionFactory()
+        const service = harness.makeService({ loginSpawn: login.factory, ttlMs: 600_000, sweepIntervalMs: 3_600_000 })
+
+        await service.startCliLogin('linear', GLOBAL_VIEW)
+        harness.fakeNow += 601_000
+        service.reapExpired()
+        expect(killCount(login.processes[0]!)).toBe(1)
+        await advance(harness, 600_000)
+        expect(killCount(login.processes[0]!)).toBe(1)
     })
 })
 
