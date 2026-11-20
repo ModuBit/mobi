@@ -48,8 +48,9 @@ export function useMcpServers(workspaceId: string): { servers: McpServerInfo[]; 
  * servers 即结果（呈现层按 name+scope 投影，见 mcpView.statusIndex）；error → 清空
  * 并停轮（错误详情属重拨入口的职责，行上徽标留空即「无状态」诚实语义）。
  * 重发 GET（refresh=1 语义经缓存失效达成）即手动刷新触发重拨。
+ * opts.enabled=false 时挂零观察零请求（useMcpAuthorizeFlow 空闲期不挂拨测 observer）。
  */
-export function useMcpStatus(workspaceId: string): { statuses: McpStatusRow[]; isLoading: boolean } {
+export function useMcpStatus(workspaceId: string, opts?: { enabled?: boolean }): { statuses: McpStatusRow[]; isLoading: boolean } {
     const api = useMobiApi()
     const query = useQuery({
         queryKey: queryKeys.mcpStatus(workspaceId),
@@ -57,6 +58,7 @@ export function useMcpStatus(workspaceId: string): { statuses: McpStatusRow[]; i
             const res = await api.mcp.status(workspaceId)
             return res.data
         },
+        enabled: opts?.enabled ?? true,
         refetchInterval: pollQuery => {
             const phase = pollQuery.state.data?.phase
             if (!phase || pollQuery.state.error) return false
@@ -151,7 +153,7 @@ export function mcpAuthorizeWorkspaceId(server: Pick<McpServerInfo, 'scope'>, vi
 /**
  * OAuth 发起（方案 D）：POST authenticate → { authUrl } 交新窗口打开。失败（SDK 控制
  * 请求 reject → 502）由调用方降级方案 C；成功后原页面轮询拨测状态直至翻转（轮询与
- * 超时归 McpSection 编排）。
+ * 超时归 useMcpAuthorizeFlow hook 编排，视角锚定发起时刻）。
  */
 export function useMcpAuthorize() {
     const api = useMobiApi()

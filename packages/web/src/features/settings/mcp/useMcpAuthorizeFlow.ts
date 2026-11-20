@@ -1,0 +1,128 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * MCP OAuth 授权流状态机（mcp-mgmt 票 08 / 架构深化候选 2）：idle → 发起（方案 D，
+ * POST authenticate + 新窗口开授权页）→ 轮询拨测 → 翻转收口 / 超时 / 降级（方案 C
+ * 手动授权弹窗）。原嵌在 McpSection 的一个事件处理器 + 两个 effect，此处收编为带
+ * UI 语义的编排 hook（不进 core/data）。
+ *
+ * 正确性关键——**视角锚定**：发起时刻记录视角（viewId）与行键（name+scope），轮询
+ * 失效与翻转匹配都锁定该视角，不随组件当前 tab 变化。此前轮询失效的是当前 tab 的
+ * 拨测缓存、翻转收口按 name 裸匹配当前视角行表：等待期切 tab 会轮询打错视角、同名
+ * 多 scope 场景按错行翻转或恒不翻转直到超时。翻转匹配复用 mcpView.statusKey 单源
+ * （与呈现层 statusIndex 同一把键），不造第二把键。
+ */
+import { useEffect, useState } from 'react'
+import { App } from 'antd'
+import { useTranslation } from 'react-i18next'
+import { useQueryClient } from '@tanstack/react-query'
+import type { McpServerInfo } from '@mobi/shared'
+import { MCP_SCOPE_GLOBAL } from '@mobi/shared'
+import { mcpAuthorizeWorkspaceId, useMcpAuthorize, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
+import { queryKeys } from '@/core/lib/queryKeys'
+import { statusKey } from './mcpView'
+
+/** 授权等待期的状态轮询间隔（daemon 回调成功即触发重拨，前端轮询取回翻转结果） */
+export const MCP_AUTHORIZE_POLL_MS = 3000
+/** 授权等待超时（略大于 daemon 流 TTL 10 分钟：超时先于 daemon 只在极端网络下发生） */
+export const MCP_AUTHORIZE_TIMEOUT_MS = 630_000
+
+/** 等待中的授权：发起时刻锚定的视角与行键（翻转收口只认这一份，不读组件当前视角） */
+interface PendingAuthorize {
+    name: string
+    scope: string
+    /** 发起时的视角（viewId）；轮询失效与拨测观察都锁定它 */
+    viewId: string
+}
+
+export interface UseMcpAuthorizeFlowOptions {
+    /** 方案 D 不可用（SDK 控制请求失败 / 新窗口被弹窗拦截）→ 组件打开手动授权（方案 C）弹窗 */
+    onDegraded: (server: McpServerInfo) => void
+}
+
+export interface UseMcpAuthorizeFlowResult {
+    /** 发起授权：viewId 传发起时刻的视角（组件当前 tab 的 listScope），此后固定不动 */
+    start: (server: McpServerInfo, viewId: string) => Promise<void>
+    /** 「授权中…」渲染的行名（null = 空闲） */
+    pendingName: string | null
+}
+
+export function useMcpAuthorizeFlow({ onDegraded }: UseMcpAuthorizeFlowOptions): UseMcpAuthorizeFlowResult {
+    const { t } = useTranslation()
+    const { message } = App.useApp()
+    const queryClient = useQueryClient()
+    const authorizeMutation = useMcpAuthorize()
+
+    const [pending, setPending] = useState<PendingAuthorize | null>(null)
+
+    // 等待期自带锚定视角的拨测 observer：keep-alive 保证组件切走 tab 后该查询仍
+    // active，轮询失效才会在后台真正重发；空闲期 enabled 关闭，零请求零观察
+    const { statuses } = useMcpStatus(pending?.viewId ?? MCP_SCOPE_GLOBAL, { enabled: pending !== null })
+
+    /**
+     * 发起授权（方案 D）：POST authenticate → 新窗口打开授权页 → 原页面转轮询；
+     * 发起失败（SDK 控制请求失败）或新窗口被弹窗拦截 → 回调降级方案 C。
+     */
+    const start = async (server: McpServerInfo, viewId: string) => {
+        try {
+            const { authUrl } = await authorizeMutation.mutateAsync({
+                name: server.name,
+                workspaceId: mcpAuthorizeWorkspaceId(server, viewId),
+            })
+            // 不带 features：被拦时可靠返回 null（'noopener' 特性下规范恒返回 null，误判成被拦）
+            const win = window.open(authUrl, '_blank')
+            if (!win) {
+                // 新窗口被拦：用户浏览器拒绝弹窗 → 手动授权通路不依赖弹窗放行
+                onDegraded(server)
+                return
+            }
+            win.opener = null // 手动切断 opener（与 noopener 特性安全性等价，防授权页反控本页）
+            setPending({ name: server.name, scope: server.scope, viewId })
+        } catch {
+            // 方案 D 发起失败（SDK 控制请求失败）→ 自动降级方案 C
+            onDegraded(server)
+        }
+    }
+
+    // 等待期轮询：失效锚定视角的拨测缓存取回翻转结果；超时提示并回到 needs-auth 常态
+    useEffect(() => {
+        if (!pending) return
+        const startedAt = Date.now()
+        const timer = window.setInterval(() => {
+            if (Date.now() - startedAt > MCP_AUTHORIZE_TIMEOUT_MS) {
+                setPending(null)
+                message.warning(t('settings.mcp.authorizeTimeout', { name: pending.name }))
+                return
+            }
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(pending.viewId) })
+        }, MCP_AUTHORIZE_POLL_MS)
+        return () => window.clearInterval(timer)
+    }, [pending, queryClient, message, t])
+
+    // 翻转收口：锚定视角里 name+scope 键对齐的行离开 needs-auth 即结束等待
+    //（connected 提示成功；failed 交行徽标呈现）
+    useEffect(() => {
+        if (!pending) return
+        const row = statuses.find(s => statusKey(s.scope, s.name) === statusKey(pending.scope, pending.name))
+        if (row && row.status !== 'needs-auth') {
+            setPending(null)
+            if (row.status === 'connected') message.success(t('settings.mcp.authorizeSuccess', { name: pending.name }))
+        }
+    }, [statuses, pending, message, t])
+
+    return { start, pendingName: pending?.name ?? null }
+}
