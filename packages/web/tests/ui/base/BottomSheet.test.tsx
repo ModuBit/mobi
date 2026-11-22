@@ -431,9 +431,13 @@ describe('BottomSheet', () => {
             const restoreLong = forceOffsetHeightOnPrototype(LONG_SURFACE_H)
             try {
                 ro.fire()
-                // 屏下起点 = 新可见高 1040 + CLOSED_GAP(40)；修复前停在旧起点 280
-                // （jump 生效即写 motion value，style 落地走帧循环，要等一拍）
-                await waitFor(() => expect(surface()!.style.transform).toBe(`translateY(${LONG_CLOSED_TARGET}px)`))
+                // 屏下起点 = 新可见高 1040 + CLOSED_GAP(40)；修复前停在旧起点 280。
+                // **同步断言**锁「jump 后同步写 style」契约：y.jump 只更新 motion value，
+                // transform 落 DOM 走 motion 自己的帧循环（下一帧才写）——RO 当帧 paint
+                // 的仍是露头布局，生产冷态下正文渲染长任务把这一帧拉长成可见静止闪烁
+                // （2026-11-22 用户强刷实锤「更明显了」）。若回退成只 jump，同步读到的
+                // 还是旧起点，此断言即红
+                expect(surface()!.style.transform).toBe(`translateY(${LONG_CLOSED_TARGET}px)`)
 
                 // 摘标记 → 按最终高度一次弹入（单档目标 0），不出现中途露头
                 rerender(<LoadingHost pending={false} peek={false} />)

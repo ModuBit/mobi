@@ -91,20 +91,32 @@ computed style 的 `transform` 与 overlay `opacity`：
 浏览器不派发 click，窗口自然过期；键盘 Enter 不受残留影响）。
 
 **详情 sheet 弹跳「先弹出→缩回→再弹出」三段（2026-11-22 根修；第八轮的 peek={false} 结论只对了一半）**：
-第八轮归因「两档 RO 改道」不完整——单档照样三段（skill 详情实测）。真机制两层：
+第八轮归因「两档 RO 改道」不完整——单档照样三段（skill 详情实测）。真机制三层：
 ①入场收敛检测 waitForContentSettle 只认 scrollHeight 稳定 + AutoHeightHost 标记，「骨架 → 正文」
 替换式加载（React Query isLoading 分支）在骨架阶段就**假收敛**，按骨架高度起跳；
 ②起跳前（enterDone 前）内容增高时 RO 只更新 height 不重对齐屏下起点——sheet 底边锚定、
-顶边随盒高上移，被撑出屏半截静止到 settle 才被 startEnter 的 jump 拽回。
-修法：RO 回调起跳前 `y.jump(closedY())`（W3C 规范保证 RO 在 layout 后 paint 前派发，露头的
-布局中间态不会被光栅化）+ 消费方骨架分支挂 `HEIGHT_PENDING_ATTR`（SkillDetailSheet 的
-isLoading 包一层标记 div，标记生命周期 = DOM 生命周期，无需 effect）。
-**验打开动画的 recipe**：dev(5174) + rAF 探针逐帧记 `[data-testid=bottom-sheet-surface]` 的
-`top/height/pending`（探针读 getBoundingClientRect 是 layout 中间态，paint 判定靠 RO 规范 +
-screencast；screencast 出的 mp4 是 180fps 填充流，逐帧分析用 `crop+scale=1x1 rawvideo` 拿每帧
-平均亮度而不是拆 fps=15 PNG）。合格判据：打开 = 屏下等待（不可见）→ detail 到达单帧 layout 态
-→ 一次弹入；缓存热态重开从第一帧起零中间态。遮罩关闭后 `[data-testid=bottom-sheet-surface]`
-应消失（卸载完成）。
+顶边随盒高上移，被撑出屏半截静止到 settle 才被 startEnter 的 jump 拽回；
+③**y.jump 只更新 motion value，transform 落 DOM 走 motion 自己的帧循环（下一帧才写）**——
+RO 回调里修完，当帧 paint 的仍是露头布局；生产冷态正文渲染的长任务把这一帧拉长成
+138ms+ 的静止闪烁（用户强刷实锤「更明显了」；dev 无长任务拉长所以 dev 看不见）。
+用户补充的判别现象：「第一次点击必现、第二次还好」= React Query 缓存冷热（冷态走骨架→正文
+替换式加载，热态无增高阶段）。修法：①RO 起跳前重对齐 + ②消费方骨架分支挂
+HEIGHT_PENDING_ATTR + ③RO 回调 jump 后**同步手写 `sheet.style.transform`**（值相同，motion
+下一帧按自己的模板覆写无害）。
+**验打开动画的 recipe（2026-11-22 升级：dev 干净 ≠ 生产干净）**：必须在生产构建（e2e daemon
+2224 读 dist）上验——x-markdown 长任务只在冷态/弱机可见。场景 = 移动视口 + `emulate
+cpuThrottlingRate:4` + reload 冷态**第一次点击**（用户实测的必现场景）。两路探针：
+rAF 探针**每帧记 top+height+style.transform 三元组**（只记 top 会把屏下阶段滤掉、只记 rect
+分不清「DOM 布局露头」与「paint 露头」）；screencast 拆帧判 paint——**screencast mp4 是
+事件驱动流，non-monotonic dts 会把 pts 拉长失真，pts 不可信、帧序才可信**；深色主题下
+sheet 面板与背景亮度差小，1x1 平均亮度只看形状（升→降=顶边扫过底部区域的正常几何），
+「收敛等待期亮度恒定无 sheet 帧 + 动画帧顶边单调上升」合起来=一次弹入。合格判据：reload
+冷态第一次点击 = 屏下等待（paint 零露头，DOM 布局态的瞬时露头不算——RO 同步写在 paint
+前生效）→ detail 到达后一次弹入；热态重开从挂载第一帧起 transform 已就位。遮罩关闭后
+surface 应消失。**盲区明示**：screencast 事件驱动帧率（实测 ~1.6fps 容器/动画期 20-30ms
+密发）吞 300ms spring 的中间帧，单帧级露头靠「等待期零帧 + 顶边单调」间接锁定，不是逐帧直证。
+桌面冷态实测数据（判形状用）：等待期底部 1/4 亮度恒 18-19；弹入 4 帧顶边 1310→1085→678→444
+（物理 px）；4x 节流下 DOM 布局露头瞬时 243px（t=134 帧 h=877/tf 旧值）但 paint 未现形。
 
 **两档把手验证靶子（无会话时）**：vite 动态 import 挂真组件——react/react-dom_client 的
 dep hash 各自独立（`curl /src/main.tsx` 逐个拿），`import('/src/.../BottomSheet.tsx?t=...)`

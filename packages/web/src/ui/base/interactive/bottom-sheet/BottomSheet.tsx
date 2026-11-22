@@ -700,7 +700,13 @@ function Sheet({
             // 半截、静止到 settle 才被 startEnter 的 jump 拽回，观感就是「先弹出半截
             // → 缩回 → 再弹出」。height/hasPeek 已更新，startEnter 的定位即最终档。
             if (!enterDoneRef.current) {
-                y.jump(closedY())
+                const closed = closedY()
+                y.jump(closed)
+                // **必须同步写 style**：y.jump 只更新 motion value，transform 的落 DOM
+                // 走 motion 自己的帧循环（下一帧才写）。RO 当帧 paint 的还是露头布局，
+                // 生产冷态下正文渲染的长任务把这一帧拉长成上百毫秒的静止闪烁（2026-11-22
+                // 用户强刷实锤「更明显了」）。值相同，motion 下一帧按自己的模板覆写无害
+                sheet.style.transform = `translateY(${closed}px)`
                 return
             }
             // 展开档固定在 0，不需要动；peek 档要按新高度重算（内容变短到两档重合时归位）
