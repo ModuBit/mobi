@@ -33,6 +33,8 @@ antd css-injs 对 mask 的规则是「`:where(hashId)` + **两级类**」形态�
 
 ## 素材坑
 
+- **生产浏览器被 SW waiting 锁旧 bundle（2026-11-22 大坑）**：registerSW 是半自动更新——新 SW install 后只亮「新版本」按钮，用户不点就一直跑旧版；生产 CSSOM 里甚至查不到新规则。**在生产 tab 验证/复现用户问题前必须先 unregister SW + caches.delete + reload，并核对页面 `web-*.css` 文件名 = 磁盘 dist 最新产物**。教训全文见全局 memory `feedback_visual-effects-self-verify-real-bundle`。
+- **动效验收素材必须真实尺寸**：8×8 测试图验图片预览动效 = 图片本体不可见 = 没验；用 sips/canvas 造 ≥1000px 真图，或直接在 composer 附件区用 ant-image 缩略图开预览（不必真发消息建会话）。
 - **ClearStateButton 的 antd Drawer 只在移动端触发**（PC 是 Popconfirm 无 mask）——验 Drawer 须切移动视口。
 - **dormant seed 会话发消息会复活成新 spawn 会话**（tag 变 UUID、原 tag 行消失）：seed 会话上发消息验证渲染时，成功后应按 DB 里 `status='online'` 的新行 id 导航，别守着 seed 的 id。
 - **真实上传链路的 user 消息 wire 形态是 `role:'user'` + content blocks 直出**（非 CLI raw 信封）——手造图片消息想渲染 UserBlocksView 附件层，照 upload 后 DB 里的形状（`{"role":"user","content":[{type:'image',...}]}`）。
