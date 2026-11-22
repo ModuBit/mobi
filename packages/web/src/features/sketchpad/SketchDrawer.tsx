@@ -397,10 +397,11 @@ export function SketchDrawer({
                    （面在播退场动画），不写就是把落点吞掉一整个动画时长；点在那 8px 边条上
                    还会再触发一次 requestDismiss */
                 data-state={phase === 'exit' ? 'closed' : 'open'}
-                /* 底色来自壳的 .mask（同一套 token）；PC 只挡交互不改视觉——把壳的
-                   默认档就地换成透明，背后消息保持原样可读。
+                /* 底色来自壳的 .mask（消费 --mobi-mask-bg 单源）；PC 只挡交互不改视觉——
+                   把壳的默认档就地换成透明并置零模糊（覆盖通道两变量成对给），背后消息
+                   保持原样可读、不被毛玻璃糊掉。
                    移动端点遮罩走同一条取消入口；PC 不接（停靠态遮罩只是挡交互，点它关闭会误伤） */
-                style={isMobile ? undefined : ({ '--sheet-mask-bg': 'transparent' } as CSSProperties)}
+                style={isMobile ? undefined : ({ '--sheet-mask-bg': 'transparent', '--sheet-mask-blur': '0px' } as CSSProperties)}
                 onClick={isMobile ? requestDismiss : undefined}
                 data-testid="sketch-mask"
             />

@@ -589,10 +589,12 @@ describe('画板 × 共享壳（视觉统一的接缝锁）', () => {
         const fullscreen = findFullscreenButton() as HTMLElement
         expect(fullscreen.className).toContain(sheetClass.iconBtn)
         expect(fullscreen.className).not.toContain(sheetClass.iconBtnBordered)
-        // PC 遮罩只挡交互不改视觉：壳的默认档被就地换成透明
+        // PC 遮罩只挡交互不改视觉：壳的默认档被就地换成透明，毛玻璃同步置零
+        // （覆盖通道两变量成对给，2026-11-22 mask 单源 + 毛玻璃）
         const mask = document.querySelector('[data-testid="sketch-mask"]') as HTMLElement
         expect(mask.className).toContain(sheetClass.mask)
         expect(mask.style.getPropertyValue('--sheet-mask-bg')).toBe('transparent')
+        expect(mask.style.getPropertyValue('--sheet-mask-blur')).toBe('0px')
         layer.remove()
     })
 })

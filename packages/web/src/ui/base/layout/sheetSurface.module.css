@@ -48,14 +48,15 @@
     --ease-standard: var(--mobi-ease-in-out);
 }
 
-/* 遮罩：**只管视觉**（底色 + 离场不拦指针），定位/层号归使用方——BottomSheet 是 fixed
-   贴视口，画板 PC 形态是 absolute 落在宿主层里，两套定位住不进同一个类。
-   明暗程度：默认档在此，使用方要改（如画板 PC 只挡交互不改视觉）就注入 --sheet-mask-bg */
+/* 遮罩：**只管视觉**（底色 + 毛玻璃 + 离场不拦指针），定位/层号归使用方——BottomSheet 是
+   fixed 贴视口，画板 PC 形态是 absolute 落在宿主层里，两套定位住不进同一个类。
+   底色/模糊消费 styles/mask.css 的 --mobi-mask-bg / --mobi-mask-blur 单源（双档主题
+   由变量自带）；使用方要改观感语义（如画板 PC 只挡交互不改视觉）经 --sheet-mask-bg /
+   --sheet-mask-blur 成对注入覆盖（置 transparent / 0px） */
 .mask {
-    background: var(--sheet-mask-bg, oklch(16% 0 0 / 0.34));
-}
-:global(html[data-theme='dark']) .mask {
-    background: var(--sheet-mask-bg, oklch(0% 0 0 / 0.52));
+    background: var(--sheet-mask-bg, var(--mobi-mask-bg));
+    -webkit-backdrop-filter: blur(var(--sheet-mask-blur, var(--mobi-mask-blur)));
+    backdrop-filter: blur(var(--sheet-mask-blur, var(--mobi-mask-blur)));
 }
 /* 离场途中：下层不再被遮罩拦截（使用方写 data-state='closed'——Radix 那套只覆盖它自己
    渲染的 Overlay，自渲染的遮罩得自己标） */

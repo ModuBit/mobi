@@ -22,8 +22,12 @@
  *    撑成半屏（2026-11-17）。交叉轴改居中是因为上游 .close 的负外边距用了
  *    `calc(16px * normal)`——本仓 --leading-body 是关键字 normal，整条 calc 失效，
  *    关闭钮实际顶对齐，比标题行心低约 6px（文字与图标对不齐）
+ *  - .overlay 底色/模糊改消费 styles/mask.css 的 --mobi-mask-bg / --mobi-mask-blur
+ *    单源（上游硬编码 oklch(10% 0 0 / .46) + blur(7px) 保留为变量缺失时的回落）：
+ *    与 BottomSheet / antd Modal·Drawer·图片预览同观感，模糊半径全局一处调
+ *    （2026-11-22 mask 统一 + 毛玻璃）
  */
-.overlay { position: fixed; inset: 0; z-index: var(--mobi-z-overlay, 50); background: oklch(10% 0 0 / .46); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+.overlay { position: fixed; inset: 0; z-index: var(--mobi-z-overlay, 50); background: var(--mobi-mask-bg, oklch(10% 0 0 / .46)); -webkit-backdrop-filter: blur(var(--mobi-mask-blur, 7px)); backdrop-filter: blur(var(--mobi-mask-blur, 7px)); }
 /* Centered with auto margins (like a native modal dialog) so transform stays free for the entrance spring. */
 .content { position: fixed; z-index: calc(var(--mobi-z-overlay, 50) + 1); inset: 0; width: min(calc(100vw - var(--space-8)), 440px); height: fit-content; max-height: calc(100vh - var(--space-8)); max-height: calc(100dvh - var(--space-8)); margin: auto; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-surface); background: var(--surface-raised); color: var(--foreground); box-shadow: var(--shadow-floating); }
 /* Motion animates both layers. Keyframes only run when DialogContent sits under a bare Radix root. */

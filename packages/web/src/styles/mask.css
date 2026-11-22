@@ -1,0 +1,39 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/* ==================== 浮层遮罩单源 ==================== */
+
+/* 全站带遮罩浮层（BottomSheet / antd Modal·Drawer·图片全屏预览 / shadcn Dialog 等）
+   的 mask 单源：底色 + 毛玻璃模糊半径各一个变量，双档主题各给值。
+   各组件的 mask 样式只消费这两个变量（直接用，或经 --sheet-mask-bg 系本地覆盖通道），
+   不再各自硬编码色值——此前三套并存（sheetSurface oklch 0.34/0.52 无模糊、
+   antd token 米白/炭黑 0.65 无模糊、shadcn dialog oklch .46 单档 blur 7px）。
+   新增浮层组件照此接入，禁止自定 mask 底色。
+
+   需要改观感的语义（如画板 PC 停靠「只挡交互不改视觉」）经本地覆盖通道注入
+   --sheet-mask-bg / --sheet-mask-blur（置 transparent / 0px 成对给）。
+
+   性能注意：backdrop-filter 的重绘成本随 blur 半径上升；BottomSheet 的 mask
+   opacity 随拖拽逐帧变化（backdrop 逐帧重算），移动端拖拽掉帧时优先下调
+   --mobi-mask-blur 而不是删模糊（模糊是分层信号，透明度只是压暗）。 */
+:root {
+    --mobi-mask-bg: oklch(16% 0 0 / 0.34);
+    --mobi-mask-blur: 8px;
+}
+
+html[data-theme='dark'] {
+    --mobi-mask-bg: oklch(0% 0 0 / 0.52);
+}
