@@ -30,7 +30,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from '@mobi/node-core/git/atomicWrite'
-import type { SkillScanRoots } from './skillScanner'
 
 /** lock 条目用到字段的子集（skills 包写侧其余字段原样保留） */
 export interface SkillLockEntry {
@@ -54,10 +53,11 @@ interface SkillLockFile {
 /**
  * scope → lock 路径（与 skillScanner 扫描层同一口径，杜绝 homedir 双真相源）：
  * global 走 scanRoots.userLockPath（缺省 ~/.agents/.skill-lock.json）；
- * workspace 走 <ws>/skills-lock.json。
+ * workspace 走 <ws>/skills-lock.json。只结构依赖 userLockPath 一项——
+ * scanner 消费本模块（读取器/路径单源），反向不引 scanner 避免文件级循环。
  */
 export function scopeLockPath(
-    roots: Pick<SkillScanRoots, 'userLockPath'>,
+    roots: { userLockPath: string },
     scope: { kind: 'global' } | { kind: 'workspace'; path: string },
 ): string {
     return scope.kind === 'global' ? roots.userLockPath : join(scope.path, 'skills-lock.json')
@@ -87,26 +87,22 @@ export interface LockCorrection {
 }
 
 /**
- * 安装后补正单个 skill 的 lock 条目：仅覆盖 GitHub 形态字段，其余（pluginName/
- * installedAt/updatedAt 等）原样保留。条目不存在（异常态：包刚装完必有条目）时
- * 以补正字段为基础新建，不静默丢弃。
+ * 安装后批量补正 lock 条目：仅覆盖 GitHub 形态字段，其余（pluginName/installedAt/
+ * updatedAt 等）原样保留；条目不存在（异常态：包刚装完必有条目）时以补正字段为
+ * 基础新建，不静默丢弃。整文件只读一次写一次——装 N 个不再 N 次全量读写，
+ * 读-改-写的竞态窗口也随之收敛到一次。
  */
-export async function patchSkillLockEntry(
+export async function patchSkillLockEntries(
     path: string,
-    skillName: string,
-    correction: LockCorrection,
+    corrections: Array<{ name: string; correction: LockCorrection }>,
 ): Promise<void> {
+    if (corrections.length === 0) return
     // 整文件读改写：顶层 version/dismissed/lastSelectedAgents 等非 skills 键原样保留。
     // 读-改-写非原子并发（与 skills 包自身的 lock 写入同级竞态面，安装为低频操作，接受）
     const lock = readSkillLockFile(path)
-    const prev = lock.skills[skillName] ?? {}
-    lock.skills[skillName] = {
-        ...prev,
-        source: correction.source,
-        sourceType: 'github',
-        sourceUrl: correction.sourceUrl,
-        skillPath: correction.skillPath,
-        skillFolderHash: correction.skillFolderHash,
+    for (const { name, correction } of corrections) {
+        const prev = lock.skills[name] ?? {}
+        lock.skills[name] = { ...prev, sourceType: 'github', ...correction }
     }
     await writeFileAtomic(path, `${JSON.stringify(lock, null, 2)}\n`)
 }

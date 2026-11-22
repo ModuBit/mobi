@@ -16,7 +16,8 @@
 
 import { describe, test, expect, afterEach } from 'vitest'
 import type { SkillSource } from 'skills'
-import { createSourceCache, mergeAvailableWithInstalled, repoShortName, searchRegistrySkills } from '../../../src/skills/skillInventoryClient'
+import { createSourceCache, mergeAvailableWithInstalled, searchRegistrySkills } from '../../../src/skills/skillInventoryClient'
+import { repoShortName } from '../../../src/skills/skillSourceFetcher'
 
 /**
  * 两步式安装的判定纯函数：repo 清单 × 已装清单 → 复选框数据源。

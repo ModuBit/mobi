@@ -476,11 +476,11 @@ export function SkillsSection() {
                 onToggle={detailSkill?.overrideable ? (enabled: boolean) => actions.toggle(detailSkill!, enabled, detailScope) : undefined}
                 toggling={detailSkill ? actions.isToggling(detailSkill.name) : false}
                 onUpdate={detailSkill?.tracked
-                    ? async () => actions.update(detailSkill!, detailScope)
+                    ? () => actions.update(detailSkill!, detailScope)
                     : undefined}
                 updating={detailSkill ? actions.isUpdating(detailSkill.name) : false}
                 onCheck={detailSkill?.tracked
-                    ? async () => actions.check(detailSkill!, detailScope)
+                    ? () => actions.check(detailSkill!, detailScope)
                     : undefined}
                 onDelete={detailSkill?.deletable
                     ? async () => {

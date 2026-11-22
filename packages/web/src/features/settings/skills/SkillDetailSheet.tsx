@@ -22,18 +22,17 @@
  * （sheet 关闭 → name 置 null → 请求停发）。sheet 本体即滚动区，正文不再限高内滚。
  */
 import { theme as antTheme } from 'antd'
-import { BookOpen, RefreshCw, SearchCheck, Trash2 } from 'lucide-react'
+import { BookOpen, SearchCheck, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import type { SkillFrontmatterMeta, SkillInfo } from '@mobi/shared'
+import type { SkillFrontmatterMeta, SkillInfo, SkillUpdateCheckStatus } from '@mobi/shared'
 import { isSkillShadowed } from '@mobi/shared'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
 import { HEIGHT_PENDING_ATTR } from '@/ui/base/layout/AutoHeightHost'
 import { sheetClass } from '@/ui/base/layout/sheetSurface'
 import { Markdown } from '@/ui/base/markdown/Markdown'
 import { Switch } from '@/ui/shadcn/switch/switch'
-import { Button } from '@/ui/base/interactive/button/Button'
 import { ConfirmMorph } from '@/ui/base/interactive/confirm-morph/ConfirmMorph'
 import { Skeleton } from '@/ui/shadcn/skeleton/skeleton'
 import { useSkillDetail } from '@/core/data/hooks/queries/useSkills'
@@ -165,11 +164,11 @@ export interface SkillDetailSheetProps {
     /** 启停（overrideable 行传入）；未传 = 只读行头部无开关 */
     onToggle?: (enabled: boolean) => void
     toggling?: boolean
-    /** 更新（tracked 行传入）：执行更新动作，返回是否成功（成功后 morph 走 done 态自动回落） */
-    onUpdate?: () => Promise<boolean> | void
+    /** 更新（tracked 行传入，与 onCheck 成对）：执行更新动作，返回是否成功（成功后 morph 走 done 态自动回落） */
+    onUpdate?: () => Promise<boolean>
     updating?: boolean
-    /** 检查更新（tracked 行传入）：返回三态；未传 = 不支持检查（直接显示旧版「更新」按钮） */
-    onCheck?: () => Promise<'up-to-date' | 'update-available' | 'unknown'>
+    /** 检查更新（tracked 行传入，与 onUpdate 成对）：返回三态 */
+    onCheck?: () => Promise<SkillUpdateCheckStatus>
     /** 卸载（deletable 行传入；ConfirmMorph 就地确认后调用，返回 true 关 sheet） */
     onDelete?: () => Promise<boolean>
     deleting?: boolean
@@ -183,8 +182,8 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
 
     // 检查更新的结果态（ConfirmMorph 的 prompt 数据源）：onOpen 取数回来写入，
     // morph 展开（confirming）时 prompt 即最终结果。换 skill 或重开 sheet 重置——
-    // 检查结果只对当前行当前时点有效
-    const [checkState, setCheckState] = useState<'idle' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
+    // 检查结果只对当前行当前时点有效。三态枚举单源 = shared SkillUpdateCheckStatus
+    const [checkState, setCheckState] = useState<'idle' | SkillUpdateCheckStatus>('idle')
     useEffect(() => { setCheckState('idle') }, [skill?.name, open])
     // idle 兜底 = 检查中：唯一读到该值的是 trigger 闭包里的 sr-only 播报（onOpen
     // loading 期间 prompt 不显示，展开时已有结果）
@@ -200,7 +199,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
     const current = detail?.skill ?? skill
     const shadowed = isSkillShadowed(current)
     const rows = metaRows(detail?.meta ?? {}, t)
-    const hasActions = Boolean(onUpdate) || Boolean(onDelete)
+    const hasActions = Boolean(onUpdate && onCheck) || Boolean(onDelete)
 
     return (
         // 不传可见 title（居中标题与头部名字重复）；sr-only title 供读屏（回落是通用「面板」，
@@ -261,7 +260,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
 
                 {hasActions && (
                     <Actions $token={token}>
-                        {onUpdate && (onCheck ? (
+                        {onUpdate && onCheck && (
                             // 检查更新复用 ConfirmMorph（2026-11-22 用户裁定，与卸载同件同感）：
                             // onOpen 异步前置（组件本地扩展 ⑥）——trigger 点击先转圈取数，
                             // 检查回来才 morph 展开问询（prompt 即三态结果）+ [更新][取消]；
@@ -281,7 +280,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                 /* 三操作互斥：启停/卸载执行中禁入口（自身 pending 由 morph 内管） */
                                 disabled={toggling || deleting}
                                 onOpen={async () => {
-                                    setCheckState(await Promise.resolve(onCheck()).catch(() => 'unknown' as const))
+                                    try { setCheckState(await onCheck()) } catch { setCheckState('unknown') }
                                 }}
                                 onStateChange={morphState => {
                                     // 收回即作废：下次展开的 trigger 闭包（sr-only 播报）从
@@ -294,12 +293,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                     if (!ok) throw new Error('skill update failed')
                                 }}
                             />
-                        ) : (
-                            <Button variant="secondary" size="sm" onClick={onUpdate} loading={updating} disabled={toggling || deleting}>
-                                <RefreshCw size={13} />
-                                {t('settings.skills.detail.update')}
-                            </Button>
-                        ))}
+                        )}
                         {onDelete && (
                             <ConfirmMorph
                                 label={t('settings.skills.detail.delete')}

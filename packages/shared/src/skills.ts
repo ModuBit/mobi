@@ -245,7 +245,7 @@ export type SkillUpdateCheckStatus = (typeof SKILL_UPDATE_CHECK_STATUSES)[number
 
 export const SkillUpdateCheckResponseSchema = z.object({
     status: z.enum(SKILL_UPDATE_CHECK_STATUSES),
-    /** 上游 tree sha（探测成功时携带；检测比对与更新后写 lock 复用同值） */
+    /** 上游 tree sha（探测成功时携带；更新后写 lock 的 skillFolderHash 是同一来源的 tree sha） */
     upstreamHash: z.string().optional(),
     /** status=unknown 时的原因（诊断透传，不面向用户文案） */
     reason: z.string().optional(),

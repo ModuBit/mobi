@@ -19,10 +19,10 @@
  * 覆盖：源解析、tree sha 定位、trees 投影与防御分支、快照解包与清理、上游 hash。
  */
 import { describe, test, expect, afterEach } from 'bun:test'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { createTempDir } from '@mobi/node-core/utils/tempDir'
 import {
     parseGithubSource,
     subtreeSha,
@@ -98,15 +98,17 @@ describe('fetchRepoTree', () => {
 
 /** 造真 tar.gz fixture（repo-name-HEAD/skills/demo/SKILL.md），喂给 codeload stub */
 function makeTarball(): { bytes: Uint8Array; topDir: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'mobi-tar-fx-'))
-    mkdirSync(join(dir, 'repo-name-HEAD', 'skills', 'demo'), { recursive: true })
-    writeFileSync(join(dir, 'repo-name-HEAD', 'skills', 'demo', 'SKILL.md'), '---\nname: demo\n---\nbody')
-    const gz = join(dir, 'fixture.tar.gz')
-    const packed = spawnSync('tar', ['-czf', gz, '-C', dir, 'repo-name-HEAD'], { encoding: 'utf8' })
-    if (packed.status !== 0) throw new Error(`fixture tar failed: ${packed.stderr}`)
-    const bytes = new Uint8Array(readFileSync(gz))
-    rmSync(dir, { recursive: true, force: true })
-    return { bytes, topDir: 'repo-name-HEAD' }
+    const temp = createTempDir('tar-fx')
+    try {
+        mkdirSync(join(temp.path, 'repo-name-HEAD', 'skills', 'demo'), { recursive: true })
+        writeFileSync(join(temp.path, 'repo-name-HEAD', 'skills', 'demo', 'SKILL.md'), '---\nname: demo\n---\nbody')
+        const gz = join(temp.path, 'fixture.tar.gz')
+        const packed = spawnSync('tar', ['-czf', gz, '-C', temp.path, 'repo-name-HEAD'], { encoding: 'utf8' })
+        if (packed.status !== 0) throw new Error(`fixture tar failed: ${packed.stderr}`)
+        return { bytes: new Uint8Array(readFileSync(gz)), topDir: 'repo-name-HEAD' }
+    } finally {
+        temp.dispose()
+    }
 }
 
 describe('fetchGithubSnapshot', () => {
@@ -133,13 +135,17 @@ describe('fetchGithubSnapshot', () => {
         expect(existsSync(snapshot.dir)).toBe(false)
 
         // tarball 顶层异常布局（两目录）→ 抛错并清理
-        const multi = mkdtempSync(join(tmpdir(), 'mobi-tar-multi-'))
-        mkdirSync(join(multi, 'a'), { recursive: true })
-        mkdirSync(join(multi, 'b'), { recursive: true })
-        const gz2 = join(multi, 'm.tar.gz')
-        spawnSync('tar', ['-czf', gz2, '-C', multi, 'a', 'b'], { encoding: 'utf8' })
-        const bytes2 = new Uint8Array(readFileSync(gz2))
-        rmSync(multi, { recursive: true, force: true })
+        const multi = createTempDir('tar-multi')
+        let bytes2: Uint8Array
+        try {
+            mkdirSync(join(multi.path, 'a'), { recursive: true })
+            mkdirSync(join(multi.path, 'b'), { recursive: true })
+            const gz2 = join(multi.path, 'm.tar.gz')
+            spawnSync('tar', ['-czf', gz2, '-C', multi.path, 'a', 'b'], { encoding: 'utf8' })
+            bytes2 = new Uint8Array(readFileSync(gz2))
+        } finally {
+            multi.dispose()
+        }
         stubFetch(url => url.includes('/git/trees/')
             ? new Response(JSON.stringify({ sha: 'c1', tree: [] }), { status: 200 })
             : new Response(bytes2, { status: 200 }))
@@ -148,10 +154,10 @@ describe('fetchGithubSnapshot', () => {
 })
 
 describe('fetchUpstreamHash', () => {
-    test('命中返回子树 sha 与 commit；上游无该目录返回 null', async () => {
+    test('命中返回子树 sha；上游无该目录返回 null', async () => {
         stubFetch(() => new Response(JSON.stringify({ sha: 'commitabc', tree: fakeTree.tree }), { status: 200 }))
         const hit = await fetchUpstreamHash('octocat/repo', 'skills/engineering/demo/SKILL.md')
-        expect(hit).toEqual({ upstreamHash: 'TREE_SHA_DEMO', commit: 'commitabc' })
+        expect(hit).toEqual({ upstreamHash: 'TREE_SHA_DEMO' })
 
         const miss = await fetchUpstreamHash('octocat/repo', 'skills/gone/SKILL.md')
         expect(miss.upstreamHash).toBeNull()

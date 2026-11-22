@@ -19,36 +19,36 @@
  * 目标字段覆盖、其余条目字段（pluginName/installedAt）原样保留。
  */
 import { describe, test, expect } from 'bun:test'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readSkillLockFile, scopeLockPath, patchSkillLockEntry } from '../../../src/skills/skillLock'
+import { createTempDir } from '@mobi/node-core/utils/tempDir'
+import { readSkillLockFile, scopeLockPath, patchSkillLockEntries } from '../../../src/skills/skillLock'
 
 describe('readSkillLockFile', () => {
     test('缺失/损坏 JSON/形状不对 → 空 skills 骨架；正常文件顶层键全量带回', () => {
-        const dir = mkdtempSync(join(tmpdir(), 'mobi-lock-fx-'))
+        const temp = createTempDir('lock-fx')
         try {
-            const missing = join(dir, 'none.json')
+            const missing = join(temp.path, 'none.json')
             expect(readSkillLockFile(missing)).toEqual({ skills: {} })
 
-            writeFileSync(join(dir, 'bad.json'), '{not json')
-            expect(readSkillLockFile(join(dir, 'bad.json'))).toEqual({ skills: {} })
+            writeFileSync(join(temp.path, 'bad.json'), '{not json')
+            expect(readSkillLockFile(join(temp.path, 'bad.json'))).toEqual({ skills: {} })
 
-            writeFileSync(join(dir, 'no-skills.json'), '{"version": 3}')
-            expect(readSkillLockFile(join(dir, 'no-skills.json'))).toEqual({ skills: {} })
+            writeFileSync(join(temp.path, 'no-skills.json'), '{"version": 3}')
+            expect(readSkillLockFile(join(temp.path, 'no-skills.json'))).toEqual({ skills: {} })
 
-            writeFileSync(join(dir, 'full.json'), JSON.stringify({
+            writeFileSync(join(temp.path, 'full.json'), JSON.stringify({
                 version: 3,
                 dismissed: ['x'],
                 lastSelectedAgents: ['claude-code'],
                 skills: { demo: { source: 'a/b' } },
             }))
-            const full = readSkillLockFile(join(dir, 'full.json'))
+            const full = readSkillLockFile(join(temp.path, 'full.json'))
             expect(full.skills.demo).toEqual({ source: 'a/b' })
             expect(full.dismissed).toEqual(['x'])
             expect(full.lastSelectedAgents).toEqual(['claude-code'])
         } finally {
-            rmSync(dir, { recursive: true, force: true })
+            temp.dispose()
         }
     })
 })
@@ -62,11 +62,11 @@ describe('scopeLockPath', () => {
     })
 })
 
-describe('patchSkillLockEntry', () => {
-    test('补正覆盖 GitHub 形态字段；pluginName/installedAt 等其余字段与顶层键保留', async () => {
-        const dir = mkdtempSync(join(tmpdir(), 'mobi-lock-patch-'))
+describe('patchSkillLockEntries', () => {
+    test('批量补正多条目一次写入：覆盖 GitHub 形态字段，pluginName/installedAt 等其余字段与顶层键保留', async () => {
+        const temp = createTempDir('lock-patch')
         try {
-            const lockPath = join(dir, '.skill-lock.json')
+            const lockPath = join(temp.path, '.skill-lock.json')
             writeFileSync(lockPath, JSON.stringify({
                 version: 3,
                 dismissed: ['keep-me'],
@@ -80,15 +80,21 @@ describe('patchSkillLockEntry', () => {
                         updatedAt: '2026-11-20T00:00:00.000Z',
                         unknownFutureField: 'keep',
                     },
+                    other: { source: 'old/other' },
                 },
             }))
 
-            await patchSkillLockEntry(lockPath, 'demo', {
+            const correction = {
                 source: 'octocat/repo',
                 sourceUrl: 'https://github.com/octocat/repo.git',
                 skillPath: 'skills/demo/SKILL.md',
                 skillFolderHash: 'TREE_SHA_1',
-            })
+            }
+            await patchSkillLockEntries(lockPath, [
+                { name: 'demo', correction },
+                // 条目不存在（异常态：包刚装完必有条目）→ 以补正字段为基础新建，不静默丢弃
+                { name: 'fresh', correction },
+            ])
 
             const after = JSON.parse(readFileSync(lockPath, 'utf-8'))
             expect(after.version).toBe(3)
@@ -103,8 +109,10 @@ describe('patchSkillLockEntry', () => {
                 installedAt: '2026-09-05T00:00:00.000Z',
                 unknownFutureField: 'keep',
             })
+            expect(after.skills.other).toEqual({ source: 'old/other' })
+            expect(after.skills.fresh).toMatchObject({ sourceType: 'github', ...correction })
         } finally {
-            rmSync(dir, { recursive: true, force: true })
+            temp.dispose()
         }
     })
 })

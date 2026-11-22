@@ -40,12 +40,12 @@
  */
 
 import { installSkills, listSkills, removeSkills, resolveSource, type SkillSource } from 'skills'
-import type { SkillAvailableInfo, SkillRegistrySkill } from '@mobi/shared'
+import type { SkillAvailableInfo, SkillRegistrySkill, SkillUpdateCheckResponse } from '@mobi/shared'
 import { readdirSync } from 'node:fs'
 import { relative, sep } from 'node:path'
 import { daemonLogger } from '../logger'
-import { fetchGithubSnapshot, fetchUpstreamHash, parseGithubSource, subtreeSha, type GithubSnapshot } from './skillSourceFetcher'
-import { patchSkillLockEntry } from './skillLock'
+import { fetchGithubSnapshot, fetchUpstreamHash, parseGithubSource, repoShortName, subtreeSha, type GithubSnapshot } from './skillSourceFetcher'
+import { patchSkillLockEntries, type LockCorrection } from './skillLock'
 import { parseSkillMd } from './skillScanner'
 
 // clone 回退路径的超时地板：skills 包默认 90s，弱网下 git 传输恒断流撞顶
@@ -77,11 +77,15 @@ export interface InstallSelectedResult {
     failed: Array<{ skill: string; error: string }>
 }
 
-/** 从 github url 提取 owner/repo 短名（与 listSkills 的 source 同形；非 github url 原样返回） */
-export function repoShortName(url: string): string {
-    // repo 名可含点（next.js、foo.bar）：只到路径分隔/结尾为止，再剥 `.git` 后缀
-    const m = url.match(/github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?(?:[/?#]|$)/)
-    return m ? `${m[1]}/${m[2]}` : url
+/** skills 包安装结果 → mobi 形状（installed 取登记名、failed 的 message 收窄为 error）。
+ *  直连与 clone 两条通道的产出同构收口在这一个函数 */
+function normalizeInstallResult(
+    result: { installed: ReadonlyArray<{ skill: string }>; failed: ReadonlyArray<{ skill: string; message: string }> },
+): InstallSelectedResult {
+    return {
+        installed: result.installed.map(t => t.skill),
+        failed: result.failed.map(f => ({ skill: f.skill, error: f.message })),
+    }
 }
 
 /** resolveSource 句柄缓存：available 阶段的克隆留给 install 复用（installSkills 直接吃
@@ -272,18 +276,22 @@ export interface SkillInstallScopeOptions {
  * lock 补正的 skillPath 来源：安装登记名是 frontmatter name（可能与目录名不同），
  * 只有解析 SKILL.md 才能把「装了什么」对回「repo 里在哪」。
  */
-function mapSkillNamesToRepoPaths(snapshot: GithubSnapshot): Map<string, string> {
+function mapSkillNamesToRepoPaths(snapshot: GithubSnapshot, wanted: ReadonlySet<string>): Map<string, string> {
     const result = new Map<string, string>()
     const walk = (dir: string) => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
-            if (!entry.isDirectory()) continue
-            // 与包 discover 的忽略集对齐，免扫描噪音
-            if (['node_modules', '.git', 'dist', 'build', '__pycache__'].includes(entry.name)) continue
-            walk(`${dir}/${entry.name}`)
+            if (wanted.size === result.size) return // 目标全命中，早停免扫全仓
+            if (entry.isDirectory()) {
+                // 与包 discover 的忽略集对齐，免扫描噪音
+                if (['node_modules', '.git', 'dist', 'build', '__pycache__'].includes(entry.name)) continue
+                walk(`${dir}/${entry.name}`)
+            } else if ((entry.isFile() || entry.isSymbolicLink()) && entry.name === 'SKILL.md') {
+                // 先判文件存在再解析——无 SKILL.md 的目录不再靠 ENOENT 异常驱动探测
+                // （symlink 也认：git archive 保留 symlink，readFileSync 跟随链接可读）
+                const parsed = parseSkillMd(`${dir}/SKILL.md`)
+                if (parsed) result.set(parsed.name, relative(snapshot.dir, dir).split(sep).join('/'))
+            }
         }
-        const md = `${dir}/SKILL.md`
-        const parsed = parseSkillMd(md)
-        if (parsed) result.set(parsed.name, relative(snapshot.dir, dir).split(sep).join('/'))
     }
     walk(snapshot.dir)
     return result
@@ -292,8 +300,9 @@ function mapSkillNamesToRepoPaths(snapshot: GithubSnapshot): Map<string, string>
 /**
  * GitHub 直连通道的 lock 补正：装好的 skill 逐个把 lock 条目写回上游形态
  * （source/sourceUrl/skillPath/skillFolderHash=tree sha），pluginName 等其余字段保留。
- * 单项定位不到（上游树无该目录）或写入失败只 warn 降级——安装本身已成功，
- * local 形态条目仍可被 clone 回退路径再次重装修正，不因补正失败误报安装失败。
+ * 定位不到的（上游树无该目录）逐条 warn 降级——安装本身已成功，local 形态条目
+ * 仍可被 clone 回退路径再次重装修正，不因补正失败误报安装失败；定位到的整批
+ * 一次写入（单次读改写，见 patchSkillLockEntries）。
  */
 async function correctLockEntries(
     snapshot: GithubSnapshot,
@@ -301,8 +310,8 @@ async function correctLockEntries(
     options: SkillInstallScopeOptions,
 ): Promise<void> {
     if (installedNames.length === 0) return
-    const lockPath = options.lockPath
-    const nameToPath = mapSkillNamesToRepoPaths(snapshot)
+    const nameToPath = mapSkillNamesToRepoPaths(snapshot, new Set(installedNames))
+    const corrections: Array<{ name: string; correction: LockCorrection }> = []
     for (const name of installedNames) {
         const skillPath = nameToPath.get(name)
         const hash = skillPath ? subtreeSha(snapshot.tree, skillPath) : null
@@ -310,16 +319,20 @@ async function correctLockEntries(
             daemonLogger.warn(`[skills] lock 补正缺上游定位（skill=${name}），保留 local 形态条目`)
             continue
         }
-        try {
-            await patchSkillLockEntry(lockPath, name, {
+        corrections.push({
+            name,
+            correction: {
                 source: `${snapshot.owner}/${snapshot.repo}`,
                 sourceUrl: `https://github.com/${snapshot.owner}/${snapshot.repo}.git`,
                 skillPath: `${skillPath}/SKILL.md`,
                 skillFolderHash: hash,
-            })
-        } catch (error) {
-            daemonLogger.warn(`[skills] lock 补正写入失败（skill=${name}）：${String(error)}`)
-        }
+            },
+        })
+    }
+    try {
+        await patchSkillLockEntries(options.lockPath, corrections)
+    } catch (error) {
+        daemonLogger.warn(`[skills] lock 补正写入失败：${String(error)}`)
     }
 }
 
@@ -340,11 +353,9 @@ async function installViaGithubSnapshot(
             ...toSkillsCallOptions(options),
             ...(skillNames ? { skills: skillNames } : {}),
         })
-        await correctLockEntries(snapshot, result.installed.map(t => t.skill), options)
-        return {
-            installed: result.installed.map(t => t.skill),
-            failed: result.failed.map(f => ({ skill: f.skill, error: f.message })),
-        }
+        const normalized = normalizeInstallResult(result)
+        await correctLockEntries(snapshot, normalized.installed, options)
+        return normalized
     } finally {
         snapshot.dispose()
     }
@@ -375,10 +386,7 @@ export async function installSelectedSkills(
             ...toSkillsCallOptions(options),
             ...(skillNames ? { skills: skillNames } : {}),
         })
-        return {
-            installed: result.installed.map(t => t.skill),
-            failed: result.failed.map(f => ({ skill: f.skill, error: f.message })),
-        }
+        return normalizeInstallResult(result)
     })
 }
 
@@ -473,22 +481,15 @@ export async function reinstallSkill(
             ...toSkillsCallOptions(options),
             skills: [name],
         })
-        result = {
-            installed: fallback.installed.map(t => t.skill),
-            failed: fallback.failed.map(f => ({ skill: f.skill, error: f.message })),
-        }
+        result = normalizeInstallResult(fallback)
     }
     if (result.installed.includes(name)) return { ok: true }
     const failure = result.failed.find(f => f.skill === name)
     return { ok: false, error: failure?.error ?? 'update failed' }
 }
 
-/** 检测更新三态（与 shared SkillUpdateCheckResponse 同形） */
-export interface SkillUpdateCheckOutcome {
-    status: 'up-to-date' | 'update-available' | 'unknown'
-    upstreamHash?: string
-    reason?: string
-}
+/** 检测更新三态（wire 契约单源：shared SkillUpdateCheckResponse 的类型别名） */
+export type SkillUpdateCheckOutcome = SkillUpdateCheckResponse
 
 /**
  * 检测更新（spec 票 04）：上游 skill 子树 tree sha vs lock.skillFolderHash。

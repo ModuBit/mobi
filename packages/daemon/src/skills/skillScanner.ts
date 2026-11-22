@@ -36,6 +36,7 @@ import { ALL_BUNDLED_PLUGIN_NAMES, bundledPluginPath } from '@mobi/node-core/run
 import type { BundledSkillInfo, SkillInfo, SkillOverrideState, SkillSettingsLayer, SkillSource } from '@mobi/shared'
 import { SKILL_OVERRIDE_STATES, skillNameKey } from '@mobi/shared'
 import { resolveScope, scopeView, type SkillScope } from './skillScope'
+import { readSkillLockFile, scopeLockPath, type SkillLockEntry } from './skillLock'
 
 /** 扫描根（生产缺省值见 defaultSkillScanRoots；测试注入 fixture） */
 export interface SkillScanRoots {
@@ -47,11 +48,6 @@ export interface SkillScanRoots {
     pluginDirs: string[]
     /** managed settings 路径（可能不存在；缺省按平台已知路径探测） */
     managedSettingsPath?: string
-}
-
-/** skills CLI lock 文件形状（两把 lock 共用；只取用到的字段） */
-interface SkillLockFile {
-    skills: Record<string, { source?: string; sourceType?: string; pluginName?: string }>
 }
 
 /** macOS / Linux 的 managed settings 已知路径（不存在即跳过该层） */
@@ -233,22 +229,11 @@ function resolveSymlinkTarget(mdPath: string): string | null {
     return existsSync(mdPath) ? mdPath : null
 }
 
-/** 读 skills CLI lock（文件缺失/坏 JSON → 空） */
-function readLock(path: string): SkillLockFile {
-    try {
-        if (!existsSync(path)) return { skills: {} }
-        const parsed = JSON.parse(readFileSync(path, 'utf-8')) as SkillLockFile
-        return parsed?.skills && typeof parsed.skills === 'object' ? parsed : { skills: {} }
-    } catch {
-        return { skills: {} }
-    }
-}
-
 /** 组装 SkillInfo 公共字段 */
 function toSkillInfo(
     entry: ScannedEntry,
     source: SkillSource,
-    lockEntry: SkillLockFile['skills'][string] | undefined,
+    lockEntry: SkillLockEntry | undefined,
     layers: OverrideLayers,
     ownLayer: SkillSettingsLayer | null,
 ): SkillInfo {
@@ -298,7 +283,7 @@ function workspaceLayers(roots: SkillScanRoots, wsPath: string): OverrideLayers 
 /** global 视角清单：个人 + synced（插件携带已归类系统视角，见 listBundledPluginSkills） */
 export function listGlobalSkills(roots: SkillScanRoots): SkillInfo[] {
     const layers = globalLayers(roots)
-    const userLock = readLock(roots.userLockPath)
+    const userLock = readSkillLockFile(roots.userLockPath)
     const skillsDir = scopeView(roots, { kind: 'global' }).skillRoot
 
     const personal = scanSkillDirectory(skillsDir)
@@ -374,7 +359,7 @@ export function findBundledPluginSkill(roots: SkillScanRoots, name: string): Ski
 /** workspace 视角清单：该项目目录下的 project skill（被 personal 同名遮蔽的不返回） */
 export function listWorkspaceSkills(roots: SkillScanRoots, wsPath: string): SkillInfo[] {
     const layers = workspaceLayers(roots, wsPath)
-    const lock = readLock(join(wsPath, 'skills-lock.json'))
+    const lock = readSkillLockFile(scopeLockPath(roots, { kind: 'workspace', path: wsPath }))
 
     return projectSkillEntries(roots, wsPath, personalSkillKeys(roots))
         .map(e => toSkillInfo(e, 'project', lock.skills[e.parsed.name], layers, 'project'))

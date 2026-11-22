@@ -25,9 +25,11 @@
  * 产出形态与 clone 路径的差异由编排层（skillInventoryClient）做 lock 补正抹平，
  * 本模块只管「取」：树、快照目录、tree sha。
  */
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { createWriteStream, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { createTempDir } from '@mobi/node-core/utils/tempDir'
 
 /** GitHub API 基址与认证（env 可覆盖镜像；token 可选，缺省走匿名 60 次/h 配额） */
@@ -38,15 +40,25 @@ function githubToken(): string | undefined {
     return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined
 }
 
-/** 从 github url 提取 owner/repo 短名（与 listSkills 的 source 同形；非 github url 返回 null） */
+/** 从 github url 提取 owner/repo 短名（与 listSkills 的 source 同形；非 github url 原样返回）。
+ *  clone 路径（resolveRepoSkills 写 lock source）与直连通道（parseGithubSource）共用——
+ *  两通道产出的同构靠同一解析器构造，不靠两份正则巧合一致 */
+export function repoShortName(url: string): string {
+    // repo 名可含点（next.js、foo.bar）：只到路径分隔/结尾为止，再剥 `.git` 后缀
+    const m = url.match(/github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?(?:[/?#]|$)/)
+    return m ? `${m[1]}/${m[2]}` : url
+}
+
+/** 判别 GitHub 源并给出 owner/repo（非 GitHub 源返回 null）。url 形态复用 repoShortName
+ *  单源解析；owner/repo 两段短名（lock source 键形态）自带分隔 */
 export function parseGithubSource(source: string): { owner: string; repo: string } | null {
-    const https = source.match(/^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s#]+?)(?:\.git)?(?:\/.*)?$/)
-    if (https) return { owner: https[1], repo: https[2] }
-    const ssh = source.match(/^git@github\.com:([^/\s]+)\/([^/\s#]+?)(?:\.git)?$/)
-    if (ssh) return { owner: ssh[1], repo: ssh[2] }
-    const short = source.match(/^([\w.-]+)\/([\w.-]+)$/)
-    if (short) return { owner: short[1], repo: short[2] }
-    return null
+    const short = repoShortName(source)
+    if (short !== source) {
+        const [owner, repo] = short.split('/')
+        return owner && repo ? { owner, repo } : null
+    }
+    const m = source.match(/^([\w.-]+)\/([\w.-]+)$/)
+    return m ? { owner: m[1], repo: m[2] } : null
 }
 
 /** trees API 条目（用到字段的子集） */
@@ -64,11 +76,24 @@ export interface RepoTree {
     tree: TreeEntry[]
 }
 
+/** 同 repo 的 in-flight trees 请求合并：同一时刻的重复调用共享一次网络与配额。
+ *  settle 即出表、不做 TTL 缓存——检测更新始终拿实时树 */
+const inflightTrees = new Map<string, Promise<RepoTree>>()
+
 /**
  * 拉仓库文件树（1 个 API 配额请求）。检测更新与安装共用；
  * truncated（>10 万条目/7MB）时树不完整——skill 仓库达不到，防御性抛错交由调用方回退。
  */
 export async function fetchRepoTree(owner: string, repo: string): Promise<RepoTree> {
+    const key = `${owner}/${repo}`
+    const pending = inflightTrees.get(key)
+    if (pending) return pending
+    const created = fetchRepoTreeOnce(owner, repo).finally(() => inflightTrees.delete(key))
+    inflightTrees.set(key, created)
+    return created
+}
+
+async function fetchRepoTreeOnce(owner: string, repo: string): Promise<RepoTree> {
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' }
     const token = githubToken()
     if (token) headers.Authorization = `Bearer ${token}`
@@ -108,6 +133,17 @@ export interface GithubSnapshot {
     dispose: () => void
 }
 
+/** tar 解包子进程异步等待（daemon 事件循环不被解包卡住；错误透传 stderr） */
+function extractTar(gzPath: string, dest: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+        const proc = spawn('tar', ['-xzf', gzPath, '-C', dest])
+        let stderr = ''
+        proc.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
+        proc.on('error', reject)
+        proc.on('close', code => (code === 0 ? resolve() : reject(new Error(`tar extract failed: ${stderr}`))))
+    })
+}
+
 /**
  * 取整仓快照：trees（树 + sha）+ codeload tarball（免配额整仓压缩包）→ 解包为本地目录。
  * 任一请求失败即抛错——调用方（install/reinstall 编排）据此回退 git clone 路径。
@@ -117,26 +153,25 @@ export async function fetchGithubSnapshot(source: string): Promise<GithubSnapsho
     if (!parsed) throw new Error(`not a github source: ${source}`)
     const { owner, repo } = parsed
 
-    const [tree, tarball] = await Promise.all([
+    const [tree, res] = await Promise.all([
         fetchRepoTree(owner, repo),
         fetch(`${CODELOAD_BASE}/${owner}/${repo}/tar.gz/HEAD`, {
             signal: AbortSignal.timeout(60_000),
-        }).then(async res => {
-            if (!res.ok) throw new Error(`codeload ${res.status} for ${owner}/${repo}`)
-            return new Uint8Array(await res.arrayBuffer())
         }),
     ])
+    if (!res.ok) throw new Error(`codeload ${res.status} for ${owner}/${repo}`)
+    if (!res.body) throw new Error(`codeload empty body for ${owner}/${repo}`)
 
     // tar 包落盘后系统 tar 解包（macOS/Linux/Win10+ 均内置；node 无原生 tar，引库不值）。
-    // 临时目录落点与清理由 node-core tempDir 原语收口（OS 自清位置 + dispose 幂等 +
-    // 崩溃残留由 OS 定期回收兜底——详见 utils/tempDir.ts 头注释）
+    // 流式落盘（大 repo 不整包进内存）+ 异步等待解包子进程；临时目录落点与清理由
+    // node-core tempDir 原语收口（OS 自清位置 + dispose 幂等 + 崩溃残留由 OS 定期回收
+    // 兜底——详见 utils/tempDir.ts 头注释）
     const temp = createTempDir('skills')
     try {
         const gzPath = join(temp.path, 'repo.tar.gz')
-        writeFileSync(gzPath, tarball)
+        await pipeline(Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream), createWriteStream(gzPath))
         mkdirSync(join(temp.path, 'src'), { recursive: true })
-        const extracted = spawnSync('tar', ['-xzf', gzPath, '-C', join(temp.path, 'src')], { encoding: 'utf8' })
-        if (extracted.status !== 0) throw new Error(`tar extract failed: ${extracted.stderr}`)
+        await extractTar(gzPath, join(temp.path, 'src'))
         // tarball 顶层是 {repo}-{ref}/（实测 skills-HEAD/）——剥前缀取真实根
         const entries = readdirSync(join(temp.path, 'src'))
         if (entries.length !== 1) throw new Error(`unexpected tarball layout: ${entries.length} top-level entries`)
@@ -160,9 +195,9 @@ export async function fetchGithubSnapshot(source: string): Promise<GithubSnapsho
 export async function fetchUpstreamHash(
     source: string,
     skillPath: string,
-): Promise<{ upstreamHash: string | null; commit: string }> {
+): Promise<{ upstreamHash: string | null }> {
     const parsed = parseGithubSource(source)
     if (!parsed) throw new Error(`not a github source: ${source}`)
     const tree = await fetchRepoTree(parsed.owner, parsed.repo)
-    return { upstreamHash: subtreeSha(tree, skillPath), commit: tree.commit }
+    return { upstreamHash: subtreeSha(tree, skillPath) }
 }
