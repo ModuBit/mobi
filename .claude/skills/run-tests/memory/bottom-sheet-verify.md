@@ -118,6 +118,26 @@ surface 应消失。**盲区明示**：screencast 事件驱动帧率（实测 ~1
 桌面冷态实测数据（判形状用）：等待期底部 1/4 亮度恒 18-19；弹入 4 帧顶边 1310→1085→678→444
 （物理 px）；4x 节流下 DOM 布局露头瞬时 243px（t=134 帧 h=877/tf 旧值）但 paint 未现形。
 
+## 关闭动画验证（2026-11-22：运行中任务 → 任务详情抽屉实锤）
+
+**症状判读**：关闭（mask/Esc）零动画瞬间消失 = **消费方条件挂载短路离场动画**（`{data && <Sheet open>}`：
+close 置 null → 条件翻 false → 组件树直接卸载，AnimatePresence 没机会播）——问题在消费方接线，
+不在组件（恒挂载消费方如 SkillDetailSheet 动画正常）。修法 = hook 留块（close 后 sheetBlock
+保留、open 单独翻 false）+ 渲染点恒挂载（先例 useToolDetailDrawer 056bffdc）。
+
+**验证 recipe（生产构建 e2e 2224）**：
+1. 造素材：curl 直调 spawn 会话 + 发「用 Bash 后台跑 sleep 240（run_in_background true）」
+   → 会话页状态气泡（`[data-testid=status-pill-tasks]`「执行中 n/n」）出现即素材就绪
+   （sleep 60/90 太短，验证中途会完成导致面板消失——**用 240s**）
+2. 点气泡开 Popover（`[data-radix-popper-content-wrapper]`）→ 面板里的任务卡片**不是 button、
+   React 合成事件 `el.onclick` 查不到**（委托在根）——用文本定位 + CDP click(uid) 或
+   dispatchEvent(click, {bubbles,composed})
+3. 抽屉打开后探针逐帧记 `surface.style.transform`（含 `none`→0 折算）+ 卸载时刻，然后触发关闭：
+   mask = `[data-testid=bottom-sheet-overlay]` 合成 click；**Esc 必须 dispatchEvent 同源派发**
+   ——MCP press_key 与探针隔 MCP 往返延迟（实测 Esc 落在 4s 探针窗口之外，误判「Esc 不关」）
+4. 合格判据：≥3 个动画帧、transform 单调滑向屏下（maxTf > 起始 + 100）、卸载时刻在动画后
+   （修复前实锤 ~18ms 零动画帧直接卸载；修复后 mask 19 帧 325ms / Esc 43 帧 730ms）
+
 **两档把手验证靶子（无会话时）**：vite 动态 import 挂真组件——react/react-dom_client 的
 dep hash 各自独立（`curl /src/main.tsx` 逐个拿），`import('/src/.../BottomSheet.tsx?t=...)`
 拿最新模块。靶子 `<BottomSheet open peek title>` + 2000px 长内容 → BUTTON 把手、y=peekY。
