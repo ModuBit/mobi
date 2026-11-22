@@ -172,24 +172,25 @@ export interface SkillDetailSheetProps {
     onCheck?: () => Promise<'up-to-date' | 'update-available' | 'unknown'>
     /** 卸载（deletable 行传入；ConfirmMorph 就地确认后调用，返回 true 关 sheet） */
     onDelete?: () => Promise<boolean>
+    deleting?: boolean
 }
 
-export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, onDelete }: SkillDetailSheetProps) {
+export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, onDelete, deleting }: SkillDetailSheetProps) {
     const { token } = useToken()
     const { t } = useTranslation()
     // scope 恒有值、name 关闭时置 null（请求停发）——hook 无条件调用
     const { detail, isLoading } = useSkillDetail(skill?.name ?? null, scope)
 
-    // 检查更新的结果态（ConfirmMorph 的 prompt 数据源）：trigger 点击 → checking →
-    // 三态结果之一。换 skill 或重开 sheet 重置——检查结果只对当前行当前时点有效
-    const [checkState, setCheckState] = useState<'idle' | 'checking' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
+    // 检查更新的结果态（ConfirmMorph 的 prompt 数据源）：onOpen 取数回来写入，
+    // morph 展开（confirming）时 prompt 即最终结果。换 skill 或重开 sheet 重置——
+    // 检查结果只对当前行当前时点有效
+    const [checkState, setCheckState] = useState<'idle' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
     useEffect(() => { setCheckState('idle') }, [skill?.name, open])
-    const checkPrompt = checkState === 'checking' ? t('settings.skills.detail.checking')
-        : checkState === 'update-available' ? t('settings.skills.detail.updateToLatest')
+    // idle 兜底 = 检查中：唯一读到该值的是 trigger 闭包里的 sr-only 播报（onOpen
+    // loading 期间 prompt 不显示，展开时已有结果）
+    const checkPrompt = checkState === 'update-available' ? t('settings.skills.detail.updateToLatest')
         : checkState === 'up-to-date' ? t('settings.skills.detail.upToDate')
         : checkState === 'unknown' ? t('settings.skills.detail.undetectable')
-        // idle 兜底 = 检查中：展开边沿（confirming）即置 checking，唯一读到该值的是
-        // trigger 点击闭包里的 sr-only 播报——播「检查中」而非结果态文案
         : t('settings.skills.detail.checking')
 
     if (!skill) return null
@@ -219,7 +220,8 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                             <div onClick={e => e.stopPropagation()} role="presentation">
                                 <Switch
                                     checked={current.effectiveState !== 'off'}
-                                    disabled={toggling}
+                                    /* 启停/更新/卸载互斥：任一执行中，其余入口禁用（2026-11-22 用户裁定） */
+                                    disabled={toggling || updating || deleting}
                                     onCheckedChange={onToggle}
                                     aria-label={t('settings.skills.toggleAria', { name: current.name })}
                                 />
@@ -261,11 +263,10 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                     <Actions $token={token}>
                         {onUpdate && (onCheck ? (
                             // 检查更新复用 ConfirmMorph（2026-11-22 用户裁定，与卸载同件同感）：
-                            // trigger「检查更新」→ morph 出 prompt（检查中→三态结果）+ [更新][取消]
-                            // → 确认走内建 pending（更新中）/done（已更新）→ resultTimeout 后自动回
-                            // 「检查更新」trigger；取消/外点/Escape 同样收回。检查请求挂在
-                            // onStateChange 的 confirming 边沿——组件没有 before-open 钩子，边沿触发
-                            // 是受控回调的标准接法
+                            // onOpen 异步前置（组件本地扩展 ⑥）——trigger 点击先转圈取数，
+                            // 检查回来才 morph 展开问询（prompt 即三态结果）+ [更新][取消]；
+                            // 确认走内建 pending（更新中）/done（已更新）→ resultTimeout 后自动
+                            // 回 trigger；取消/外点/Escape 同样收回
                             <ConfirmMorph
                                 // 换 skill 或重开 sheet 强制重挂回 idle（morph 内部态不随外部重置）
                                 key={`${skill.name}-${open}`}
@@ -277,16 +278,15 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                 doneLabel={t('settings.skills.detail.updated')}
                                 tone="neutral"
                                 confirmTimeout={0}
+                                /* 三操作互斥：启停/卸载执行中禁入口（自身 pending 由 morph 内管） */
+                                disabled={toggling || deleting}
+                                onOpen={async () => {
+                                    setCheckState(await Promise.resolve(onCheck()).catch(() => 'unknown' as const))
+                                }}
                                 onStateChange={morphState => {
-                                    if (morphState === 'confirming') {
-                                        if (checkState === 'checking') return
-                                        setCheckState('checking')
-                                        void Promise.resolve(onCheck()).then(setCheckState)
-                                    } else if (morphState === 'idle') {
-                                        // 收回即作废：下次展开的 trigger 闭包（sr-only 播报与
-                                        // prompt 首帧）不携带旧结果，从「检查中…」起步
-                                        setCheckState('idle')
-                                    }
+                                    // 收回即作废：下次展开的 trigger 闭包（sr-only 播报）从
+                                    // 「检查中…」起步，不携带旧结果（onOpen 会重新取数覆盖）
+                                    if (morphState === 'idle') setCheckState('idle')
                                 }}
                                 onConfirm={async () => {
                                     const ok = await onUpdate()
@@ -295,7 +295,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                 }}
                             />
                         ) : (
-                            <Button variant="secondary" size="sm" onClick={onUpdate} loading={updating}>
+                            <Button variant="secondary" size="sm" onClick={onUpdate} loading={updating} disabled={toggling || deleting}>
                                 <RefreshCw size={13} />
                                 {t('settings.skills.detail.update')}
                             </Button>
@@ -310,6 +310,8 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                 // 内层确认钮与外层 label 同词（卸载）：外「卸载」内「删除」读起来像两个动作
                                 confirmLabel={t('settings.skills.detail.delete')}
                                 pendingLabel={t('common.loading')}
+                                /* 三操作互斥：启停/更新执行中禁入口（自身 pending 由 morph 内管） */
+                                disabled={toggling || updating}
                                 onConfirm={onDelete}
                                 variant="raised"
                             />

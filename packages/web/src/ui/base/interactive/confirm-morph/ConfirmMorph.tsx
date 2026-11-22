@@ -29,6 +29,8 @@
 //   单源缺的 4 个（--tracking-body/--font-body/--accent-strong/--success）落组件 css 的
 //   :where(.root) 本地块（dropdown-menu 先例）
 // ⑤ariaLabel 透传到触发钮（icon-only label 场景的可访问名，select 自管件先例）
+// ⑥onOpen 异步前置（仅非受控）：trigger 点击先跑它——期间 trigger 转圈 disabled，完成才
+//   展开问询（skill「检查更新」先例：检查回来 prompt 即结果）；reject 留在 idle 不展开
 // 其余与上游一致；受控 state 语义保持。
 "use client";
 
@@ -77,6 +79,12 @@ export interface ConfirmMorphProps {
    * accent, for important actions that can be reversed. The resting button is neutral either way.
    */
   tone?: "danger" | "neutral";
+  /**
+   * 异步前置（仅非受控；本地扩展 ⑥）：trigger 点击先跑它——期间 trigger 转圈并 disabled，
+   * resolve 后才展开问询（prompt 此时应是最终内容），reject 留在 idle 不展开。
+   * 用在「展开前需要先取数」的场景（如检查更新）；受控模式下忽略。
+   */
+  onOpen?: () => Promise<unknown>;
   /** `press` confirms on a press. `hold` asks for a press held for `holdDuration`. `countdown` confirms, then counts down `countdown` seconds that Cancel or Escape can still stop. */
   confirmMode?: ConfirmMorphMode;
   /** Milliseconds the confirm button must be held in `hold` mode. */
@@ -206,7 +214,7 @@ function Seconds({ value, reduced }: { value: number; reduced: boolean }) {
 export function ConfirmMorph({
   label, icon, prompt, confirmLabel, cancelLabel, pendingLabel, doneLabel, errorLabel,
   retryLabel, undoLabel, undoingLabel, tone = "danger", confirmMode = "press", holdDuration = 1000, countdown = 3, countdownLabel,
-  onConfirm, onUndo, onCancel, state: stateProp, defaultState = "idle", onStateChange, confirmTimeout = 6000, resultTimeout = 5000, cancelOnOutsidePress = true,
+  onConfirm, onUndo, onCancel, onOpen, state: stateProp, defaultState = "idle", onStateChange, confirmTimeout = 6000, resultTimeout = 5000, cancelOnOutsidePress = true,
   disabled = false, className, ariaLabel, variant = "raised", ref,
 }: ConfirmMorphProps) {
   const { t } = useTranslation();
@@ -231,6 +239,8 @@ export function ConfirmMorph({
   const [inner, setInner] = useState<ConfirmMorphState>(defaultState);
   const state = stateProp ?? inner;
   const [working, setWorking] = useState<"confirm" | "undo">("confirm");
+  // onOpen 异步前置进行中（trigger 转圈；不进 ConfirmMorphState——它是「问询前取数」，不是生命周期态）
+  const [opening, setOpening] = useState(false);
   const [counting, setCounting] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const faceKey: FaceKey = state === "confirming" && counting ? "counting" : state;
@@ -483,16 +493,31 @@ export function ConfirmMorph({
         <Part reduced={reduced} className={styles.status}><CircleAlert className={styles.alert} size={16} strokeWidth={1.75} aria-hidden="true" /><span className={styles.statusText}>{texts.error}</span></Part>
         <Part reduced={reduced}><button type="button" className={styles.secondary} data-autofocus onClick={() => void perform(working, "error")}>{texts.retry}</button></Part>
       </>;
-      default: return <Part reduced={reduced}><button type="button" className={styles.trigger} data-autofocus disabled={disabled} aria-label={ariaLabel}
-        onClick={() => { setAnnouncement(typeof shownPrompt === "string" ? shownPrompt : ""); go("confirming"); }}>
-        {icon && <span className={styles.icon} aria-hidden="true">{icon}</span>}
+      default: return <Part reduced={reduced}><button type="button" className={styles.trigger} data-autofocus disabled={disabled || opening} aria-label={ariaLabel}
+        onClick={() => {
+          // onOpen 异步前置（本地扩展 ⑥，仅非受控）：先取数再展开，期间 trigger 转圈；
+          // reject 留在 idle 不展开。askedAt 基准由 go("confirming") 在真正展开时置位
+          if (onOpen && !live.current.controlled) {
+            setOpening(true);
+            void (async () => {
+              try { await onOpen(); } catch { setOpening(false); return; }
+              setOpening(false);
+              setAnnouncement(typeof shownPrompt === "string" ? shownPrompt : "");
+              go("confirming");
+            })();
+            return;
+          }
+          setAnnouncement(typeof shownPrompt === "string" ? shownPrompt : "");
+          go("confirming");
+        }}>
+        {icon && <span className={styles.icon} aria-hidden="true">{opening ? <LoaderCircle className={styles.spinner} size={13} /> : icon}</span>}
         <span>{label}</span>
       </button></Part>;
     }
   })();
 
   return <div ref={rootRef} className={[styles.root, className].filter(Boolean).join(" ")} data-state={state} data-face={faceKey} data-tone={tone} data-mode={confirmMode} data-variant={variant}
-    data-disabled={disabled || undefined} tabIndex={-1} onKeyDown={onKeyDown} aria-busy={state === "pending" || undefined}
+    data-disabled={disabled || undefined} tabIndex={-1} onKeyDown={onKeyDown} aria-busy={state === "pending" || opening || undefined}
     onPointerEnter={() => { holds.current.hover = true; sync(); }} onPointerLeave={() => { holds.current.hover = false; sync(); }}
     onPointerCancel={() => { holds.current.hover = false; sync(); }}>
     <motion.div className={styles.surface} style={{ width }}>

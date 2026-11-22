@@ -60,18 +60,19 @@ vi.mock('react-i18next', () => ({
 // （自有测试也须关超时才能测）——此处以双击等价件替身，保留「两击确认」行为断言；
 // ConfirmMorph 自身契约由 tests/ui/base/ConfirmMorph.test.tsx 守护
 vi.mock('@/ui/base/interactive/confirm-morph/ConfirmMorph', () => ({
-    ConfirmMorph: function ConfirmMorphStub({ label, prompt, onStateChange, onConfirm }: { label: string; prompt?: unknown; onStateChange?: (s: string) => void; onConfirm?: () => unknown }) {
+    ConfirmMorph: function ConfirmMorphStub({ label, prompt, onOpen, onConfirm, disabled }: { label: string; prompt?: unknown; onOpen?: () => Promise<unknown>; onConfirm?: () => unknown; disabled?: boolean }) {
         const [armed, setArmed] = useState(false)
         return (
             <button
                 type="button"
                 data-testid="confirm-morph"
                 title={typeof prompt === 'string' ? prompt : undefined}
+                disabled={disabled}
                 onClick={() => {
                     if (armed) { void onConfirm?.(); return }
+                    // onOpen 异步前置（真实件本地扩展 ⑥）：取数完成才展开
+                    if (onOpen) { void Promise.resolve(onOpen()).then(() => setArmed(true)).catch(() => {}); return }
                     setArmed(true)
-                    // 检查更新复用本件：进入 confirming 边沿须通知（真实件行为），外部据此发检查请求
-                    onStateChange?.('confirming')
                 }}
             >
                 {armed ? (typeof prompt === 'string' ? prompt : `${label}?`) : label}
@@ -397,17 +398,17 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         return screen.findByPlaceholderText('settings.skills.installSearchPlaceholder')
     }
 
-    it('更新入口在详情 sheet（tracked 行）：检查更新（ConfirmMorph）→ prompt 结果 → 确认发起更新 + 成功 toast', async () => {
+    it('更新入口在详情 sheet（tracked 行）：检查更新（onOpen 取数）→ prompt 结果 → 确认发起更新 + 成功 toast', async () => {
         setup()
 
-        // 点 tracked 行 beta 开 sheet → trigger「检查更新」；点击 = morph 展开并触发检查请求
+        // 点 tracked 行 beta 开 sheet → trigger「检查更新」；点击先走 onOpen 取数，完成才展开
         fireEvent.click(screen.getByText('beta'))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
         await waitFor(() => {
             expect(mockCheckAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
         })
 
-        // 默认桩返回 update-available → prompt 落「可更新到最新」；再点（stub 二击=确认）发起更新
+        // 默认桩返回 update-available → 展开后 prompt 即「可更新到最新」；再点（stub 二击=确认）发起更新
         expect(await screen.findByText('settings.skills.detail.updateToLatest')).toBeTruthy()
         fireEvent.click(screen.getByText('settings.skills.detail.updateToLatest'))
         await waitFor(() => {
@@ -432,6 +433,20 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'unknown', reason: 'rate limited' } }))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
         expect(await screen.findByText('settings.skills.detail.undetectable')).toBeTruthy()
+    })
+
+    it('三操作互斥：启停进行中 → 检查更新与卸载入口均禁用', async () => {
+        setup()
+        // toggle pending（beta 行）
+        mockVisibility.isPending = true
+        mockVisibility.variables = { name: 'beta' }
+
+        fireEvent.click(screen.getByText('beta'))
+        const morphs = (await screen.findAllByTestId('confirm-morph')) as HTMLButtonElement[]
+        expect(morphs.length).toBe(2) // 检查更新 + 卸载
+        for (const m of morphs) expect(m.disabled).toBe(true)
+        mockVisibility.isPending = false
+        mockVisibility.variables = null
     })
 
     it('打字不触发请求（搜索/拉清单都要显式触发）', async () => {

@@ -489,6 +489,7 @@ export function SkillsSection() {
                         return ok
                     }
                     : undefined}
+                deleting={detailSkill ? actions.isDeleting(detailSkill.name) : false}
             />
         </Wrap>
     )

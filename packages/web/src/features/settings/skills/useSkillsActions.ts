@@ -141,5 +141,7 @@ export function useSkillsActions() {
         isToggling: (name: string) => visibility.isPending && visibility.variables?.name === name,
         /** 行级更新进行中 */
         isUpdating: (name: string) => updater.isPending && updater.variables?.name === name,
+        /** 行级卸载进行中 */
+        isDeleting: (name: string) => deletion.isPending && deletion.variables?.name === name,
     }
 }

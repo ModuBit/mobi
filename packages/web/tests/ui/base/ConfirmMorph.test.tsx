@@ -251,3 +251,39 @@ describe('uiarc ConfirmMorph hold / countdown 变体', () => {
         await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))
     })
 })
+
+describe('uiarc ConfirmMorph onOpen 异步前置（本地扩展 ⑥）', () => {
+    it('onOpen 进行中不展开：trigger 转圈 disabled、无 cancel/confirm 钮；resolve 后才展开', async () => {
+        let release!: () => void
+        const onOpen = vi.fn(() => new Promise<void>(resolve => { release = resolve }))
+        renderMorph({ onOpen })
+
+        fireEvent.click(screen.getByRole('button', { name: '删除项目' }))
+        // loading 窗口：问询面未出现，trigger 已 disabled
+        expect(screen.queryByRole('button', { name: 'uiarc.confirmMorph.cancel' })).toBeNull()
+        expect(screen.getByRole('button', { name: '删除项目' })).toBeDisabled()
+
+        await act(async () => { release() })
+        // resolve 后展开（首帧 prompt 即最终内容）
+        await waitFor(() => expect(screen.getByRole('button', { name: 'uiarc.confirmMorph.cancel' })).toBeInTheDocument())
+        expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('onOpen reject 留在 idle：不展开，trigger 恢复可用', async () => {
+        const onOpen = vi.fn(() => Promise.reject(new Error('boom')))
+        renderMorph({ onOpen })
+
+        fireEvent.click(screen.getByRole('button', { name: '删除项目' }))
+        await waitFor(() => expect(screen.getByRole('button', { name: '删除项目' })).toBeEnabled())
+        expect(screen.queryByRole('button', { name: 'uiarc.confirmMorph.cancel' })).toBeNull()
+        expect(onOpen).toHaveBeenCalledTimes(1)
+    })
+
+    it('不传 onOpen 行为不变：点击即展开（无 loading 中间相）', () => {
+        renderMorph()
+
+        fireEvent.click(screen.getByRole('button', { name: '删除项目' }))
+
+        expect(screen.getByRole('button', { name: 'uiarc.confirmMorph.cancel' })).toBeInTheDocument()
+    })
+})
