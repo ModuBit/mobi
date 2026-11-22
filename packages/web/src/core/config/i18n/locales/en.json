@@ -1084,9 +1084,9 @@
         "update": "Update",
         "delete": "Uninstall",
         "checkUpdate": "Check for updates",
-        "updateToLatest": "Update to latest",
-        "upToDateForce": "Up to date, force update",
-        "undetectableForce": "Cannot check, force update",
+        "updateToLatest": "Update available",
+        "upToDate": "Up to date",
+        "undetectable": "Cannot check for updates",
         "forceUpdateAria": "Force update skill {{name}}"
       }
     },

@@ -392,42 +392,48 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         return screen.findByPlaceholderText('settings.skills.installSearchPlaceholder')
     }
 
-    it('更新入口在详情 sheet（tracked 行）：检测 → 有更新 → 更新到最新 + 成功 toast，成功后回落已是最新', async () => {
+    it('更新入口在详情 sheet（tracked 行）：检查 → 结果态（状态文案+[更新][取消]）→ 更新成功回检查起点', async () => {
         setup()
 
-        // 点 tracked 行 beta 开 sheet → 三态按钮初始「检测更新」
+        // 点 tracked 行 beta 开 sheet → 初始「检查更新」
         fireEvent.click(screen.getByText('beta'))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
         expect(mockCheckAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
 
-        // 默认桩返回 update-available → 主按钮「更新到最新」；点击发起更新
-        const updateBtn = await screen.findByText('settings.skills.detail.updateToLatest')
+        // 默认桩返回 update-available → 状态文案 + [更新][取消]；点击「更新」发起更新
+        expect(await screen.findByText('settings.skills.detail.updateToLatest')).toBeTruthy()
+        const updateBtn = await screen.findByText('settings.skills.detail.update')
         fireEvent.click(updateBtn)
         await waitFor(() => {
             expect(mockUpdateAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
         })
         expect(mockMessage.success).toHaveBeenCalledWith('settings.skills.updated')
-        // 更新成功 → 按钮回落「已是最新，强制更新」
-        expect(await screen.findByText('settings.skills.detail.upToDateForce')).toBeTruthy()
+        // 更新成功 → 回到「检查更新」起点（两段式：状态与动作分离，不再停混合态）
+        expect(await screen.findByText('settings.skills.detail.checkUpdate')).toBeTruthy()
     })
 
-    it('检测三态：已是最新 / 无法检测均落强制更新文案（secondary 出口保留）', async () => {
+    it('检查结果「已是最新」：状态文案 + 强制更新出口保留；取消回检查起点', async () => {
         setup()
 
-        // up-to-date 分支
         fireEvent.click(screen.getByText('beta'))
         mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'up-to-date', upstreamHash: 'H' } }))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
-        expect(await screen.findByText('settings.skills.detail.upToDateForce')).toBeTruthy()
+        expect(await screen.findByText('settings.skills.detail.upToDate')).toBeTruthy()
+
+        // 取消 → 回检查起点
+        fireEvent.click(screen.getByText('common.cancel'))
+        expect(await screen.findByText('settings.skills.detail.checkUpdate')).toBeTruthy()
     })
 
-    it('检测三态：探测失败（unknown）落「无法检测，强制更新」', async () => {
+    it('检查结果「无法检测更新」（unknown）：状态文案 + 更新/取消仍在', async () => {
         setup()
 
         fireEvent.click(screen.getByText('beta'))
         mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'unknown', reason: 'rate limited' } }))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
-        expect(await screen.findByText('settings.skills.detail.undetectableForce')).toBeTruthy()
+        expect(await screen.findByText('settings.skills.detail.undetectable')).toBeTruthy()
+        expect(screen.getByText('settings.skills.detail.update')).toBeTruthy()
+        expect(screen.getByText('common.cancel')).toBeTruthy()
     })
 
     it('打字不触发请求（搜索/拉清单都要显式触发）', async () => {

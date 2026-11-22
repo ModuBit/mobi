@@ -1074,10 +1074,10 @@
         "compatibility": "环境要求",
         "update": "更新",
         "delete": "卸载",
-        "checkUpdate": "检测更新",
-        "updateToLatest": "更新到最新",
-        "upToDateForce": "已是最新，强制更新",
-        "undetectableForce": "无法检测，强制更新",
+        "checkUpdate": "检查更新",
+        "updateToLatest": "可更新到最新",
+        "upToDate": "已是最新",
+        "undetectable": "无法检测更新",
         "forceUpdateAria": "强制更新技能 {{name}}"
       }
     },

@@ -135,6 +135,14 @@ const Actions = styled.div<{ $token: Token }>`
     border-top: 1px solid ${p => p.$token.colorBorderSecondary};
 `
 
+/** 检查结果状态文案：吃行内余量靠左，按钮组贴右（左提示右操作的表单 footer 惯例） */
+const CheckResult = styled.div<{ $token: Token }>`
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    color: ${p => p.$token.colorTextSecondary};
+`
+
 /** 元数据行构建：undefined 字段整行不出现（「有才显示」收拢在此一处） */
 function metaRows(meta: SkillFrontmatterMeta, t: (k: string, opts?: Record<string, unknown>) => string): { key: string; value: string }[] {
     const rows: { key: string; value: string }[] = []
@@ -181,8 +189,9 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
     // scope 恒有值、name 关闭时置 null（请求停发）——hook 无条件调用
     const { detail, isLoading } = useSkillDetail(skill?.name ?? null, scope)
 
-    // 检测更新状态机：idle（初始「检测更新」）→ 三态（有更新 / 已是最新 / 无法检测）。
-    // 换 skill 或重开 sheet 重置 idle——检测结果只对当前行当前时点有效
+    // 检查更新两段式状态机：idle（初始「检查更新」）→ 结果态（update-available /
+    // up-to-date / unknown：状态文案 + [更新] [取消]）→ 成功或取消回 idle。
+    // 换 skill 或重开 sheet 重置 idle——检查结果只对当前行当前时点有效
     const [checkState, setCheckState] = useState<'idle' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
     useEffect(() => { setCheckState('idle') }, [skill?.name, open])
 
@@ -254,9 +263,9 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                 {hasActions && (
                     <Actions $token={token}>
                         {onUpdate && (onCheck ? (
-                            // 三态更新按钮（skill-update-rewrite）：idle = 检测更新；
-                            // update-available = 更新到最新（主按钮）；up-to-date / unknown =
-                            // 强制更新（secondary，检测不可用或不必要时仍保留直达更新的出口）
+                            // 两段式检查更新（2026-11-22 用户裁定，交互对齐卸载的就地确认）：
+                            // idle = 检查更新；结果态 = 状态文案（左）+ [更新] [取消]（右）——
+                            // 状态与动作分离；更新成功或取消都回 idle 起点
                             checkState === 'idle' ? (
                                 <Button variant="secondary" size="sm"
                                     loading={checking}
@@ -266,25 +275,32 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                     <SearchCheck size={13} />
                                     {t('settings.skills.detail.checkUpdate')}
                                 </Button>
-                            ) : checkState === 'update-available' ? (
-                                <Button variant="primary" size="sm"
-                                    loading={updating}
-                                    onClick={async () => { if (await onUpdate()) setCheckState('up-to-date') }}
-                                >
-                                    <RefreshCw size={13} />
-                                    {t('settings.skills.detail.updateToLatest')}
-                                </Button>
                             ) : (
-                                <Button variant="secondary" size="sm"
-                                    loading={updating}
-                                    onClick={async () => { if (await onUpdate()) setCheckState('up-to-date') }}
-                                    aria-label={t('settings.skills.detail.forceUpdateAria', { name: skill.name })}
-                                >
-                                    <RefreshCw size={13} />
-                                    {t(checkState === 'up-to-date'
-                                        ? 'settings.skills.detail.upToDateForce'
-                                        : 'settings.skills.detail.undetectableForce')}
-                                </Button>
+                                <>
+                                    <CheckResult $token={token}>
+                                        {t(checkState === 'update-available'
+                                            ? 'settings.skills.detail.updateToLatest'
+                                            : checkState === 'up-to-date'
+                                                ? 'settings.skills.detail.upToDate'
+                                                : 'settings.skills.detail.undetectable')}
+                                    </CheckResult>
+                                    {/* update-available 主色；已是最新/无法检测 = 强制更新语义（secondary 保留出口） */}
+                                    <Button
+                                        variant={checkState === 'update-available' ? 'primary' : 'secondary'}
+                                        size="sm"
+                                        loading={updating}
+                                        onClick={async () => { if (await onUpdate()) setCheckState('idle') }}
+                                        aria-label={checkState === 'update-available'
+                                            ? undefined
+                                            : t('settings.skills.detail.forceUpdateAria', { name: skill.name })}
+                                    >
+                                        <RefreshCw size={13} />
+                                        {t('settings.skills.detail.update')}
+                                    </Button>
+                                    <Button variant="secondary" size="sm" disabled={updating} onClick={() => setCheckState('idle')}>
+                                        {t('common.cancel')}
+                                    </Button>
+                                </>
                             )
                         ) : (
                             <Button variant="secondary" size="sm" onClick={onUpdate} loading={updating}>
