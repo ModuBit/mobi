@@ -42,6 +42,35 @@ export function svgToDataUrl(svg: string): string {
     return `data:image/svg+xml,${encodeURIComponent(svg)}`
 }
 
+/**
+ * 把 SVG 里的 HTML void 元素规整为 XML 自闭合形态。
+ *
+ * 为何必须：mermaid（securityLevel:'strict'）的 label 经 DOMPurify 按 **HTML** 语法序列化，
+ * foreignObject 内的换行是裸 `<br>`（HTML void 元素无闭合斜杠）；而 data URL 的 SVG 被
+ * 浏览器按 **XML** 解析——裸 `<br>` 是未闭合开标签，整个图 XML 非法，`<img>` 加载失败
+ * （naturalWidth=0，页面上视觉消失）。含 `<br/>` 多行 label 的图全炸、单行 label 图才能
+ * 渲染（2026-11-20 E2E 实锤：`Unexpected closing tag: p != br`）。幂等：已自闭合的标签原样通过。
+ */
+const HTML_VOID_TAG_RE = /<(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)((?:"[^"]*"|'[^']*'|[^>"'])*)\/?>/g
+export function selfCloseHtmlVoidElements(svg: string): string {
+    return svg.replace(HTML_VOID_TAG_RE, '<$1$2/>')
+}
+
+/**
+ * 把 SVG 根的 `width="100%"` 换成 viewBox 固有宽。
+ *
+ * 为何必须：`width="100%"` 的 SVG 作为 `<img>` 没有固有宽度；而聊天气泡宽度由内容决定、
+ * 内容 img 又 `max-width:100%` 依赖父宽——双向死锁，气泡塌成 0×0，图完全不可见
+ * （2026-11-20 E2E 实锤：仅 mermaid 气泡 bodyW=0，其余消息全部正常）。换成 viewBox 宽后
+ * img 获得固有尺寸，气泡正常撑开，`max-width:100%` 仍负责窄屏收缩。
+ */
+export function pinSvgRootWidth(svg: string): string {
+    const viewBox = svg.match(/viewBox="([-\d.eE]+) ([-\d.eE]+) ([-\d.eE]+) ([-\d.eE]+)"/)
+    const w = viewBox ? Number(viewBox[3]) : undefined
+    if (!w || !Number.isFinite(w) || w <= 0) return svg
+    return svg.replace(/(<svg[^>]*?)\swidth="100%"/, `$1 width="${w}"`)
+}
+
 // code → 渲染结果缓存。decoration 每次事务都 recompute，缓存命中时直接注入 img，不重跑 dagre。
 // 仅 code 真正变化（用户编辑该块）时才 miss → 异步重算。上限 50 简单 LRU（svg data URL 可达数十 KB）。
 const SVG_CACHE_CAP = 50
@@ -68,7 +97,7 @@ export function ensureRendered(code: string): Promise<void> {
     }
     const p = loadMermaid()
         .then((mermaid) => mermaid.render(id, code))
-        .then(({ svg }) => { setSvgCache(code, svgToDataUrl(svg)) })
+        .then(({ svg }) => { setSvgCache(code, svgToDataUrl(pinSvgRootWidth(selfCloseHtmlVoidElements(svg)))) })
         .catch((e: unknown) => { errorCache.set(code, e instanceof Error ? e.message : String(e)) })
         .finally(cleanupTemp)
     inflight.set(code, p)
