@@ -85,16 +85,18 @@ describe('useToolDetailDrawer', () => {
         const { result } = renderHook(() => useToolDetailDrawer('perf-session'))
 
         act(() => result.current.openToolUseId('missing'))
-        expect(result.current.drawerBlock).toBeNull()
+        expect(result.current.open).toBe(false)
+        expect(result.current.sheetBlock).toBeNull()
 
         act(() => result.current.openToolUseId(null))
-        expect(result.current.drawerBlock).toBeNull()
+        expect(result.current.open).toBe(false)
 
         act(() => result.current.openToolUseId('toolu-1'))
-        expect(result.current.drawerBlock).toBe(block)
+        expect(result.current.open).toBe(true)
+        expect(result.current.sheetBlock).toBe(block)
     })
 
-    it('close 关闭', async () => {
+    it('close 后 open 翻 false 但 sheetBlock 保留（离场动画的内容供给）', async () => {
         const store = await loadStore()
         const block = makeAgentBlock('agent-1')
         store.getState().set('perf-session', new Map([['agent-1', block]]))
@@ -102,9 +104,33 @@ describe('useToolDetailDrawer', () => {
         const { result } = renderHook(() => useToolDetailDrawer('perf-session'))
 
         act(() => result.current.openToolUseId('agent-1'))
-        expect(result.current.drawerBlock).toBe(block)
+        expect(result.current.open).toBe(true)
+        expect(result.current.sheetBlock).toBe(block)
 
         act(() => result.current.close())
-        expect(result.current.drawerBlock).toBeNull()
+        // open 翻 false（BottomSheet 走滑出动画），block 保留——消费方若按
+        // sheetBlock 条件卸载 sheet，组件树直接消失、离场动画没有任何机会播
+        // （真机实锤「点 mask/Esc 关闭无动画」）
+        expect(result.current.open).toBe(false)
+        expect(result.current.sheetBlock).toBe(block)
+    })
+
+    it('重开另一个 block：sheetBlock 实时跟随新目标', async () => {
+        const store = await loadStore()
+        const first = makeAgentBlock('agent-1')
+        const second = makeAgentBlock('agent-2')
+        store.getState().set('perf-session', new Map([
+            ['agent-1', first],
+            ['agent-2', second],
+        ]))
+
+        const { result } = renderHook(() => useToolDetailDrawer('perf-session'))
+
+        act(() => result.current.openToolUseId('agent-1'))
+        expect(result.current.sheetBlock).toBe(first)
+
+        act(() => result.current.openToolUseId('agent-2'))
+        expect(result.current.open).toBe(true)
+        expect(result.current.sheetBlock).toBe(second)
     })
 })

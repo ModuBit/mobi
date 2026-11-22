@@ -1833,12 +1833,15 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                 extraItems={extraComposerItems}
             />
 
-            {/* 状态气泡详情里的任务卡片 → 工具详情抽屉（前台 Agent / 后台任务共用） */}
-            {taskDrawer.drawerBlock && (
+            {/* 状态气泡详情里的任务卡片 → 工具详情抽屉（前台 Agent / 后台任务共用）。
+                **恒挂载 + open 翻转**（hook 侧留块喂离场动画）：条件卸载会短路 BottomSheet
+                的滑出动画——close 瞬间组件树直接消失，AnimatePresence 没机会播
+                （真机实锤「点 mask/Esc 关闭无动画」） */}
+            {taskDrawer.sheetBlock && (
                 <ToolDetailDrawer
-                    block={taskDrawer.drawerBlock}
+                    block={taskDrawer.sheetBlock}
                     metadata={metadata}
-                    open={!!taskDrawer.drawerBlock}
+                    open={taskDrawer.open}
                     onClose={taskDrawer.close}
                     sessionId={sessionId}
                 />
