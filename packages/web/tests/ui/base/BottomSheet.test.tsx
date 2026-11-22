@@ -1130,9 +1130,9 @@ describe('BottomSheet', () => {
         expect(css).toMatch(/\.mask \{[^}]*z-index: var\(--sheet-z, var\(--mobi-z-overlay\)\);/)
         expect(css).toMatch(/\.mask \{[^}]*position: fixed;/)
         expect(shell).toMatch(/\.mask \{[^}]*background: var\(--sheet-mask-bg, var\(--mobi-mask-bg\)\)/)
-        // 毛玻璃单源（2026-11-22 mask 统一）：模糊半径消费 --mobi-mask-blur（styles/mask.css），
-        // 使用方语义覆盖走 --sheet-mask-blur（先例：画板 PC 停靠置 0px）
-        expect(shell).toMatch(/\.mask \{[^}]*backdrop-filter: blur\(var\(--sheet-mask-blur, var\(--mobi-mask-blur\)\)\)/)
+        // 壳无毛玻璃（2026-11-22 收窄）：backdrop-filter 不出现在 .mask 规则里——
+        // 模糊只保留在图片全屏预览（见 styles/mask.css 注释）
+        expect(shell).not.toMatch(/\.mask \{[^}]*backdrop-filter/)
         expect(css).toMatch(/z-index: var\(--sheet-z-top, calc\(var\(--mobi-z-overlay\) \+ 1\)\)/)
         // 面：形状语言只在壳里（贴底 = 上半圆角；悬浮矩形 = 四角），且取档引用不写死数值。
         // 档位取 panel（DESIGN.md：卡片/悬浮面板/菜单 = panel，surface 档是 Modal 的）

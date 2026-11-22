@@ -656,9 +656,11 @@ html[data-theme='dark'] .ant-btn-variant-solid:disabled {
 /* ==================== 浮层遮罩统一（2026-11-22 mask 单源 + 毛玻璃） ==================== */
 
 /* antd 三类带遮罩浮层（Modal 含 modal.confirm 命令式 / Drawer / Image 全屏预览）的
-   mask 底色与毛玻璃统一消费 styles/mask.css 的 --mobi-mask-bg / --mobi-mask-blur 单源，
-   与 BottomSheet / shadcn Dialog 同观感。antd 的 colorBgMask token（米白/炭黑 0.65）
-   表达不了 backdrop-filter，且 token 改齐要动 tokens.ts 两档——CSS 变量单源一处调全局。
+   mask 底色统一消费 styles/mask.css 的 --mobi-mask-bg 单源，与 BottomSheet /
+   shadcn Dialog 同观感。antd 的 colorBgMask token（米白/炭黑 0.65）且 token 改齐
+   要动 tokens.ts 两档——CSS 变量单源一处调全局。
+   毛玻璃只给图片全屏预览保留（全屏看图的聚焦语义 + 静态层无逐帧重算成本）；
+   Modal/Drawer 回压暗 only（2026-11-22 用户真机实测反馈后收窄，见 mask.css 注释）。
    特异性：antd css-injs 对 mask 的规则是「:where(hashId) + 两级类」形态
    （实拍：`:where(.css-…).ant-image-preview .ant-image-preview-mask`，:where 特异性 0
    但两级类合计 (0,2,0)）——裸 `html .ant-image-preview-mask` 只有 (0,1,1) 压不住
@@ -670,6 +672,9 @@ html .ant-modal-root .ant-modal-mask,
 html .ant-drawer .ant-drawer-mask,
 html .ant-image-preview .ant-image-preview-mask {
     background: var(--mobi-mask-bg);
+}
+
+html .ant-image-preview .ant-image-preview-mask {
     -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
     backdrop-filter: blur(var(--mobi-mask-blur));
 }
