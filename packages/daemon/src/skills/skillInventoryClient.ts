@@ -41,6 +41,17 @@
 
 import { installSkills, listSkills, removeSkills, resolveSource, type SkillSource } from 'skills'
 import type { SkillAvailableInfo, SkillRegistrySkill } from '@mobi/shared'
+import { readdirSync } from 'node:fs'
+import { relative, sep } from 'node:path'
+import { daemonLogger } from '../logger'
+import { fetchGithubSnapshot, fetchUpstreamHash, parseGithubSource, subtreeSha, type GithubSnapshot } from './skillSourceFetcher'
+import { patchSkillLockEntry } from './skillLock'
+import { parseSkillMd } from './skillScanner'
+
+// clone 回退路径的超时地板：skills 包默认 90s，弱网下 git 传输恒断流撞顶
+// （2026-11-20 定因，spec 见 .scratch/skill-update-rewrite/）；显式配置优先。
+// 包与 daemon 同进程读同一 process.env，模块加载即设置即对包的 clone 生效
+process.env.SKILLS_CLONE_TIMEOUT_MS ||= '300000'
 
 /** repo 内可选 skill（resolveSource 清单项） */
 export interface RepoSkillOption {
@@ -246,15 +257,117 @@ export async function listInstalledSkillRefs(options: { global: boolean; cwd?: s
 }
 
 /**
+ * 安装/更新的作用域选项：global/cwd 透传 skills 包；lockPath = 该 scope 的 lock
+ * 文件路径（GitHub 直连通道补正用），由路由层经 scopeLockPath(roots, scope) 派生——
+ * 不在包客户端内 homedir 推导，保持 scanRoots 单一真相源（测试 fixture 可注入）。
+ */
+export interface SkillInstallScopeOptions {
+    global: boolean
+    cwd?: string
+    lockPath: string
+}
+
+/**
+ * 快照目录内 SKILL.md 的 frontmatter name → repo 相对路径（posix）映射。
+ * lock 补正的 skillPath 来源：安装登记名是 frontmatter name（可能与目录名不同），
+ * 只有解析 SKILL.md 才能把「装了什么」对回「repo 里在哪」。
+ */
+function mapSkillNamesToRepoPaths(snapshot: GithubSnapshot): Map<string, string> {
+    const result = new Map<string, string>()
+    const walk = (dir: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue
+            // 与包 discover 的忽略集对齐，免扫描噪音
+            if (['node_modules', '.git', 'dist', 'build', '__pycache__'].includes(entry.name)) continue
+            walk(`${dir}/${entry.name}`)
+        }
+        const md = `${dir}/SKILL.md`
+        const parsed = parseSkillMd(md)
+        if (parsed) result.set(parsed.name, relative(snapshot.dir, dir).split(sep).join('/'))
+    }
+    walk(snapshot.dir)
+    return result
+}
+
+/**
+ * GitHub 直连通道的 lock 补正：装好的 skill 逐个把 lock 条目写回上游形态
+ * （source/sourceUrl/skillPath/skillFolderHash=tree sha），pluginName 等其余字段保留。
+ * 单项定位不到（上游树无该目录）或写入失败只 warn 降级——安装本身已成功，
+ * local 形态条目仍可被 clone 回退路径再次重装修正，不因补正失败误报安装失败。
+ */
+async function correctLockEntries(
+    snapshot: GithubSnapshot,
+    installedNames: string[],
+    options: SkillInstallScopeOptions,
+): Promise<void> {
+    if (installedNames.length === 0) return
+    const lockPath = options.lockPath
+    const nameToPath = mapSkillNamesToRepoPaths(snapshot)
+    for (const name of installedNames) {
+        const skillPath = nameToPath.get(name)
+        const hash = skillPath ? subtreeSha(snapshot.tree, skillPath) : null
+        if (!skillPath || !hash) {
+            daemonLogger.warn(`[skills] lock 补正缺上游定位（skill=${name}），保留 local 形态条目`)
+            continue
+        }
+        try {
+            await patchSkillLockEntry(lockPath, name, {
+                source: `${snapshot.owner}/${snapshot.repo}`,
+                sourceUrl: `https://github.com/${snapshot.owner}/${snapshot.repo}.git`,
+                skillPath: `${skillPath}/SKILL.md`,
+                skillFolderHash: hash,
+            })
+        } catch (error) {
+            daemonLogger.warn(`[skills] lock 补正写入失败（skill=${name}）：${String(error)}`)
+        }
+    }
+}
+
+/**
+ * GitHub 直连通道（安装与更新共用编排）：trees + codeload tarball 快照 →
+ * 本地目录 symlink 安装 → lock 补正。任何失败上抛由调用方回退 clone 路径。
+ */
+async function installViaGithubSnapshot(
+    source: string,
+    skillNames: string[] | null,
+    options: SkillInstallScopeOptions,
+): Promise<InstallSelectedResult> {
+    const snapshot = await fetchGithubSnapshot(source)
+    try {
+        const result = await installSkills(snapshot.dir, {
+            agents: ['claude-code'],
+            mode: 'symlink',
+            ...toSkillsCallOptions(options),
+            ...(skillNames ? { skills: skillNames } : {}),
+        })
+        await correctLockEntries(snapshot, result.installed.map(t => t.skill), options)
+        return {
+            installed: result.installed.map(t => t.skill),
+            failed: result.failed.map(f => ({ skill: f.skill, error: f.message })),
+        }
+    } finally {
+        snapshot.dispose()
+    }
+}
+
+/**
  * 选择性安装（skills 缺省 = repo 全装；project scope 必须带 cwd 定位）。
- * 统一走源缓存租约：已有克隆直接复用（免二次 clone），没有则由缓存解析一次；
- * 临时目录的释放归缓存（TTL/上限），安装路径不再自行决定 release 时机。
+ * GitHub 源优先直连通道（免 clone，弱网可用的两条纯 HTTPS 请求）；失败回退
+ * 源缓存租约路径（clone 句柄，已有克隆直接复用），两条路径产出同构
+ * （mode:'symlink' + lock GitHub 形态）。
  */
 export async function installSelectedSkills(
     source: string,
     skillNames: string[] | null,
-    options: { global: boolean; cwd?: string },
+    options: SkillInstallScopeOptions,
 ): Promise<InstallSelectedResult> {
+    if (parseGithubSource(source)) {
+        try {
+            return await installViaGithubSnapshot(source, skillNames, options)
+        } catch (error) {
+            daemonLogger.warn(`[skills] GitHub 直连通道失败，回退 clone 路径（source=${source}）：${String(error)}`)
+        }
+    }
     return defaultSourceCache.withSource(source, async (handle) => {
         const result = await installSkills(handle, {
             agents: ['claude-code'],
@@ -276,6 +389,7 @@ export const defaultSkillsApiClient = {
     installSelectedSkills,
     removeInstalledSkill,
     reinstallSkill,
+    checkSkillUpdate,
     searchRegistrySkills,
 }
 
@@ -335,22 +449,68 @@ export async function removeInstalledSkill(
  * 更新 tracked skill（= 重装）：从行的 installSource 重新 fetch + install，
  * 刷新 lock 的 hash/commit。CLI update 的等价实现（API 未导出 update）。
  * 行的 source 缺失时明确失败（tracked 行理论上恒有 lock source）。
+ * GitHub 源优先直连通道（与安装同构），失败回退 clone 重装。
  */
 export async function reinstallSkill(
     name: string,
     source: string | null | undefined,
-    options: { global: boolean; cwd?: string },
+    options: SkillInstallScopeOptions,
 ): Promise<SkillActionResult> {
     if (!source) return { ok: false, error: `Skill has no recorded source: ${name}` }
-    const result = await installSkills(source, {
-        agents: ['claude-code'],
-        mode: 'symlink',
-        ...toSkillsCallOptions(options),
-        skills: [name],
-    })
-    if (result.installed.some(t => t.skill === name)) return { ok: true }
+
+    let result: InstallSelectedResult | null = null
+    if (parseGithubSource(source)) {
+        try {
+            result = await installViaGithubSnapshot(source, [name], options)
+        } catch (error) {
+            daemonLogger.warn(`[skills] GitHub 直连通道失败，回退 clone 重装（skill=${name}）：${String(error)}`)
+        }
+    }
+    if (!result) {
+        const fallback = await installSkills(source, {
+            agents: ['claude-code'],
+            mode: 'symlink',
+            ...toSkillsCallOptions(options),
+            skills: [name],
+        })
+        result = {
+            installed: fallback.installed.map(t => t.skill),
+            failed: fallback.failed.map(f => ({ skill: f.skill, error: f.message })),
+        }
+    }
+    if (result.installed.includes(name)) return { ok: true }
     const failure = result.failed.find(f => f.skill === name)
-    return { ok: false, error: failure?.message ?? 'update failed' }
+    return { ok: false, error: failure?.error ?? 'update failed' }
+}
+
+/** 检测更新三态（与 shared SkillUpdateCheckResponse 同形） */
+export interface SkillUpdateCheckOutcome {
+    status: 'up-to-date' | 'update-available' | 'unknown'
+    upstreamHash?: string
+    reason?: string
+}
+
+/**
+ * 检测更新（spec 票 04）：上游 skill 子树 tree sha vs lock.skillFolderHash。
+ * 上游探测只花 1 个 trees 请求；lock 缺 skillPath/hash、非 GitHub 源、探测失败
+ * 一律 unknown（UI 落「无法检测，强制更新」），不抛错——检测是尽力而为的增强信息。
+ */
+export async function checkSkillUpdate(input: {
+    source: string | null | undefined
+    skillPath?: string
+    currentHash?: string
+}): Promise<SkillUpdateCheckOutcome> {
+    const source = input.source ?? null
+    if (!source || !parseGithubSource(source)) return { status: 'unknown', reason: 'no github source recorded' }
+    if (!input.skillPath || !input.currentHash) return { status: 'unknown', reason: 'lock missing skillPath/skillFolderHash' }
+    try {
+        const { upstreamHash } = await fetchUpstreamHash(source, input.skillPath)
+        if (!upstreamHash) return { status: 'unknown', reason: 'skill directory not found upstream' }
+        if (upstreamHash === input.currentHash) return { status: 'up-to-date', upstreamHash }
+        return { status: 'update-available', upstreamHash }
+    } catch (error) {
+        return { status: 'unknown', reason: error instanceof Error ? error.message : String(error) }
+    }
 }
 
 /**

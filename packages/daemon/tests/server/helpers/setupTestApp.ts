@@ -95,6 +95,7 @@ export async function setupTestApp(
                 installSelectedSkills: async () => { throw new Error('skills api not injected for test') },
                 removeInstalledSkill: async () => { throw new Error('skills api not injected for test') },
                 reinstallSkill: async () => { throw new Error('skills api not injected for test') },
+                checkSkillUpdate: async () => { throw new Error('skills api not injected for test') },
                 searchRegistrySkills: async () => { throw new Error('skills api not injected for test') },
             },
         },

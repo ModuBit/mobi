@@ -142,6 +142,15 @@ export function useSkillUpdate() {
         api.skills.update(vars.name, vars.workspaceId))
 }
 
+/** 检测更新（三态）：不走 useSkillMutation 的列表失效（检测不改清单状态） */
+export function useSkillUpdateCheck() {
+    const api = useMobiApi()
+    return useMutation({
+        mutationFn: (vars: { name: string; workspaceId: string }) =>
+            api.skills.checkUpdate(vars.name, vars.workspaceId),
+    })
+}
+
 export function useSkillDelete() {
     return useSkillMutation((api, vars: { name: string; workspaceId: string }) =>
         api.skills.remove(vars.name, vars.workspaceId))

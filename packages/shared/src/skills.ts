@@ -231,3 +231,30 @@ export type SkillRegistrySearchResponse = z.infer<typeof SkillRegistrySearchResp
 export const SkillUpdateSubmissionSchema = z.object({
     workspaceId: z.string(),
 })
+
+/**
+ * 检测更新三态（POST /api/skills/:name/check-update 响应）。
+ * 上游比对 = GitHub trees API 的 skill 子树 tree sha vs lock.skillFolderHash
+ * （同源可比：Git 内容寻址，tree sha 只由子树内容决定）。
+ * - up-to-date：sha 相等，无更新
+ * - update-available：sha 不等，上游有新版本
+ * - unknown：上游探测失败（网络/限流/非 GitHub 源/lock 缺 hash）——UI 落「无法检测，强制更新」
+ */
+export const SKILL_UPDATE_CHECK_STATUSES = ['up-to-date', 'update-available', 'unknown'] as const
+export type SkillUpdateCheckStatus = (typeof SKILL_UPDATE_CHECK_STATUSES)[number]
+
+export const SkillUpdateCheckResponseSchema = z.object({
+    status: z.enum(SKILL_UPDATE_CHECK_STATUSES),
+    /** 上游 tree sha（探测成功时携带；检测比对与更新后写 lock 复用同值） */
+    upstreamHash: z.string().optional(),
+    /** status=unknown 时的原因（诊断透传，不面向用户文案） */
+    reason: z.string().optional(),
+})
+
+export type SkillUpdateCheckResponse = z.infer<typeof SkillUpdateCheckResponseSchema>
+
+/** POST /api/skills/:name/check-update 请求 */
+export const SkillUpdateCheckSubmissionSchema = z.object({
+    workspaceId: z.string(),
+})
+

@@ -95,6 +95,15 @@ describe('skills REST 路由（GET /api/skills）', () => {
         return { ok: true }
     }
 
+    /** 检测更新 fake：可控三态翻转 + input 记录（check-update 路由测试数据源） */
+    let fakeCheckOutcome: { status: 'up-to-date' | 'update-available' | 'unknown'; upstreamHash?: string; reason?: string }
+        = { status: 'unknown' }
+    const checkCalls: Array<{ source?: string | null; skillPath?: string; currentHash?: string }> = []
+    const fakeCheckSkillUpdate = async (input: { source: string | null | undefined; skillPath?: string; currentHash?: string }) => {
+        checkCalls.push({ source: input.source, skillPath: input.skillPath, currentHash: input.currentHash })
+        return fakeCheckOutcome
+    }
+
     /** 票 06：fake bundled 采集与版本探针（可控翻转 + 采集计数） */
     let bundledVersion = '2.1.312'
     let bundledProbeCount = 0
@@ -143,6 +152,7 @@ describe('skills REST 路由（GET /api/skills）', () => {
         },
         removeInstalledSkill: fakeRemoveInstalledSkill,
         reinstallSkill: fakeReinstallSkill,
+        checkSkillUpdate: fakeCheckSkillUpdate,
         searchRegistrySkills: async (query) => {
             findCalls.push(query)
             if (failFind) throw new Error(failFind)
@@ -821,6 +831,50 @@ describe('skills REST 路由（GET /api/skills）', () => {
         test('untracked → 400；未知名 → 404', async () => {
             expect((await update('alpha', 'global')).status).toBe(400)
             expect((await update('nope', 'global')).status).toBe(404)
+        })
+    })
+
+    describe('POST /api/skills/:name/check-update（检测更新三态）', () => {
+        async function check(name: string, workspaceId: string): Promise<{ res: Response; body: any }> {
+            const res = await app.request(`/api/skills/${encodeURIComponent(name)}/check-update`, {
+                method: 'POST',
+                headers: { ...authHeaders, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ workspaceId }),
+            })
+            return { res, body: res.status === 200 ? await res.json() : null }
+        }
+
+        test('tracked global：lock 条目的 source/skillPath 透传 API；响应三态透传', async () => {
+            fakeCheckOutcome = { status: 'update-available', upstreamHash: 'TREE_NEW' }
+            const { res, body } = await check('gamma', 'global')
+            expect(res.status).toBe(200)
+            // fixture user lock：gamma 有 source + skillPath、无 hash（currentHash=undefined 如实传递）
+            expect(checkCalls.at(-1)).toEqual({
+                source: 'octocat/gamma-skills',
+                skillPath: 'skills/gamma/SKILL.md',
+                currentHash: undefined,
+            })
+            expect(body).toEqual({ status: 'update-available', upstreamHash: 'TREE_NEW' })
+        })
+
+        test('tracked workspace：project lock 路径（<ws>/skills-lock.json）生效', async () => {
+            fakeCheckOutcome = { status: 'up-to-date', upstreamHash: 'TREE_SAME' }
+            const { res, body } = await check('proj-tracked', workspaceId)
+            expect(res.status).toBe(200)
+            expect(checkCalls.at(-1)).toMatchObject({ source: 'octocat/repo' })
+            expect(body.status).toBe('up-to-date')
+        })
+
+        test('未知名 → 404 不触检测 API；非法 body → 400', async () => {
+            checkCalls.length = 0
+            expect((await check('nope', 'global')).res.status).toBe(404)
+            expect(checkCalls).toHaveLength(0)
+            const res = await app.request('/api/skills/gamma/check-update', {
+                method: 'POST',
+                headers: { ...authHeaders, 'Content-Type': 'application/json' },
+                body: 'not-json',
+            })
+            expect(res.status).toBe(400)
         })
     })
 

@@ -475,8 +475,14 @@ export function SkillsSection() {
                 onClose={() => setDetailOpen(false)}
                 onToggle={detailSkill?.overrideable ? (enabled: boolean) => actions.toggle(detailSkill!, enabled, detailScope) : undefined}
                 toggling={detailSkill ? actions.isToggling(detailSkill.name) : false}
-                onUpdate={detailSkill?.tracked ? () => actions.update(detailSkill!, detailScope) : undefined}
+                onUpdate={detailSkill?.tracked
+                    ? async () => actions.update(detailSkill!, detailScope)
+                    : undefined}
                 updating={detailSkill ? actions.isUpdating(detailSkill.name) : false}
+                onCheck={detailSkill?.tracked
+                    ? async () => actions.check(detailSkill!, detailScope)
+                    : undefined}
+                checking={detailSkill ? actions.isChecking(detailSkill.name) : false}
                 onDelete={detailSkill?.deletable
                     ? async () => {
                         const ok = await actions.deleteDirect(detailSkill!, detailScope)

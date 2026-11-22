@@ -17,7 +17,7 @@
 import { useMemo } from 'react'
 import axios, { type AxiosInstance, type AxiosError } from 'axios'
 import type { Session, DecryptedMessage, MessagesResponse, DaemonStatus, ListDirectoryResponse, ListFilesResponse, Workspace, WorkspaceFolder, WorkspaceSessionsResponse, ArchivedSessionsPage, ArchivedBatchResponse, ArchivedBatchItemResult } from './types'
-import type { RedactedMemorySettings, MemorySettingsSubmission, MemoryEndpointCheckResult, RedactedTelemetrySettings, TelemetrySettingsSubmission, MapSettingsSubmission, MapSettingsView, PermissionAnnotations, PermissionAnswers, PermissionMode, PermissionUpdate, RedactedWebToolsConfig, WebToolsConfigSubmission, WebToolProviderId, StopKind, UserMessageContent, ClearableRuntimeStateField, DiffTarget, ReviewActionResult, ReviewCommitsResult, ReviewContentsResult, ReviewFilesResult, ReviewOverview, ReviewPatchResult, UiMessageOrigin, WorktreeListResponse, MergeBackResult, MergeBackRequest, DiscardResult, DeleteSessionResponse, SkillListResponse, SkillInfo, BundledSkillsResponse, SkillDetailResponse, SkillAvailableResponse, SkillRegistrySearchResponse, McpServerListResponse, McpStatusResponse, McpServerCreateRequest, McpServerEditRequest, McpServerRemoveRequest, McpServerWriteResponse, McpAuthenticateResponse, McpLoginStartResponse } from '@mobi/shared'
+import type { RedactedMemorySettings, MemorySettingsSubmission, MemoryEndpointCheckResult, RedactedTelemetrySettings, TelemetrySettingsSubmission, MapSettingsSubmission, MapSettingsView, PermissionAnnotations, PermissionAnswers, PermissionMode, PermissionUpdate, RedactedWebToolsConfig, WebToolsConfigSubmission, WebToolProviderId, StopKind, UserMessageContent, ClearableRuntimeStateField, DiffTarget, ReviewActionResult, ReviewCommitsResult, ReviewContentsResult, ReviewFilesResult, ReviewOverview, ReviewPatchResult, UiMessageOrigin, WorktreeListResponse, MergeBackResult, MergeBackRequest, DiscardResult, DeleteSessionResponse, SkillListResponse, SkillInfo, BundledSkillsResponse, SkillDetailResponse, SkillAvailableResponse, SkillRegistrySearchResponse, SkillUpdateCheckResponse, McpServerListResponse, McpStatusResponse, McpServerCreateRequest, McpServerEditRequest, McpServerRemoveRequest, McpServerWriteResponse, McpAuthenticateResponse, McpLoginStartResponse } from '@mobi/shared'
 import type { ReadFileMetaResponse } from '@mobi/shared/fileMeta'
 import { encodeArchivedWorkspaceId } from '@mobi/shared'
 
@@ -500,6 +500,9 @@ export function createMobiApi() {
             // 更新（tracked 限定）：包装 skills update
             update: (name: string, workspaceId: string) =>
                 client.post<{ ok: boolean }>(`/api/skills/${encodeURIComponent(name)}/update`, { workspaceId }),
+            // 检测更新（三态）：上游 tree sha vs lock hash；unknown = 探测失败（UI 落「无法检测」）
+            checkUpdate: (name: string, workspaceId: string) =>
+                client.post<SkillUpdateCheckResponse>(`/api/skills/${encodeURIComponent(name)}/check-update`, { workspaceId }),
             // 详情：行数据 + SKILL.md 正文 + frontmatter 扩展元数据（点击行按需请求）
             detail: (name: string, workspaceId: string) =>
                 client.get<SkillDetailResponse>('/api/skills/detail', {

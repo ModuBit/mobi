@@ -153,7 +153,7 @@ export function splitSkillFrontmatter(content: string): SkillFrontmatterSplit {
 }
 
 /** frontmatter 解析：无 frontmatter / YAML 坏 / 非法名 → null（损坏，调用方隐藏） */
-function parseSkillMd(path: string): ParsedSkillMd | null {
+export function parseSkillMd(path: string): ParsedSkillMd | null {
     let content: string
     try {
         content = readFileSync(path, 'utf-8')

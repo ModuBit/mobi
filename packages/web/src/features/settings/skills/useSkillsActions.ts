@@ -21,8 +21,8 @@
  */
 import { App } from 'antd'
 import { useTranslation } from 'react-i18next'
-import { extractHttpDetail, isSkillShadowed, type SkillInfo, type SkillRegistrySkill } from '@mobi/shared'
-import { useSkillAvailable, useSkillDelete, useSkillFind, useSkillInstall, useSkillUpdate, useSkillVisibility } from '@/core/data/hooks/queries/useSkills'
+import { extractHttpDetail, isSkillShadowed, type SkillInfo, type SkillRegistrySkill, type SkillUpdateCheckStatus } from '@mobi/shared'
+import { useSkillAvailable, useSkillUpdateCheck, useSkillDelete, useSkillFind, useSkillInstall, useSkillUpdate, useSkillVisibility } from '@/core/data/hooks/queries/useSkills'
 
 // CLI 失败透传走 shared 单源 extractHttpDetail（errorPresentation 家族）
 
@@ -33,6 +33,7 @@ export function useSkillsActions() {
     const visibility = useSkillVisibility()
     const deletion = useSkillDelete()
     const updater = useSkillUpdate()
+    const checker = useSkillUpdateCheck()
     const installer = useSkillInstall()
     /** 两步式安装第一步的清单拉取（pending 态 = 弹窗「获取清单」按钮 loading） */
     const available = useSkillAvailable()
@@ -56,17 +57,27 @@ export function useSkillsActions() {
         )
     }
 
-    /** 更新（tracked 限定）：结果 toast（失败透传 CLI 输出） */
-    const update = (skill: SkillInfo, scope: string) => {
-        updater.mutate(
-            { name: skill.name, workspaceId: scope },
-            {
-                onSuccess: () => message.success(t('settings.skills.updated')),
-                onError: (error) => {
-                    message.error(extractHttpDetail(error) || t('settings.skills.updateFailed'))
-                },
-            },
-        )
+    /** 更新（tracked 限定）：结果 toast（失败透传 CLI 输出）；返回是否成功（详情 sheet 据此回落「已是最新」态） */
+    const update = async (skill: SkillInfo, scope: string): Promise<boolean> => {
+        try {
+            await updater.mutateAsync({ name: skill.name, workspaceId: scope })
+            message.success(t('settings.skills.updated'))
+            return true
+        } catch (error) {
+            message.error(extractHttpDetail(error) || t('settings.skills.updateFailed'))
+            return false
+        }
+    }
+
+    /** 检测更新（三态）：返回 up-to-date / update-available / unknown；
+     *  网络层失败（连不上 daemon）降级 unknown——检测是尽力而为的增强信息，不弹错误 toast */
+    const check = async (skill: SkillInfo, scope: string): Promise<SkillUpdateCheckStatus> => {
+        try {
+            const res = await checker.mutateAsync({ name: skill.name, workspaceId: scope })
+            return res.data.status
+        } catch {
+            return 'unknown'
+        }
     }
 
     /** 安装：source + scope + 勾选清单（缺省全装）；成功返回 true（caller 关弹窗），失败保持弹窗开着可改后重试。
@@ -122,6 +133,7 @@ export function useSkillsActions() {
             }
         },
         update,
+        check,
         install,
         fetchAvailable,
         find,
@@ -129,5 +141,7 @@ export function useSkillsActions() {
         isToggling: (name: string) => visibility.isPending && visibility.variables?.name === name,
         /** 行级更新进行中 */
         isUpdating: (name: string) => updater.isPending && updater.variables?.name === name,
+        /** 行级检测进行中 */
+        isChecking: (name: string) => checker.isPending && checker.variables?.name === name,
     }
 }

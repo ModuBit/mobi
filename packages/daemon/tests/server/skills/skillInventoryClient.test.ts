@@ -292,3 +292,39 @@ describe('searchRegistrySkills', () => {
         await expect(searchRegistrySkills('pdf')).rejects.toThrow('HTTP 503')
     })
 })
+
+describe('checkSkillUpdate（三态数据面）', () => {
+    const originalFetch = globalThis.fetch
+    afterEach(() => {
+        globalThis.fetch = originalFetch
+    })
+
+    test('上游 sha 与 lock 相等 → up-to-date；不等 → update-available', async () => {
+        const { checkSkillUpdate } = await import('../../../src/skills/skillInventoryClient')
+        globalThis.fetch = (async () => new Response(JSON.stringify({
+            sha: 'commitabc',
+            tree: [{ path: 'skills/demo', mode: '040000', type: 'tree', sha: 'TREE_UP' }],
+        }), { status: 200 })) as unknown as typeof fetch
+
+        const same = await checkSkillUpdate({ source: 'octocat/repo', skillPath: 'skills/demo/SKILL.md', currentHash: 'TREE_UP' })
+        expect(same).toEqual({ status: 'up-to-date', upstreamHash: 'TREE_UP' })
+
+        const diff = await checkSkillUpdate({ source: 'octocat/repo', skillPath: 'skills/demo/SKILL.md', currentHash: 'TREE_OLD' })
+        expect(diff).toEqual({ status: 'update-available', upstreamHash: 'TREE_UP' })
+    })
+
+    test('source/skillPath/hash 缺失、非 GitHub 源、探测失败、上游无目录 → unknown', async () => {
+        const { checkSkillUpdate } = await import('../../../src/skills/skillInventoryClient')
+        expect((await checkSkillUpdate({ source: null })).status).toBe('unknown')
+        expect((await checkSkillUpdate({ source: 'https://gitlab.com/a/b', skillPath: 'x', currentHash: 'y' })).status).toBe('unknown')
+        expect((await checkSkillUpdate({ source: 'octocat/repo' })).status).toBe('unknown')
+
+        globalThis.fetch = (async () => new Response('down', { status: 503 })) as unknown as typeof fetch
+        const probeFail = await checkSkillUpdate({ source: 'octocat/repo', skillPath: 'skills/demo/SKILL.md', currentHash: 'h' })
+        expect(probeFail.status).toBe('unknown')
+        expect(probeFail.reason).toContain('503')
+
+        globalThis.fetch = (async () => new Response(JSON.stringify({ sha: 'c', tree: [] }), { status: 200 })) as unknown as typeof fetch
+        expect((await checkSkillUpdate({ source: 'octocat/repo', skillPath: 'skills/gone/SKILL.md', currentHash: 'h' })).status).toBe('unknown')
+    })
+})

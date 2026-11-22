@@ -27,10 +27,21 @@
  * 完成 mock（顶部静态 mock + 动态 import），且同 worker 后续文件对 'skills' 的
  * 解析都会命中 mock（现有测试均注入 fake api，不触真包，无副作用）。
  */
-import { describe, test, expect, mock } from 'bun:test'
+import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test'
 
 /** installSkills 收到的调用参数存档（每用例重建） */
 let captured: Array<{ source: unknown; options: Record<string, unknown> }> = []
+
+// 离线护栏：installSelectedSkills/reinstallSkill 对 GitHub 源先探测直连通道
+// （skillSourceFetcher 真 fetch），测试必须 stub 掉 fetch 保证不触外网——
+// 抛错即触发「直连失败 → 回退 clone 路径」，恰好覆盖回退分支的 mode 断言
+const originalFetch = globalThis.fetch
+beforeEach(() => {
+    globalThis.fetch = (async () => { throw new Error('offline test') }) as unknown as typeof fetch
+})
+afterEach(() => {
+    globalThis.fetch = originalFetch
+})
 
 mock.module('skills', () => ({
     installSkills: async (source: unknown, options: Record<string, unknown>) => {
@@ -52,7 +63,7 @@ const { installSelectedSkills, reinstallSkill } = await import('../../../src/ski
 describe('安装形态契约（mode: symlink 恒定）', () => {
     test('installSelectedSkills → installSkills 显式携带 mode symlink（global）', async () => {
         captured = []
-        const result = await installSelectedSkills('octocat/repo', ['demo'], { global: true })
+        const result = await installSelectedSkills('octocat/repo', ['demo'], { global: true, lockPath: '/tmp/test-lock.json' })
         expect(captured).toHaveLength(1)
         expect(captured[0].options).toMatchObject({ mode: 'symlink', agents: ['claude-code'], scope: 'global' })
         expect(result.installed).toEqual(['demo'])
@@ -60,13 +71,13 @@ describe('安装形态契约（mode: symlink 恒定）', () => {
 
     test('installSelectedSkills（project + cwd）→ mode symlink 与 cwd 透传并存', async () => {
         captured = []
-        await installSelectedSkills('octocat/repo', null, { global: false, cwd: '/tmp/ws' })
+        await installSelectedSkills('octocat/repo', null, { global: false, cwd: '/tmp/ws', lockPath: '/tmp/test-lock.json' })
         expect(captured[0].options).toMatchObject({ mode: 'symlink', scope: 'project', cwd: '/tmp/ws' })
     })
 
     test('reinstallSkill → installSkills 显式携带 mode symlink', async () => {
         captured = []
-        const result = await reinstallSkill('demo', 'octocat/repo', { global: true })
+        const result = await reinstallSkill('demo', 'octocat/repo', { global: true, lockPath: '/tmp/test-lock.json' })
         expect(captured).toHaveLength(1)
         expect(captured[0].options).toMatchObject({ mode: 'symlink', agents: ['claude-code'], scope: 'global' })
         expect(result.ok).toBe(true)
@@ -74,7 +85,7 @@ describe('安装形态契约（mode: symlink 恒定）', () => {
 
     test('reinstallSkill 无来源 → 明确失败（不触 installSkills）', async () => {
         captured = []
-        const result = await reinstallSkill('demo', null, { global: true })
+        const result = await reinstallSkill('demo', null, { global: true, lockPath: '/tmp/test-lock.json' })
         expect(result.ok).toBe(false)
         expect(result.error).toContain('no recorded source')
         expect(captured).toHaveLength(0)

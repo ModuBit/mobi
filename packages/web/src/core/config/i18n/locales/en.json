@@ -1082,7 +1082,12 @@
         "license": "License",
         "compatibility": "Compatibility",
         "update": "Update",
-        "delete": "Uninstall"
+        "delete": "Uninstall",
+        "checkUpdate": "Check for updates",
+        "updateToLatest": "Update to latest",
+        "upToDateForce": "Up to date, force update",
+        "undetectableForce": "Cannot check, force update",
+        "forceUpdateAria": "Force update skill {{name}}"
       }
     },
     "mcp": {

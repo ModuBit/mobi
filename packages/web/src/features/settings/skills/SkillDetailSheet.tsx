@@ -22,7 +22,8 @@
  * （sheet 关闭 → name 置 null → 请求停发）。sheet 本体即滚动区，正文不再限高内滚。
  */
 import { theme as antTheme } from 'antd'
-import { BookOpen, RefreshCw, Trash2 } from 'lucide-react'
+import { BookOpen, RefreshCw, SearchCheck, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import type { SkillFrontmatterMeta, SkillInfo } from '@mobi/shared'
@@ -163,18 +164,26 @@ export interface SkillDetailSheetProps {
     /** 启停（overrideable 行传入）；未传 = 只读行头部无开关 */
     onToggle?: (enabled: boolean) => void
     toggling?: boolean
-    /** 更新（tracked 行传入） */
-    onUpdate?: () => void
+    /** 更新（tracked 行传入）：执行更新动作，返回是否成功（成功后按钮回落「已是最新」态） */
+    onUpdate?: () => Promise<boolean> | void
     updating?: boolean
+    /** 检测更新（tracked 行传入）：返回三态；未传 = 不支持检测（直接显示旧版「更新」按钮） */
+    onCheck?: () => Promise<'up-to-date' | 'update-available' | 'unknown'>
+    checking?: boolean
     /** 卸载（deletable 行传入；ConfirmMorph 就地确认后调用，返回 true 关 sheet） */
     onDelete?: () => Promise<boolean>
 }
 
-export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onDelete }: SkillDetailSheetProps) {
+export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, checking, onDelete }: SkillDetailSheetProps) {
     const { token } = useToken()
     const { t } = useTranslation()
     // scope 恒有值、name 关闭时置 null（请求停发）——hook 无条件调用
     const { detail, isLoading } = useSkillDetail(skill?.name ?? null, scope)
+
+    // 检测更新状态机：idle（初始「检测更新」）→ 三态（有更新 / 已是最新 / 无法检测）。
+    // 换 skill 或重开 sheet 重置 idle——检测结果只对当前行当前时点有效
+    const [checkState, setCheckState] = useState<'idle' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
+    useEffect(() => { setCheckState('idle') }, [skill?.name, open])
 
     if (!skill) return null
 
@@ -237,12 +246,45 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
 
                 {hasActions && (
                     <Actions $token={token}>
-                        {onUpdate && (
+                        {onUpdate && (onCheck ? (
+                            // 三态更新按钮（skill-update-rewrite）：idle = 检测更新；
+                            // update-available = 更新到最新（主按钮）；up-to-date / unknown =
+                            // 强制更新（secondary，检测不可用或不必要时仍保留直达更新的出口）
+                            checkState === 'idle' ? (
+                                <Button variant="secondary" size="sm"
+                                    loading={checking}
+                                    disabled={updating}
+                                    onClick={async () => { setCheckState(await onCheck()) }}
+                                >
+                                    <SearchCheck size={13} />
+                                    {t('settings.skills.detail.checkUpdate')}
+                                </Button>
+                            ) : checkState === 'update-available' ? (
+                                <Button variant="primary" size="sm"
+                                    loading={updating}
+                                    onClick={async () => { if (await onUpdate()) setCheckState('up-to-date') }}
+                                >
+                                    <RefreshCw size={13} />
+                                    {t('settings.skills.detail.updateToLatest')}
+                                </Button>
+                            ) : (
+                                <Button variant="secondary" size="sm"
+                                    loading={updating}
+                                    onClick={async () => { if (await onUpdate()) setCheckState('up-to-date') }}
+                                    aria-label={t('settings.skills.detail.forceUpdateAria', { name: skill.name })}
+                                >
+                                    <RefreshCw size={13} />
+                                    {t(checkState === 'up-to-date'
+                                        ? 'settings.skills.detail.upToDateForce'
+                                        : 'settings.skills.detail.undetectableForce')}
+                                </Button>
+                            )
+                        ) : (
                             <Button variant="secondary" size="sm" onClick={onUpdate} loading={updating}>
                                 <RefreshCw size={13} />
                                 {t('settings.skills.detail.update')}
                             </Button>
-                        )}
+                        ))}
                         {onDelete && (
                             <ConfirmMorph
                                 label={t('settings.skills.detail.delete')}

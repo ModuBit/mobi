@@ -39,6 +39,7 @@ import { join } from 'node:path'
 import {
     SKILL_SCOPE_GLOBAL,
     SkillInstallSubmissionSchema,
+    SkillUpdateCheckSubmissionSchema,
     SkillUpdateSubmissionSchema,
     SkillVisibilitySubmissionSchema,
 } from '@mobi/shared'
@@ -53,6 +54,8 @@ import { parseSkillDetail } from '../../skills/skillDetail'
 import { resolveScope, scopeApiOptions, scopeView, type SkillScope } from '../../skills/skillScope'
 import type { SkillsDeps } from '../../skills/skillDeps'
 import { writeSkillOverride } from '../../skills/skillSettingsWriter'
+import { readSkillLockFile, scopeLockPath } from '../../skills/skillLock'
+import { daemonLogger } from '../../logger'
 import { configuration } from '../../configuration'
 import type { SkillInfo } from '@mobi/shared'
 
@@ -298,17 +301,46 @@ export function createSkillsRoutes(
             result = await api.installSelectedSkills(
                 parsed.data.source,
                 parsed.data.skills ?? null,
-                scopeApiOptions(scope),
+                { ...scopeApiOptions(scope), lockPath: scopeLockPath(scanRoots(), scope) },
             )
         } catch (error) {
+            daemonLogger.warn(`[skills] install 未结构化失败（source=${parsed.data.source}）：${error instanceof Error ? error.message : String(error)}`)
             return c.json({ error: error instanceof Error ? error.message : String(error) }, 502)
         }
         if (result.installed.length === 0) {
-            return c.json({ error: result.failed.map(f => `${f.skill}: ${f.error}`).join('; ') || 'skills install failed' }, 502)
+            const detail = result.failed.map(f => `${f.skill}: ${f.error}`).join('; ') || 'skills install failed'
+            daemonLogger.warn(`[skills] install 失败（source=${parsed.data.source}）：${detail}`)
+            return c.json({ error: detail }, 502)
         }
         notifySkillChange(c, engine, parsed.data.scope)
         // 部分成功也 200：installed 已生效，failed 逐项透传给 UI 提示
         return c.json({ ok: true, installed: result.installed, failed: result.failed })
+    })
+
+    /**
+     * 检测更新（三态）：上游 trees API 的 skill 子树 tree sha vs lock.skillFolderHash。
+     * 永不 5xx——探测失败/lock 缺字段/非 GitHub 源一律 status=unknown 落
+     * 「无法检测，强制更新」，检测是尽力而为的增强信息不是硬依赖。
+     */
+    app.post('/skills/:name/check-update', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const body = await c.req.json().catch(() => null)
+        const parsed = SkillUpdateCheckSubmissionSchema.safeParse(body)
+        if (!parsed.success) return c.json({ error: 'Invalid body' }, 400)
+
+        const ctx = skillContext(c, engine, parsed.data.workspaceId, c.req.param('name'))
+        if (ctx instanceof Response) return ctx
+
+        // skillPath/skillFolderHash 只在 lock 条目里（列表行不带，保持轻）；source 以 lock 记录优先
+        const lockEntry = readSkillLockFile(scopeLockPath(scanRoots(), ctx.scope)).skills[ctx.skill.name]
+        const outcome = await api.checkSkillUpdate({
+            source: lockEntry?.source ?? ctx.skill.installSource,
+            skillPath: lockEntry?.skillPath,
+            currentHash: lockEntry?.skillFolderHash,
+        })
+        return c.json(outcome)
     })
 
     app.post('/skills/:name/update', async (c) => {
@@ -327,11 +359,15 @@ export function createSkillsRoutes(
         let result
         try {
             result = await api.reinstallSkill(ctx.skill.name, ctx.skill.installSource,
-                scopeApiOptions(ctx.scope))
+                { ...scopeApiOptions(ctx.scope), lockPath: scopeLockPath(scanRoots(), ctx.scope) })
         } catch (error) {
+            daemonLogger.warn(`[skills] update 未结构化失败（skill=${ctx.skill.name}, source=${ctx.skill.installSource ?? ''}）：${error instanceof Error ? error.message : String(error)}`)
             return c.json({ error: error instanceof Error ? error.message : String(error) }, 502)
         }
-        if (!result.ok) return c.json({ error: result.error ?? 'skills update failed' }, 502)
+        if (!result.ok) {
+            daemonLogger.warn(`[skills] update 失败（skill=${ctx.skill.name}, source=${ctx.skill.installSource ?? ''}）：${result.error ?? 'unknown'}`)
+            return c.json({ error: result.error ?? 'skills update failed' }, 502)
+        }
         // 更新同样变更清单（新版本描述/正文会反映到命令清单），与管理页其他写操作同源发布
         notifySkillChange(c, engine, parsed.data.workspaceId)
         return c.json({ ok: true })

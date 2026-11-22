@@ -20,7 +20,7 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import type { SkillInfo } from '@mobi/shared'
 
 /** vi.mock 工厂提升先于 const 声明，被工厂引用的桩须 vi.hoisted */
-const { mockMessage, mockMutate, mockVisibility, mockModal, mockDeleteAsync, mockInstallAsync, mockUpdateMutate, mockBundled, mockNavigate, mockSaveDraftText, mockFindAsync } = vi.hoisted(() => {
+const { mockMessage, mockMutate, mockVisibility, mockModal, mockDeleteAsync, mockInstallAsync, mockUpdateAsync, mockCheckAsync, mockBundled, mockNavigate, mockSaveDraftText, mockFindAsync } = vi.hoisted(() => {
     return {
         /** toast 断言靶（App.useApp 返回的 message） */
         mockMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
@@ -39,7 +39,8 @@ const { mockMessage, mockMutate, mockVisibility, mockModal, mockDeleteAsync, moc
         },
         mockDeleteAsync: vi.fn(),
         mockInstallAsync: vi.fn(),
-        mockUpdateMutate: vi.fn(),
+        mockUpdateAsync: vi.fn(async () => ({ data: { ok: true } })),
+        mockCheckAsync: vi.fn(async () => ({ data: { status: 'update-available', upstreamHash: 'TREE_NEW' } })),
         /** 票 06：内置名单桩（旧用例默认空；票 06 用例 mockReturnValue 覆盖） */
         mockBundled: { bundled: [], isLoading: false, error: null },
         /** 票 07：新建流程桩 */
@@ -90,7 +91,9 @@ vi.mock('@/core/data/hooks/queries/useSkills', () => ({
     useSkillVisibility: vi.fn(() => mockVisibility),
     useSkillDelete: vi.fn(() => ({ mutateAsync: mockDeleteAsync })),
     useSkillInstall: vi.fn(() => ({ mutateAsync: mockInstallAsync, isPending: false })),
-    useSkillUpdate: vi.fn(() => ({ mutate: mockUpdateMutate, isPending: false, variables: null })),
+    useSkillUpdate: vi.fn(() => ({ mutateAsync: mockUpdateAsync, isPending: false, variables: null })),
+    // 检测更新桩（三态）：默认命中 update-available，用例可覆盖
+    useSkillUpdateCheck: vi.fn(() => ({ mutateAsync: mockCheckAsync, isPending: false, variables: null })),
     // 两步式安装清单桩（res.data.skills）；安装弹窗用例可覆盖
     useSkillAvailable: vi.fn(() => ({
         mutateAsync: vi.fn(async () => ({ data: { skills: [] } })),
@@ -389,21 +392,42 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         return screen.findByPlaceholderText('settings.skills.installSearchPlaceholder')
     }
 
-    it('更新入口在详情 sheet（tracked 行）：点击发起 update mutation + 成功 toast', async () => {
+    it('更新入口在详情 sheet（tracked 行）：检测 → 有更新 → 更新到最新 + 成功 toast，成功后回落已是最新', async () => {
         setup()
-        mockUpdateMutate.mockImplementationOnce((_vars, opts) => { opts?.onSuccess?.() })
 
-        // 点 tracked 行 beta 开 sheet → sheet 内更新钮
+        // 点 tracked 行 beta 开 sheet → 三态按钮初始「检测更新」
         fireEvent.click(screen.getByText('beta'))
-        const updateBtn = await screen.findByText('settings.skills.detail.update')
+        fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
+        expect(mockCheckAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
+
+        // 默认桩返回 update-available → 主按钮「更新到最新」；点击发起更新
+        const updateBtn = await screen.findByText('settings.skills.detail.updateToLatest')
         fireEvent.click(updateBtn)
         await waitFor(() => {
-            expect(mockUpdateMutate).toHaveBeenCalledWith(
-                { name: 'beta', workspaceId: 'global' },
-                expect.anything(),
-            )
+            expect(mockUpdateAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
         })
         expect(mockMessage.success).toHaveBeenCalledWith('settings.skills.updated')
+        // 更新成功 → 按钮回落「已是最新，强制更新」
+        expect(await screen.findByText('settings.skills.detail.upToDateForce')).toBeTruthy()
+    })
+
+    it('检测三态：已是最新 / 无法检测均落强制更新文案（secondary 出口保留）', async () => {
+        setup()
+
+        // up-to-date 分支
+        fireEvent.click(screen.getByText('beta'))
+        mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'up-to-date', upstreamHash: 'H' } }))
+        fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
+        expect(await screen.findByText('settings.skills.detail.upToDateForce')).toBeTruthy()
+    })
+
+    it('检测三态：探测失败（unknown）落「无法检测，强制更新」', async () => {
+        setup()
+
+        fireEvent.click(screen.getByText('beta'))
+        mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'unknown', reason: 'rate limited' } }))
+        fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
+        expect(await screen.findByText('settings.skills.detail.undetectableForce')).toBeTruthy()
     })
 
     it('打字不触发请求（搜索/拉清单都要显式触发）', async () => {
