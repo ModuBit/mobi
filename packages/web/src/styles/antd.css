@@ -677,18 +677,13 @@ html .ant-image-preview .ant-image-preview-mask {
 }
 
 /* 图片全屏预览：毛玻璃唯一保留档（全屏看图的聚焦语义 + 静态层无逐帧重算成本）。
-   blur 不仅要恒定值，还要与灰色底**同一条时间轴**渐入渐出（2026-11-22 用户反馈：
-   底色 fade 渐显而模糊中途突现很突兀；此前的「恒定值 + transition:none」方案无跳变
-   但与底色不同步）。机制实锤（真机探针）：fade 动画挂在**父容器** .ant-image-preview
-   上——rc-motion 类序列 fade-enter(+ -start → -active) / fade-leave(+ -start → -active)
-   驱动 opacity transition（实测 ~0.3s ease-in-out），mask 自身无 animation。因此 blur
-   的渐变锚同一批类：-start 阶段钉 blur(0)（与 opacity 0 同帧起点），-active 阶段声明
-   对称的 backdrop-filter transition（时长/easing 取 antd 同名 token 变量，缺省回落），
-   稳态（fade 类摘掉）落到下方恒定规则的 blur(单源值)——值连续无跳变。 */
+   blur 恒定值，渐入渐出交给 mask 自身的 opacity 渐变（见下方「渐显分摊」段）——
+   模糊的视觉强度 = opacity × blur，opacity 渐变本身就带来 blur 的渐显，无需
+   backdrop-filter 值自己插值。 */
 html .ant-image-preview .ant-image-preview-mask {
     -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
     backdrop-filter: blur(var(--mobi-mask-blur));
-    /* 杀掉 antd 基础档的 slow transition 回灌；渐变只归 -active 规则管 */
+    /* 杀掉 antd 基础档的 slow transition 回灌；blur 恒定，无值可渐变 */
     transition: none;
 }
 
@@ -698,33 +693,98 @@ html .ant-image-preview .ant-image-preview-mask.ant-image-preview-mask-blur {
     backdrop-filter: blur(var(--mobi-mask-blur));
 }
 
-/* blur 与 fade 同步：起点/过渡锚在 rc-motion fade 类上（与父容器 opacity 同一批类）。
-   三条路径全覆盖（探针实锤）：首次挂载走 fade-appear（-start/-active），关闭后重开走
-   fade-enter，关闭走 fade-leave。每组双选择器是「基础档 + 增强档」形态——特异性
-   (0,2,1)/(0,4,1) 与恒定规则各自打平且文件靠后，稳定接管；漏掉增强档形态会让
-   -start 的 blur(0) 被 (0,4,1) 恒定规则拉回终态值，渐变起点失效（增强类中途挂载是
-   探针实锤过的行为）。注意时长/easing 必须与父容器 opacity transition 一致，
-   否则 blur 与底色脱拍 */
-html .ant-image-preview-fade-appear-start .ant-image-preview-mask,
-html .ant-image-preview-fade-appear-start .ant-image-preview-mask.ant-image-preview-mask-blur,
-html .ant-image-preview-fade-enter-start .ant-image-preview-mask,
-html .ant-image-preview-fade-enter-start .ant-image-preview-mask.ant-image-preview-mask-blur {
-    -webkit-backdrop-filter: blur(0px);
-    backdrop-filter: blur(0px);
+/* ==================== 预览渐显分摊（2026-11-22 Android Chrome backdrop 失效根修） ==================== */
+
+/* 【为什么存在】antd 的打开/关闭动画在**父容器** .ant-image-preview 上（opacity fade +
+   body scale(0→1) 缩放）。Android Chrome 的移动栅格化路径对 backdrop-filter 有桌面
+   没有的限制：**祖先 opacity<1 期间 blur 不渲染**——用户安卓真机截图实锤：动画期间
+   背景完全无模糊，动画结束（opacity 回 1）blur 瞬间蹦出（桌面 Chrome 逐帧探针同步
+   渐变正常，即此差异只在移动端）。只要容器 opacity 在动画，mask 的 blur 就废——
+   唯一出路是容器 opacity 钉 1，把渐显分摊到四个直接子元素（mask / body / close /
+   footer）各自身上：每层自己的 opacity<1 不影响自己的 backdrop 采样。
+   【antd 的 fade 结构（生产 CSSOM 抓取实锤）】容器类序列 fade-enter/appear(+ -start
+   → -active)/fade-leave(+ -start → -active)；enter/appear 阶段容器 opacity:0，
+   -active 阶段 opacity:1 + transition（~0.3s slow）；body 在 -active 阶段
+   scale(0)→scale(1) + transform transition——用户感知的「图片缩放」即此。
+
+   【容器 opacity 钉 1】(0,2,1) 稳压 antd 的 :where(hashId)+单类 (0,1,0)。
+   【完成信号】rc-motion 判定 transitionend 只看 event.target === 容器
+   （useStatus.js：`event.target !== element` 即 return，源码注释「transitionEnd not
+   fired by inner elements」）——容器 opacity 钉 1 后自身再无 transition，motion
+   完成信号丢失 → active 类挂死、状态机卡住（2026-11-22 探针实锤：类不摘、二次
+   打开渐变全不生成）。因此给容器加一个**不可见的 background-color 微变**
+   （alpha 0.01 ↔ 0，背景不继承、1% 黑不可感知；0.001 在 Chrome 8-bit alpha 存储下归零（0.001×255≈0.255→0）信号失效）驱动真实 transition：
+   -enter/-appear 阶段 0.01 → -active 阶段 0、-leave 阶段 0 → -leave-active 阶段
+   0.01——transition 声明放在**前一阶段**（值变化按已存在的声明插值，同帧新声明
+   不插值），transitionend(target=容器) 让 rc-motion 正常完成。
+   注意该 transition 声明会以更高特异性覆盖 antd 基类的 `transition: opacity slow`
+   ——容器 opacity 恒 1 无值可变，无影响。 */
+html .ant-image-preview.ant-image-preview-fade-enter,
+html .ant-image-preview.ant-image-preview-fade-appear,
+html .ant-image-preview.ant-image-preview-fade-enter-active,
+html .ant-image-preview.ant-image-preview-fade-appear-active,
+html .ant-image-preview.ant-image-preview-fade-leave,
+html .ant-image-preview.ant-image-preview-fade-leave-active {
+    opacity: 1;
 }
-html .ant-image-preview-fade-appear-active .ant-image-preview-mask,
-html .ant-image-preview-fade-appear-active .ant-image-preview-mask.ant-image-preview-mask-blur,
-html .ant-image-preview-fade-enter-active .ant-image-preview-mask,
-html .ant-image-preview-fade-enter-active .ant-image-preview-mask.ant-image-preview-mask-blur {
-    -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
-    backdrop-filter: blur(var(--mobi-mask-blur));
-    transition: backdrop-filter var(--ant-motion-duration-slow, 0.3s)
-        var(--ant-motion-ease-in-out, ease-in-out);
+html .ant-image-preview.ant-image-preview-fade-enter,
+html .ant-image-preview.ant-image-preview-fade-appear {
+    background-color: rgba(0, 0, 0, 0.01);
+    transition: background-color var(--ant-motion-duration-slow, 0.3s) linear;
 }
-html .ant-image-preview-fade-leave-active .ant-image-preview-mask,
-html .ant-image-preview-fade-leave-active .ant-image-preview-mask.ant-image-preview-mask-blur {
-    -webkit-backdrop-filter: blur(0px);
-    backdrop-filter: blur(0px);
-    transition: backdrop-filter var(--ant-motion-duration-slow, 0.3s)
-        var(--ant-motion-ease-in-out, ease-in-out);
+html .ant-image-preview.ant-image-preview-fade-enter-active,
+html .ant-image-preview.ant-image-preview-fade-appear-active {
+    background-color: rgba(0, 0, 0, 0);
+    transition: background-color var(--ant-motion-duration-slow, 0.3s) linear;
+}
+html .ant-image-preview.ant-image-preview-fade-leave {
+    background-color: rgba(0, 0, 0, 0);
+    transition: background-color var(--ant-motion-duration-slow, 0.3s) linear;
+}
+html .ant-image-preview.ant-image-preview-fade-leave-active {
+    background-color: rgba(0, 0, 0, 0.01);
+    transition: background-color var(--ant-motion-duration-slow, 0.3s) linear;
+}
+
+/* 【子元素各自渐显（打开）】enter/appear 阶段（含 -start）子元素全透明，
+   -active 阶段各自 opacity 1——视觉复刻原容器 fade，但每层 opacity 作用在自己
+   身上。transition 必须声明在**前一阶段**（探针实锤：Chrome 按值变化帧「已存在的
+   旧声明」决定是否插值——close 的旧声明是 antd 的 outline 系（不含 opacity）导致
+   瞬跳——后经实锤其来源是 :focus-visible 规则（antd 打开预览会聚焦 close 按钮，
+   (0,3,0) 压过 (0,2,1)），故本组选择器带容器常驻的 fade 基类提到 (0,3,1)；mask 旧声明 none、body 旧声明 all 却能插值，行为不一致的唯一可靠姿势就是
+   前一阶段显式声明同款 transition）。声明必须**同时带上 transform**：body 的缩放
+   动画依赖 transform transition（antd 只在 -active 声明 (0,2,0)，会被本规则 (0,2,1)
+   覆盖），漏掉则 scale 瞬跳丢失「缩放」过程 */
+html .ant-image-preview.ant-image-preview-fade.ant-image-preview-fade-enter > *,
+html .ant-image-preview.ant-image-preview-fade.ant-image-preview-fade-appear > * {
+    opacity: 0;
+    transition: opacity var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out),
+        transform var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out);
+}
+html .ant-image-preview.ant-image-preview-fade.ant-image-preview-fade-enter-active > *,
+html .ant-image-preview.ant-image-preview-fade.ant-image-preview-fade-appear-active > * {
+    opacity: 1;
+    transition: opacity var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out),
+        transform var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out);
+}
+
+/* 【子元素各自渐出（关闭）】对称同构：-leave 阶段声明 transition（供 -active 帧
+   的值变化插值），-leave-active 渐出；DOM 随 rc-motion 移除，transition 在类摘掉
+   前播完 */
+html .ant-image-preview.ant-image-preview-fade.ant-image-preview-fade-leave > * {
+    transition: opacity var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out),
+        transform var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out);
+}
+html .ant-image-preview.ant-image-preview-fade.ant-image-preview-fade-leave-active > * {
+    opacity: 0;
+    transition: opacity var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out),
+        transform var(--ant-motion-duration-slow, 0.3s)
+            var(--ant-motion-ease-in-out, ease-in-out);
 }
