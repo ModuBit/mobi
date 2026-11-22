@@ -677,19 +677,54 @@ html .ant-image-preview .ant-image-preview-mask {
 }
 
 /* 图片全屏预览：毛玻璃唯一保留档（全屏看图的聚焦语义 + 静态层无逐帧重算成本）。
-   antd 基础档给 backdrop-filter 挂了 `transition: backdrop-filter slow`，且
-   .ant-image-preview-mask-blur 增强档在打开动画中途异步挂载——两者叠加把「点开预览」
-   演成二段式：先正常 mask、blur 再渐变出现（用户真机实测很突兀）。这里全档统一钉到
-   单源值 + 杀掉该过渡，blur 从第一帧就是终态、无渐变无跳变（mask 的淡入淡出走 antd
-   motion 的 animation，不受 transition: none 影响） */
+   blur 不仅要恒定值，还要与灰色底**同一条时间轴**渐入渐出（2026-11-22 用户反馈：
+   底色 fade 渐显而模糊中途突现很突兀；此前的「恒定值 + transition:none」方案无跳变
+   但与底色不同步）。机制实锤（真机探针）：fade 动画挂在**父容器** .ant-image-preview
+   上——rc-motion 类序列 fade-enter(+ -start → -active) / fade-leave(+ -start → -active)
+   驱动 opacity transition（实测 ~0.3s ease-in-out），mask 自身无 animation。因此 blur
+   的渐变锚同一批类：-start 阶段钉 blur(0)（与 opacity 0 同帧起点），-active 阶段声明
+   对称的 backdrop-filter transition（时长/easing 取 antd 同名 token 变量，缺省回落），
+   稳态（fade 类摘掉）落到下方恒定规则的 blur(单源值)——值连续无跳变。 */
 html .ant-image-preview .ant-image-preview-mask {
     -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
     backdrop-filter: blur(var(--mobi-mask-blur));
+    /* 杀掉 antd 基础档的 slow transition 回灌；渐变只归 -active 规则管 */
     transition: none;
 }
 
-/* 增强档 (0,4,1) 压过 antd 的 (0,3,0)：类挂上挂下 blur 都是同一个值，杜绝中途跳变 */
+/* 增强档 (0,4,1) 压过 antd 的 (0,3,0)：类挂上挂下 blur 都是同一个稳态值，杜绝中途跳变 */
 html .ant-image-preview .ant-image-preview-mask.ant-image-preview-mask-blur {
     -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
     backdrop-filter: blur(var(--mobi-mask-blur));
+}
+
+/* blur 与 fade 同步：起点/过渡锚在 rc-motion fade 类上（与父容器 opacity 同一批类）。
+   三条路径全覆盖（探针实锤）：首次挂载走 fade-appear（-start/-active），关闭后重开走
+   fade-enter，关闭走 fade-leave。每组双选择器是「基础档 + 增强档」形态——特异性
+   (0,2,1)/(0,4,1) 与恒定规则各自打平且文件靠后，稳定接管；漏掉增强档形态会让
+   -start 的 blur(0) 被 (0,4,1) 恒定规则拉回终态值，渐变起点失效（增强类中途挂载是
+   探针实锤过的行为）。注意时长/easing 必须与父容器 opacity transition 一致，
+   否则 blur 与底色脱拍 */
+html .ant-image-preview-fade-appear-start .ant-image-preview-mask,
+html .ant-image-preview-fade-appear-start .ant-image-preview-mask.ant-image-preview-mask-blur,
+html .ant-image-preview-fade-enter-start .ant-image-preview-mask,
+html .ant-image-preview-fade-enter-start .ant-image-preview-mask.ant-image-preview-mask-blur {
+    -webkit-backdrop-filter: blur(0px);
+    backdrop-filter: blur(0px);
+}
+html .ant-image-preview-fade-appear-active .ant-image-preview-mask,
+html .ant-image-preview-fade-appear-active .ant-image-preview-mask.ant-image-preview-mask-blur,
+html .ant-image-preview-fade-enter-active .ant-image-preview-mask,
+html .ant-image-preview-fade-enter-active .ant-image-preview-mask.ant-image-preview-mask-blur {
+    -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
+    backdrop-filter: blur(var(--mobi-mask-blur));
+    transition: backdrop-filter var(--ant-motion-duration-slow, 0.3s)
+        var(--ant-motion-ease-in-out, ease-in-out);
+}
+html .ant-image-preview-fade-leave-active .ant-image-preview-mask,
+html .ant-image-preview-fade-leave-active .ant-image-preview-mask.ant-image-preview-mask-blur {
+    -webkit-backdrop-filter: blur(0px);
+    backdrop-filter: blur(0px);
+    transition: backdrop-filter var(--ant-motion-duration-slow, 0.3s)
+        var(--ant-motion-ease-in-out, ease-in-out);
 }

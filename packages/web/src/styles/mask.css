@@ -33,7 +33,9 @@
    --sheet-mask-bg（置 transparent）。 */
 :root {
     --mobi-mask-bg: oklch(16% 0 0 / 0.34);
-    --mobi-mask-blur: 8px;
+    /* 档位取 4px（与 antd Image preview 原生增强档同档）：8px 经用户真机对比偏重，
+       4px 是「可感知的分层信号但不糊内容」的平衡点。仅图片全屏预览消费 */
+    --mobi-mask-blur: 4px;
 }
 
 html[data-theme='dark'] {
