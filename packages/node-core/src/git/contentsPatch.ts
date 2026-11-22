@@ -18,14 +18,14 @@
  * 全文对 → unified patch 合成单源（turn-archive B 方案票01 自 gitReview 抽出）：
  * reporter 封口（存 patch 进归档）与审查 reader（四档之外的兜底合成）共用，勿复制。
  *
- * mkdtemp + `git diff --no-index` 目录模式：before/after 各落 a/ b/ 子目录的同名
+ * withTempDir + `git diff --no-index` 目录模式：before/after 各落 a/ b/ 子目录的同名
  * 文件，输出的 a/<basename> 头正是 pierre 期望的形状。单侧 null = add/delete
- * （对端 /dev/null 语义由目录缺文件表达）。临时目录即写即清，失败吞错返回空串。
+ * （对端 /dev/null 语义由目录缺文件表达）。临时目录成败都由原语收口清理，失败吞错返回空串。
  */
 
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { tmpdir } from 'node:os'
+import { withTempDir } from '../utils/tempDir'
 import { logger } from '../logger'
 
 /** git 执行注入（gitExec 收口 git() 同源：抛错式，--no-index 的退出码 1
@@ -59,21 +59,21 @@ export function stripNoIndexPrefixes(raw: string, dir: string): string {
 
 export async function synthesizeContentsPatch(git: GitExec, path: string, before: string | null, after: string | null): Promise<string> {
     if (before === null && after === null) return ''
-    const dir = await mkdtemp(join(tmpdir(), 'mobi-review-patch-'))
-    try {
-        const base = basename(path)
-        const sideA = join(dir, 'a', base)
-        const sideB = join(dir, 'b', base)
-        await mkdir(dirname(sideA), { recursive: true })
-        await mkdir(dirname(sideB), { recursive: true })
-        if (before !== null) await writeFile(sideA, before)
-        if (after !== null) await writeFile(sideB, after)
-        const raw = await runNoIndexDiff(git, dir, join(dir, 'a'), join(dir, 'b'))
-        return stripNoIndexPrefixes(raw, dir)
-    } catch (e) {
-        logger.debug('[ContentsPatch] synthesize patch failed', e)
-        return ''
-    } finally {
-        await rm(dir, { recursive: true, force: true })
-    }
+    // 吞错降级在 fn 内：withTempDir 只管目录清理（fn 抛错也清），空串语义保持单文件降级不变
+    return withTempDir('review-patch', async dir => {
+        try {
+            const base = basename(path)
+            const sideA = join(dir, 'a', base)
+            const sideB = join(dir, 'b', base)
+            await mkdir(dirname(sideA), { recursive: true })
+            await mkdir(dirname(sideB), { recursive: true })
+            if (before !== null) await writeFile(sideA, before)
+            if (after !== null) await writeFile(sideB, after)
+            const raw = await runNoIndexDiff(git, dir, join(dir, 'a'), join(dir, 'b'))
+            return stripNoIndexPrefixes(raw, dir)
+        } catch (e) {
+            logger.debug('[ContentsPatch] synthesize patch failed', e)
+            return ''
+        }
+    })
 }

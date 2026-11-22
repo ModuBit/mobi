@@ -19,6 +19,7 @@ import { accessSync, constants } from 'node:fs'
 import { dirname } from 'node:path'
 import packageJson from '../../package.json'
 import { readSettings, updateSettings } from '@mobi/node-core/persistence'
+import { withTempDir } from '@mobi/node-core/utils/tempDir'
 import { getPlatformAssetName, type Channel } from '@/upgrader/constants'
 import { fetchLatestRelease, fetchReleaseByTag, isNewerVersion, type GitHubRelease } from '@/upgrader/checker'
 import { downloadBinary, downloadChecksums, verifyChecksum, extractBinaryFromZip } from '@/upgrader/downloader'
@@ -26,6 +27,9 @@ import { replaceBinary } from '@/upgrader/replacer'
 import { detectActiveProcesses, restartProcesses, formatActiveProcessesPrompt, hasActiveProcesses } from '@/upgrader/processRestarter'
 import { askYesNo } from '@/setup/prompts'
 import type { CommandContext, CommandDefinition } from './types'
+
+/** 校验失败哨兵：带出 withTempDir 作用域（清理已跑完）再报错退出，不 process.exit 于作用域内 */
+class ChecksumVerificationError extends Error {}
 
 function parseUpgradeArgs(args: string[]): {
     targetVersion?: string
@@ -136,24 +140,39 @@ ${chalk.bold('Usage:')}
     console.log(chalk.gray('Downloading checksums...'))
     const checksumsContent = await downloadChecksums(targetRelease.assets)
 
-    // 下载二进制
-    console.log(chalk.gray(`Downloading ${platformAsset.name}...`))
-    const downloadedPath = await downloadBinary(platformAsset)
+    // 下载→校验→解压→替换全在一次性临时目录内（node-core tempDir 原语：成败都清，
+    // 崩溃残留由 OS 定期回收）。修复此前固定名直落 tmpdir() 的 zip + extracted/ 双残留
+    // 与并发升级互踩；replaceBinary 的 POSIX rename 会把二进制搬出临时目录，必须在
+    // 作用域内调用（return 后目录即清）
+    try {
+        await withTempDir('upgrade', async dir => {
+            // 下载二进制
+            console.log(chalk.gray(`Downloading ${platformAsset.name}...`))
+            const downloadedPath = await downloadBinary(platformAsset, dir)
 
-    // 校验
-    console.log(chalk.gray('Verifying checksum...'))
-    if (!verifyChecksum(downloadedPath, platformAsset.name, checksumsContent)) {
-        console.error(chalk.red('Checksum verification failed! The downloaded file may be corrupted.'))
-        process.exit(1)
+            // 校验
+            console.log(chalk.gray('Verifying checksum...'))
+            if (!verifyChecksum(downloadedPath, platformAsset.name, checksumsContent)) {
+                throw new ChecksumVerificationError()
+            }
+
+            // 解压
+            console.log(chalk.gray('Extracting binary...'))
+            const binaryPath = extractBinaryFromZip(downloadedPath)
+
+            // 原子替换
+            console.log(chalk.gray('Replacing binary...'))
+            replaceBinary(binaryPath, currentBinary)
+        })
+    } catch (error) {
+        // 不能在 withTempDir 内直接 exit：process.exit 跳过 finally 清理——
+        // 抛出（已清完）再报错退出，保留原退出码与文案
+        if (error instanceof ChecksumVerificationError) {
+            console.error(chalk.red('Checksum verification failed! The downloaded file may be corrupted.'))
+            process.exit(1)
+        }
+        throw error
     }
-
-    // 解压
-    console.log(chalk.gray('Extracting binary...'))
-    const binaryPath = extractBinaryFromZip(downloadedPath)
-
-    // 原子替换
-    console.log(chalk.gray('Replacing binary...'))
-    replaceBinary(binaryPath, currentBinary)
 
     // 更新 channel 设置
     if (channelFlag && channelFlag !== currentChannel) {
