@@ -10,7 +10,7 @@ metadata:
 
 单源在 `packages/web/src/styles/mask.css`：`--mobi-mask-bg`（light oklch(16% 0 0 / 0.34) / dark oklch(0% 0 0 / 0.52)）。改观感只动这个变量；新增浮层组件禁止自定 mask 底色。
 
-**毛玻璃收窄定稿（2026-11-22 两段演进）**：上午全站统一时加过 blur(8px)，用户真机反馈观感不好（小浮层背景大面积糊化读作脏玻璃）→ 收窄到**图片全屏预览唯一保留**（聚焦语义 + 静态层）。当前断言口径：**所有浮层 mask 断 `backdrop-filter: none`，唯 `.ant-image-preview-mask` 断 `blur(8px)`**。想给某浮层恢复模糊 = 在其规则加 `backdrop-filter: blur(var(--mobi-mask-blur))`，不动 mask.css。
+**毛玻璃收窄定稿（2026-11-22 三段演进）**：全站统一时加过 blur(8px) → 用户真机反馈观感不好（小浮层背景大面积糊化读作脏玻璃）→ 收窄到**图片全屏预览唯一保留**（聚焦语义 + 静态层）→ 用户再反馈预览毛玻璃「先正常 mask 后突然变毛玻璃」突兀 → 实锤 antd 双重机制：基础档给 backdrop-filter 挂 `transition: backdrop-filter slow` + `.ant-image-preview-mask-blur` 增强档（blur 4px，(0,3,0) 特异性压过我们的 (0,2,1)）**打开动画中途异步挂载**致 blur 值中途跳变。修法 = 全档统一钉到单源 8px（增强档用 (0,4,1) 规则）+ `transition: none`（mask 淡入淡出走 antd motion 的 animation 不受影响）。逐帧验收口径：点开预览同帧启动 rAF 采样 backdrop-filter，断言**首帧即 blur(8px) 且全程值集合只有一个元素**。当前断言：所有浮层 mask 断 `backdrop-filter: none`，唯 `.ant-image-preview-mask` 断 `blur(8px)` 恒定无渐变。
 
 ## 六类浮层的走查入口与断言
 
