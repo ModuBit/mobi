@@ -135,14 +135,6 @@ const Actions = styled.div<{ $token: Token }>`
     border-top: 1px solid ${p => p.$token.colorBorderSecondary};
 `
 
-/** 检查结果状态文案：吃行内余量靠左，按钮组贴右（左提示右操作的表单 footer 惯例） */
-const CheckResult = styled.div<{ $token: Token }>`
-    flex: 1;
-    min-width: 0;
-    font-size: 13px;
-    color: ${p => p.$token.colorTextSecondary};
-`
-
 /** 元数据行构建：undefined 字段整行不出现（「有才显示」收拢在此一处） */
 function metaRows(meta: SkillFrontmatterMeta, t: (k: string, opts?: Record<string, unknown>) => string): { key: string; value: string }[] {
     const rows: { key: string; value: string }[] = []
@@ -173,27 +165,32 @@ export interface SkillDetailSheetProps {
     /** 启停（overrideable 行传入）；未传 = 只读行头部无开关 */
     onToggle?: (enabled: boolean) => void
     toggling?: boolean
-    /** 更新（tracked 行传入）：执行更新动作，返回是否成功（成功后按钮回落「已是最新」态） */
+    /** 更新（tracked 行传入）：执行更新动作，返回是否成功（成功后 morph 走 done 态自动回落） */
     onUpdate?: () => Promise<boolean> | void
     updating?: boolean
-    /** 检测更新（tracked 行传入）：返回三态；未传 = 不支持检测（直接显示旧版「更新」按钮） */
+    /** 检查更新（tracked 行传入）：返回三态；未传 = 不支持检查（直接显示旧版「更新」按钮） */
     onCheck?: () => Promise<'up-to-date' | 'update-available' | 'unknown'>
-    checking?: boolean
     /** 卸载（deletable 行传入；ConfirmMorph 就地确认后调用，返回 true 关 sheet） */
     onDelete?: () => Promise<boolean>
 }
 
-export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, checking, onDelete }: SkillDetailSheetProps) {
+export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, onDelete }: SkillDetailSheetProps) {
     const { token } = useToken()
     const { t } = useTranslation()
     // scope 恒有值、name 关闭时置 null（请求停发）——hook 无条件调用
     const { detail, isLoading } = useSkillDetail(skill?.name ?? null, scope)
 
-    // 检查更新两段式状态机：idle（初始「检查更新」）→ 结果态（update-available /
-    // up-to-date / unknown：状态文案 + [更新] [取消]）→ 成功或取消回 idle。
-    // 换 skill 或重开 sheet 重置 idle——检查结果只对当前行当前时点有效
-    const [checkState, setCheckState] = useState<'idle' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
+    // 检查更新的结果态（ConfirmMorph 的 prompt 数据源）：trigger 点击 → checking →
+    // 三态结果之一。换 skill 或重开 sheet 重置——检查结果只对当前行当前时点有效
+    const [checkState, setCheckState] = useState<'idle' | 'checking' | 'up-to-date' | 'update-available' | 'unknown'>('idle')
     useEffect(() => { setCheckState('idle') }, [skill?.name, open])
+    const checkPrompt = checkState === 'checking' ? t('settings.skills.detail.checking')
+        : checkState === 'update-available' ? t('settings.skills.detail.updateToLatest')
+        : checkState === 'up-to-date' ? t('settings.skills.detail.upToDate')
+        : checkState === 'unknown' ? t('settings.skills.detail.undetectable')
+        // idle 兜底 = 检查中：展开边沿（confirming）即置 checking，唯一读到该值的是
+        // trigger 点击闭包里的 sr-only 播报——播「检查中」而非结果态文案
+        : t('settings.skills.detail.checking')
 
     if (!skill) return null
 
@@ -263,45 +260,40 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                 {hasActions && (
                     <Actions $token={token}>
                         {onUpdate && (onCheck ? (
-                            // 两段式检查更新（2026-11-22 用户裁定，交互对齐卸载的就地确认）：
-                            // idle = 检查更新；结果态 = 状态文案（左）+ [更新] [取消]（右）——
-                            // 状态与动作分离；更新成功或取消都回 idle 起点
-                            checkState === 'idle' ? (
-                                <Button variant="secondary" size="sm"
-                                    loading={checking}
-                                    disabled={updating}
-                                    onClick={async () => { setCheckState(await onCheck()) }}
-                                >
-                                    <SearchCheck size={13} />
-                                    {t('settings.skills.detail.checkUpdate')}
-                                </Button>
-                            ) : (
-                                <>
-                                    <CheckResult $token={token}>
-                                        {t(checkState === 'update-available'
-                                            ? 'settings.skills.detail.updateToLatest'
-                                            : checkState === 'up-to-date'
-                                                ? 'settings.skills.detail.upToDate'
-                                                : 'settings.skills.detail.undetectable')}
-                                    </CheckResult>
-                                    {/* update-available 主色；已是最新/无法检测 = 强制更新语义（secondary 保留出口） */}
-                                    <Button
-                                        variant={checkState === 'update-available' ? 'primary' : 'secondary'}
-                                        size="sm"
-                                        loading={updating}
-                                        onClick={async () => { if (await onUpdate()) setCheckState('idle') }}
-                                        aria-label={checkState === 'update-available'
-                                            ? undefined
-                                            : t('settings.skills.detail.forceUpdateAria', { name: skill.name })}
-                                    >
-                                        <RefreshCw size={13} />
-                                        {t('settings.skills.detail.update')}
-                                    </Button>
-                                    <Button variant="secondary" size="sm" disabled={updating} onClick={() => setCheckState('idle')}>
-                                        {t('common.cancel')}
-                                    </Button>
-                                </>
-                            )
+                            // 检查更新复用 ConfirmMorph（2026-11-22 用户裁定，与卸载同件同感）：
+                            // trigger「检查更新」→ morph 出 prompt（检查中→三态结果）+ [更新][取消]
+                            // → 确认走内建 pending（更新中）/done（已更新）→ resultTimeout 后自动回
+                            // 「检查更新」trigger；取消/外点/Escape 同样收回。检查请求挂在
+                            // onStateChange 的 confirming 边沿——组件没有 before-open 钩子，边沿触发
+                            // 是受控回调的标准接法
+                            <ConfirmMorph
+                                // 换 skill 或重开 sheet 强制重挂回 idle（morph 内部态不随外部重置）
+                                key={`${skill.name}-${open}`}
+                                label={t('settings.skills.detail.checkUpdate')}
+                                icon={<SearchCheck size={13} />}
+                                prompt={checkPrompt}
+                                confirmLabel={t('settings.skills.detail.update')}
+                                pendingLabel={t('settings.skills.detail.updating')}
+                                doneLabel={t('settings.skills.detail.updated')}
+                                tone="neutral"
+                                confirmTimeout={0}
+                                onStateChange={morphState => {
+                                    if (morphState === 'confirming') {
+                                        if (checkState === 'checking') return
+                                        setCheckState('checking')
+                                        void Promise.resolve(onCheck()).then(setCheckState)
+                                    } else if (morphState === 'idle') {
+                                        // 收回即作废：下次展开的 trigger 闭包（sr-only 播报与
+                                        // prompt 首帧）不携带旧结果，从「检查中…」起步
+                                        setCheckState('idle')
+                                    }
+                                }}
+                                onConfirm={async () => {
+                                    const ok = await onUpdate()
+                                    // 失败抛错进内建 error face（带重试）；成功走 done face 自动回 trigger
+                                    if (!ok) throw new Error('skill update failed')
+                                }}
+                            />
                         ) : (
                             <Button variant="secondary" size="sm" onClick={onUpdate} loading={updating}>
                                 <RefreshCw size={13} />

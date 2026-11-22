@@ -1084,10 +1084,12 @@
         "update": "Update",
         "delete": "Uninstall",
         "checkUpdate": "Check for updates",
+        "checking": "Checking…",
         "updateToLatest": "Update available",
         "upToDate": "Up to date",
         "undetectable": "Cannot check for updates",
-        "forceUpdateAria": "Force update skill {{name}}"
+        "updating": "Updating…",
+        "updated": "Updated"
       }
     },
     "mcp": {

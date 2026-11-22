@@ -482,7 +482,6 @@ export function SkillsSection() {
                 onCheck={detailSkill?.tracked
                     ? async () => actions.check(detailSkill!, detailScope)
                     : undefined}
-                checking={detailSkill ? actions.isChecking(detailSkill.name) : false}
                 onDelete={detailSkill?.deletable
                     ? async () => {
                         const ok = await actions.deleteDirect(detailSkill!, detailScope)

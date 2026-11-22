@@ -1075,10 +1075,12 @@
         "update": "更新",
         "delete": "卸载",
         "checkUpdate": "检查更新",
+        "checking": "检查中…",
         "updateToLatest": "可更新到最新",
         "upToDate": "已是最新",
         "undetectable": "无法检测更新",
-        "forceUpdateAria": "强制更新技能 {{name}}"
+        "updating": "更新中…",
+        "updated": "已更新"
       }
     },
     "mcp": {

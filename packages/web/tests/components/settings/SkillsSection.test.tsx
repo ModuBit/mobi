@@ -60,16 +60,21 @@ vi.mock('react-i18next', () => ({
 // （自有测试也须关超时才能测）——此处以双击等价件替身，保留「两击确认」行为断言；
 // ConfirmMorph 自身契约由 tests/ui/base/ConfirmMorph.test.tsx 守护
 vi.mock('@/ui/base/interactive/confirm-morph/ConfirmMorph', () => ({
-    ConfirmMorph: function ConfirmMorphStub({ label, prompt, onConfirm }: { label: string; prompt?: string; onConfirm?: () => Promise<boolean> | boolean }) {
+    ConfirmMorph: function ConfirmMorphStub({ label, prompt, onStateChange, onConfirm }: { label: string; prompt?: unknown; onStateChange?: (s: string) => void; onConfirm?: () => unknown }) {
         const [armed, setArmed] = useState(false)
         return (
             <button
                 type="button"
                 data-testid="confirm-morph"
-                title={prompt}
-                onClick={() => { if (armed) void onConfirm?.(); else setArmed(true) }}
+                title={typeof prompt === 'string' ? prompt : undefined}
+                onClick={() => {
+                    if (armed) { void onConfirm?.(); return }
+                    setArmed(true)
+                    // 检查更新复用本件：进入 confirming 边沿须通知（真实件行为），外部据此发检查请求
+                    onStateChange?.('confirming')
+                }}
             >
-                {armed ? (prompt ?? `${label}?`) : label}
+                {armed ? (typeof prompt === 'string' ? prompt : `${label}?`) : label}
             </button>
         )
     },
@@ -392,48 +397,41 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         return screen.findByPlaceholderText('settings.skills.installSearchPlaceholder')
     }
 
-    it('更新入口在详情 sheet（tracked 行）：检查 → 结果态（状态文案+[更新][取消]）→ 更新成功回检查起点', async () => {
+    it('更新入口在详情 sheet（tracked 行）：检查更新（ConfirmMorph）→ prompt 结果 → 确认发起更新 + 成功 toast', async () => {
         setup()
 
-        // 点 tracked 行 beta 开 sheet → 初始「检查更新」
+        // 点 tracked 行 beta 开 sheet → trigger「检查更新」；点击 = morph 展开并触发检查请求
         fireEvent.click(screen.getByText('beta'))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
-        expect(mockCheckAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
+        await waitFor(() => {
+            expect(mockCheckAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
+        })
 
-        // 默认桩返回 update-available → 状态文案 + [更新][取消]；点击「更新」发起更新
+        // 默认桩返回 update-available → prompt 落「可更新到最新」；再点（stub 二击=确认）发起更新
         expect(await screen.findByText('settings.skills.detail.updateToLatest')).toBeTruthy()
-        const updateBtn = await screen.findByText('settings.skills.detail.update')
-        fireEvent.click(updateBtn)
+        fireEvent.click(screen.getByText('settings.skills.detail.updateToLatest'))
         await waitFor(() => {
             expect(mockUpdateAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
         })
         expect(mockMessage.success).toHaveBeenCalledWith('settings.skills.updated')
-        // 更新成功 → 回到「检查更新」起点（两段式：状态与动作分离，不再停混合态）
-        expect(await screen.findByText('settings.skills.detail.checkUpdate')).toBeTruthy()
     })
 
-    it('检查结果「已是最新」：状态文案 + 强制更新出口保留；取消回检查起点', async () => {
+    it('检查结果「已是最新」：prompt 文案正确（强制更新出口=确认钮仍在）', async () => {
         setup()
 
         fireEvent.click(screen.getByText('beta'))
         mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'up-to-date', upstreamHash: 'H' } }))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
         expect(await screen.findByText('settings.skills.detail.upToDate')).toBeTruthy()
-
-        // 取消 → 回检查起点
-        fireEvent.click(screen.getByText('common.cancel'))
-        expect(await screen.findByText('settings.skills.detail.checkUpdate')).toBeTruthy()
     })
 
-    it('检查结果「无法检测更新」（unknown）：状态文案 + 更新/取消仍在', async () => {
+    it('检查结果「无法检测更新」（unknown）：prompt 文案正确', async () => {
         setup()
 
         fireEvent.click(screen.getByText('beta'))
         mockCheckAsync.mockImplementationOnce(async () => ({ data: { status: 'unknown', reason: 'rate limited' } }))
         fireEvent.click(await screen.findByText('settings.skills.detail.checkUpdate'))
         expect(await screen.findByText('settings.skills.detail.undetectable')).toBeTruthy()
-        expect(screen.getByText('settings.skills.detail.update')).toBeTruthy()
-        expect(screen.getByText('common.cancel')).toBeTruthy()
     })
 
     it('打字不触发请求（搜索/拉清单都要显式触发）', async () => {
