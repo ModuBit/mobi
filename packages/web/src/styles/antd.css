@@ -666,15 +666,30 @@ html[data-theme='dark'] .ant-btn-variant-solid:disabled {
    但两级类合计 (0,2,0)）——裸 `html .ant-image-preview-mask` 只有 (0,1,1) 压不住
    （2026-11-22 真机探针实锤：preview mask 仍显 token 旧值）。选择器带同构容器前缀
    提到 (0,2,1) 稳压，无需 !important。
-   另注：antd Image preview 有 .ant-image-preview-mask-blur 增强档 (0,3,0)（cover 遮罩
-   语义，blur 4px）——全站 preview 均 cover:false 不挂该类，规则不命中，无需对抗。 */
+   另注：antd Image preview 还有 .ant-image-preview-mask-blur 增强档 (0,3,0)（blur 4px）
+   ——**打开动画中途才挂上**（2026-11-22 用户真机实测「先正常 mask 后突然变毛玻璃」的
+   元凶之一：类挂上时 blur 值跳变 + 基础档的 slow transition 播渐变），必须用更高
+   特异性把它也钉到单源值，见下方第二条规则。 */
 html .ant-modal-root .ant-modal-mask,
 html .ant-drawer .ant-drawer-mask,
 html .ant-image-preview .ant-image-preview-mask {
     background: var(--mobi-mask-bg);
 }
 
+/* 图片全屏预览：毛玻璃唯一保留档（全屏看图的聚焦语义 + 静态层无逐帧重算成本）。
+   antd 基础档给 backdrop-filter 挂了 `transition: backdrop-filter slow`，且
+   .ant-image-preview-mask-blur 增强档在打开动画中途异步挂载——两者叠加把「点开预览」
+   演成二段式：先正常 mask、blur 再渐变出现（用户真机实测很突兀）。这里全档统一钉到
+   单源值 + 杀掉该过渡，blur 从第一帧就是终态、无渐变无跳变（mask 的淡入淡出走 antd
+   motion 的 animation，不受 transition: none 影响） */
 html .ant-image-preview .ant-image-preview-mask {
+    -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
+    backdrop-filter: blur(var(--mobi-mask-blur));
+    transition: none;
+}
+
+/* 增强档 (0,4,1) 压过 antd 的 (0,3,0)：类挂上挂下 blur 都是同一个值，杜绝中途跳变 */
+html .ant-image-preview .ant-image-preview-mask.ant-image-preview-mask-blur {
     -webkit-backdrop-filter: blur(var(--mobi-mask-blur));
     backdrop-filter: blur(var(--mobi-mask-blur));
 }
