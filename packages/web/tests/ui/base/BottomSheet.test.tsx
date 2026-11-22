@@ -99,6 +99,36 @@ const CLOSED_TARGET = VISIBLE_H + 40
 const LONG_SURFACE_H = 1200
 const LONG_VISIBLE_H = LONG_SURFACE_H - EXTENSION
 const PEEK_Y = LONG_VISIBLE_H - 0.45 * window.innerHeight
+/** 长内容档的屏下起点（可见高 1040 + CLOSED_GAP(40)） */
+const LONG_CLOSED_TARGET = LONG_VISIBLE_H + 40
+
+/** 可控 ResizeObserver 桩：jsdom 无 RO，组件的 RO effect 会整体短路。
+ *  返回手动触发器与还原函数——触发器按挂载顺序调每个实例的回调（模拟内容盒高变化） */
+function stubResizeObserver(): { fire: () => void; restore: () => void } {
+    const callbacks: Array<() => void> = []
+    class RO {
+        constructor(cb: () => void) { callbacks.push(cb) }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+    }
+    ;(window as unknown as { ResizeObserver: unknown }).ResizeObserver = RO
+    return {
+        fire: () => callbacks.forEach(cb => cb()),
+        restore: () => { delete (window as unknown as { ResizeObserver?: unknown }).ResizeObserver },
+    }
+}
+
+/** 替换式加载宿主：pending=true 渲染带「高度未定」标记的骨架分支（复现 skill 详情
+ *  「骨架 → 正文」整段替换——标记协议见 AutoHeightHost 的 HEIGHT_PENDING_ATTR） */
+function LoadingHost({ pending, peek = false }: { pending: boolean; peek?: boolean }) {
+    const [open, setOpen] = useState(true)
+    return (
+        <BottomSheet open={open} title="测试" peek={peek} onClose={() => setOpen(false)}>
+            {pending ? <div data-height-pending="">骨架</div> : <div>正文</div>}
+        </BottomSheet>
+    )
+}
 
 const surface = () => document.querySelector('[data-testid="bottom-sheet-surface"]') as HTMLElement | null
 /** 当前位移：transform 为 none 即 0（顶档） */
@@ -362,6 +392,59 @@ describe('BottomSheet', () => {
             await waitFor(() => expect(animateCalls.some((call) => call.target === 0)).toBe(true))
         } finally {
             restore()
+        }
+    })
+
+    it('替换式加载（骨架→内容）不得假收敛：data-height-pending 期间不起跳，摘除+高度稳定才弹入', async () => {
+        const ro = stubResizeObserver()
+        const restore = forceOffsetHeightOnPrototype(SURFACE_H)
+        try {
+            const { rerender } = render(<LoadingHost pending peek={false} />)
+            // jsdom 的 scrollHeight 恒 0（天然稳定）——若无标记，等待检测在这里已经假收敛
+            // 起跳（skill 详情实锤：骨架高度被当最终高度，正文到达后重定位成三段跳动）。
+            // 有标记就必须等：覆盖至少三轮轮询（ENTER_SETTLE_MS=32）不出现弹入动画
+            await new Promise(resolve => setTimeout(resolve, 120))
+            expect(animateCalls.some(call => call.target === 0)).toBe(false)
+
+            // 摘标记（骨架 → 正文）+ 高度稳定（scrollHeight 恒定）→ 收敛 → 一次弹入到位
+            rerender(<LoadingHost pending={false} peek={false} />)
+            await waitFor(() => expect(animateCalls.some(call => call.target === 0)).toBe(true))
+            await waitSettled()
+        } finally {
+            restore()
+            ro.restore()
+        }
+    })
+
+    it('起跳前内容增高：屏下起点按新高度重对齐（收敛等待期不把 sheet 撑出屏半截）', async () => {
+        const ro = stubResizeObserver()
+        const restore = forceOffsetHeightOnPrototype(SURFACE_H)
+        try {
+            const { rerender } = render(<LoadingHost pending peek={false} />)
+            // 先等挂载帧的屏下起点（旧高度 closedY = 240 + 40）落进 style：
+            // motion 的位移写入走帧循环，同步代码里 style 还是初始 4000
+            await waitFor(() => expect(surface()!.style.transform).toBe(`translateY(${CLOSED_TARGET}px)`))
+            // 收敛等待期间（标记在）内容增高：盒高 400 → 1200。屏下起点必须跟着重算——
+            // 否则 sheet 底边锚定不动、顶边随盒高上移，被撑出屏半截静止到 settle，
+            // 再被 startEnter 的 jump 拽回屏下（「先弹出半截 → 缩回 → 再弹出」的第一段）
+            restore()
+            const restoreLong = forceOffsetHeightOnPrototype(LONG_SURFACE_H)
+            try {
+                ro.fire()
+                // 屏下起点 = 新可见高 1040 + CLOSED_GAP(40)；修复前停在旧起点 280
+                // （jump 生效即写 motion value，style 落地走帧循环，要等一拍）
+                await waitFor(() => expect(surface()!.style.transform).toBe(`translateY(${LONG_CLOSED_TARGET}px)`))
+
+                // 摘标记 → 按最终高度一次弹入（单档目标 0），不出现中途露头
+                rerender(<LoadingHost pending={false} peek={false} />)
+                await waitFor(() => expect(animateCalls.some(call => call.target === 0)).toBe(true))
+                await waitSettled()
+            } finally {
+                restoreLong()
+            }
+        } finally {
+            restore()
+            ro.restore()
         }
     })
 

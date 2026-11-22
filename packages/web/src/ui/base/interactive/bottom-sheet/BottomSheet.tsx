@@ -694,16 +694,21 @@ function Sheet({
             height.set(next)
             setHasPeek(peek && peekOffsetOf(next) > 0)
             if (drag.current || !isPresent) return
-            // **首次入场起跳前不重定位**：收敛等待期间内容收缩（估计高 → 真实高）到这里时
-            // startEnter 马上会用最新高度起跳——先抢跑一次 go 再被 startEnter 拽回，就是
-            // 又一次可见跳变。height/hasPeek 已更新，startEnter 的定位即最终档。
-            if (!enterDoneRef.current) return
+            // **首次入场起跳前不重定位档位，但屏下起点必须跟着重算**：sheet 底边锚定
+            // 不动、顶边随盒高上移——收敛等待期间内容增高（skill 详情的骨架 → 正文
+            // 整段替换，真机三段实锤）时，按旧高度算的起点不够深，sheet 会被撑出屏
+            // 半截、静止到 settle 才被 startEnter 的 jump 拽回，观感就是「先弹出半截
+            // → 缩回 → 再弹出」。height/hasPeek 已更新，startEnter 的定位即最终档。
+            if (!enterDoneRef.current) {
+                y.jump(closedY())
+                return
+            }
             // 展开档固定在 0，不需要动；peek 档要按新高度重算（内容变短到两档重合时归位）
             if (!wasAtTop) go(peekY())
         })
         observer.observe(sheet)
         return () => observer.disconnect()
-    }, [go, height, isPresent, peekY])
+    }, [closedY, go, height, isPresent, peekY])
 
     const beginDrag = useCallback(
         (clientY: number, time: number) => {

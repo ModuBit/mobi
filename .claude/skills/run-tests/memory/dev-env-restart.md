@@ -43,6 +43,11 @@ CLI_API_TOKEN=$(openssl rand -hex 16) nohup bun packages/cli/src/index.ts \
 
 ## 坑
 
+- **macOS 无 `setsid` 二进制（2026-11-22 实踩）**：memory 老条目里的裸 `setsid` 在 darwin 上
+  `No such file or directory`，用 `perl -e 'setsid; exec @ARGV' <cmd>` 替代。且仅 perl setsid
+  也不够——**Bash 工具（前台 `&`）起的 daemon 会在命令结束后被沙箱收割**（起来过、health 200
+  过、几秒后进程消失且零 crash 日志），daemon 必须用 Bash 工具的 `run_in_background: true` 跑；
+  vite 前台 `&` 反而存活。判收尸：`ps | grep 'profile dev'` 只剩 web 没了 daemon。
 - **在 mobi 会话内跑 dev daemon，宿主注入的 `MOBI_*` 会顶掉 profile 值**（2026-10-12 实踩）：
   profile 只填未设置的变量。会话里天然带 `MOBI_LISTEN_PORT=2222` / `MOBI_LISTEN_HOST` /
   `MOBI_API_URL`，于是 `--profile dev` 起来仍去抢 2222 → `Failed to start server. Is port

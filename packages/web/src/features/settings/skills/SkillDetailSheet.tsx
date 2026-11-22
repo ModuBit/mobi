@@ -29,6 +29,7 @@ import styled from '@emotion/styled'
 import type { SkillFrontmatterMeta, SkillInfo } from '@mobi/shared'
 import { isSkillShadowed } from '@mobi/shared'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
+import { HEIGHT_PENDING_ATTR } from '@/ui/base/layout/AutoHeightHost'
 import { sheetClass } from '@/ui/base/layout/sheetSurface'
 import { Markdown } from '@/ui/base/markdown/Markdown'
 import { Switch } from '@/ui/shadcn/switch/switch'
@@ -237,9 +238,15 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                     </>
                 )}
 
-                {/* 正文不加小标题：sheet 里唯一的大块内容，标题是冗余（元数据区标题保留） */}
+                {/* 正文不加小标题：sheet 里唯一的大块内容，标题是冗余（元数据区标题保留）。
+                    骨架分支声明「高度未定」（HEIGHT_PENDING_ATTR，协议消费方是 BottomSheet
+                    的入场收敛检测）：正文整段替换骨架、骨架高度不是最终高度——不声明的话
+                    收敛检测会在骨架阶段假收敛（scrollHeight 已稳定），按骨架高度起跳，正文
+                    到达后重定位，观感是「先弹出半截 → 缩回 → 再弹出」（2026-11-22 真机实锤） */}
                 {isLoading ? (
-                    <Skeleton lines={5} label={t('common.loading')} />
+                    <div {...{ [HEIGHT_PENDING_ATTR]: '' }}>
+                        <Skeleton lines={5} label={t('common.loading')} />
+                    </div>
                 ) : (
                     <Markdown content={detail?.body ?? ''} />
                 )}

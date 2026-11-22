@@ -3,7 +3,7 @@ name: bottom-sheet-verify
 description: 移动端底部 sheet（BottomSheet，2026-10-13 起全量替代旧 MobileDrawer）真机化验证 —— CDP 移动视口 + 合成拖拽采样（跟手/遮罩连续、嵌套层号、内容自滚、关闭路径）
 metadata:
   type: recipe
-  last_verified: 2026-11-14
+  last_verified: 2026-11-22
 ---
 
 # 移动端 sheet 验证（CDP 移动视口）
@@ -90,8 +90,21 @@ computed style 的 `transform` 与 overlay `opacity`：
 实锤的「拖动区不能拖动」）。修法 = 把手豁免于控件豁免 + 拖后 click 100ms 抑制窗（touch 拖动
 浏览器不派发 click，窗口自然过期；键盘 Enter 不受残留影响）。
 
-**详情 sheet 弹跳「先弹出好高再收回」**：两档形态下 Spin 占位先稳定、detail 回来后内容暴增
-→ RO 改道重定位。「打开就要看全」的 sheet 传 `peek={false}`（单档无改道），见 SkillDetailSheet。
+**详情 sheet 弹跳「先弹出→缩回→再弹出」三段（2026-11-22 根修；第八轮的 peek={false} 结论只对了一半）**：
+第八轮归因「两档 RO 改道」不完整——单档照样三段（skill 详情实测）。真机制两层：
+①入场收敛检测 waitForContentSettle 只认 scrollHeight 稳定 + AutoHeightHost 标记，「骨架 → 正文」
+替换式加载（React Query isLoading 分支）在骨架阶段就**假收敛**，按骨架高度起跳；
+②起跳前（enterDone 前）内容增高时 RO 只更新 height 不重对齐屏下起点——sheet 底边锚定、
+顶边随盒高上移，被撑出屏半截静止到 settle 才被 startEnter 的 jump 拽回。
+修法：RO 回调起跳前 `y.jump(closedY())`（W3C 规范保证 RO 在 layout 后 paint 前派发，露头的
+布局中间态不会被光栅化）+ 消费方骨架分支挂 `HEIGHT_PENDING_ATTR`（SkillDetailSheet 的
+isLoading 包一层标记 div，标记生命周期 = DOM 生命周期，无需 effect）。
+**验打开动画的 recipe**：dev(5174) + rAF 探针逐帧记 `[data-testid=bottom-sheet-surface]` 的
+`top/height/pending`（探针读 getBoundingClientRect 是 layout 中间态，paint 判定靠 RO 规范 +
+screencast；screencast 出的 mp4 是 180fps 填充流，逐帧分析用 `crop+scale=1x1 rawvideo` 拿每帧
+平均亮度而不是拆 fps=15 PNG）。合格判据：打开 = 屏下等待（不可见）→ detail 到达单帧 layout 态
+→ 一次弹入；缓存热态重开从第一帧起零中间态。遮罩关闭后 `[data-testid=bottom-sheet-surface]`
+应消失（卸载完成）。
 
 **两档把手验证靶子（无会话时）**：vite 动态 import 挂真组件——react/react-dom_client 的
 dep hash 各自独立（`curl /src/main.tsx` 逐个拿），`import('/src/.../BottomSheet.tsx?t=...)`
