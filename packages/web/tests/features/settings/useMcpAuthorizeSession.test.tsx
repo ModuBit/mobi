@@ -15,10 +15,12 @@
  */
 
 /**
- * useMcpAuthorizeFlow 状态机测试（架构深化候选 2）：发起开窗（不带 features + opener
- * 切断）/ 翻转收口（name+scope 键对齐）/ 超时 / 视角锚定（发起后轮询失效恒指发起视角，
- * 另一视角同名异 scope 行翻转不误收口）/ 方案 C 降级（发起失败与被拦两路）。
- * fake timers 驱动轮询与超时；提示经 AntdApp 渲染进 document.body，按文案键断言。
+ * useMcpAuthorizeSession 授权会话 module 测试（架构深化候选 2 + 二轮候选 1）：方案 D
+ * 发起开窗（不带 features + opener 切断）/ 翻转收口（name+scope 键对齐）/ 超时 /
+ * 视角锚定（发起后轮询失效恒指发起视角，另一视角同名异 scope 行翻转不误收口）/
+ * 方案 C 降级两路（发起失败与被拦 → login 会话打开且锚定发起时刻视角）/
+ * pasteback 成功关弹窗 / 清除授权会话意图传递。fake timers 驱动轮询与超时；提示经
+ * AntdApp 渲染进 document.body，按文案键断言。
  */
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
@@ -27,8 +29,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { McpServerInfo, McpStatusRow } from '@mobi/shared'
 
 /** 发起 mutation 桩 + 拨测视图桩（按视角回状态并记录 hook 的观察点；vi.hoisted 先于工厂） */
-const { mockAuthorizeAsync, flowState } = vi.hoisted(() => ({
+const { mockAuthorizeAsync, mockLoginStart, mockPastebackAsync, flowState } = vi.hoisted(() => ({
     mockAuthorizeAsync: vi.fn(async () => ({ authUrl: 'https://idp.test/authorize?client_id=abc' })),
+    mockLoginStart: vi.fn(),
+    mockPastebackAsync: vi.fn(async (vars: { viewId: string }) => vars),
     flowState: {
         statusByView: {} as Record<string, McpStatusRow[]>,
         lastStatusCall: null as { viewId: string; enabled?: boolean } | null,
@@ -42,7 +46,7 @@ vi.mock('react-i18next', () => ({
 }))
 vi.mock('@/core/data/hooks/queries/useMcp', () => ({
     MCP_STATUS_POLL_MS: 3000,
-    // hook 只消费这三个导出；useMcpStatus 实现读 live flowState（rerender 可见翻转）
+    // hook 只消费这几个导出；useMcpStatus 实现读 live flowState（rerender 可见翻转）
     useMcpStatus: vi.fn((viewId: string, opts?: { enabled?: boolean }) => {
         flowState.lastStatusCall = { viewId, enabled: opts?.enabled }
         return {
@@ -51,16 +55,18 @@ vi.mock('@/core/data/hooks/queries/useMcp', () => ({
         }
     }),
     useMcpAuthorize: vi.fn(() => ({ mutateAsync: mockAuthorizeAsync, isPending: false })),
-    // 纯函数定位器照实复刻（与 McpSection.test 同款）
+    // 方案 C / 清除授权面：loginStart 用直桩（module 只在 login 会话打开时经 mutate 发起，
+    // data/error 派生恒空即可）；pasteback / clearAuth 直桩（意图传递在此断言，失效归 hook 层）
     mcpAuthorizeWorkspaceId: (server: { scope: string }, viewId: string) => (server.scope === 'user' ? undefined : viewId),
+    useMcpLoginStart: () => ({ mutate: mockLoginStart, reset: vi.fn(), data: undefined, error: null, isPending: false }),
+    useMcpLoginPasteback: vi.fn(() => ({ mutateAsync: mockPastebackAsync, isPending: false })),
+    useMcpClearAuth: vi.fn(() => ({ mutateAsync: mockClearAuthAsync, isPending: false })),
 }))
 
-import {
-    MCP_AUTHORIZE_POLL_MS,
-    MCP_AUTHORIZE_TIMEOUT_MS,
-    useMcpAuthorizeFlow,
-} from '@/features/settings/mcp/useMcpAuthorizeFlow'
+import { MCP_AUTHORIZE_TIMEOUT_MS, useMcpAuthorizeSession } from '@/features/settings/mcp/useMcpAuthorizeSession'
 import { queryKeys } from '@/core/lib/queryKeys'
+
+const { mockClearAuthAsync } = vi.hoisted(() => ({ mockClearAuthAsync: vi.fn(async (vars: { name: string; viewId: string }) => vars) }))
 
 /** 个人视角远程行（授权目标：user scope → 发起走 global probe） */
 const USER_LINEAR: McpServerInfo = {
@@ -74,26 +80,26 @@ const LOCAL_CONTEXT7: McpServerInfo = {
 }
 
 /** 挂载 hook（QueryClientProvider + AntdApp 双壳，提示经 App 上下文渲染进 body） */
-function renderFlow() {
-    const onDegraded = vi.fn()
-    const props = { onDegraded }
+function renderSession() {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const invalidateSpy = vi.spyOn(qc, 'invalidateQueries')
-    const utils = renderHook((flowProps: typeof props) => useMcpAuthorizeFlow(flowProps), {
-        initialProps: props,
+    const utils = renderHook(() => useMcpAuthorizeSession(), {
         wrapper: ({ children }) => (
             <QueryClientProvider client={qc}>
                 <AntdApp>{children}</AntdApp>
             </QueryClientProvider>
         ),
     })
-    // rerender 需显式带原 props（无参调用会把 props 置 undefined）；模拟数据到达触发的重渲染
-    const rerenderSame = () => utils.rerender(props)
-    return { ...utils, rerenderSame, invalidateSpy, onDegraded }
+    // rerender 需显式触发（模拟数据到达 / mutation 落定后的重渲染）
+    const rerenderSame = () => utils.rerender()
+    return { ...utils, rerenderSame, invalidateSpy }
 }
 
 beforeEach(() => {
     mockAuthorizeAsync.mockClear()
+    mockLoginStart.mockClear()
+    mockPastebackAsync.mockClear()
+    mockClearAuthAsync.mockClear()
     flowState.statusByView = {}
     flowState.lastStatusCall = null
     // 轮询间隔与超时全走 fake timers（Date.now 随之推进，超时判定可精确驱动）
@@ -107,11 +113,11 @@ afterEach(() => {
     vi.resetAllMocks()
 })
 
-describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', () => {
+describe('useMcpAuthorizeSession（授权会话 module：方案 D 状态机 + 方案 C + 清除授权）', () => {
     it('发起成功开窗（不带 features + opener 切断）→ 锚定视角行翻转 connected 即收口提示成功', async () => {
         flowState.statusByView.global = [{ name: 'linear', scope: 'user', status: 'needs-auth' }]
         const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window)
-        const { result, rerenderSame } = renderFlow()
+        const { result, rerenderSame } = renderSession()
 
         await act(async () => { await result.current.start(USER_LINEAR, 'global') })
 
@@ -121,6 +127,7 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         expect(openSpy.mock.calls[0]).toHaveLength(2)
         expect((openSpy.mock.results[0]?.value as { opener: string | null }).opener).toBeNull()
         expect(result.current.pendingKey).toBe('user:linear')
+        expect(result.current.login).toBeNull()
         // 拨测观察锚定发起视角（等待期挂 enabled observer）
         expect(flowState.lastStatusCall).toEqual({ viewId: 'global', enabled: true })
 
@@ -131,15 +138,15 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         expect(document.body.textContent).toContain('settings.mcp.authorizeSuccess')
     })
 
-    it('超时（630s 略大于 daemon TTL）：警告提示（含 name 参数）并回到空闲态', async () => {
+    it('超时（TTL+30s 余量）：警告提示（含 name 参数）并回到空闲态', async () => {
         flowState.statusByView.global = [{ name: 'linear', scope: 'user', status: 'needs-auth' }]
         vi.spyOn(window, 'open').mockReturnValue({} as Window)
-        const { result } = renderFlow()
+        const { result } = renderSession()
         await act(async () => { await result.current.start(USER_LINEAR, 'global') })
         expect(result.current.pendingKey).toBe('user:linear')
 
         await act(async () => {
-            await vi.advanceTimersByTimeAsync(MCP_AUTHORIZE_TIMEOUT_MS + MCP_AUTHORIZE_POLL_MS * 2)
+            await vi.advanceTimersByTimeAsync(MCP_AUTHORIZE_TIMEOUT_MS + 3000 * 2)
         })
         expect(result.current.pendingKey).toBeNull()
         expect(document.body.textContent).toContain('settings.mcp.authorizeTimeout')
@@ -151,7 +158,7 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         flowState.statusByView['ws-1'] = [{ name: 'context7', scope: 'local', status: 'needs-auth' }]
         flowState.statusByView.global = [{ name: 'context7', scope: 'user', status: 'connected', tools: [] }]
         vi.spyOn(window, 'open').mockReturnValue({} as Window)
-        const { result, rerenderSame, invalidateSpy } = renderFlow()
+        const { result, rerenderSame, invalidateSpy } = renderSession()
 
         await act(async () => { await result.current.start(LOCAL_CONTEXT7, 'ws-1') })
         expect(mockAuthorizeAsync).toHaveBeenCalledWith({ name: 'context7', workspaceId: 'ws-1' })
@@ -162,7 +169,7 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         invalidateSpy.mockClear()
         await act(async () => {
             rerenderSame()
-            await vi.advanceTimersByTimeAsync(MCP_AUTHORIZE_POLL_MS * 2)
+            await vi.advanceTimersByTimeAsync(3000 * 2)
             rerenderSame()
         })
         const polledKeys = invalidateSpy.mock.calls.map(call => (call[0] as { queryKey: readonly string[] }).queryKey)
@@ -182,25 +189,63 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         expect(document.body.textContent).toContain('settings.mcp.authorizeSuccess')
     })
 
-    it('发起失败（SDK 控制请求失败）→ onDegraded 回调携带目标 server，不进入等待态', async () => {
+    it('发起失败（SDK 控制请求失败）→ 降级打开方案 C 会话（锚定发起时刻视角），不进入等待态', async () => {
         mockAuthorizeAsync.mockRejectedValueOnce(new Error('SDK auth failed'))
         const openSpy = vi.spyOn(window, 'open')
-        const { result, onDegraded } = renderFlow()
+        const { result, rerenderSame } = renderSession()
 
-        await act(async () => { await result.current.start(USER_LINEAR, 'global') })
+        await act(async () => { await result.current.start(USER_LINEAR, 'ws-1') })
+        rerenderSame()
 
-        expect(onDegraded).toHaveBeenCalledWith(USER_LINEAR)
+        // 降级 = login 会话打开（目标 + 锚定视角），module 接管发起
+        expect(result.current.login).toMatchObject({ server: USER_LINEAR })
         expect(result.current.pendingKey).toBeNull()
         expect(openSpy).not.toHaveBeenCalled()
+        // 方案 C 发起按锚定视角携带 workspaceId（user 行恒 undefined，但视角 ws-1 被锚定用于后续失效）
+        expect(mockLoginStart).toHaveBeenCalledWith({ name: 'linear', workspaceId: undefined })
     })
 
-    it('新窗口被拦（open 返回 null）→ onDegraded 回调携带目标 server，不进入等待态', async () => {
+    it('新窗口被拦（open 返回 null）→ 降级打开方案 C 会话', async () => {
         vi.spyOn(window, 'open').mockReturnValue(null)
-        const { result, onDegraded } = renderFlow()
+        const { result, rerenderSame } = renderSession()
 
         await act(async () => { await result.current.start(USER_LINEAR, 'global') })
+        rerenderSame()
 
-        expect(onDegraded).toHaveBeenCalledWith(USER_LINEAR)
+        expect(result.current.login).toMatchObject({ server: USER_LINEAR })
         expect(result.current.pendingKey).toBeNull()
+        expect(mockLoginStart).toHaveBeenCalledWith({ name: 'linear', workspaceId: undefined })
+    })
+
+    it('pasteback 提交：按锚定视角携带 viewId（失效归 hook onSuccess），成功 toast + 关弹窗', async () => {
+        // 经被拦降级路径打开 login 会话（公开 interface 只有 start 能开）
+        vi.spyOn(window, 'open').mockReturnValue(null)
+        const { result, rerenderSame } = renderSession()
+        await act(async () => { await result.current.start(USER_LINEAR, 'ws-1') })
+        rerenderSame()
+        expect(result.current.login).not.toBeNull()
+
+        await act(async () => { await result.current.submitPasteback('http://x/callback?code=abc') })
+        rerenderSame()
+
+        expect(mockPastebackAsync).toHaveBeenCalledWith(expect.objectContaining({
+            name: 'linear',
+            callbackUrl: 'http://x/callback?code=abc',
+            workspaceId: undefined,
+            viewId: 'ws-1',
+        }))
+        expect(result.current.login).toBeNull()
+        expect(document.body.textContent).toContain('settings.mcp.login.toastDone')
+    })
+
+    it('清除授权会话：requestClearAuth 锚定视角，确认按名字 + viewId 发起，成功关弹窗', async () => {
+        const { result } = renderSession()
+        act(() => { result.current.requestClearAuth(USER_LINEAR, 'global') })
+        expect(result.current.clearAuth).toMatchObject({ server: USER_LINEAR })
+
+        await act(async () => { await result.current.confirmClearAuth() })
+        expect(mockClearAuthAsync).toHaveBeenCalledWith({ name: 'linear', viewId: 'global' })
+        expect(result.current.clearAuth).toBeNull()
+        expect(document.body.textContent).toContain('settings.mcp.clearAuth.toastCleared')
     })
 })

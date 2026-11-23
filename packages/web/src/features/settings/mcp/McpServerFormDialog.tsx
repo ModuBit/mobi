@@ -31,7 +31,7 @@ import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import { Plus, X } from 'lucide-react'
 import type { McpServerInfo } from '@mobi/shared'
-import { MCP_SCOPE_GLOBAL, extractHttpDetail } from '@mobi/shared'
+import { extractHttpDetail, mcpWriteTarget } from '@mobi/shared'
 import { useMcpCreate, useMcpEdit } from '@/core/data/hooks/queries/useMcp'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
@@ -53,6 +53,7 @@ import {
     type KeyValueRow,
     type McpFormDraft,
     type McpFormErrors,
+    type McpFormFieldError,
     type McpFormMode,
     type WritableTransport,
 } from './mcpFormModel'
@@ -302,11 +303,13 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
     /** 提交本体（校验已过）：成功 toast + 关窗；失败透传 daemon 文案，弹窗不关可改后重试 */
     const runMutation = async () => {
         try {
+            // scope/视角策略经 mcpWriteTarget 单源投影（写目标策略随入口演进只改 shared 一处）
+            const target = mcpWriteTarget(server ?? 'new', viewId)
             if (isEdit && server) {
-                await editMutation.mutateAsync({ name: server.name, request: draftToEditRequest(draft, 'user'), viewId })
+                await editMutation.mutateAsync({ name: server.name, request: draftToEditRequest(draft, target.scope, target.workspaceId), viewId: target.cacheViewId })
                 message.success(t('settings.mcp.toastSaved'))
             } else {
-                await createMutation.mutateAsync({ request: draftToCreateRequest(draft, 'user'), viewId: viewId || MCP_SCOPE_GLOBAL })
+                await createMutation.mutateAsync({ request: draftToCreateRequest(draft, target.scope, target.workspaceId), viewId: target.cacheViewId })
                 message.success(t('settings.mcp.toastCreated'))
             }
             onClose()
@@ -328,6 +331,9 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
     }
 
     const transportOptions = WRITABLE_TRANSPORTS.map(value => ({ value, label: value }))
+
+    /** 校验错误 → 展示文案（单语义 key + 插值参数，全组件唯一 t() 消费点） */
+    const errText = (e: McpFormFieldError | undefined) => (e ? t(e.key, e.params) : undefined)
 
     // ── 确认步（编辑专属：明示「清除已保存的 OAuth 授权」官方语义后才执行） ──
     if (isEdit && phase === 'confirm') {
@@ -365,7 +371,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                 value={draft.name}
                 onChange={e => patch({ name: e.target.value })}
                 placeholder={isEdit ? undefined : t('settings.mcp.form.namePlaceholder')}
-                error={errors.name}
+                error={errText(errors.name)}
                 disabled={isEdit || isPending}
                 // 编辑 = 同名 remove + re-add：名字是身份不可改（改名即另一 server）
                 title={isEdit ? t('settings.mcp.form.nameFixed') : undefined}
@@ -418,7 +424,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                         disabled={isPending}
                         spellCheck={false}
                     />
-                    {errors.json && <ErrorText $token={token}>{errors.json}</ErrorText>}
+                    {errors.json && <ErrorText $token={token}>{t(errors.json.key, errors.json.params)}</ErrorText>}
                 </>
             ) : draft.transport === 'stdio' ? (
                 <>
@@ -427,7 +433,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                         value={draft.command}
                         onChange={e => patch({ command: e.target.value })}
                         placeholder={t('settings.mcp.form.commandPlaceholder')}
-                        error={errors.command}
+                        error={errText(errors.command)}
                         disabled={isPending}
                     />
                     <RowsBlock>
@@ -467,7 +473,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                         valuePlaceholder={t('settings.mcp.form.envValuePlaceholder')}
                         removeLabel={t('settings.mcp.form.removeRow')}
                         rows={draft.env}
-                        keyError={errors.envKey}
+                        keyError={errText(errors.envKey)}
                         disabled={isPending}
                         onAdd={() => addKvRow('env')}
                         onPatch={(i, part) => patchKvRow('env', i, part)}
@@ -481,7 +487,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                         value={draft.url}
                         onChange={e => patch({ url: e.target.value })}
                         placeholder={t('settings.mcp.form.urlPlaceholder')}
-                        error={errors.url}
+                        error={errText(errors.url)}
                         disabled={isPending}
                     />
                     <KvRowsBlock
@@ -491,7 +497,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                         valuePlaceholder={t('settings.mcp.form.headerValuePlaceholder')}
                         removeLabel={t('settings.mcp.form.removeRow')}
                         rows={draft.headers}
-                        keyError={errors.headerKey}
+                        keyError={errText(errors.headerKey)}
                         disabled={isPending}
                         onAdd={() => addKvRow('headers')}
                         onPatch={(i, part) => patchKvRow('headers', i, part)}

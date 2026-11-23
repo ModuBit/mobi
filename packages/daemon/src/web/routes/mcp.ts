@@ -53,7 +53,7 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
 import { configuration } from '../../configuration'
-import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, type McpScanRoots } from '../../mcp/mcpScanner'
+import { defaultMcpScanRoots, scanInventory, type McpScanRoots } from '../../mcp/mcpScanner'
 import { createMcpStatusService, type McpProbeView } from '../../mcp/mcpProber'
 import { createMcpOAuthService, type McpOAuthService } from '../../mcp/mcpOAuth'
 import { addMcpServer, editMcpServer, removeMcpServer, type McpWriteOutcome } from '../../mcp/mcpWriter'
@@ -127,9 +127,7 @@ export function createMcpRoutes(
 
     app.get('/mcp/servers', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, (_engine, view) =>
         c.json({
-            servers: view.kind === 'global'
-                ? listGlobalMcpServers(scanRoots())
-                : listWorkspaceMcpServers(scanRoots(), view.path),
+            servers: scanInventory(scanRoots(), view),
         })))
 
     app.get('/mcp/status', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, async (_engine, view) => {
@@ -168,9 +166,10 @@ export function createMcpRoutes(
     /** 统一写响应：成功 200 带写后重扫清单；失败 400/502 只带 error（状态可见性由客户端失效缓存重拉达成——失败清单此前无消费方，validate 拦截还白扫一次盘） */
     const writeResponse = (c: Context<WebAppEnv>, outcome: McpWriteOutcome, target: WriteTarget) => {
         if (!outcome.ok) return c.json({ error: outcome.message }, outcome.step === 'validate' ? 400 : 502)
-        const servers = target.scope === 'user'
-            ? listGlobalMcpServers(scanRoots())
-            : listWorkspaceMcpServers(scanRoots(), target.wsPath)
+        // 写后重扫视角与清单同一把配对单源（user scope 写目标 = global 视角；local = 该 workspace 视角）
+        const servers = scanInventory(scanRoots(), target.scope === 'user'
+            ? { kind: 'global' }
+            : { kind: 'workspace', path: target.wsPath })
         return c.json({ servers })
     }
 

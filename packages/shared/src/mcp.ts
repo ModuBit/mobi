@@ -146,14 +146,29 @@ export const MCP_RESERVED_SERVER_NAMES: readonly string[] = [
 ]
 
 /**
- * 写面名称校验（charset + 保留名单源；create / edit re-add 同用）。
- * 返回 null = 合法；非空字符串 = 面向用户的错误文案（与 CLI stderr 文本同源）。
+ * server 名合法性分类单源（charset + 保留名）：'ok' 合法；其余两档由各域映射自己的
+ * 呈现文案——daemon 400 走 CLI 同文（validateMcpServerName），web 表单走 i18n key。
+ * 分类归此一处，文案各域自持（双语义混装一张错误表 = 接口含混）。
+ */
+export type McpServerNameClass = 'ok' | 'bad-charset' | 'reserved'
+
+export function classifyMcpServerName(name: string): McpServerNameClass {
+    if (!MCP_SERVER_NAME_PATTERN.test(name)) return 'bad-charset'
+    if (MCP_RESERVED_SERVER_NAMES.includes(name)) return 'reserved'
+    return 'ok'
+}
+
+/**
+ * 写面名称校验（daemon 400 文案，create / edit re-add 同用）：返回 null = 合法；
+ * 非空字符串 = 面向用户的错误文案（与 CLI stderr 文本同源）。web 表单呈现不用此函数
+ * （用 classifyMcpServerName 映射 i18n key）——文案一致性由 locale parity 锁定。
  */
 export function validateMcpServerName(name: string): string | null {
-    if (!MCP_SERVER_NAME_PATTERN.test(name)) {
+    const cls = classifyMcpServerName(name)
+    if (cls === 'bad-charset') {
         return `Invalid name ${name}. Names can only contain letters, numbers, hyphens, and underscores.`
     }
-    if (MCP_RESERVED_SERVER_NAMES.includes(name)) {
+    if (cls === 'reserved') {
         return `Cannot add MCP server "${name}": this name is reserved.`
     }
     return null
@@ -194,6 +209,23 @@ export type McpServerEditRequest = z.infer<typeof McpServerEditRequestSchema>
 export const McpServerRemoveRequestSchema = McpServerWriteBaseSchema
 
 export type McpServerRemoveRequest = z.infer<typeof McpServerRemoveRequestSchema>
+
+/**
+ * 写面目标投影（web 写入口 scope/视角策略单源）：目标行（或 'new' = 新建）→ 这次写
+ * 操作落哪个 scope、携带哪个 workspaceId、写后缓存直写哪个视角。镜像 daemon 侧
+ * locateWriteTarget 的定位规则（user scope = 全局无 cwd；local = 所在 workspace）。
+ * 现行 web 写入口只在个人 tab（恒 user）——项目 tab local 写入口归后续票，届时只改
+ * 本函数（各入口的字面量已全部收口于此）。
+ */
+export function mcpWriteTarget(
+    server: Pick<McpServerInfo, 'scope'> | 'new',
+    viewId: string,
+): { scope: McpWriteScope; workspaceId?: string; cacheViewId: string } {
+    if (server !== 'new' && server.scope === 'local') {
+        return { scope: 'local', workspaceId: viewId, cacheViewId: viewId }
+    }
+    return { scope: 'user', cacheViewId: MCP_SCOPE_GLOBAL }
+}
 
 /**
  * 写面响应：成功带写后重扫清单；失败只带 error（HTTP 状态码区分成败：校验拦截 400 /

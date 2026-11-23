@@ -26,7 +26,7 @@ import { App, theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import type { McpServerInfo } from '@mobi/shared'
-import { extractHttpDetail } from '@mobi/shared'
+import { extractHttpDetail, mcpWriteTarget } from '@mobi/shared'
 import { useMcpRemove } from '@/core/data/hooks/queries/useMcp'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -85,7 +85,9 @@ export function McpServerDeleteDialog({ open, onClose, server, viewId }: McpServ
         if (!server) return
         setSubmitError(null)
         try {
-            await removeMutation.mutateAsync({ name: server.name, viewId })
+            // scope/视角策略经 mcpWriteTarget 单源投影
+            const target = mcpWriteTarget(server, viewId)
+            await removeMutation.mutateAsync({ name: server.name, request: { scope: target.scope, workspaceId: target.workspaceId }, viewId: target.cacheViewId })
             message.success(t('settings.mcp.toastDeleted'))
             onClose()
         } catch (error) {

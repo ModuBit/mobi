@@ -59,6 +59,12 @@ export interface McpScanRoots {
 }
 
 /**
+ * 管理域视角（清单 / 拨测 / OAuth 三面共用）：global = user 级全局视角；workspace =
+ * 该 cwd 三层合并视角。类型归 scanner（读面单源），prober 域 re-export 兼容。
+ */
+export type McpProbeView = { kind: 'global' } | { kind: 'workspace'; path: string }
+
+/**
  * 生产缺省扫描根。claude.json 位置按 CLI 实测钉死：配了 CLAUDE_CONFIG_DIR 时
  * CLI 把它写在配置目录下（$CLAUDE_CONFIG_DIR/.claude.json）；未配置时在宿主家目录根
  * （~/.claude.json，不在 ~/.claude 里）。
@@ -300,4 +306,12 @@ export function listGlobalMcpServers(roots: McpScanRoots): McpServerInfo[] {
 /** workspace 视角清单（项目 tab 数据源；project + local + user 三层 + 系统名单） */
 export function listWorkspaceMcpServers(roots: McpScanRoots, wsPath: string): McpServerInfo[] {
     return listMcpServers(collectWorkspaceSources(roots, wsPath))
+}
+
+/**
+ * 视角 → 清单扫描配对单源（清单响应 / 写后重扫 / 拨测结果对齐三处共用）：
+ * 「哪个视角配哪个扫描函数」随视角走，新增视角形态只改此处。
+ */
+export function scanInventory(roots: McpScanRoots, view: McpProbeView): McpServerInfo[] {
+    return view.kind === 'global' ? listGlobalMcpServers(roots) : listWorkspaceMcpServers(roots, view.path)
 }

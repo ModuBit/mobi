@@ -50,7 +50,7 @@ import { McpServerDeleteDialog } from '@/features/settings/mcp/McpServerDeleteDi
 import { McpLoginDialog } from '@/features/settings/mcp/McpLoginDialog'
 import { McpClearAuthDialog } from '@/features/settings/mcp/McpClearAuthDialog'
 import { McpServerRow } from '@/features/settings/mcp/McpServerRow'
-import { useMcpAuthorizeFlow } from '@/features/settings/mcp/useMcpAuthorizeFlow'
+import { useMcpAuthorizeSession } from '@/features/settings/mcp/useMcpAuthorizeSession'
 import { isRemoteTransport } from '@/features/settings/mcp/mcpFormModel'
 import { MCP_TAB_SYSTEM, belongsToTab, isWritableServer, serverMatchesNeedle, statusIndex, statusKey } from '@/features/settings/mcp/mcpView'
 
@@ -112,10 +112,6 @@ export function McpSection() {
     /** 写面弹窗目标（票 05：'new' = 新建 / 行对象 = 编辑目标；写目标恒 user scope） */
     const [formTarget, setFormTarget] = useState<McpServerInfo | 'new' | null>(null)
     const [deleteTarget, setDeleteTarget] = useState<McpServerInfo | null>(null)
-    /** 手动授权（方案 C）弹窗目标：授权流（方案 D）发起失败/被拦自动降级打开 */
-    const [loginTarget, setLoginTarget] = useState<McpServerInfo | null>(null)
-    /** 清除授权确认弹窗目标（个人 tab 远程行） */
-    const [clearAuthTarget, setClearAuthTarget] = useState<McpServerInfo | null>(null)
     const listAreaRef = useRef<HTMLDivElement>(null)
 
     const { data: workspaces } = useWorkspaces()
@@ -125,7 +121,7 @@ export function McpSection() {
     const { servers, isLoading } = useMcpServers(listScope)
     const { statuses } = useMcpStatus(listScope)
     const refresh = useMcpRefresh(listScope)
-    const authorizeFlow = useMcpAuthorizeFlow({ onDegraded: setLoginTarget })
+    const authorizeSession = useMcpAuthorizeSession()
 
     const statusMap = useMemo(() => statusIndex(statuses), [statuses])
 
@@ -225,9 +221,9 @@ export function McpSection() {
                                                 onToggleExpand={() => toggleExpand(rowKey)}
                                                 onEdit={isPersonal && isWritableServer(server) ? () => setFormTarget(server) : undefined}
                                                 onDelete={isPersonal && isWritableServer(server) ? () => setDeleteTarget(server) : undefined}
-                                                onAuthorize={isSystem ? undefined : () => { void authorizeFlow.start(server, listScope) }}
-                                                authorizing={authorizeFlow.pendingKey === rowKey || authorizeFlow.startingKey === rowKey}
-                                                onClearAuth={isPersonal && isRemoteTransport(server.transport) ? () => setClearAuthTarget(server) : undefined}
+                                                onAuthorize={isSystem ? undefined : () => { void authorizeSession.start(server, listScope) }}
+                                                authorizing={authorizeSession.pendingKey === rowKey || authorizeSession.startingKey === rowKey}
+                                                onClearAuth={isPersonal && isRemoteTransport(server.transport) ? () => authorizeSession.requestClearAuth(server, listScope) : undefined}
                                             />
                                         )
                                     })}
@@ -252,18 +248,16 @@ export function McpSection() {
                 viewId={MCP_SCOPE_GLOBAL}
                 onClose={() => setDeleteTarget(null)}
             />
-            {/* OAuth 授权面（票 08）：手动授权（方案 C）+ 清除授权确认 */}
+            {/* OAuth 授权面（票 08）：目标态与视角锚定归授权会话 module，弹窗纯呈现 */}
             <McpLoginDialog
-                open={loginTarget !== null}
-                server={loginTarget}
-                viewId={listScope}
-                onClose={() => setLoginTarget(null)}
+                session={authorizeSession.login}
+                onSubmit={url => { void authorizeSession.submitPasteback(url) }}
+                onClose={authorizeSession.dismissLogin}
             />
             <McpClearAuthDialog
-                open={clearAuthTarget !== null}
-                server={clearAuthTarget}
-                viewId={listScope}
-                onClose={() => setClearAuthTarget(null)}
+                session={authorizeSession.clearAuth}
+                onConfirm={() => { void authorizeSession.confirmClearAuth() }}
+                onClose={authorizeSession.dismissClearAuth}
             />
         </Wrap>
     )

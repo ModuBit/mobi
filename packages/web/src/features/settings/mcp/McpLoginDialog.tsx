@@ -16,21 +16,23 @@
 
 /**
  * MCP 手动授权弹窗（mcp-mgmt 票 08，方案 C 兜底）：`claude mcp login --no-browser`
- * 包装的 paste-back 通路。两步走——①打开 daemon 返回的授权链接完成 IdP 登录；
- * ②把浏览器最终跳转的完整回调地址粘贴回来提交（daemon 写进 CLI stdin，CLI 原生
- * paste-back 语义完成 token 换取）。方案 D 发起失败（SDK 控制请求失败）时由
- * McpSection 自动降级打开本弹窗；发起失败 / 回填失败就地展示 daemon 文案可重试。
+ * 包装的 paste-back 通路，两步走——①打开 daemon 返回的授权链接完成 IdP 登录；②把
+ * 浏览器最终跳转的完整回调地址粘贴回来提交（daemon 写进 CLI stdin，CLI 原生
+ * paste-back 语义完成 token 换取）。
+ *
+ * 纯呈现（架构深化二轮候选 1）：发起 / 提交 / 失效 / 视角锚定全部归授权会话 module
+ * （useMcpAuthorizeSession），本组件只把 session 呈现态画出来、把用户意图（提交 /
+ * 关闭）回调给 module。
  */
-import { useEffect, useState } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { useState } from 'react'
+import { theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import type { McpServerInfo } from '@mobi/shared'
 import { extractHttpDetail } from '@mobi/shared'
-import { mcpAuthorizeWorkspaceId, useMcpLoginPasteback, useMcpLoginStart } from '@/core/data/hooks/queries/useMcp'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { Input } from '@/ui/base/interactive/input/Input'
+import type { McpLoginSessionView } from './useMcpAuthorizeSession'
 
 const { useToken } = antTheme
 type Token = ReturnType<typeof useToken>['token']
@@ -63,59 +65,29 @@ const ErrorText = styled.div<{ $token: Token }>`
 `
 
 export interface McpLoginDialogProps {
-    open: boolean
+    /** 会话呈现态（null = 关闭；由授权会话 module 驱动） */
+    session: McpLoginSessionView | null
+    /** pasteback 提交意图（授权会话 module 处理：成功关弹窗，失败落 session.pastebackError） */
+    onSubmit: (callbackUrl: string) => void
     onClose: () => void
-    /** 授权目标（名字 + scope 决定发起视角） */
-    server: McpServerInfo | null
-    /** 发起视角 id（MCP_SCOPE_GLOBAL = global；workspaceId 落所在 workspace cwd） */
-    viewId: string
 }
 
-export function McpLoginDialog({ open, onClose, server, viewId }: McpLoginDialogProps) {
+export function McpLoginDialog({ session, onSubmit, onClose }: McpLoginDialogProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
-    const loginStartMutation = useMcpLoginStart()
-    const pastebackMutation = useMcpLoginPasteback(viewId)
-    // mutate 是 react-query 文档承诺的稳定引用：发起放 effect 依赖不致每渲染重跑
-    // （mutateAsync 每渲染新引用，进依赖会无限重发起）；提交走 mutateAsync 是事件
-    // 驱动，无稳定性诉求
-    const { mutate: startLogin } = loginStartMutation
-    const { mutateAsync: submitPasteback, isPending: submitting, error: pastebackError } = pastebackMutation
-
-    // 发起结果读 mutation 派生（data/error 是 react-query 自管态，不镜像进 useState）：
-    // loginUrl = data.loginUrl；发起失败 = error；重新发起时 react-query 自动清 error
-    const loginUrl = loginStartMutation.data?.loginUrl ?? null
-    const startError = loginStartMutation.error
     const [callbackUrl, setCallbackUrl] = useState('')
 
-    // 打开即发起：方案 C 的授权 URL 由 daemon spawn CLI 取回（秒级），失败就地可重试提示。
-    // 依赖只收稳定引用（startLogin 是 react-query 承诺稳定的 mutate 版）——错误态存原始值、
-    // 文案在渲染期翻译，避免 t 进依赖（t 引用随 i18n 实例变化会致 effect 重跑、重复发起）
-    useEffect(() => {
-        if (!open || !server) return
-        setCallbackUrl('')
-        startLogin(
-            { name: server.name, workspaceId: mcpAuthorizeWorkspaceId(server, viewId) },
-        )
-    }, [open, server, viewId, startLogin])
+    if (!session) return null
+    const { loginUrl, starting, startError, submitting, pastebackError } = session
 
-    const handleSubmit = async () => {
-        if (!server || callbackUrl.trim().length === 0) return
-        try {
-            await submitPasteback({ name: server.name, callbackUrl: callbackUrl.trim(), workspaceId: mcpAuthorizeWorkspaceId(server, viewId) })
-            message.success(t('settings.mcp.login.toastDone'))
-            onClose()
-        } catch {
-            // 失败呈现走 pastebackMutation.error 派生；此处只吞 unhandled rejection
-        }
+    const handleSubmit = () => {
+        if (callbackUrl.trim().length === 0) return
+        onSubmit(callbackUrl.trim())
     }
-
-    const starting = loginStartMutation.isPending
 
     return (
         <AdaptiveDialog
-            open={open && server !== null}
+            open
             onOpenChange={next => { if (!next && !starting && !submitting) onClose() }}
             title={t('settings.mcp.login.title')}
             width={520}
@@ -135,7 +107,7 @@ export function McpLoginDialog({ open, onClose, server, viewId }: McpLoginDialog
                             {loginUrl}
                         </UrlLine>
                     )}
-                    {startError !== null && (
+                    {startError !== null && startError !== undefined && (
                         <ErrorText $token={token}>
                             {extractHttpDetail(startError) ?? t('settings.mcp.login.startFailed')}
                         </ErrorText>
@@ -149,7 +121,7 @@ export function McpLoginDialog({ open, onClose, server, viewId }: McpLoginDialog
                         disabled={loginUrl === null || submitting}
                         data-testid="mcp-login-paste"
                     />
-                    {pastebackError !== null && (
+                    {pastebackError !== null && pastebackError !== undefined && (
                         <ErrorText $token={token}>
                             {extractHttpDetail(pastebackError) ?? t('settings.mcp.login.pasteFailed')}
                         </ErrorText>
@@ -165,7 +137,7 @@ export function McpLoginDialog({ open, onClose, server, viewId }: McpLoginDialog
                         variant="primary"
                         loading={submitting}
                         disabled={loginUrl === null || callbackUrl.trim().length === 0}
-                        onClick={() => { void handleSubmit() }}
+                        onClick={handleSubmit}
                         data-testid="mcp-login-submit"
                     >
                         {t('settings.mcp.login.submit')}

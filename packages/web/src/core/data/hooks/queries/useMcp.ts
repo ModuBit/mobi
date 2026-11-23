@@ -15,7 +15,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { McpServerCreateRequest, McpServerEditRequest, McpServerInfo, McpServerWriteResponse, McpStatusRow } from '@mobi/shared'
+import type { McpServerCreateRequest, McpServerEditRequest, McpServerInfo, McpServerRemoveRequest, McpServerWriteResponse, McpStatusRow } from '@mobi/shared'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
 
@@ -103,7 +103,7 @@ function applyWriteResult(
     queryClient.setQueryData(queryKeys.mcpServers(viewId), data.servers)
     void queryClient.invalidateQueries({
         queryKey: queryKeys.mcpRoot,
-        predicate: query => query.queryKey[1] !== 'servers' || query.queryKey[2] !== viewId,
+        predicate: query => !queryKeys.isMcpServersKey(query.queryKey, viewId),
     })
 }
 
@@ -145,14 +145,13 @@ export function useMcpEdit() {
     })
 }
 
-/** 删除（scope 定位从哪层移除；远程 server 的 logout 提示归删除弹窗文案） */
+/** 删除（scope 定位从哪层移除，随 vars 的 request 携带——由 mcpWriteTarget 投影；远程 server 的 logout 提示归删除弹窗文案） */
 export function useMcpRemove() {
     const api = useMobiApi()
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (vars: { name: string; viewId: string }) => {
-            // 写目标恒 user scope（本票入口只在个人 tab；local 写入口归项目 tab 后续票）
-            const res = await api.mcp.remove(vars.name, { scope: 'user' })
+        mutationFn: async (vars: { name: string; request: McpServerRemoveRequest; viewId: string }) => {
+            const res = await api.mcp.remove(vars.name, vars.request)
             return res.data
         },
         onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
@@ -184,17 +183,19 @@ export function useMcpAuthorize() {
 
 /**
  * 清除授权（mcpClearAuth logout 语义）：daemon 侧成功后已触发状态重拨，前端失效
- * 拨测缓存取回翻转后的状态。
+ * 发起时刻视角的拨测缓存取回翻转后的状态（viewId 随 vars——授权会话 module 锚定
+ * 打开时刻视角，构造期绑定会让浮动 tab 串视角）。
  */
-export function useMcpClearAuth(viewId: string) {
+export function useMcpClearAuth() {
     const api = useMobiApi()
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (name: string) => {
-            await api.mcp.clearAuth(name)
+        mutationFn: async (vars: { name: string; viewId: string }) => {
+            await api.mcp.clearAuth(vars.name)
+            return vars
         },
-        onSuccess: () => {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(viewId) })
+        onSuccess: vars => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(vars.viewId) })
         },
     })
 }
@@ -210,16 +211,18 @@ export function useMcpLoginStart() {
     })
 }
 
-/** 方案 C 回填：粘贴的回调 URL 交 daemon 写 CLI stdin（paste-back），成功即取新状态 */
-export function useMcpLoginPasteback(viewId: string) {
+/** 方案 C 回填：粘贴的回调 URL 交 daemon 写 CLI stdin（paste-back），成功即失效
+ *  发起时刻视角的拨测缓存（viewId 随 vars，同 useMcpClearAuth） */
+export function useMcpLoginPasteback() {
     const api = useMobiApi()
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (vars: { name: string; callbackUrl: string; workspaceId?: string }) => {
+        mutationFn: async (vars: { name: string; callbackUrl: string; workspaceId?: string; viewId: string }) => {
             await api.mcp.loginPasteback(vars.name, vars.callbackUrl, vars.workspaceId)
+            return vars
         },
-        onSuccess: () => {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(viewId) })
+        onSuccess: vars => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(vars.viewId) })
         },
     })
 }

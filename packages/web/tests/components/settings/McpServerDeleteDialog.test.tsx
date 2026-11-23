@@ -97,7 +97,7 @@ describe('McpServerDeleteDialog（删除确认）', () => {
 
         fireEvent.click(screen.getByTestId('mcp-delete-confirm'))
         await waitFor(() => expect(mockRemoveAsync).toHaveBeenCalledTimes(1))
-        expect(mockRemoveAsync).toHaveBeenCalledWith({ name: 'files', viewId: 'global' })
+        expect(mockRemoveAsync).toHaveBeenCalledWith({ name: 'files', request: { scope: 'user', workspaceId: undefined }, viewId: 'global' })
         await waitFor(() => expect(onClose).toHaveBeenCalled())
     })
 

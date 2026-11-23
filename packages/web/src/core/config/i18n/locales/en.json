@@ -1171,6 +1171,8 @@
         "createBtn": "Add",
         "name": "Name",
         "namePlaceholder": "e.g. my-server",
+        "nameInvalid": "Invalid name {{name}}. Names can only contain letters, numbers, hyphens, and underscores.",
+        "nameReserved": "Cannot add MCP server \"{{name}}\": this name is reserved.",
         "nameFixed": "Name is fixed when editing (edit = remove and re-add)",
         "transport": "Transport",
         "modeAria": "Config mode",

@@ -125,7 +125,8 @@ describe('McpServerFormDialog（新建：表单模式）', () => {
 
         fireEvent.change(nameInput(), { target: { value: 'workspace' } })
         fireEvent.click(okButton())
-        expect((await screen.findAllByText('Cannot add MCP server "workspace": this name is reserved.')).length).toBeGreaterThan(0)
+        // t mock 裸键返回（nameReserved 的插值文案由 locale parity 锁定，见 locale 断言测试）
+        expect((await screen.findAllByText('settings.mcp.form.nameReserved')).length).toBeGreaterThan(0)
         expect(mockCreateAsync).not.toHaveBeenCalled()
     })
 

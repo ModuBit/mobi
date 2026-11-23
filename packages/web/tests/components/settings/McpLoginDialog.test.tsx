@@ -15,44 +15,17 @@
  */
 
 /**
- * McpLoginDialog 组件测试（mcp-mgmt 票 08，方案 C 兜底）：打开即发起（真实
- * useMutation 包 mock mutationFn——组件读 mutation 派生 data/error，2026-11-23
- * simplify S5 去镜像 state）、授权 URL 展示、pasteback 提交流程（空输入拦截 /
- * 成功关窗 / daemon 失败透传展示）。
+ * McpLoginDialog 组件测试（mcp-mgmt 票 08，方案 C 兜底）：纯呈现（架构深化二轮候选
+ * 1）——session 呈现态进、用户意图（提交/关闭）出，发起/失效/视角锚定归授权会话
+ * module（其行为覆盖见 useMcpAuthorizeSession.test）。本文件断言呈现映射与守卫：
+ * URL/错误/禁用态随 session 各相正确显示，提交钮只在 URL 在位且有输入时可点。
  */
-import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi, afterEach } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { App as AntdApp } from 'antd'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { McpServerInfo } from '@mobi/shared'
-
-const mockLoginStartAsync = vi.hoisted(() => vi.fn(async () => ({ loginUrl: 'https://idp.test/authorize?client_id=xyz' })))
-const mockPastebackAsync = vi.hoisted(() => vi.fn(async () => undefined))
-
-vi.mock('@/core/data/hooks/queries/useMcp', async importOriginal => {
-    // 真实 useMutation 包 mock mutationFn：data / error 响应链与生产一致
-    const { useMutation } = await import('@tanstack/react-query')
-    return {
-        ...(await importOriginal<Record<string, unknown>>()),
-        mcpAuthorizeWorkspaceId: (server: { scope: string }, viewId: string) => (server.scope === 'user' ? undefined : viewId),
-        useMcpLoginStart: () => useMutation({ mutationFn: (vars: { name: string; workspaceId?: string }) => mockLoginStartAsync(vars) }),
-        useMcpLoginPasteback: () => useMutation({ mutationFn: (vars: { name: string; callbackUrl: string; workspaceId?: string }) => mockPastebackAsync(vars) }),
-    }
-})
-
-vi.mock('react-i18next', () => ({
-    useTranslation: () => ({ t: (k: string) => k }),
-    initReactI18next: { type: '3rd-party', init: () => {} },
-}))
-
-// 端别受控（setup.ts 的 matchMedia mock 恒不匹配 → useIsMobile 恒 true，需显式钉住）
-const mobileState = vi.hoisted(() => ({ current: false }))
-vi.mock('@/core/data/hooks/useMediaQuery', () => ({
-    useIsMobile: () => mobileState.current,
-}))
-
 import { McpLoginDialog } from '@/features/settings/mcp/McpLoginDialog'
+import type { McpLoginSessionView } from '@/features/settings/mcp/useMcpAuthorizeSession'
+import type { McpServerInfo } from '@mobi/shared'
 
 function makeServer(): McpServerInfo {
     return {
@@ -61,79 +34,87 @@ function makeServer(): McpServerInfo {
     }
 }
 
-function renderDialog(onClose = vi.fn()) {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-    render(
-        <QueryClientProvider client={qc}>
-            <AntdApp>
-                <McpLoginDialog open onClose={onClose} server={makeServer()} viewId="global" />
-            </AntdApp>
-        </QueryClientProvider>,
-    )
-    return { onClose }
+/** 呈现态基底（用例按需覆写字段） */
+function makeSession(overrides: Partial<McpLoginSessionView> = {}): McpLoginSessionView {
+    return {
+        server: makeServer(),
+        loginUrl: 'https://idp.test/authorize?client_id=xyz',
+        starting: false,
+        startError: null,
+        submitting: false,
+        pastebackError: null,
+        ...overrides,
+    }
 }
 
-beforeEach(() => {
-    // mockReset（非 mockClear）：清掉上个用例覆写的实现，再统一铺成功发起
-    mockLoginStartAsync.mockReset()
-    mockPastebackAsync.mockReset()
-    mockLoginStartAsync.mockResolvedValue({ loginUrl: 'https://idp.test/authorize?client_id=xyz' })
-    mockPastebackAsync.mockResolvedValue(undefined)
-})
+function renderDialog(session: McpLoginSessionView | null, onSubmit = vi.fn(), onClose = vi.fn()) {
+    render(<McpLoginDialog session={session} onSubmit={onSubmit} onClose={onClose} />)
+    return { onSubmit, onClose }
+}
 
-afterEach(() => {
-    cleanup()
-    mobileState.current = false
-})
+afterEach(cleanup)
 
-describe('McpLoginDialog（方案 C：手动授权 paste-back）', () => {
-    it('打开即发起：授权 URL 展示且可点（mutate 触发 mutationFn + workspaceId=undefined）', async () => {
-        renderDialog()
-        await screen.findByTestId('mcp-login-url')
-        expect(mockLoginStartAsync).toHaveBeenCalled()
-        expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
-        const url = screen.getByTestId('mcp-login-url')
-        expect(url).toHaveAttribute('href', 'https://idp.test/authorize?client_id=xyz')
+describe('McpLoginDialog（纯呈现：session → 呈现，意图 → 回调）', () => {
+    it('session=null 不渲染', () => {
+        renderDialog(null)
+        expect(screen.queryByTestId('mcp-login-url')).toBeNull()
+        expect(screen.queryByTestId('mcp-login-submit')).toBeNull()
     })
 
-    it('发起失败：错误就地展示（可读），无授权链接', async () => {
-        mockLoginStartAsync.mockRejectedValueOnce({ response: { data: { error: 'claude mcp login exited 1: not found' } } })
-        renderDialog()
-        expect(await screen.findByText('claude mcp login exited 1: not found')).toBeInTheDocument()
+    it('发起完成：授权 URL 展示且可点；错误段不渲染', () => {
+        renderDialog(makeSession())
+        const url = screen.getByTestId('mcp-login-url')
+        expect(url).toHaveAttribute('href', 'https://idp.test/authorize?client_id=xyz')
+        expect(url).toHaveAttribute('rel', 'noopener noreferrer')
+        expect(screen.queryByText('settings.mcp.login.starting')).toBeNull()
+    })
+
+    it('发起在途：starting 提示 + 粘贴输入与提交钮 disabled', () => {
+        renderDialog(makeSession({ loginUrl: null, starting: true }))
+        expect(screen.getByText('settings.mcp.login.starting')).toBeInTheDocument()
+        expect(screen.queryByTestId('mcp-login-url')).toBeNull()
+        expect(screen.getByTestId('mcp-login-paste')).toBeDisabled()
+        expect(screen.getByTestId('mcp-login-submit')).toBeDisabled()
+    })
+
+    it('发起失败：错误原文就地展示，无授权链接', () => {
+        renderDialog(makeSession({ loginUrl: null, startError: { response: { data: { error: 'claude mcp login exited 1: not found' } } } }))
+        expect(screen.getByText('claude mcp login exited 1: not found')).toBeInTheDocument()
         expect(screen.queryByTestId('mcp-login-url')).toBeNull()
     })
 
-    it('空输入拦截：未粘贴回调地址时提交钮 disabled，不发请求', async () => {
-        renderDialog()
-        await screen.findByTestId('mcp-login-url') // 等发起完成，URL 在位后测提交钮态
-        expect(screen.getByTestId('mcp-login-submit')).toBeDisabled()
-        fireEvent.change(screen.getByTestId('mcp-login-paste'), { target: { value: '   ' } })
-        expect(screen.getByTestId('mcp-login-submit')).toBeDisabled()
-        expect(mockPastebackAsync).not.toHaveBeenCalled()
+    it('pasteback 失败：错误透传就地展示（弹窗不关由 module 决定）', () => {
+        renderDialog(makeSession({ pastebackError: { response: { data: { error: '无进行中的手动授权流程（可能已超时）' } } } }))
+        expect(screen.getByText('无进行中的手动授权流程（可能已超时）')).toBeInTheDocument()
     })
 
-    it('粘贴回调地址提交：按名字 + 修剪后的 URL 发 pasteback，成功关窗', async () => {
-        const onClose = vi.fn()
-        renderDialog(onClose)
-        await screen.findByTestId('mcp-login-url')
+    it('空输入：提交钮 disabled 不发意图；修剪后输入 → enabled，提交按修剪值回调', () => {
+        const onSubmit = vi.fn()
+        renderDialog(makeSession(), onSubmit)
+        expect(screen.getByTestId('mcp-login-submit')).toBeDisabled()
+        expect(onSubmit).not.toHaveBeenCalled()
+
+        fireEvent.change(screen.getByTestId('mcp-login-paste'), { target: { value: '   ' } })
+        expect(screen.getByTestId('mcp-login-submit')).toBeDisabled()
 
         fireEvent.change(screen.getByTestId('mcp-login-paste'), { target: { value: '  http://localhost:8765/callback?code=abc  ' } })
         expect(screen.getByTestId('mcp-login-submit')).toBeEnabled()
         fireEvent.click(screen.getByTestId('mcp-login-submit'))
-        await waitFor(() => expect(mockPastebackAsync).toHaveBeenCalledTimes(1))
-        expect(mockPastebackAsync).toHaveBeenCalledWith({ name: 'linear', callbackUrl: 'http://localhost:8765/callback?code=abc', workspaceId: undefined })
-        await waitFor(() => expect(onClose).toHaveBeenCalled())
+        expect(onSubmit).toHaveBeenCalledWith('http://localhost:8765/callback?code=abc')
     })
 
-    it('pasteback 失败（daemon 502）：错误透传就地展示，弹窗不关', async () => {
+    it('提交在途：loading 且输入禁用；cancel 被守卫拦截（提交中不许关）', () => {
         const onClose = vi.fn()
-        mockPastebackAsync.mockRejectedValueOnce({ response: { data: { error: '无进行中的手动授权流程（可能已超时）' } } })
-        renderDialog(onClose)
-        await screen.findByTestId('mcp-login-url')
-
-        fireEvent.change(screen.getByTestId('mcp-login-paste'), { target: { value: 'http://x/callback?code=late' } })
-        fireEvent.click(screen.getByTestId('mcp-login-submit'))
-        expect(await screen.findByText('无进行中的手动授权流程（可能已超时）')).toBeInTheDocument()
+        renderDialog(makeSession({ submitting: true }), vi.fn(), onClose)
+        expect(screen.getByTestId('mcp-login-paste')).toBeDisabled()
+        fireEvent.click(screen.getByText('common.cancel'))
         expect(onClose).not.toHaveBeenCalled()
+    })
+
+    it('空闲态：cancel 触发关闭意图', () => {
+        const onClose = vi.fn()
+        renderDialog(makeSession(), vi.fn(), onClose)
+        fireEvent.click(screen.getByText('common.cancel'))
+        expect(onClose).toHaveBeenCalled()
     })
 })

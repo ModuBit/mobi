@@ -345,7 +345,8 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
 
         fireEvent.click(within(rowOf('context7')).getByTestId('mcp-row-clear-auth'))
         fireEvent.click(screen.getByTestId('mcp-clear-auth-confirm'))
-        await waitFor(() => expect(mockClearAuthAsync).toHaveBeenCalledWith('context7'))
+        // 授权会话 module 锚定打开时刻视角（个人 tab = global）随 vars 下传
+        await waitFor(() => expect(mockClearAuthAsync).toHaveBeenCalledWith({ name: 'context7', viewId: 'global' }))
     })
 
     it('项目 tab 行不带清除授权入口（个人 tab 专属）', async () => {
@@ -551,7 +552,7 @@ describe('McpSection（票 05：写面入口与弹窗）', () => {
         fireEvent.click(screen.getByTestId('mcp-delete-confirm'))
 
         await waitFor(() => expect(mockRemoveAsync).toHaveBeenCalledTimes(1))
-        expect(mockRemoveAsync).toHaveBeenCalledWith({ name: 'files', viewId: 'global' })
+        expect(mockRemoveAsync).toHaveBeenCalledWith({ name: 'files', request: { scope: 'user', workspaceId: undefined }, viewId: 'global' })
     })
 
     it('点击编辑：预填弹窗（编辑标题 + 名单回显），保存进确认步', () => {

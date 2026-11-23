@@ -44,16 +44,16 @@ import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
 import { openPerProcessProbeArea, openUnmanagedProbeDir, type ProbeArea } from '@mobi/node-core/utils/managedProbeDir'
 import { probeClaudeCliVersionCached } from '@mobi/node-core/claudeSdk/claudeVersion'
 import { daemonLogger } from '../logger'
-import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, type McpScanRoots } from './mcpScanner'
+import { defaultMcpScanRoots, scanInventory, type McpProbeView, type McpScanRoots } from './mcpScanner'
+
+// 视角类型归 scanner（读面单源），本域 re-export 兼容既有 import 面
+export type { McpProbeView } from './mcpScanner'
 
 /** 可注入的拨测器（测试 fake；生产 = 真 SDK query）。cwd 由服务按视角规则选择 */
 export type McpProber = (cwd: string) => Promise<McpServerStatus[]>
 
 /** 可注入的版本探针（测试 fake；生产 = spawn claude --version + 短 TTL memo） */
 export type ClaudeVersionProber = () => Promise<string>
-
-/** 拨测视角（与清单 API 同构：global = user 级；workspace = 该 cwd 三层） */
-export type McpProbeView = { kind: 'global' } | { kind: 'workspace'; path: string }
 
 /** 票 02 拨测可注入依赖（同构先例：SkillsBundledDeps） */
 export interface McpStatusDeps {
@@ -264,8 +264,7 @@ export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusServi
                 : area.createDir(randomUUID())
             try {
                 const probeRows = await prober(cwd.path)
-                const r = roots()
-                const inventory = view.kind === 'global' ? listGlobalMcpServers(r) : listWorkspaceMcpServers(r, view.path)
+                const inventory = scanInventory(roots(), view)
                 cacheSet(vkPrefix, key, { phase: 'resolved', probedAt: Date.now(), servers: alignStatusRows(probeRows, inventory) })
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error)

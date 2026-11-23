@@ -16,19 +16,20 @@
 
 /**
  * MCP 清除授权确认弹窗（mcp-mgmt 票 08）：AdaptiveDialog 壳的 logout 语义确认——
- * 走 daemon `mcpClearAuth`（SDK 控制面 API，幂等），成功后 daemon 触发状态重拨、
- * 前端失效拨测缓存取回翻转后的状态。失败透传 daemon 文案就地展示，弹窗不关可重试。
- * 入口只在个人 tab 远程 server 行（stdio 本机进程无 OAuth 语义）。
+ * 走 daemon `mcpClearAuth`（SDK 控制面 API，幂等）。入口只在个人 tab 远程 server 行
+ * （stdio 本机进程无 OAuth 语义）。
+ *
+ * 纯呈现（架构深化二轮候选 1）：请求 / 失效 / 视角锚定全部归授权会话 module
+ * （useMcpAuthorizeSession），本组件只把 session 呈现态画出来、把用户意图（确认 /
+ * 关闭）回调给 module。
  */
-import { useState } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import type { McpServerInfo } from '@mobi/shared'
 import { extractHttpDetail } from '@mobi/shared'
-import { useMcpClearAuth } from '@/core/data/hooks/queries/useMcp'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
 import { Button } from '@/ui/base/interactive/button/Button'
+import type { McpClearAuthSessionView } from './useMcpAuthorizeSession'
 
 const { useToken } = antTheme
 type Token = ReturnType<typeof useToken>['token']
@@ -61,57 +62,43 @@ const ErrorText = styled.div<{ $token: Token }>`
 `
 
 export interface McpClearAuthDialogProps {
-    open: boolean
+    /** 会话呈现态（null = 关闭；由授权会话 module 驱动） */
+    session: McpClearAuthSessionView | null
+    /** 确认意图（授权会话 module 处理：成功关弹窗，失败落 session.error） */
+    onConfirm: () => void
     onClose: () => void
-    /** 清除目标 */
-    server: McpServerInfo | null
-    /** 清除后失效拨测缓存的视角 id */
-    viewId: string
 }
 
-export function McpClearAuthDialog({ open, onClose, server, viewId }: McpClearAuthDialogProps) {
+export function McpClearAuthDialog({ session, onConfirm, onClose }: McpClearAuthDialogProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
-    const clearAuthMutation = useMcpClearAuth(viewId)
-    /** daemon 502 透传（CLI/SDK 错误原文） */
-    const [submitError, setSubmitError] = useState<string | null>(null)
 
-    const isPending = clearAuthMutation.isPending
-
-    const handleConfirm = async () => {
-        if (!server) return
-        setSubmitError(null)
-        try {
-            await clearAuthMutation.mutateAsync(server.name)
-            message.success(t('settings.mcp.clearAuth.toastCleared'))
-            onClose()
-        } catch (error) {
-            setSubmitError(extractHttpDetail(error) ?? t('settings.mcp.clearAuth.toastFailed'))
-        }
-    }
+    if (!session) return null
+    const { server, pending, error } = session
 
     return (
         <AdaptiveDialog
-            open={open && server !== null}
-            onOpenChange={next => { if (!next && !isPending) onClose() }}
+            open
+            onOpenChange={next => { if (!next && !pending) onClose() }}
             title={t('settings.mcp.clearAuth.title')}
             width={440}
             body={(
                 <FieldStack>
-                    <ConfirmText $token={token}>
-                        {server ? t('settings.mcp.clearAuth.confirm', { name: server.name }) : ''}
-                    </ConfirmText>
+                    <ConfirmText $token={token}>{t('settings.mcp.clearAuth.confirm', { name: server.name })}</ConfirmText>
                     <HintText $token={token}>{t('settings.mcp.clearAuth.hint')}</HintText>
-                    {submitError && <ErrorText $token={token}>{submitError}</ErrorText>}
+                    {error !== null && error !== undefined && (
+                        <ErrorText $token={token}>
+                            {extractHttpDetail(error) ?? t('settings.mcp.clearAuth.toastFailed')}
+                        </ErrorText>
+                    )}
                 </FieldStack>
             )}
             footer={(
                 <>
-                    <Button variant="secondary" disabled={isPending} onClick={onClose}>
+                    <Button variant="secondary" disabled={pending} onClick={onClose}>
                         {t('common.cancel')}
                     </Button>
-                    <Button variant="danger" loading={isPending} onClick={handleConfirm} data-testid="mcp-clear-auth-confirm">
+                    <Button variant="danger" loading={pending} onClick={onConfirm} data-testid="mcp-clear-auth-confirm">
                         {t('settings.mcp.clearAuth.confirmBtn')}
                     </Button>
                 </>

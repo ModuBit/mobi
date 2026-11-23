@@ -30,7 +30,7 @@ import type {
     McpServerInfo,
     McpWriteScope,
 } from '@mobi/shared'
-import { validateMcpServerName } from '@mobi/shared'
+import { classifyMcpServerName } from '@mobi/shared'
 
 /** 写面可选传输类型（sdk 是 mobi 进程内注入，不在写面） */
 export const WRITABLE_TRANSPORTS = ['stdio', 'http', 'sse', 'ws'] as const
@@ -67,17 +67,23 @@ export interface McpFormDraft {
     mode: McpFormMode
 }
 
-/** 校验错误（就地展示：字段级 error / 段级文案，键缺失即不发送） */
+/** 表单校验错误（单语义：i18n key + 插值参数，渲染层一处 t()——禁止混装定稿原文） */
+export interface McpFormFieldError {
+    key: string
+    params?: Record<string, unknown>
+}
+
+/** 校验错误（按字段归位就地展示；键缺失即不发送） */
 export interface McpFormErrors {
-    name?: string
-    command?: string
-    url?: string
+    name?: McpFormFieldError
+    command?: McpFormFieldError
+    url?: McpFormFieldError
     /** env 行键缺失（有值无键） */
-    envKey?: string
+    envKey?: McpFormFieldError
     /** headers 行键缺失 */
-    headerKey?: string
+    headerKey?: McpFormFieldError
     /** JSON 模式解析失败（提交拦截） */
-    json?: string
+    json?: McpFormFieldError
 }
 
 /** ws 的 JSON 起步模板（ws 无表单形态，选它即进 JSON 模式） */
@@ -279,25 +285,31 @@ export function retypeJsonDraft(draft: McpFormDraft, transport: WritableTranspor
     return { ...draft, transport, jsonText: prettyJson(nextConfig), mode: 'json' }
 }
 
-/** 草稿校验（前端先行拦截；daemon 400 属第二道，错误经弹窗透传展示） */
+/** 草稿校验（前端先行拦截；daemon 400 属第二道，错误经弹窗透传展示）。
+ *  名称档分类走 shared 单源（classifyMcpServerName），映射成 key + 插值参数——
+ *  「与 CLI stderr 同文」的唯一诉求降为 locale 文案镜像 + parity 锁定 */
 export function validateDraft(draft: McpFormDraft): McpFormErrors {
     const errors: McpFormErrors = {}
     const name = draft.name.trim()
     // 键只在出错时落（合法字段不得留 undefined 值键——Object.keys 会误判为有错）
-    const nameError = name ? validateMcpServerName(name) : 'settings.mcp.form.nameRequired'
-    if (nameError) errors.name = nameError
+    if (!name) errors.name = { key: 'settings.mcp.form.nameRequired' }
+    else {
+        const cls = classifyMcpServerName(name)
+        if (cls === 'bad-charset') errors.name = { key: 'settings.mcp.form.nameInvalid', params: { name } }
+        if (cls === 'reserved') errors.name = { key: 'settings.mcp.form.nameReserved', params: { name } }
+    }
 
     if (draft.mode === 'json') {
-        if (!parseJsonDraft(draft.jsonText).ok) errors.json = 'settings.mcp.form.jsonInvalid'
+        if (!parseJsonDraft(draft.jsonText).ok) errors.json = { key: 'settings.mcp.form.jsonInvalid' }
         return errors
     }
 
     if (draft.transport === 'stdio') {
-        if (!draft.command.trim()) errors.command = 'settings.mcp.form.commandRequired'
-        if (!cleanRows(draft.env).ok) errors.envKey = 'settings.mcp.form.keyRequired'
+        if (!draft.command.trim()) errors.command = { key: 'settings.mcp.form.commandRequired' }
+        if (!cleanRows(draft.env).ok) errors.envKey = { key: 'settings.mcp.form.keyRequired' }
     } else if (draft.transport === 'http' || draft.transport === 'sse') {
-        if (!draft.url.trim()) errors.url = 'settings.mcp.form.urlRequired'
-        if (!cleanRows(draft.headers).ok) errors.headerKey = 'settings.mcp.form.keyRequired'
+        if (!draft.url.trim()) errors.url = { key: 'settings.mcp.form.urlRequired' }
+        if (!cleanRows(draft.headers).ok) errors.headerKey = { key: 'settings.mcp.form.keyRequired' }
     }
     return errors
 }

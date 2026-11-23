@@ -20,6 +20,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { McpServerInfo } from '@mobi/shared'
+import { validateMcpServerName } from '@mobi/shared'
+import enLocale from '@/core/config/i18n/locales/en.json'
 import {
     applyJsonToForm,
     ccConfigFromDraft,
@@ -138,23 +140,23 @@ describe('表单↔JSON 双模式切换不丢数据', () => {
 })
 
 describe('校验（validateDraft）', () => {
-    it('空名 / 非法字符 / 保留名（与 daemon validateMcpServerName 同源文案）', () => {
-        expect(validateDraft({ ...stdioDraft(), name: '' }).name).toBe('settings.mcp.form.nameRequired')
+    it('空名 / 非法字符 / 保留名（分类走 shared 单源，映射 key + 插值参数）', () => {
+        expect(validateDraft({ ...stdioDraft(), name: '' }).name).toEqual({ key: 'settings.mcp.form.nameRequired' })
         expect(validateDraft({ ...stdioDraft(), name: 'a b!' }).name)
-            .toBe('Invalid name a b!. Names can only contain letters, numbers, hyphens, and underscores.')
+            .toEqual({ key: 'settings.mcp.form.nameInvalid', params: { name: 'a b!' } })
         expect(validateDraft({ ...stdioDraft(), name: 'workspace' }).name)
-            .toBe('Cannot add MCP server "workspace": this name is reserved.')
+            .toEqual({ key: 'settings.mcp.form.nameReserved', params: { name: 'workspace' } })
     })
 
     it('stdio 缺 command 拦截；http 缺 url 拦截', () => {
-        expect(validateDraft({ ...stdioDraft(), command: ' ' }).command).toBe('settings.mcp.form.commandRequired')
+        expect(validateDraft({ ...stdioDraft(), command: ' ' }).command).toEqual({ key: 'settings.mcp.form.commandRequired' })
         const http = validateDraft({ ...createEmptyDraft(), name: 'x', transport: 'http', url: '' })
-        expect(http.url).toBe('settings.mcp.form.urlRequired')
+        expect(http.url).toEqual({ key: 'settings.mcp.form.urlRequired' })
     })
 
     it('env 行有值无键拦截（不静默丢值）', () => {
         const errors = validateDraft({ ...stdioDraft(), env: [{ key: '', value: 'V' }] })
-        expect(errors.envKey).toBe('settings.mcp.form.keyRequired')
+        expect(errors.envKey).toEqual({ key: 'settings.mcp.form.keyRequired' })
     })
 
     it('headers 行有值无键拦截', () => {
@@ -162,11 +164,11 @@ describe('校验（validateDraft）', () => {
             ...createEmptyDraft(), name: 'x', transport: 'http', url: 'https://x',
             headers: [{ key: '', value: 'v' }],
         })
-        expect(errors.headerKey).toBe('settings.mcp.form.keyRequired')
+        expect(errors.headerKey).toEqual({ key: 'settings.mcp.form.keyRequired' })
     })
 
     it('JSON 模式：解析失败拦截；合法但表单不可表达（ws）放行——json 通道原样透传', () => {
-        expect(validateDraft({ ...stdioDraft(), mode: 'json', jsonText: 'oops' }).json).toBe('settings.mcp.form.jsonInvalid')
+        expect(validateDraft({ ...stdioDraft(), mode: 'json', jsonText: 'oops' }).json).toEqual({ key: 'settings.mcp.form.jsonInvalid' })
         const wsOk = validateDraft({ ...stdioDraft(), mode: 'json', jsonText: wsTemplateJson('wss://x') })
         expect(wsOk.json).toBeUndefined()
     })
@@ -219,5 +221,17 @@ describe('辅助判定', () => {
         expect(parseJsonDraft('[').ok).toBe(false)
         expect(parseJsonDraft('"str"').ok).toBe(false)
         expect(parseJsonDraft('{"type":"ws"}').ok).toBe(true)
+    })
+})
+
+
+describe('locale parity（名称错误文案与 CLI stderr 同源锁定）', () => {
+    it('en locale 的 nameInvalid / nameReserved 插值后与 shared validateMcpServerName（CLI 同文）逐字一致', () => {
+        // 双语义收口（2026-11-23 架构深化候选 4）：web 呈现走 key，daemon 400 走 CLI 同文——
+        // 两面文案一致性由本等式锁定（en 文案即 CLI 原文镜像，i18next 插值占位 {{name}}）
+        const form = (enLocale as { settings: { mcp: { form: Record<string, string> } } }).settings.mcp.form
+        expect(form.nameInvalid.replace('{{name}}', 'a b!')).toBe(validateMcpServerName('a b!'))
+        expect(form.nameReserved.replace('{{name}}', 'workspace')).toBe(validateMcpServerName('workspace'))
+        expect(validateMcpServerName('valid-name')).toBeNull()
     })
 })

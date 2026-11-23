@@ -106,6 +106,9 @@ export const queryKeys = {
     mcpRoot,
     /** mcp 配置清单（mcp-mgmt 票 01；global | workspaceId 视角；前缀失效走 mcpRoot） */
     mcpServers: (workspaceId: string) => [...mcpRoot, 'servers', workspaceId] as const,
+    /** 清单键匹配谓词（形状知识不外借——失效策略按下标拆元组会在形状演进时静默失效） */
+    isMcpServersKey: (key: readonly unknown[], viewId: string) =>
+        key.length === 3 && key[0] === 'mcp' && key[1] === 'servers' && key[2] === viewId,
     /** mcp 拨测状态（票 02；冷启动行态 pending，前端轮询至 resolved） */
     mcpStatus: (workspaceId: string) => [...mcpRoot, 'status', workspaceId] as const,
 }
