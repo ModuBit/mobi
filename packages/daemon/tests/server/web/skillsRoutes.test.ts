@@ -98,9 +98,9 @@ describe('skills REST 路由（GET /api/skills）', () => {
     /** 检测更新 fake：可控三态翻转 + input 记录（check-update 路由测试数据源） */
     let fakeCheckOutcome: { status: 'up-to-date' | 'update-available' | 'unknown'; upstreamHash?: string; reason?: string }
         = { status: 'unknown' }
-    const checkCalls: Array<{ source?: string | null; skillPath?: string; currentHash?: string }> = []
-    const fakeCheckSkillUpdate = async (input: { source: string | null | undefined; skillPath?: string; currentHash?: string }) => {
-        checkCalls.push({ source: input.source, skillPath: input.skillPath, currentHash: input.currentHash })
+    const checkCalls: Array<{ source?: string | null; skillPath?: string; currentHash?: string; lockRef?: string }> = []
+    const fakeCheckSkillUpdate = async (input: { source: string | null | undefined; skillPath?: string; currentHash?: string; lockRef?: string }) => {
+        checkCalls.push({ source: input.source, skillPath: input.skillPath, currentHash: input.currentHash, lockRef: input.lockRef })
         return fakeCheckOutcome
     }
 

@@ -94,6 +94,8 @@ describe('patchSkillLockEntries', () => {
                 { name: 'demo', correction },
                 // 条目不存在（异常态：包刚装完必有条目）→ 以补正字段为基础新建，不静默丢弃
                 { name: 'fresh', correction },
+                // 钉版 ref 跟源写入（#ref 或 /tree/<ref> 装的）——检测更新据此比对同一 ref
+                { name: 'pinned', correction: { ...correction, ref: 'v1.2.0' } },
             ])
 
             const after = JSON.parse(readFileSync(lockPath, 'utf-8'))
@@ -111,6 +113,7 @@ describe('patchSkillLockEntries', () => {
             })
             expect(after.skills.other).toEqual({ source: 'old/other' })
             expect(after.skills.fresh).toMatchObject({ sourceType: 'github', ...correction })
+            expect(after.skills.pinned).toMatchObject({ sourceType: 'github', ...correction, ref: 'v1.2.0' })
         } finally {
             temp.dispose()
         }

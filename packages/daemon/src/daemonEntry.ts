@@ -68,6 +68,10 @@ function detectPreviousCrash(exitLogger: ExitLogger): void {
 }
 
 export async function startDaemon(opts: StartDaemonOptions = {}): Promise<void> {
+    // clone 回退路径的超时地板（skills 包运行时读 env，装配层显式注入）：包默认 90s，
+    // 弱网下 git 传输恒断流撞顶（2026-11-20 定因，spec 见 .scratch/skill-update-rewrite/）；
+    // 显式配置优先。库模块（skillInventoryClient）不带进程级 env 副作用——配置归装配层
+    process.env.SKILLS_CLONE_TIMEOUT_MS ||= '300000'
     // 启动前置（两条启动路径共享）：启动目录可能已被删除（部署收尾删构建目录的实锤
     // 场景），先兜底 cwd 再装配任何按 cwd 工作的模块。见 startupCwd 说明。
     ensureUsableProcessCwd()

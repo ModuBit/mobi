@@ -36,6 +36,8 @@ export interface SkillLockEntry {
     source?: string
     sourceType?: string
     sourceUrl?: string
+    /** 钉版 ref（CLI `add owner/repo#v1` 或直连 /tree/<ref> 装）——检测更新须比对同一 ref */
+    ref?: string
     skillPath?: string
     skillFolderHash?: string
     pluginName?: string
@@ -80,6 +82,8 @@ export interface LockCorrection {
     /** owner/repo 短名（lock source 键形态） */
     source: string
     sourceUrl: string
+    /** 钉版 ref（源带 #ref 或 /tree/<ref> 时携带；缺省不写，跟随包侧语义） */
+    ref?: string
     /** repo 相对 SKILL.md 路径 */
     skillPath: string
     /** 上游 skill 子树 tree sha（= 检测更新的比对基准） */
@@ -102,7 +106,9 @@ export async function patchSkillLockEntries(
     const lock = readSkillLockFile(path)
     for (const { name, correction } of corrections) {
         const prev = lock.skills[name] ?? {}
-        lock.skills[name] = { ...prev, sourceType: 'github', ...correction }
+        // ref 跟源（包侧语义）：源不带钉版时清掉旧 ref（先 #v1 后 HEAD 重装即翻回跟踪最新）；
+        // undefined 值经 JSON.stringify 自然丢弃
+        lock.skills[name] = { ...prev, sourceType: 'github', ...correction, ref: correction.ref }
     }
     await writeFileAtomic(path, `${JSON.stringify(lock, null, 2)}\n`)
 }

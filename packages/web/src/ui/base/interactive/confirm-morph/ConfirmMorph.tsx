@@ -245,6 +245,19 @@ export function ConfirmMorph({
   const [announcement, setAnnouncement] = useState("");
   const faceKey: FaceKey = state === "confirming" && counting ? "counting" : state;
 
+  // 展开时的问询播报：经 effect 取当次渲染的 prompt——onOpen 异步前置场景下取数
+  // 重渲染后的最新值（如检查更新的三态结果）才到达 aria-live 区；在点击闭包里
+  // setAnnouncement 拿到的是旧渲染的兜底文案（「检查中…」抢先播报、结果永不播）。
+  // 仅播 string prompt（与上游行为一致：JSX fallback 与可见面文本重复，不播）。
+  // 每次展开只播一次（ref 门），离开 confirming face 即重置
+  const promptAnnounced = useRef(false);
+  useEffect(() => {
+    if (faceKey !== "confirming") { promptAnnounced.current = false; return; }
+    if (promptAnnounced.current) return;
+    promptAnnounced.current = true;
+    setAnnouncement(typeof prompt === "string" ? prompt : "");
+  }, [faceKey, prompt]);
+
   const live = useRef({ state, onStateChange, controlled: stateProp !== undefined });
   useLayoutEffect(() => { live.current = { state, onStateChange, controlled: stateProp !== undefined }; });
   const pendingFocus = useRef(false);
@@ -496,18 +509,18 @@ export function ConfirmMorph({
       default: return <Part reduced={reduced}><button type="button" className={styles.trigger} data-autofocus disabled={disabled || opening} aria-label={ariaLabel}
         onClick={() => {
           // onOpen 异步前置（本地扩展 ⑥，仅非受控）：先取数再展开，期间 trigger 转圈；
-          // reject 留在 idle 不展开。askedAt 基准由 go("confirming") 在真正展开时置位
+          // reject 留在 idle 不展开。askedAt 基准由 go("confirming") 在真正展开时置位；
+          // 展开播报走 promptAnnounced effect（见上）——这里闭包里的 shownPrompt 是
+          // 点击时渲染的旧值，取数结果要等重渲染后由 effect 播
           if (onOpen && !live.current.controlled) {
             setOpening(true);
             void (async () => {
               try { await onOpen(); } catch { setOpening(false); return; }
               setOpening(false);
-              setAnnouncement(typeof shownPrompt === "string" ? shownPrompt : "");
               go("confirming");
             })();
             return;
           }
-          setAnnouncement(typeof shownPrompt === "string" ? shownPrompt : "");
           go("confirming");
         }}>
         {icon && <span className={styles.icon} aria-hidden="true">{opening ? <LoaderCircle className={styles.spinner} size={13} /> : icon}</span>}

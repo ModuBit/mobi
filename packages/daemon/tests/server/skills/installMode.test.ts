@@ -54,7 +54,13 @@ mock.module('skills', () => ({
     },
     listSkills: async () => ({ skills: [] }),
     removeSkills: async () => ({ removed: [], failed: [], notFound: [] }),
-    resolveSource: async (source: string) => source,
+    // SkillSource 真实形状（clone 回退的 lock 补正读 handle.source/skills；
+    // fetch 已 stub，补正在 trees 拉取处 warn 降级，不影响 mode 断言）
+    resolveSource: async (source: string) => ({
+        source: { input: source, type: 'github', url: `https://github.com/${source}.git` },
+        skills: [{ name: 'demo', description: '', path: 'skills/demo' }],
+        dispose: async () => {},
+    }),
 }))
 
 // 动态 import：确保 mock.module 先于 skillInventoryClient 的模块解析生效

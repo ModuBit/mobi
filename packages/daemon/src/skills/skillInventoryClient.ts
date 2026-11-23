@@ -44,14 +44,9 @@ import type { SkillAvailableInfo, SkillRegistrySkill, SkillUpdateCheckResponse }
 import { readdirSync } from 'node:fs'
 import { relative, sep } from 'node:path'
 import { daemonLogger } from '../logger'
-import { fetchGithubSnapshot, fetchUpstreamHash, parseGithubSource, repoShortName, subtreeSha, type GithubSnapshot } from './skillSourceFetcher'
+import { fetchGithubSnapshot, fetchRepoTree, fetchUpstreamHash, GithubChannelError, parseGithubSource, repoShortName, subtreeSha, type GithubSnapshot } from './skillSourceFetcher'
 import { patchSkillLockEntries, type LockCorrection } from './skillLock'
 import { parseSkillMd } from './skillScanner'
-
-// clone 回退路径的超时地板：skills 包默认 90s，弱网下 git 传输恒断流撞顶
-// （2026-11-20 定因，spec 见 .scratch/skill-update-rewrite/）；显式配置优先。
-// 包与 daemon 同进程读同一 process.env，模块加载即设置即对包的 clone 生效
-process.env.SKILLS_CLONE_TIMEOUT_MS ||= '300000'
 
 /** repo 内可选 skill（resolveSource 清单项） */
 export interface RepoSkillOption {
@@ -298,23 +293,26 @@ function mapSkillNamesToRepoPaths(snapshot: GithubSnapshot, wanted: ReadonlySet<
 }
 
 /**
- * GitHub 直连通道的 lock 补正：装好的 skill 逐个把 lock 条目写回上游形态
- * （source/sourceUrl/skillPath/skillFolderHash=tree sha），pluginName 等其余字段保留。
- * 定位不到的（上游树无该目录）逐条 warn 降级——安装本身已成功，local 形态条目
- * 仍可被 clone 回退路径再次重装修正，不因补正失败误报安装失败；定位到的整批
- * 一次写入（单次读改写，见 patchSkillLockEntries）。
+ * lock 补正核心：装好的 skill 逐个把 lock 条目写回上游形态（source/sourceUrl/ref/
+ * skillPath/skillFolderHash=tree sha），pluginName 等其余字段保留。定位不到的
+ * （上游树无该目录）逐条 warn 降级——安装本身已成功，local 形态条目仍可被后续
+ * 重装修正，不因补正失败误报安装失败；定位到的整批一次写入（单次读改写）。
+ * nameToPath 的来源两通道各取所便：直连 = 快照目录 walk；clone = 包清单自带 path
  */
-async function correctLockEntries(
-    snapshot: GithubSnapshot,
-    installedNames: string[],
-    options: SkillInstallScopeOptions,
-): Promise<void> {
-    if (installedNames.length === 0) return
-    const nameToPath = mapSkillNamesToRepoPaths(snapshot, new Set(installedNames))
+async function applyLockCorrections(params: {
+    nameToPath: ReadonlyMap<string, string>
+    tree: GithubSnapshot['tree']
+    owner: string
+    repo: string
+    ref?: string
+    installedNames: string[]
+    lockPath: string
+}): Promise<void> {
+    const { nameToPath, tree, owner, repo, ref, installedNames, lockPath } = params
     const corrections: Array<{ name: string; correction: LockCorrection }> = []
     for (const name of installedNames) {
         const skillPath = nameToPath.get(name)
-        const hash = skillPath ? subtreeSha(snapshot.tree, skillPath) : null
+        const hash = skillPath ? subtreeSha(tree, skillPath) : null
         if (!skillPath || !hash) {
             daemonLogger.warn(`[skills] lock 补正缺上游定位（skill=${name}），保留 local 形态条目`)
             continue
@@ -322,17 +320,69 @@ async function correctLockEntries(
         corrections.push({
             name,
             correction: {
-                source: `${snapshot.owner}/${snapshot.repo}`,
-                sourceUrl: `https://github.com/${snapshot.owner}/${snapshot.repo}.git`,
+                source: `${owner}/${repo}`,
+                sourceUrl: `https://github.com/${owner}/${repo}.git`,
+                ...(ref ? { ref } : {}),
                 skillPath: `${skillPath}/SKILL.md`,
                 skillFolderHash: hash,
             },
         })
     }
     try {
-        await patchSkillLockEntries(options.lockPath, corrections)
+        await patchSkillLockEntries(lockPath, corrections)
     } catch (error) {
         daemonLogger.warn(`[skills] lock 补正写入失败：${String(error)}`)
+    }
+}
+
+/** 直连通道安装后的 lock 补正：快照目录 walk 定位 + 快照自带树 */
+async function correctLockEntries(
+    snapshot: GithubSnapshot,
+    installedNames: string[],
+    options: SkillInstallScopeOptions,
+): Promise<void> {
+    if (installedNames.length === 0) return
+    await applyLockCorrections({
+        nameToPath: mapSkillNamesToRepoPaths(snapshot, new Set(installedNames)),
+        tree: snapshot.tree,
+        owner: snapshot.owner,
+        repo: snapshot.repo,
+        ref: snapshot.ref,
+        installedNames,
+        lockPath: options.lockPath,
+    })
+}
+
+/**
+ * clone 回退路径安装后的 lock 补正：skills 包 project scope 只写 computedHash、
+ * 不写 skillFolderHash——不补正则 workspace 视角经回退安装的 skill 检测更新恒
+ * unknown。skill 定位用包清单自带的 repo 相对 path；树锚定到 clone 实际 checkout
+ * 的 commit（SourceInfo.commit，fast path 时缺省回退 ref/HEAD）。tress 拉取失败
+ * 只 warn 降级——安装已成功，缺补正只损失检测更新能力，与直连通道同款降级语义
+ */
+async function correctLockEntriesFromClone(
+    handle: SkillSource,
+    installedNames: string[],
+    options: SkillInstallScopeOptions,
+): Promise<void> {
+    if (installedNames.length === 0) return
+    const { url, ref, commit } = handle.source
+    const short = repoShortName(url)
+    if (short === url) return // 非 github 源（本地路径/异托管）无从补正
+    const [owner, repo] = short.split('/')
+    try {
+        const tree = await fetchRepoTree(owner, repo, commit ?? ref)
+        await applyLockCorrections({
+            nameToPath: new Map(handle.skills.filter(s => s.path !== undefined).map(s => [s.name, s.path!])),
+            tree,
+            owner,
+            repo,
+            ref,
+            installedNames,
+            lockPath: options.lockPath,
+        })
+    } catch (error) {
+        daemonLogger.warn(`[skills] clone 路径 lock 补正降级（source=${url}）：${String(error)}`)
     }
 }
 
@@ -363,9 +413,11 @@ async function installViaGithubSnapshot(
 
 /**
  * 选择性安装（skills 缺省 = repo 全装；project scope 必须带 cwd 定位）。
- * GitHub 源优先直连通道（免 clone，弱网可用的两条纯 HTTPS 请求）；失败回退
- * 源缓存租约路径（clone 句柄，已有克隆直接复用），两条路径产出同构
- * （mode:'symlink' + lock GitHub 形态）。
+ * GitHub 源优先直连通道（免 clone，弱网可用的两条纯 HTTPS 请求）；通道级失败
+ * （网络/解包，GithubChannelError）回退源缓存租约路径（clone 句柄，已有克隆直接
+ * 复用），安装语义错误（skill 名不存在等）直接上抛——回退只会重付一次克隆再
+ * 拿到同一个错。两条路径产出同构（mode:'symlink' + lock GitHub 形态——clone
+ * 路径经 correctLockEntriesFromClone 补齐包 project scope 不写的 skillFolderHash）。
  */
 export async function installSelectedSkills(
     source: string,
@@ -376,6 +428,7 @@ export async function installSelectedSkills(
         try {
             return await installViaGithubSnapshot(source, skillNames, options)
         } catch (error) {
+            if (!(error instanceof GithubChannelError)) throw error
             daemonLogger.warn(`[skills] GitHub 直连通道失败，回退 clone 路径（source=${source}）：${String(error)}`)
         }
     }
@@ -386,7 +439,9 @@ export async function installSelectedSkills(
             ...toSkillsCallOptions(options),
             ...(skillNames ? { skills: skillNames } : {}),
         })
-        return normalizeInstallResult(result)
+        const normalized = normalizeInstallResult(result)
+        await correctLockEntriesFromClone(handle, normalized.installed, options)
+        return normalized
     })
 }
 
@@ -457,7 +512,8 @@ export async function removeInstalledSkill(
  * 更新 tracked skill（= 重装）：从行的 installSource 重新 fetch + install，
  * 刷新 lock 的 hash/commit。CLI update 的等价实现（API 未导出 update）。
  * 行的 source 缺失时明确失败（tracked 行理论上恒有 lock source）。
- * GitHub 源优先直连通道（与安装同构），失败回退 clone 重装。
+ * GitHub 源优先直连通道（与安装同构），通道级失败回退 clone 重装；安装语义
+ * 错误直接上抛（与 installSelectedSkills 同款裁决）。
  */
 export async function reinstallSkill(
     name: string,
@@ -471,17 +527,24 @@ export async function reinstallSkill(
         try {
             result = await installViaGithubSnapshot(source, [name], options)
         } catch (error) {
+            if (!(error instanceof GithubChannelError)) throw error
             daemonLogger.warn(`[skills] GitHub 直连通道失败，回退 clone 重装（skill=${name}）：${String(error)}`)
         }
     }
     if (!result) {
-        const fallback = await installSkills(source, {
-            agents: ['claude-code'],
-            mode: 'symlink',
-            ...toSkillsCallOptions(options),
-            skills: [name],
+        // clone 回退走源缓存租约（与 installSelectedSkills 同构）：既复用已有克隆，
+        // 也拿到 handle（skills 清单带 repo 相对 path + checkout commit）做 lock 补正
+        result = await defaultSourceCache.withSource(source, async (handle) => {
+            const fallback = await installSkills(handle, {
+                agents: ['claude-code'],
+                mode: 'symlink',
+                ...toSkillsCallOptions(options),
+                skills: [name],
+            })
+            const normalized = normalizeInstallResult(fallback)
+            await correctLockEntriesFromClone(handle, normalized.installed, options)
+            return normalized
         })
-        result = normalizeInstallResult(fallback)
     }
     if (result.installed.includes(name)) return { ok: true }
     const failure = result.failed.find(f => f.skill === name)
@@ -493,19 +556,23 @@ export type SkillUpdateCheckOutcome = SkillUpdateCheckResponse
 
 /**
  * 检测更新（spec 票 04）：上游 skill 子树 tree sha vs lock.skillFolderHash。
- * 上游探测只花 1 个 trees 请求；lock 缺 skillPath/hash、非 GitHub 源、探测失败
- * 一律 unknown（UI 落「无法检测，强制更新」），不抛错——检测是尽力而为的增强信息。
+ * 上游探测只花 1 个 trees 请求；lock 带钉版 ref 的比对同一 ref（CLI `add
+ * owner/repo#v1` 装的，比对 HEAD 会恒误报有更新），缺省 HEAD。lock 缺
+ * skillPath/hash、非 GitHub 源、探测失败一律 unknown（UI 落「无法检测，强制
+ * 更新」），不抛错——检测是尽力而为的增强信息。
  */
 export async function checkSkillUpdate(input: {
     source: string | null | undefined
     skillPath?: string
     currentHash?: string
+    /** lock 条目的钉版 ref（有则比对该 ref 而非 HEAD） */
+    lockRef?: string
 }): Promise<SkillUpdateCheckOutcome> {
     const source = input.source ?? null
     if (!source || !parseGithubSource(source)) return { status: 'unknown', reason: 'no github source recorded' }
     if (!input.skillPath || !input.currentHash) return { status: 'unknown', reason: 'lock missing skillPath/skillFolderHash' }
     try {
-        const { upstreamHash } = await fetchUpstreamHash(source, input.skillPath)
+        const { upstreamHash } = await fetchUpstreamHash(source, input.skillPath, input.lockRef)
         if (!upstreamHash) return { status: 'unknown', reason: 'skill directory not found upstream' }
         if (upstreamHash === input.currentHash) return { status: 'up-to-date', upstreamHash }
         return { status: 'update-available', upstreamHash }

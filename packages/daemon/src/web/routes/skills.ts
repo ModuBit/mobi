@@ -339,6 +339,8 @@ export function createSkillsRoutes(
             source: lockEntry?.source ?? ctx.skill.installSource,
             skillPath: lockEntry?.skillPath,
             currentHash: lockEntry?.skillFolderHash,
+            // 钉版 ref：CLI `add owner/repo#v1` 装的条目比对同一 ref 而非 HEAD
+            lockRef: lockEntry?.ref,
         })
         return c.json(outcome)
     })

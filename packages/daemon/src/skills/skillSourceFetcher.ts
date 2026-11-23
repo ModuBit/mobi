@@ -40,25 +40,50 @@ function githubToken(): string | undefined {
     return process.env.GITHUB_TOKEN || process.env.GH_TOKEN || undefined
 }
 
-/** 从 github url 提取 owner/repo 短名（与 listSkills 的 source 同形；非 github url 原样返回）。
- *  clone 路径（resolveRepoSkills 写 lock source）与直连通道（parseGithubSource）共用——
- *  两通道产出的同构靠同一解析器构造，不靠两份正则巧合一致 */
+/**
+ * 从 github url 提取 owner/repo 短名（与 listSkills 的 source 同形；非 github url 原样返回）。
+ * 子串匹配（非锚定）——只服务已规整的 canonical url（clone 路径的清单展示键）；
+ * 「是否直连候选」的判源必须走 parseGithubSource 的锚定正则，勿复用本函数
+ */
 export function repoShortName(url: string): string {
     // repo 名可含点（next.js、foo.bar）：只到路径分隔/结尾为止，再剥 `.git` 后缀
     const m = url.match(/github\.com[/:]([^/]+)\/([^/]+?)(?:\.git)?(?:[/?#]|$)/)
     return m ? `${m[1]}/${m[2]}` : url
 }
 
-/** 判别 GitHub 源并给出 owner/repo（非 GitHub 源返回 null）。url 形态复用 repoShortName
- *  单源解析；owner/repo 两段短名（lock source 键形态）自带分隔 */
-export function parseGithubSource(source: string): { owner: string; repo: string } | null {
-    const short = repoShortName(source)
-    if (short !== source) {
-        const [owner, repo] = short.split('/')
-        return owner && repo ? { owner, repo } : null
+/** GitHub 直连候选源：owner/repo + 钉版 ref（缺省 = HEAD） */
+export interface GithubSource {
+    owner: string
+    repo: string
+    /** 钉版 ref（#fragment 或 /tree/<ref>，skills 包 parseSource 同语义） */
+    ref?: string
+}
+
+/**
+ * 判别可直连的 GitHub 源并给出 owner/repo/ref（其余返回 null，调用方走 clone 回退）。
+ * - 锚定 github 域：代理/镜像 url（路径里含 github.com，如 gh-proxy.com/…）不被
+ *   劫持为直连——clone 路径让用户选定的代理生效，直连则会在被墙环境白付超时
+ * - /tree/&lt;ref&gt; 是包的钉版 URL 形态；tree 后带 subpath、#ref@skillFilter（装部分
+ *   skill 的过滤形态）或任何其它路径尾巴都不判直连——这些语义直连通道不承载
+ * - owner/repo 提取规则与 repoShortName 对齐（repo 名可含点、剥 .git）
+ */
+export function parseGithubSource(source: string): GithubSource | null {
+    const hashIdx = source.indexOf('#')
+    const fragment = hashIdx >= 0 ? source.slice(hashIdx + 1) : undefined
+    const base = hashIdx >= 0 ? source.slice(0, hashIdx) : source
+    if (fragment !== undefined && !/^[\w.-]+$/.test(fragment)) return null
+
+    const https = base.match(/^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s]+?)(?:\.git)?(?:\/tree\/([^/\s#]+)(\/.*)?)?\/?$/)
+    if (https) {
+        if (https[4]) return null // tree/<ref> 后还有子路径（subpath 钉版）→ clone 承载
+        const ref = https[3] ?? fragment
+        return { owner: https[1], repo: https[2], ...(ref ? { ref } : {}) }
     }
-    const m = source.match(/^([\w.-]+)\/([\w.-]+)$/)
-    return m ? { owner: m[1], repo: m[2] } : null
+    const ssh = base.match(/^git@github\.com:([^/\s]+)\/([^/\s]+?)(?:\.git)?$/)
+    if (ssh) return { owner: ssh[1], repo: ssh[2], ...(fragment ? { ref: fragment } : {}) }
+    const short = base.match(/^([\w.-]+)\/([\w.-]+)$/)
+    if (short) return { owner: short[1], repo: short[2], ...(fragment ? { ref: fragment } : {}) }
+    return null
 }
 
 /** trees API 条目（用到字段的子集） */
@@ -76,29 +101,29 @@ export interface RepoTree {
     tree: TreeEntry[]
 }
 
-/** 同 repo 的 in-flight trees 请求合并：同一时刻的重复调用共享一次网络与配额。
+/** 同 repo（+ref）的 in-flight trees 请求合并：同一时刻的重复调用共享一次网络与配额。
  *  settle 即出表、不做 TTL 缓存——检测更新始终拿实时树 */
 const inflightTrees = new Map<string, Promise<RepoTree>>()
 
 /**
- * 拉仓库文件树（1 个 API 配额请求）。检测更新与安装共用；
+ * 拉仓库文件树（1 个 API 配额请求）。检测更新与安装共用；ref 缺省 HEAD。
  * truncated（>10 万条目/7MB）时树不完整——skill 仓库达不到，防御性抛错交由调用方回退。
  */
-export async function fetchRepoTree(owner: string, repo: string): Promise<RepoTree> {
-    const key = `${owner}/${repo}`
+export async function fetchRepoTree(owner: string, repo: string, ref?: string): Promise<RepoTree> {
+    const key = `${owner}/${repo}@${ref ?? 'HEAD'}`
     const pending = inflightTrees.get(key)
     if (pending) return pending
-    const created = fetchRepoTreeOnce(owner, repo).finally(() => inflightTrees.delete(key))
+    const created = fetchRepoTreeOnce(owner, repo, ref).finally(() => inflightTrees.delete(key))
     inflightTrees.set(key, created)
     return created
 }
 
-async function fetchRepoTreeOnce(owner: string, repo: string): Promise<RepoTree> {
+async function fetchRepoTreeOnce(owner: string, repo: string, ref?: string): Promise<RepoTree> {
     const headers: Record<string, string> = { Accept: 'application/vnd.github+json' }
     const token = githubToken()
     if (token) headers.Authorization = `Bearer ${token}`
 
-    const res = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}/git/trees/HEAD?recursive=1`, {
+    const res = await fetch(`${GITHUB_API_BASE}/repos/${owner}/${repo}/git/trees/${ref ?? 'HEAD'}?recursive=1`, {
         headers,
         signal: AbortSignal.timeout(15_000),
     })
@@ -129,6 +154,8 @@ export interface GithubSnapshot {
     tree: RepoTree
     owner: string
     repo: string
+    /** 钉版 ref（lock 条目回写用）；缺省 = HEAD */
+    ref?: string
     /** 删除临时目录（幂等） */
     dispose: () => void
 }
@@ -145,59 +172,78 @@ function extractTar(gzPath: string, dest: string): Promise<void> {
 }
 
 /**
+ * 直连通道级失败（网络/解包/判源）——调用方据此回退 clone。安装语义错误（skill
+ * 名不在 repo 等）不经此类上抛：回退 clone 只会重付一次克隆再拿到同一个错
+ */
+export class GithubChannelError extends Error {}
+
+/**
  * 取整仓快照：trees（树 + sha）+ codeload tarball（免配额整仓压缩包）→ 解包为本地目录。
- * 任一请求失败即抛错——调用方（install/reinstall 编排）据此回退 git clone 路径。
+ * 两次请求串行、tarball 用 trees 返回的 commit sha 锚定——并行的两次独立 HEAD 在
+ * 中间隔一次 push 时会装 A 版内容记 B 版树（lock 补正与实际安装脱钩）。任一失败
+ * 抛 GithubChannelError——调用方（install/reinstall 编排）据此回退 git clone 路径。
  */
 export async function fetchGithubSnapshot(source: string): Promise<GithubSnapshot> {
     const parsed = parseGithubSource(source)
-    if (!parsed) throw new Error(`not a github source: ${source}`)
-    const { owner, repo } = parsed
+    if (!parsed) throw new GithubChannelError(`not a github source: ${source}`)
+    const { owner, repo, ref } = parsed
 
-    const [tree, res] = await Promise.all([
-        fetchRepoTree(owner, repo),
-        fetch(`${CODELOAD_BASE}/${owner}/${repo}/tar.gz/HEAD`, {
-            signal: AbortSignal.timeout(60_000),
-        }),
-    ])
-    if (!res.ok) throw new Error(`codeload ${res.status} for ${owner}/${repo}`)
-    if (!res.body) throw new Error(`codeload empty body for ${owner}/${repo}`)
-
-    // tar 包落盘后系统 tar 解包（macOS/Linux/Win10+ 均内置；node 无原生 tar，引库不值）。
-    // 流式落盘（大 repo 不整包进内存）+ 异步等待解包子进程；临时目录落点与清理由
-    // node-core tempDir 原语收口（OS 自清位置 + dispose 幂等 + 崩溃残留由 OS 定期回收
-    // 兜底——详见 utils/tempDir.ts 头注释）
-    const temp = createTempDir('skills')
     try {
-        const gzPath = join(temp.path, 'repo.tar.gz')
-        await pipeline(Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream), createWriteStream(gzPath))
-        mkdirSync(join(temp.path, 'src'), { recursive: true })
-        await extractTar(gzPath, join(temp.path, 'src'))
-        // tarball 顶层是 {repo}-{ref}/（实测 skills-HEAD/）——剥前缀取真实根
-        const entries = readdirSync(join(temp.path, 'src'))
-        if (entries.length !== 1) throw new Error(`unexpected tarball layout: ${entries.length} top-level entries`)
-        return {
-            dir: join(temp.path, 'src', entries[0]),
-            tree,
-            owner,
-            repo,
-            dispose: temp.dispose,
+        const tree = await fetchRepoTree(owner, repo, ref)
+        const res = await fetch(`${CODELOAD_BASE}/${owner}/${repo}/tar.gz/${tree.commit}`, {
+            signal: AbortSignal.timeout(60_000),
+        })
+        if (!res.ok) {
+            // body 不消费也不 cancel 会把连接悬挂到超时——主动回收
+            void res.body?.cancel().catch(() => {})
+            throw new Error(`codeload ${res.status} for ${owner}/${repo}`)
+        }
+        if (!res.body) throw new Error(`codeload empty body for ${owner}/${repo}`)
+
+        // tar 包落盘后系统 tar 解包（macOS/Linux/Win10+ 均内置；node 无原生 tar，引库不值）。
+        // 流式落盘（大 repo 不整包进内存）+ 异步等待解包子进程；临时目录落点与清理由
+        // node-core tempDir 原语收口（OS 自清位置 + dispose 幂等 + 崩溃残留由 OS 定期回收
+        // 兜底——详见 utils/tempDir.ts 头注释）
+        const temp = createTempDir('skills')
+        try {
+            const gzPath = join(temp.path, 'repo.tar.gz')
+            await pipeline(Readable.fromWeb(res.body as unknown as import('node:stream/web').ReadableStream), createWriteStream(gzPath))
+            mkdirSync(join(temp.path, 'src'), { recursive: true })
+            await extractTar(gzPath, join(temp.path, 'src'))
+            // tarball 顶层是 {repo}-{ref}/（实测 skills-HEAD/）——剥前缀取真实根
+            const entries = readdirSync(join(temp.path, 'src'))
+            if (entries.length !== 1) throw new Error(`unexpected tarball layout: ${entries.length} top-level entries`)
+            return {
+                dir: join(temp.path, 'src', entries[0]),
+                tree,
+                owner,
+                repo,
+                ...(ref ? { ref } : {}),
+                dispose: temp.dispose,
+            }
+        } catch (error) {
+            temp.dispose()
+            throw error
         }
     } catch (error) {
-        temp.dispose()
-        throw error
+        if (error instanceof GithubChannelError) throw error
+        throw new GithubChannelError(error instanceof Error ? error.message : String(error))
     }
 }
 
 /**
  * 检测更新（spec 票 04 的数据面）：上游 skill 子树 tree sha。
- * 只花 1 个 trees 请求，不下 tarball。skillPath 缺失或上游找不到该目录 → null（判 unknown）。
+ * 只花 1 个 trees 请求，不下 tarball。ref 缺省 HEAD；lock 条目带钉版 ref 的
+ * （CLI `add owner/repo#v1` 装的）比对同一 ref 的子树——否则恒误报有更新。
+ * skillPath 缺失或上游找不到该目录 → null（判 unknown）。
  */
 export async function fetchUpstreamHash(
     source: string,
     skillPath: string,
+    ref?: string,
 ): Promise<{ upstreamHash: string | null }> {
     const parsed = parseGithubSource(source)
     if (!parsed) throw new Error(`not a github source: ${source}`)
-    const tree = await fetchRepoTree(parsed.owner, parsed.repo)
+    const tree = await fetchRepoTree(parsed.owner, parsed.repo, ref ?? parsed.ref)
     return { upstreamHash: subtreeSha(tree, skillPath) }
 }

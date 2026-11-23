@@ -279,6 +279,23 @@ describe('uiarc ConfirmMorph onOpen 异步前置（本地扩展 ⑥）', () => {
         expect(onOpen).toHaveBeenCalledTimes(1)
     })
 
+    it('onOpen 取数后展开：sr-only 播报取当次渲染的最新 prompt，不携带点击时闭包的旧文案', async () => {
+        let release!: () => void
+        const onOpen = vi.fn(() => new Promise<void>(resolve => { release = resolve }))
+        const { rerender } = renderMorph({ onOpen, prompt: '检查中…' })
+
+        fireEvent.click(screen.getByRole('button', { name: '删除项目' }))
+        // 取数期间消费方把结果写回 props（SkillDetailSheet 的 checkState 模式）——重渲染换上新文案
+        rerender(<ConfirmMorph label="删除项目" confirmTimeout={0} resultTimeout={0} onOpen={onOpen} prompt="已是最新" />)
+        await act(async () => { release() })
+
+        await waitFor(() => expect(screen.getByRole('button', { name: 'uiarc.confirmMorph.cancel' })).toBeInTheDocument())
+        // 可见面与 sr-only 播报区都携带取数结果（前者 span、后者 role=status），不再有「检查中…」
+        expect(screen.getAllByText('已是最新').length).toBeGreaterThan(0)
+        expect(screen.queryByText('检查中…')).toBeNull()
+        await waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe('已是最新'))
+    })
+
     it('不传 onOpen 行为不变：点击即展开（无 loading 中间相）', () => {
         renderMorph()
 

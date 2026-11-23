@@ -44,15 +44,33 @@ function stubFetch(handler: (url: string) => Response): void {
 describe('parseGithubSource', () => {
     test('https / ssh / owner-repo 短名均可解析，.git 后缀与路径尾巴剥离', () => {
         expect(parseGithubSource('https://github.com/octocat/repo.git')).toEqual({ owner: 'octocat', repo: 'repo' })
-        expect(parseGithubSource('https://github.com/vercel/next.js/tree/main')).toEqual({ owner: 'vercel', repo: 'next.js' })
+        expect(parseGithubSource('https://github.com/vercel/next.js/tree/main')).toEqual({ owner: 'vercel', repo: 'next.js', ref: 'main' })
         expect(parseGithubSource('git@github.com:octocat/repo.git')).toEqual({ owner: 'octocat', repo: 'repo' })
         expect(parseGithubSource('octocat/repo')).toEqual({ owner: 'octocat', repo: 'repo' })
+    })
+
+    test('钉版 ref：#fragment 与 /tree/<ref> 均解析（skills 包 parseSource 同语义）', () => {
+        expect(parseGithubSource('anthropics/skills#v1.2.0')).toEqual({ owner: 'anthropics', repo: 'skills', ref: 'v1.2.0' })
+        expect(parseGithubSource('https://github.com/o/r#v1')).toEqual({ owner: 'o', repo: 'r', ref: 'v1' })
+        expect(parseGithubSource('https://github.com/o/r/tree/v1.2.0')).toEqual({ owner: 'o', repo: 'r', ref: 'v1.2.0' })
+        expect(parseGithubSource('git@github.com:o/r.git#dev')).toEqual({ owner: 'o', repo: 'r', ref: 'dev' })
     })
 
     test('非 github url / 本地路径 → null（调用方据此走 clone 回退）', () => {
         expect(parseGithubSource('https://gitlab.com/a/b')).toBeNull()
         expect(parseGithubSource('/tmp/some-dir')).toBeNull()
         expect(parseGithubSource('not a source')).toBeNull()
+    })
+
+    test('代理/镜像 url（路径含 github.com 但非 github 域）→ null：不被劫持为直连', () => {
+        expect(parseGithubSource('https://gh-proxy.com/https://github.com/o/r')).toBeNull()
+        expect(parseGithubSource('https://gitmirror.com/github.com/o/r')).toBeNull()
+    })
+
+    test('直连不承载的语义 → null：tree 后带 subpath、#ref@skillFilter 过滤形态', () => {
+        expect(parseGithubSource('https://github.com/o/r/tree/main/skills/sub')).toBeNull()
+        expect(parseGithubSource('o/r#v1@demo')).toBeNull()
+        expect(parseGithubSource('https://github.com/o/r/blob/main/x.md')).toBeNull()
     })
 })
 
@@ -161,5 +179,15 @@ describe('fetchUpstreamHash', () => {
 
         const miss = await fetchUpstreamHash('octocat/repo', 'skills/gone/SKILL.md')
         expect(miss.upstreamHash).toBeNull()
+    })
+
+    test('钉版 ref：trees 按 ref（而非 HEAD）拉取——CLI #ref 装的条目比对同一 ref', async () => {
+        let seenUrl = ''
+        stubFetch(url => {
+            seenUrl = url
+            return new Response(JSON.stringify({ sha: 'commitabc', tree: fakeTree.tree }), { status: 200 })
+        })
+        await fetchUpstreamHash('octocat/repo#v1', 'skills/engineering/demo/SKILL.md', 'v1')
+        expect(seenUrl).toContain('/git/trees/v1?')
     })
 })
