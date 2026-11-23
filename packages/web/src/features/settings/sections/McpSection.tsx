@@ -107,8 +107,8 @@ export function McpSection() {
     const { t } = useTranslation()
     const [tab, setTab] = useState<string>(MCP_SCOPE_GLOBAL)
     const [keyword, setKeyword] = useState('')
-    /** 展开中的行（按 name；跨搜索/切 tab 保持，行重挂由 key 稳定性保证） */
-    const [expandedNames, setExpandedNames] = useState<ReadonlySet<string>>(() => new Set())
+    /** 展开中的行（scope:name 键维度——同名跨 scope 行共存时状态不串；跨搜索/切 tab 保持） */
+    const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set())
     /** 写面弹窗目标（票 05：'new' = 新建 / 行对象 = 编辑目标；写目标恒 user scope） */
     const [formTarget, setFormTarget] = useState<McpServerInfo | 'new' | null>(null)
     const [deleteTarget, setDeleteTarget] = useState<McpServerInfo | null>(null)
@@ -145,11 +145,11 @@ export function McpSection() {
     const isSystem = tab === MCP_TAB_SYSTEM
     const searching = keyword.trim().length > 0
 
-    const toggleExpand = (name: string) => {
-        setExpandedNames(prev => {
+    const toggleExpand = (rowKey: string) => {
+        setExpandedKeys(prev => {
             const next = new Set(prev)
-            if (next.has(name)) next.delete(name)
-            else next.add(name)
+            if (next.has(rowKey)) next.delete(rowKey)
+            else next.add(rowKey)
             return next
         })
     }
@@ -214,20 +214,23 @@ export function McpSection() {
                         {isLoading ? loadingCard
                             : visible.length > 0 ? (
                                 <SettingGroupCard>
-                                    {visible.map(server => (
-                                        <McpServerRow
-                                            key={`${server.scope}:${server.name}`}
-                                            server={server}
-                                            status={statusMap[statusKey(server.scope, server.name)]}
-                                            expanded={expandedNames.has(server.name)}
-                                            onToggleExpand={() => toggleExpand(server.name)}
-                                            onEdit={isPersonal && isWritableServer(server) ? () => setFormTarget(server) : undefined}
-                                            onDelete={isPersonal && isWritableServer(server) ? () => setDeleteTarget(server) : undefined}
-                                            onAuthorize={isSystem ? undefined : () => { void authorizeFlow.start(server, listScope) }}
-                                            authorizing={authorizeFlow.pendingName === server.name}
-                                            onClearAuth={isPersonal && isRemoteTransport(server.transport) ? () => setClearAuthTarget(server) : undefined}
-                                        />
-                                    ))}
+                                    {visible.map(server => {
+                                        const rowKey = statusKey(server.scope, server.name)
+                                        return (
+                                            <McpServerRow
+                                                key={rowKey}
+                                                server={server}
+                                                status={statusMap[rowKey]}
+                                                expanded={expandedKeys.has(rowKey)}
+                                                onToggleExpand={() => toggleExpand(rowKey)}
+                                                onEdit={isPersonal && isWritableServer(server) ? () => setFormTarget(server) : undefined}
+                                                onDelete={isPersonal && isWritableServer(server) ? () => setDeleteTarget(server) : undefined}
+                                                onAuthorize={isSystem ? undefined : () => { void authorizeFlow.start(server, listScope) }}
+                                                authorizing={authorizeFlow.pendingKey === rowKey || authorizeFlow.startingKey === rowKey}
+                                                onClearAuth={isPersonal && isRemoteTransport(server.transport) ? () => setClearAuthTarget(server) : undefined}
+                                            />
+                                        )
+                                    })}
                                 </SettingGroupCard>
                             ) : emptyCard(searching
                                 ? t('settings.mcp.searchEmpty')

@@ -33,15 +33,15 @@
  * - 清单对齐：SDK 全表按 name 对齐票 01 清单取 scope，清单外行（plugin 携带 /
  *   claude.ai connector / 系统名单）丢弃不猜（spec 决策 2）
  */
-import { createHash } from 'node:crypto'
-import { readFileSync, statSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServerInfo, McpStatusResponse, McpStatusRow } from '@mobi/shared'
 import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
-import { createRebuiltProbeDir, openUnmanagedProbeDir } from '@mobi/node-core/utils/managedProbeDir'
+import { openPerProcessProbeArea, openUnmanagedProbeDir, type ProbeArea } from '@mobi/node-core/utils/managedProbeDir'
 import { probeClaudeCliVersionCached } from '@mobi/node-core/claudeSdk/claudeVersion'
 import { daemonLogger } from '../logger'
 import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, type McpScanRoots } from './mcpScanner'
@@ -217,6 +217,17 @@ export function viewKey(view: McpProbeView): string {
     return view.kind === 'global' ? 'global' : `ws:${view.path}`
 }
 
+/** global 视角拨测用的共享托管区（按拨测开一次性子目录——并发拨测共存，见构造处注释） */
+function openProbeArea(): ProbeArea {
+    const area = openPerProcessProbeArea('mobi-probe-mcp')
+    // 区根构造期一次性重建（清上一任同 pid 的崩溃残留；此刻本进程无在途拨测，重建
+    // 不拆并发使用者）——「重建会拆掉并行使用者的目录」原语警告由这个单点满足，
+    // 并发期只开子目录不动区根。拨测子目录无 pidfile 类孤儿凭据（probe 即开即关），
+    // 不设运行期回收协议；残留仅限进程崩溃瞬间的空目录
+    rmSync(area.root, { recursive: true, force: true })
+    return area
+}
+
 /**
  * 缓存键 = 视角 + claude CLI 版本 + 三档文件内容指纹。缓存与拨测在途均按此键控：
  * 同键共享一次拨测（并发去重），键失效（版本 / 任一配置文件变化）自然重拨。
@@ -225,29 +236,42 @@ export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusServi
     const roots = (): McpScanRoots => deps.roots ?? defaultMcpScanRoots()
     const prober = deps.prober ?? probeMcpServers
     const versionProber = deps.versionProber ?? probeClaudeCliVersionCached
+    const area = openProbeArea()
 
     const cache = new Map<string, McpStatusCacheEntry>()
     const inflight = new Map<string, Promise<void>>()
 
+    /** 结果落缓存 + 视角内旧键淘汰：键含版本/指纹，翻新即换键——旧条目永不访问，
+     *  长驻进程下无界累积（写入后清，读路径无空洞窗口） */
+    function cacheSet(vkPrefix: string, key: string, entry: McpStatusCacheEntry): void {
+        cache.set(key, entry)
+        for (const k of [...cache.keys()]) {
+            if (k !== key && k.startsWith(vkPrefix)) cache.delete(k)
+        }
+    }
+
     /** 启动一次拨测（后台跑，不阻塞本次响应）：结果写缓存，托管目录用完即删 */
     function startProbe(key: string, view: McpProbeView): void {
+        const vkPrefix = `${viewKey(view)}|`
         const task = (async () => {
-            // cwd 视角规则收口在原语形状上：global → 按进程隔离托管目录（managed kind，
-            // 开辟即重建清孤儿）；workspace → 用户目录直用（unmanaged kind，接口上没有
-            // 删除入口——「用户目录绝不 rm」由类型钉死，不再靠 view.kind 判断兜底）
+            // cwd 视角规则收口在原语形状上：global → 共享托管区按拨测开一次性子目录
+            // （createDir 并发共存——独占重建形态会把在途 probe 的 cwd 整个 rm 掉：
+            // 拨测在途时配置变化 → 新指纹键 → 新拨测重建 = 拆掉前者的目录）；workspace
+            // → 用户目录直用（unmanaged kind，接口上没有删除入口——「用户目录绝不 rm」
+            // 由类型钉死）。tag 用 randomUUID（前置约定：新鲜唯一，见原语文件头）
             const cwd = view.kind === 'workspace'
                 ? openUnmanagedProbeDir(view.path)
-                : createRebuiltProbeDir('mobi-probe-mcp')
+                : area.createDir(randomUUID())
             try {
                 const probeRows = await prober(cwd.path)
                 const r = roots()
                 const inventory = view.kind === 'global' ? listGlobalMcpServers(r) : listWorkspaceMcpServers(r, view.path)
-                cache.set(key, { phase: 'resolved', probedAt: Date.now(), servers: alignStatusRows(probeRows, inventory) })
+                cacheSet(vkPrefix, key, { phase: 'resolved', probedAt: Date.now(), servers: alignStatusRows(probeRows, inventory) })
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error)
                 daemonLogger.warn(`[mcp] 拨测失败（cwd=${cwd.path}）：${message}`)
                 // error 相缓存：轮询得到确定失败而非无限 pending，refresh 才重试
-                cache.set(key, { phase: 'error', error: message })
+                cacheSet(vkPrefix, key, { phase: 'error', error: message })
             } finally {
                 if (cwd.kind === 'managed') cwd.dispose()
                 inflight.delete(key)

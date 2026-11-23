@@ -315,8 +315,13 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
     const loginSpawn = deps.loginSpawn ?? ((exe, args, cwd) => spawnCliLoginProcess(exe, args, cwd, { loginUrlTimeoutMs }))
     const resolveClaudeExe = async (): Promise<string> =>
         (await deps.claudeExecutablePath?.()) ?? (await prepareClaudeSpawn()).executablePath
-    const callbackBaseUrl = (): string =>
-        typeof deps.callbackBaseUrl === 'function' ? deps.callbackBaseUrl() : deps.callbackBaseUrl ?? configuration.publicUrl
+    // 回调基址（publicUrl 由用户配置原样存储，env/file 均可带尾斜杠）——拼接前归一：
+    // 带斜杠生成 //api/... 双斜杠落点，与 auth 中间件的精确等值豁免路径不匹配（回调 401，
+    // 整条方案 D 静默死掉；deriveCorsOrigins 走 origin 形态免疫此坑，此处没有）
+    const callbackBaseUrl = (): string => {
+        const raw = typeof deps.callbackBaseUrl === 'function' ? deps.callbackBaseUrl() : deps.callbackBaseUrl ?? configuration.publicUrl
+        return raw.replace(/\/+$/, '')
+    }
     const refreshStatus = deps.refreshStatus ?? (() => {})
     // 托管区（invariant 单源 = node-core managedProbeDir 原语）：区根按进程隔离命名，
     // 只 mkdir 不重建（并发流共存）；测试经 deps.probeRoot 注入显式根。区根本身原语

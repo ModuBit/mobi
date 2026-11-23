@@ -310,8 +310,12 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         // 弹窗打开并展示 daemon 取回的授权 URL
         expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=xyz')
         expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
-        // 不进入「授权中…」等待态
-        expect(within(rowOf('linear')).queryByTestId('mcp-row-authorize')?.textContent).not.toContain('settings.mcp.authorizing')
+        // 不进入「授权中…」等待态（发起在途的短暂置位随失败回弹——Button label 相切
+        // 换的 exit 动画会让旧文案暂留 DOM，textContent 拼接两段；精确匹配只认在位
+        // label，disabled 复位一并断言）
+        const authorizeBtn = within(rowOf('linear')).getByTestId('mcp-row-authorize')
+        expect(authorizeBtn).not.toBeDisabled()
+        expect(within(authorizeBtn).getByText('settings.mcp.authorize')).toBeInTheDocument()
     })
 
     it('项目 tab 的 local 行发起授权：workspaceId 随行携带（cwd 规则的入参面）', async () => {

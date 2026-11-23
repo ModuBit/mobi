@@ -57,8 +57,10 @@ export interface UseMcpAuthorizeFlowOptions {
 export interface UseMcpAuthorizeFlowResult {
     /** 发起授权：viewId 传发起时刻的视角（组件当前 tab 的 listScope），此后固定不动 */
     start: (server: McpServerInfo, viewId: string) => Promise<void>
-    /** 「授权中…」渲染的行名（null = 空闲） */
-    pendingName: string | null
+    /** 「授权中…」渲染的行键（scope:name；null = 空闲。同名跨 scope 行不串态） */
+    pendingKey: string | null
+    /** 发起在途（POST authenticate → 新窗口落定前）的行键：钮提前禁用防双击双流 */
+    startingKey: string | null
 }
 
 export function useMcpAuthorizeFlow({ onDegraded }: UseMcpAuthorizeFlowOptions): UseMcpAuthorizeFlowResult {
@@ -68,6 +70,8 @@ export function useMcpAuthorizeFlow({ onDegraded }: UseMcpAuthorizeFlowOptions):
     const authorizeMutation = useMcpAuthorize()
 
     const [pending, setPending] = useState<PendingAuthorize | null>(null)
+    /** 发起在途的行键（start 进口即置位——mutateAsync 落定前的数秒窗口钮要禁用防双击双流） */
+    const [startingKey, setStartingKey] = useState<string | null>(null)
 
     // 等待期自带锚定视角的拨测 observer：keep-alive 保证组件切走 tab 后该查询仍
     // active，轮询失效才会在后台真正重发；空闲期 enabled 关闭，零请求零观察
@@ -78,6 +82,8 @@ export function useMcpAuthorizeFlow({ onDegraded }: UseMcpAuthorizeFlowOptions):
      * 发起失败（SDK 控制请求失败）或新窗口被弹窗拦截 → 回调降级方案 C。
      */
     const start = async (server: McpServerInfo, viewId: string) => {
+        const rowKey = statusKey(server.scope, server.name)
+        setStartingKey(rowKey)
         try {
             const { authUrl } = await authorizeMutation.mutateAsync({
                 name: server.name,
@@ -95,6 +101,8 @@ export function useMcpAuthorizeFlow({ onDegraded }: UseMcpAuthorizeFlowOptions):
         } catch {
             // 方案 D 发起失败（SDK 控制请求失败）→ 自动降级方案 C
             onDegraded(server)
+        } finally {
+            setStartingKey(null)
         }
     }
 
@@ -124,5 +132,5 @@ export function useMcpAuthorizeFlow({ onDegraded }: UseMcpAuthorizeFlowOptions):
         }
     }, [statuses, pending, message, t])
 
-    return { start, pendingName: pending?.name ?? null }
+    return { start, pendingKey: pending ? statusKey(pending.scope, pending.name) : null, startingKey }
 }

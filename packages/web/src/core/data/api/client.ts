@@ -523,10 +523,11 @@ export function createMobiApi() {
                     params: { workspaceId },
                 }),
             // 拨测状态（同缓存的手动刷新入口：重发 GET 即触发重拨；冷启动行态 pending，
-            // 前端轮询取结果）
-            status: (workspaceId: string) =>
+            // 前端轮询取结果）。refresh=1 = daemon 无视缓存强制重拨（error/resolved 相
+            // 按版本+指纹缓存且指纹不变时恒返回同一份——「重新检测」必须显式携带）
+            status: (workspaceId: string, opts?: { refresh?: boolean }) =>
                 client.get<McpStatusResponse>('/api/mcp/status', {
-                    params: { workspaceId },
+                    params: { workspaceId, ...(opts?.refresh && { refresh: '1' }) },
                 }),
             // 写面（票 04/05）：成功带写后重扫清单、失败只带 error（2026-11-23 失败瘦身：
             // 失败清单此前无消费方——web 侧失败时失效 mcpRoot 缓存重拉，见 useMcp.onWriteFailure）；

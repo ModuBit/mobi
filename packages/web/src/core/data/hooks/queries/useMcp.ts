@@ -72,15 +72,19 @@ export function useMcpStatus(workspaceId: string, opts?: { enabled?: boolean }):
 }
 
 /**
- * 手动刷新（「重新检测」钮）：失效当前视角的清单与拨测缓存——拨测 GET 重发即触发
- * daemon 按配置指纹判断重拨（票 02 缓存语义）。写面（票 04/05）落盘后指纹自然变化，
- * 届时 mutation 失效同走 mcpRoot 前缀。
+ * 手动刷新（「重新检测」钮）：refresh=1 的 GET 先行——daemon 侧无视缓存强制重拨
+ * （error 相按「版本+指纹」缓存且指纹不变时恒返回同一份冻结缓存，不带 refresh 的
+ * 失效重拉永远拿不回翻转，按钮形同虚设）；随后失效拨测缓存取回 pending 相启动轮询
+ * （顺序保证重拉落在重拨 inflight 上而非旧缓存）。清单缓存无时序耦合，直接失效。
  */
 export function useMcpRefresh(workspaceId: string): () => void {
+    const api = useMobiApi()
     const queryClient = useQueryClient()
     return () => {
         void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers(workspaceId) })
-        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(workspaceId) })
+        void api.mcp.status(workspaceId, { refresh: true }).then(() => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(workspaceId) })
+        })
     }
 }
 

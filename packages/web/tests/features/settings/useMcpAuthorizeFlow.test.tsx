@@ -120,14 +120,14 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         expect(openSpy).toHaveBeenCalledWith('https://idp.test/authorize?client_id=abc', '_blank')
         expect(openSpy.mock.calls[0]).toHaveLength(2)
         expect((openSpy.mock.results[0]?.value as { opener: string | null }).opener).toBeNull()
-        expect(result.current.pendingName).toBe('linear')
+        expect(result.current.pendingKey).toBe('user:linear')
         // 拨测观察锚定发起视角（等待期挂 enabled observer）
         expect(flowState.lastStatusCall).toEqual({ viewId: 'global', enabled: true })
 
         // 锚定视角行翻转 → 收口：等待态清除 + 成功提示
         flowState.statusByView.global = [{ name: 'linear', scope: 'user', status: 'connected', tools: [] }]
         rerenderSame()
-        expect(result.current.pendingName).toBeNull()
+        expect(result.current.pendingKey).toBeNull()
         expect(document.body.textContent).toContain('settings.mcp.authorizeSuccess')
     })
 
@@ -136,12 +136,12 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         vi.spyOn(window, 'open').mockReturnValue({} as Window)
         const { result } = renderFlow()
         await act(async () => { await result.current.start(USER_LINEAR, 'global') })
-        expect(result.current.pendingName).toBe('linear')
+        expect(result.current.pendingKey).toBe('user:linear')
 
         await act(async () => {
             await vi.advanceTimersByTimeAsync(MCP_AUTHORIZE_TIMEOUT_MS + MCP_AUTHORIZE_POLL_MS * 2)
         })
-        expect(result.current.pendingName).toBeNull()
+        expect(result.current.pendingKey).toBeNull()
         expect(document.body.textContent).toContain('settings.mcp.authorizeTimeout')
         expect(document.body.textContent).toContain('"name":"linear"')
     })
@@ -155,7 +155,7 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
 
         await act(async () => { await result.current.start(LOCAL_CONTEXT7, 'ws-1') })
         expect(mockAuthorizeAsync).toHaveBeenCalledWith({ name: 'context7', workspaceId: 'ws-1' })
-        expect(result.current.pendingName).toBe('context7')
+        expect(result.current.pendingKey).toBe('local:context7')
         expect(flowState.lastStatusCall).toEqual({ viewId: 'ws-1', enabled: true })
 
         // 模拟等待期组件切 tab（外部视角变化对 hook 不可见）+ 轮询推进：失效目标恒定
@@ -172,13 +172,13 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         expect(flowState.lastStatusCall).toEqual({ viewId: 'ws-1', enabled: true })
 
         // global 视角的同名 user 行已 connected：键对齐（local:context7 ≠ user:context7）不得收口
-        expect(result.current.pendingName).toBe('context7')
+        expect(result.current.pendingKey).toBe('local:context7')
         expect(document.body.textContent).not.toContain('settings.mcp.authorizeSuccess')
 
         // 发起视角翻转 → 才收口成功
         flowState.statusByView['ws-1'] = [{ name: 'context7', scope: 'local', status: 'connected', tools: [] }]
         rerenderSame()
-        expect(result.current.pendingName).toBeNull()
+        expect(result.current.pendingKey).toBeNull()
         expect(document.body.textContent).toContain('settings.mcp.authorizeSuccess')
     })
 
@@ -190,7 +190,7 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         await act(async () => { await result.current.start(USER_LINEAR, 'global') })
 
         expect(onDegraded).toHaveBeenCalledWith(USER_LINEAR)
-        expect(result.current.pendingName).toBeNull()
+        expect(result.current.pendingKey).toBeNull()
         expect(openSpy).not.toHaveBeenCalled()
     })
 
@@ -201,6 +201,6 @@ describe('useMcpAuthorizeFlow（架构深化候选 2：授权流状态机）', (
         await act(async () => { await result.current.start(USER_LINEAR, 'global') })
 
         expect(onDegraded).toHaveBeenCalledWith(USER_LINEAR)
-        expect(result.current.pendingName).toBeNull()
+        expect(result.current.pendingKey).toBeNull()
     })
 })

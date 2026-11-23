@@ -100,10 +100,13 @@ export async function spawnOAuthProbeSession(cwd: string, opts: OAuthProbeSpawnO
 
     // CLI 进程就绪等待上限：spawn 失败 / 二进制不可用时不无限悬挂（错误转发起失败响应）
     await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(
-            () => reject(new Error(`OAuth probe 启动超时（${opts.initTimeoutMs}ms）：CLI 未就绪`)),
-            opts.initTimeoutMs,
-        )
+        const timer = setTimeout(() => {
+            // 超时即杀（泄漏修复 2026-11-23）：q 与随后（哪怕超时才）spawn 的 headless
+            // CLI 不能留在无人持有的状态——spawnSession 抛错后 startFlow 的 catch 里
+            // session 还是 null 无从 kill；close 后输入流断，迟到的 CLI 亦收 EOF 自退
+            q.close()
+            reject(new Error(`OAuth probe 启动超时（${opts.initTimeoutMs}ms）：CLI 未就绪`))
+        }, opts.initTimeoutMs)
         timer.unref?.()
         spawnSeen.then(
             () => { clearTimeout(timer); resolve() },
@@ -158,10 +161,13 @@ export async function spawnCliLoginProcess(
     cwd: string | undefined,
     opts: CliLoginSpawnOptions,
 ): Promise<McpCliLoginProcess> {
-    // darwin 走 pty 包装（实锤①）；其余平台维持 pipe 直跑
-    const argv = process.platform === 'darwin'
-        ? ['/usr/bin/python3', '-c', 'import sys; import pty; pty.spawn(sys.argv[1:])', exe, ...args]
-        : [exe, ...args]
+    // darwin 走 pty 包装（实锤①）；其余平台无等价包装——pipe 直跑必被 CLI 的 TTY
+    // 检查拒绝（「stdin isn't a terminal」，Linux 部署为已知必败路径），快速失败给
+    // 明确文案，不 spawn 必败进程
+    if (process.platform !== 'darwin') {
+        throw new Error('方案 C 手动授权当前仅 macOS 支持（claude mcp login 要求终端 stdin，非 darwin 平台的 pty 包装待补）')
+    }
+    const argv = ['/usr/bin/python3', '-c', 'import sys; import pty; pty.spawn(sys.argv[1:])', exe, ...args]
     const proc = Bun.spawn(argv, {
         cwd,
         stdin: 'pipe',
