@@ -27,6 +27,13 @@ export const BUBBLE_ROLES = {
     },
     user: {
         placement: 'end' as const,
+        // content 收缩到自身自然宽并靠右：body 是 flex column（cross 轴默认 stretch），
+        // header 附件层（文件卡/图片组/引用 chip）比正文宽时会把 body 拉宽，content 被
+        // 拉伸到 body 宽——短文字气泡右侧出现大片空白（2026-11-23 用户报，E2E 复现实锤：
+        // 268px 文件卡把「先提交」气泡从 73px 拉到 268px）。align-self: flex-end 一并解除
+        // stretch 并靠右；长文本 fit-content=min(max-content, body 宽) 占满 body，不受影响。
+        // root 槽保持不设——库对 end 行内置的 15% 对侧留白保留（与 assistant 相反）。
+        styles: { content: { alignSelf: 'flex-end' } },
     },
     system: {
         variant: 'borderless' as const,

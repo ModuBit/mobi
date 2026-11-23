@@ -48,7 +48,22 @@ describe('assistant 气泡贯穿守卫', () => {
         expect(root!.style.paddingInlineEnd).toBe('0px')
     })
 
-    it('user 角色无 styles（保持库默认对侧留白，维持右对齐视觉）', () => {
-        expect(BUBBLE_ROLES.user.styles).toBeUndefined()
+    it('user 的 styles.root 不覆盖对侧留白（库 end 行 15% 留白保留，维持右对齐视觉）', () => {
+        // 断言语义而非「styles 不存在」：user 只收口 content 对齐（见下条），root 留白规则
+        // 必须不动——若未来 root 被误设 0，库的 15% 对侧留白会消失、用户气泡不再与列右缘对齐
+        expect(BUBBLE_ROLES.user.styles?.root).toBeUndefined()
+    })
+
+    it('user 的 styles.content alignSelf=flex-end 落到 content 元素（附件层拉宽 body 时短文字不被拉伸）', () => {
+        // 机制：body 是 flex column（cross 轴默认 stretch），header 附件层（文件卡等）比正文
+        // 宽时把 body 拉宽，content 被 stretch 到 body 宽——短文字气泡右侧大空白。
+        // 渲染真实 Bubble 断言内联样式落到 content 元素（同 assistant 用例的机制级断言）。
+        const { container } = render(
+            <Bubble {...BUBBLE_ROLES.user} content="hi" />,
+            { wrapper },
+        )
+        const content = container.querySelector('.ant-bubble-content')
+        expect(content).not.toBeNull()
+        expect(content!.style.alignSelf).toBe('flex-end')
     })
 })
