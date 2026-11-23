@@ -30,6 +30,15 @@ import type { McpCliRunner } from './mcpWriter'
 import type { McpScanRoots } from './mcpScanner'
 import type { McpProbeView, McpStatusDeps } from './mcpProber'
 
+/**
+ * IdP 回调路径单源（routes/mcp.ts 域内段 + auth 中间件豁免 + redirectUri 构造三处共引）：
+ * 改路由不改豁免 = 生产回调带鉴权头路径 401，E2E 未必测得出——拼写必须收敛一处。
+ * routes/mcp.ts 的 app 挂载在 /api 前缀下（域内路由全是 /mcp/... 相对段），注册用
+ * 挂载段；绝对路径 = /api + 挂载段，豁免与 redirectUri 构造用。
+ */
+export const MCP_OAUTH_CALLBACK_ROUTE = '/mcp/oauth/callback'
+export const MCP_OAUTH_CALLBACK_PATH = `/api${MCP_OAUTH_CALLBACK_ROUTE}`
+
 /** OAuth probe 会话：SDK query 长驻句柄的最小消费面（authenticate 与喂回必须同实例） */
 export interface McpOAuthProbeSession {
     /** CLI 子进程 pid（onProcessSpawned 上报；未知为 null） */

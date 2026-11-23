@@ -85,7 +85,7 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
     const { t } = useTranslation()
 
     // 系统行（mobi 注入名单）：静态只读——职责说明即描述行，轻弱化表示不可管理
-    if (server.system) {
+    if (server.scope === 'system') {
         return (
             <ManageRow
                 name={server.name}

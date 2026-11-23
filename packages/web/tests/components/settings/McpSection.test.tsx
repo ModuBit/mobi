@@ -22,14 +22,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { McpServerInfo, McpStatusRow } from '@mobi/shared'
 
 /** 票 05 写面 + 票 08 OAuth 面 mutation 桩（流程用例覆盖 reject / 断言入参；vi.hoisted 先于工厂） */
-const { mockCreateAsync, mockEditAsync, mockRemoveAsync, mockAuthorizeAsync, mockClearAuthAsync, mockLoginStartAsync, mockLoginStartMutate, mockPastebackAsync } = vi.hoisted(() => ({
+const { mockCreateAsync, mockEditAsync, mockRemoveAsync, mockAuthorizeAsync, mockClearAuthAsync, mockLoginStartAsync, mockPastebackAsync } = vi.hoisted(() => ({
     mockCreateAsync: vi.fn(async () => ({ data: { servers: [] } })),
     mockEditAsync: vi.fn(async () => ({ data: { servers: [] } })),
     mockRemoveAsync: vi.fn(async () => ({ data: { servers: [] } })),
     mockAuthorizeAsync: vi.fn(async () => ({ authUrl: 'https://idp.test/authorize?client_id=abc' })),
     mockClearAuthAsync: vi.fn(async () => undefined),
     mockLoginStartAsync: vi.fn(async () => ({ loginUrl: 'https://idp.test/authorize?client_id=xyz' })),
-    mockLoginStartMutate: vi.fn(),
     mockPastebackAsync: vi.fn(async () => undefined),
 }))
 
@@ -41,7 +40,10 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
     useWorkspaces: vi.fn(),
 }))
-vi.mock('@/core/data/hooks/queries/useMcp', () => ({
+vi.mock('@/core/data/hooks/queries/useMcp', async () => {
+    const { useMutation } = await import('@tanstack/react-query')
+    return {
+    MCP_STATUS_POLL_MS: 3000,
     useMcpServers: vi.fn(),
     useMcpStatus: vi.fn(),
     useMcpRefresh: vi.fn(() => () => {}),
@@ -53,9 +55,10 @@ vi.mock('@/core/data/hooks/queries/useMcp', () => ({
     mcpAuthorizeWorkspaceId: (server: { scope: string }, viewId: string) => (server.scope === 'user' ? undefined : viewId),
     useMcpAuthorize: vi.fn(() => ({ mutateAsync: mockAuthorizeAsync, isPending: false })),
     useMcpClearAuth: vi.fn(() => ({ mutateAsync: mockClearAuthAsync, isPending: false })),
-    useMcpLoginStart: vi.fn(() => ({ mutate: mockLoginStartMutate, mutateAsync: mockLoginStartAsync, isPending: false })),
-    useMcpLoginPasteback: vi.fn(() => ({ mutateAsync: mockPastebackAsync, isPending: false })),
-}))
+    useMcpLoginStart: () => useMutation({ mutationFn: (vars: { name: string; workspaceId?: string }) => mockLoginStartAsync(vars) }),
+    useMcpLoginPasteback: () => useMutation({ mutationFn: (vars: { name: string; callbackUrl: string; workspaceId?: string }) => mockPastebackAsync(vars) }),
+    }
+})
 
 import { McpSection } from '@/features/settings/sections/McpSection'
 import { useMcpServers, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
@@ -86,27 +89,27 @@ afterEach(() => {
 /** 个人视角清单（user scope 五态齐备；daemon 在响应尾部恒量追加系统名单） */
 const GLOBAL_SERVERS: McpServerInfo[] = [
     {
-        name: 'context7', scope: 'user', transport: 'http', approval: null, conflictScopes: [], system: false,
+        name: 'context7', scope: 'user', transport: 'http', approval: null, conflictScopes: [],
         config: { type: 'http', url: 'https://mcp.context7.com/mcp' },
     },
     {
-        name: 'files', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], system: false,
+        name: 'files', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [],
         config: { type: 'stdio', command: 'npx', args: ['-y', '@server/files'], env: { FILES_ROOT: '${HOME}/files' } },
     },
     {
-        name: 'linear', scope: 'user', transport: 'http', approval: null, conflictScopes: [], system: false,
+        name: 'linear', scope: 'user', transport: 'http', approval: null, conflictScopes: [],
         config: { type: 'http', url: 'https://mcp.linear.app/mcp' },
     },
     {
-        name: 'broken', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], system: false,
+        name: 'broken', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [],
         config: { type: 'stdio', command: '/nonexistent/binary' },
     },
     {
-        name: 'paused', scope: 'user', transport: 'http', approval: null, conflictScopes: [], system: false,
+        name: 'paused', scope: 'user', transport: 'http', approval: null, conflictScopes: [],
         config: { type: 'http', url: 'https://slow.example.com/mcp' },
     },
     {
-        name: 'turned-off', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], system: false,
+        name: 'turned-off', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [],
         config: { type: 'stdio', command: 'off-server' },
     },
 ]
@@ -114,31 +117,31 @@ const GLOBAL_SERVERS: McpServerInfo[] = [
 /** 项目视角清单（project + local + user 合并，daemon 已按 local > project > user 归并） */
 const WS_SERVERS: McpServerInfo[] = [
     {
-        name: 'context7', scope: 'local', transport: 'http', approval: null, conflictScopes: ['user'], system: false,
+        name: 'context7', scope: 'local', transport: 'http', approval: null, conflictScopes: ['user'],
         config: { type: 'http', url: 'https://mcp.context7.com/mcp', headers: { AUTH: '${CONTEXT7_TOKEN}' } },
     },
     {
-        name: 'repo-docs', scope: 'project', transport: 'stdio', approval: 'pending', conflictScopes: [], system: false,
+        name: 'repo-docs', scope: 'project', transport: 'stdio', approval: 'pending', conflictScopes: [],
         config: { type: 'stdio', command: 'node', args: ['docs-server.js'] },
     },
     {
-        name: 'approved-one', scope: 'project', transport: 'stdio', approval: 'approved', conflictScopes: [], system: false,
+        name: 'approved-one', scope: 'project', transport: 'stdio', approval: 'approved', conflictScopes: [],
         config: { type: 'stdio', command: 'node', args: ['a.js'] },
     },
     {
-        name: 'rejected-one', scope: 'project', transport: 'stdio', approval: 'rejected', conflictScopes: [], system: false,
+        name: 'rejected-one', scope: 'project', transport: 'stdio', approval: 'rejected', conflictScopes: [],
         config: { type: 'stdio', command: 'node', args: ['r.js'] },
     },
     {
-        name: 'global-shared', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], system: false,
+        name: 'global-shared', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [],
         config: { type: 'stdio', command: 'shared' },
     },
 ]
 
 /** 系统名单（daemon 在每个清单响应尾部恒量追加；scope=system 静态只读） */
 const SYSTEM_SERVERS: McpServerInfo[] = [
-    { name: 'mobi-core', scope: 'system', transport: 'sdk', approval: null, conflictScopes: [], system: true, config: {}, description: '会话核心工具' },
-    { name: 'mobi-apps', scope: 'system', transport: 'sdk', approval: null, conflictScopes: [], system: true, config: {}, description: '应用工具' },
+    { name: 'mobi-core', scope: 'system', transport: 'sdk', approval: null, conflictScopes: [], config: {}, description: '会话核心工具' },
+    { name: 'mobi-apps', scope: 'system', transport: 'sdk', approval: null, conflictScopes: [], config: {}, description: '应用工具' },
 ]
 
 /** 个人视角拨测结果（五态各一行，scope 与清单行对齐；系统行无拨测条目） */
@@ -269,14 +272,7 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         mockAuthorizeAsync.mockClear()
         mockClearAuthAsync.mockClear()
         mockLoginStartAsync.mockClear()
-        mockLoginStartMutate.mockClear()
         mockPastebackAsync.mockClear()
-        // mutate 版发起默认成功：同步回调 onSuccess 交出授权 URL（弹窗第一步渲染的支撑）
-        mockLoginStartMutate.mockImplementation(
-            (_vars: unknown, opts?: { onSuccess?: (data: { loginUrl: string }) => void }) => {
-                opts?.onSuccess?.({ loginUrl: 'https://idp.test/authorize?client_id=xyz' })
-            },
-        )
     })
 
     it('点授权：POST authenticate → 新窗口打开 authUrl + 行转「授权中…」disabled', async () => {
@@ -302,7 +298,7 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
 
         fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
         expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=xyz')
-        expect(mockLoginStartMutate.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
+        expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
     })
 
     it('发起失败（SDK 控制请求失败）→ 自动降级手动授权弹窗（方案 C）', async () => {
@@ -313,7 +309,7 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
         // 弹窗打开并展示 daemon 取回的授权 URL
         expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=xyz')
-        expect(mockLoginStartMutate.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
+        expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
         // 不进入「授权中…」等待态
         expect(within(rowOf('linear')).queryByTestId('mcp-row-authorize')?.textContent).not.toContain('settings.mcp.authorizing')
     })

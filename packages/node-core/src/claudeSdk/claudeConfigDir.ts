@@ -27,3 +27,11 @@ import { join } from 'node:path'
 export function resolveClaudeConfigDir(): string {
     return process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')
 }
+
+/** macOS / Linux 的 managed settings 已知路径（不存在即跳过该层）——CC 变更路径时改这一处 */
+export function resolveManagedSettingsPath(): string {
+    if (process.platform === 'darwin') {
+        return '/Library/Application Support/ClaudeCode/managed-settings.json'
+    }
+    return '/etc/claude-code/managed-settings.json'
+}

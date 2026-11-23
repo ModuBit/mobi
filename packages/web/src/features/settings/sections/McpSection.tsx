@@ -109,9 +109,8 @@ export function McpSection() {
     const [keyword, setKeyword] = useState('')
     /** 展开中的行（按 name；跨搜索/切 tab 保持，行重挂由 key 稳定性保证） */
     const [expandedNames, setExpandedNames] = useState<ReadonlySet<string>>(() => new Set())
-    /** 写面弹窗目标（票 05：新建开关 + 编辑/删除目标行；写目标恒 user scope） */
-    const [creating, setCreating] = useState(false)
-    const [editTarget, setEditTarget] = useState<McpServerInfo | null>(null)
+    /** 写面弹窗目标（票 05：'new' = 新建 / 行对象 = 编辑目标；写目标恒 user scope） */
+    const [formTarget, setFormTarget] = useState<McpServerInfo | 'new' | null>(null)
     const [deleteTarget, setDeleteTarget] = useState<McpServerInfo | null>(null)
     /** 手动授权（方案 C）弹窗目标：授权流（方案 D）发起失败/被拦自动降级打开 */
     const [loginTarget, setLoginTarget] = useState<McpServerInfo | null>(null)
@@ -201,7 +200,7 @@ export function McpSection() {
                             <Button
                                 variant="secondary"
                                 size="sm"
-                                onClick={() => setCreating(true)}
+                                onClick={() => setFormTarget('new')}
                                 data-testid="mcp-add-server"
                             >
                                 <Plus size={13} />
@@ -222,7 +221,7 @@ export function McpSection() {
                                             status={statusMap[statusKey(server.scope, server.name)]}
                                             expanded={expandedNames.has(server.name)}
                                             onToggleExpand={() => toggleExpand(server.name)}
-                                            onEdit={isPersonal && isWritableServer(server) ? () => setEditTarget(server) : undefined}
+                                            onEdit={isPersonal && isWritableServer(server) ? () => setFormTarget(server) : undefined}
                                             onDelete={isPersonal && isWritableServer(server) ? () => setDeleteTarget(server) : undefined}
                                             onAuthorize={isSystem ? undefined : () => { void authorizeFlow.start(server, listScope) }}
                                             authorizing={authorizeFlow.pendingName === server.name}
@@ -239,10 +238,10 @@ export function McpSection() {
 
             {/* 写面弹窗（票 05）：写目标恒 user scope，缓存直写个人视角（global） */}
             <McpServerFormDialog
-                open={creating || editTarget !== null}
-                server={editTarget}
+                open={formTarget !== null}
+                server={formTarget === 'new' ? null : formTarget}
                 viewId={MCP_SCOPE_GLOBAL}
-                onClose={() => { setCreating(false); setEditTarget(null) }}
+                onClose={() => setFormTarget(null)}
             />
             <McpServerDeleteDialog
                 open={deleteTarget !== null}

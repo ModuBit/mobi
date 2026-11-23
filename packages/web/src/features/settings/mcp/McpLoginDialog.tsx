@@ -81,42 +81,33 @@ export function McpLoginDialog({ open, onClose, server, viewId }: McpLoginDialog
     // （mutateAsync 每渲染新引用，进依赖会无限重发起）；提交走 mutateAsync 是事件
     // 驱动，无稳定性诉求
     const { mutate: startLogin } = loginStartMutation
-    const { mutateAsync: submitPasteback, isPending: submitting } = pastebackMutation
+    const { mutateAsync: submitPasteback, isPending: submitting, error: pastebackError } = pastebackMutation
 
-    /** daemon 返回的授权 URL（方案 C 第一步） */
-    const [loginUrl, setLoginUrl] = useState<string | null>(null)
-    /** 发起失败的原始错误（展示时才翻译/提取详情——effect 不依赖 t，语言切换不会重发起） */
-    const [startError, setStartError] = useState<unknown>(null)
+    // 发起结果读 mutation 派生（data/error 是 react-query 自管态，不镜像进 useState）：
+    // loginUrl = data.loginUrl；发起失败 = error；重新发起时 react-query 自动清 error
+    const loginUrl = loginStartMutation.data?.loginUrl ?? null
+    const startError = loginStartMutation.error
     const [callbackUrl, setCallbackUrl] = useState('')
-    const [pastebackError, setPastebackError] = useState<unknown>(null)
 
     // 打开即发起：方案 C 的授权 URL 由 daemon spawn CLI 取回（秒级），失败就地可重试提示。
     // 依赖只收稳定引用（startLogin 是 react-query 承诺稳定的 mutate 版）——错误态存原始值、
     // 文案在渲染期翻译，避免 t 进依赖（t 引用随 i18n 实例变化会致 effect 重跑、重复发起）
     useEffect(() => {
         if (!open || !server) return
-        setLoginUrl(null)
-        setStartError(null)
-        setPastebackError(null)
         setCallbackUrl('')
         startLogin(
             { name: server.name, workspaceId: mcpAuthorizeWorkspaceId(server, viewId) },
-            {
-                onSuccess: data => setLoginUrl(data.loginUrl),
-                onError: error => setStartError(error),
-            },
         )
     }, [open, server, viewId, startLogin])
 
     const handleSubmit = async () => {
         if (!server || callbackUrl.trim().length === 0) return
-        setPastebackError(null)
         try {
             await submitPasteback({ name: server.name, callbackUrl: callbackUrl.trim(), workspaceId: mcpAuthorizeWorkspaceId(server, viewId) })
             message.success(t('settings.mcp.login.toastDone'))
             onClose()
-        } catch (error) {
-            setPastebackError(error)
+        } catch {
+            // 失败呈现走 pastebackMutation.error 派生；此处只吞 unhandled rejection
         }
     }
 

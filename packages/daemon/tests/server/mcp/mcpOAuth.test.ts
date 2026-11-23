@@ -39,14 +39,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { McpAuthenticateResult } from '@mobi/node-core/claudeSdk/types'
 import type { McpProbeView } from '../../../src/mcp/mcpProber'
-import {
-    createMcpOAuthService,
-    sweepOrphanProbeSessions,
-    type McpOAuthProbeSession,
-    type McpCliLoginProcess,
-    type OAuthSessionFactory,
-    type LoginSessionFactory,
-} from '../../../src/mcp/mcpOAuth'
+import { createMcpOAuthService, sweepOrphanProbeSessions } from '../../../src/mcp/mcpOAuth'
+import type { McpCliLoginProcess, McpOAuthProbeSession, LoginSessionFactory, OAuthSessionFactory } from '../../../src/mcp/mcpDeps'
 
 /** 标准授权响应（票 07 实证形状） */
 const AUTH_RESULT: McpAuthenticateResult = {

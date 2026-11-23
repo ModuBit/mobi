@@ -57,7 +57,7 @@ import { defaultMcpScanRoots, listGlobalMcpServers, listWorkspaceMcpServers, typ
 import { createMcpStatusService, type McpProbeView } from '../../mcp/mcpProber'
 import { createMcpOAuthService, type McpOAuthService } from '../../mcp/mcpOAuth'
 import { addMcpServer, editMcpServer, removeMcpServer, type McpWriteOutcome } from '../../mcp/mcpWriter'
-import type { McpDeps } from '../../mcp/mcpDeps'
+import { MCP_OAUTH_CALLBACK_ROUTE, type McpDeps } from '../../mcp/mcpDeps'
 
 /** IdP 回调落页（200 HTML，browser 直读）：成功 / 喂回失败 / 已过期三档文案 */
 const OAUTH_CALLBACK_SUCCESS_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权成功</title></head><body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding-top:18vh"><h2>✅ 授权成功</h2><p>请回到 mobi 查看连接状态，页面稍候会自动刷新。</p></body></html>'
@@ -165,13 +165,13 @@ export function createMcpRoutes(
     /** CLI 执行 cwd：user scope undefined（落盘与执行目录无关）；local = workspace 主目录 */
     const writeCwd = (target: WriteTarget): string | undefined => (target.scope === 'user' ? undefined : target.wsPath)
 
-    /** 统一写响应：成功 200；validate 拦截 400；CLI 失败 502。失败也带写后重扫清单（状态可见） */
+    /** 统一写响应：成功 200 带写后重扫清单；失败 400/502 只带 error（状态可见性由客户端失效缓存重拉达成——失败清单此前无消费方，validate 拦截还白扫一次盘） */
     const writeResponse = (c: Context<WebAppEnv>, outcome: McpWriteOutcome, target: WriteTarget) => {
+        if (!outcome.ok) return c.json({ error: outcome.message }, outcome.step === 'validate' ? 400 : 502)
         const servers = target.scope === 'user'
             ? listGlobalMcpServers(scanRoots())
             : listWorkspaceMcpServers(scanRoots(), target.wsPath)
-        if (outcome.ok) return c.json({ servers })
-        return c.json({ servers, error: outcome.message }, outcome.step === 'validate' ? 400 : 502)
+        return c.json({ servers })
     }
 
     /** 解析请求体（写面三端点共用；坏体按 skills 路由同款 400 短路） */
@@ -182,62 +182,47 @@ export function createMcpRoutes(
         return parsed.data
     }
 
-    app.post('/mcp/servers', async (c) => {
+    /** 写面依赖（三端点同一组，字面量不再逐处抄） */
+    const writeDeps = { cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath }
+
+    /** req.mode 分派（writer 的 form/json 恰一侧在位）；scope 以定位结果为准（= req.scope） */
+    const writeInputOf = (name: string, req: { mode: 'form' | 'json'; form?: unknown; json?: unknown }, target: WriteTarget) => ({
+        name,
+        scope: target.scope,
+        cwd: writeCwd(target),
+        form: req.mode === 'form' ? req.form : undefined,
+        json: req.mode === 'json' ? req.json : undefined,
+    })
+
+    /**
+     * 写面三端点（create / remove / edit）共用骨架，镜像 OAuth 面的 postAuthAction：
+     * engine 守卫 → body 解析 → 写目标定位 → 业务一行 → 统一写响应。
+     */
+    const postWriteAction = async <T extends { scope: McpWriteScope; workspaceId?: string }>(
+        c: Context<WebAppEnv>,
+        schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } },
+        act: (target: WriteTarget, data: T) => Promise<McpWriteOutcome>,
+    ) => {
         const engine = requireSyncEngine(c, getSyncEngine)
         if (engine instanceof Response) return engine
 
-        const req = await parseBody(c, McpServerCreateRequestSchema)
-        if (req instanceof Response) return req
+        const data = await parseBody(c, schema)
+        if (data instanceof Response) return data
 
-        const target = locateWriteTarget(c, engine, req.scope, req.workspaceId)
+        const target = locateWriteTarget(c, engine, data.scope, data.workspaceId)
         if (target instanceof Response) return target
 
-        const outcome = await addMcpServer({ cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath }, {
-            name: req.name,
-            scope: req.scope,
-            cwd: writeCwd(target),
-            form: req.mode === 'form' ? req.form : undefined,
-            json: req.mode === 'json' ? req.json : undefined,
-        })
-        return writeResponse(c, outcome, target)
-    })
+        return writeResponse(c, await act(target, data), target)
+    }
 
-    app.post('/mcp/servers/:name/remove', async (c) => {
-        const engine = requireSyncEngine(c, getSyncEngine)
-        if (engine instanceof Response) return engine
+    app.post('/mcp/servers', (c) => postWriteAction(c, McpServerCreateRequestSchema, async (target, req) =>
+        addMcpServer(writeDeps, writeInputOf(req.name, req, target) as Parameters<typeof addMcpServer>[1])))
 
-        const req = await parseBody(c, McpServerRemoveRequestSchema)
-        if (req instanceof Response) return req
+    app.post('/mcp/servers/:name/remove', (c) => postWriteAction(c, McpServerRemoveRequestSchema, async (target, req) =>
+        removeMcpServer(writeDeps, { name: c.req.param('name'), scope: req.scope, cwd: writeCwd(target) })))
 
-        const target = locateWriteTarget(c, engine, req.scope, req.workspaceId)
-        if (target instanceof Response) return target
-
-        const outcome = await removeMcpServer(
-            { cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath },
-            { name: c.req.param('name'), scope: req.scope, cwd: writeCwd(target) },
-        )
-        return writeResponse(c, outcome, target)
-    })
-
-    app.post('/mcp/servers/:name/edit', async (c) => {
-        const engine = requireSyncEngine(c, getSyncEngine)
-        if (engine instanceof Response) return engine
-
-        const req = await parseBody(c, McpServerEditRequestSchema)
-        if (req instanceof Response) return req
-
-        const target = locateWriteTarget(c, engine, req.scope, req.workspaceId)
-        if (target instanceof Response) return target
-
-        const outcome = await editMcpServer({ cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath }, {
-            name: c.req.param('name'),
-            scope: req.scope,
-            cwd: writeCwd(target),
-            form: req.mode === 'form' ? req.form : undefined,
-            json: req.mode === 'json' ? req.json : undefined,
-        })
-        return writeResponse(c, outcome, target)
-    })
+    app.post('/mcp/servers/:name/edit', (c) => postWriteAction(c, McpServerEditRequestSchema, async (target, req) =>
+        editMcpServer(writeDeps, writeInputOf(c.req.param('name'), req, target) as Parameters<typeof editMcpServer>[1])))
 
     // ── OAuth 授权面（票 08）：方案 D 发起 + IdP 回调 + 方案 C 兜底 + 清除授权 ──
 
@@ -282,7 +267,7 @@ export function createMcpRoutes(
      * UUID），按 flow 查 pending 表喂回同一 probe 会话。结局永远 200 HTML 页——
      * 过期 / 失败也是提示页不是 5xx（用户浏览器直接可读）。
      */
-    app.get('/mcp/oauth/callback', async (c) => {
+    app.get(MCP_OAUTH_CALLBACK_ROUTE, async (c) => {
         const outcome = await oauthService.handleCallbackUrl(c.req.url)
         if (outcome === 'success') return c.html(OAUTH_CALLBACK_SUCCESS_HTML)
         if (outcome === 'failed') return c.html(OAUTH_CALLBACK_FAILED_HTML)
@@ -290,7 +275,7 @@ export function createMcpRoutes(
     })
 
     // 非 GET 拒绝（IdP 只会 GET；浏览器预检 / 误提交落这里，不进喂回链路）
-    app.on(['POST', 'PUT', 'DELETE', 'PATCH'], '/mcp/oauth/callback', (c) => c.text('Method Not Allowed', 405))
+    app.on(['POST', 'PUT', 'DELETE', 'PATCH'], MCP_OAUTH_CALLBACK_ROUTE, (c) => c.text('Method Not Allowed', 405))
 
     /** 方案 C 发起：`claude mcp login <name> --no-browser` → stdout 授权 URL */
     app.post('/mcp/servers/:name/login', (c) =>

@@ -45,7 +45,7 @@ import { McpServerDeleteDialog } from '@/features/settings/mcp/McpServerDeleteDi
 
 function makeServer(transport: 'http' | 'stdio', name = 'ctx'): McpServerInfo {
     return {
-        name, scope: 'user', transport, approval: null, conflictScopes: [], system: false,
+        name, scope: 'user', transport, approval: null, conflictScopes: [],
         config: transport === 'http' ? { type: 'http', url: 'https://x.example/mcp' } : { type: 'stdio', command: 'npx' },
     }
 }

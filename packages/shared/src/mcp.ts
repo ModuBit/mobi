@@ -37,10 +37,6 @@ export type McpTransport = (typeof MCP_TRANSPORTS)[number]
 export const MCP_APPROVAL_STATES = ['approved', 'rejected', 'pending'] as const
 export type McpApprovalState = (typeof MCP_APPROVAL_STATES)[number]
 
-/** settings 各层（批准态名单的读取层，高→低）；与 skills 的 SKILL_SETTINGS_LAYERS 同源语义（CC settings precedence） */
-export const MCP_SETTINGS_LAYERS = ['managed', 'local', 'project', 'user'] as const
-export type McpSettingsLayer = (typeof MCP_SETTINGS_LAYERS)[number]
-
 /**
  * scope 哨兵（wire 协议单源）：workspaceId 参数取此值表示全局（user 级）视角。
  * 同构先例：SKILL_SCOPE_GLOBAL / ARCHIVED_WORKSPACE_NONE。
@@ -76,8 +72,6 @@ export const McpServerInfoSchema = z.object({
     approval: z.enum(MCP_APPROVAL_STATES).nullable(),
     /** 除生效层外还有哪些 scope 也定义了此名（同名冲突徽标，优先级序 local > project > user） */
     conflictScopes: z.array(z.enum(MCP_SERVER_SCOPES)),
-    /** 系统只读标记（mobi 注入名单，无任何管理操作） */
-    system: z.boolean(),
     /** 一句话职责（现仅系统行携带；扫描行 undefined 不下发该键） */
     description: z.string().optional(),
 })
@@ -137,7 +131,7 @@ const McpServerWriteBaseSchema = z.object({
  * zod schema 只钉 min(1)——精确错误文案（含保留名提示）由 daemon 侧 validateMcpServerName
  * 给出，web 表单（票 05）内联校验复用同一函数，两端文案一致。
  */
-export const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
+const MCP_SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]+$/
 
 /**
  * 保留名黑名单（2026-11-19 CLI 2.1.289 实测：add 直接拒绝，stderr
@@ -202,12 +196,14 @@ export const McpServerRemoveRequestSchema = McpServerWriteBaseSchema
 export type McpServerRemoveRequest = z.infer<typeof McpServerRemoveRequestSchema>
 
 /**
- * 写面响应：成功或失败都带写后重扫清单（失败时清单 = 如实反映的当前状态——
- * CLI 无真事务，daemon 保证错误不静默、状态可见）；失败多一个 error 字段。
+ * 写面响应：成功带写后重扫清单；失败只带 error（HTTP 状态码区分成败：校验拦截 400 /
+ * CLI 失败 502），状态可见性由客户端失效清单/拨测缓存重拉达成——失败清单直付此前无消费方
+ * （web 只挂 onSuccess），validate 拦截路径还白扫一次盘。
  */
 export const McpServerWriteResponseSchema = z.object({
-    servers: z.array(McpServerInfoSchema),
-    /** 仅失败时出现（HTTP 状态码区分成败：校验拦截 400 / CLI 失败 502） */
+    /** 写后重扫清单（仅成功响应携带） */
+    servers: z.array(McpServerInfoSchema).optional(),
+    /** 仅失败时出现 */
     error: z.string().optional(),
 })
 

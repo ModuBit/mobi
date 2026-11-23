@@ -50,7 +50,7 @@ import { McpServerFormDialog } from '@/features/settings/mcp/McpServerFormDialog
 
 /** 编辑回填 fixture：stdio 全字段（与票 03 测试同源形状） */
 const EDIT_SERVER: McpServerInfo = {
-    name: 'files', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], system: false,
+    name: 'files', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [],
     config: { type: 'stdio', command: 'npx', args: ['-y', '@server/files'], env: { FILES_ROOT: '${HOME}/files' } },
 }
 

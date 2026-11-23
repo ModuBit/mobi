@@ -102,5 +102,5 @@ export function serverMatchesNeedle(server: McpServerInfo, keyword: string): boo
  * （mobi 注入）静态只读；project/local 行的项目 tab 写入口归后续票。
  */
 export function isWritableServer(server: McpServerInfo): boolean {
-    return server.scope === 'user' && !server.system
+    return server.scope === 'user'
 }

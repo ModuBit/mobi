@@ -223,7 +223,7 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
     function guard(data: Record<string, unknown>): McpServerInfo[] {
         const parsed = McpServerWriteResponseSchema.safeParse(data)
         expect(parsed.success).toBe(true)
-        return parsed.success ? parsed.data.servers : []
+        return parsed.success ? (parsed.data.servers ?? []) : []
     }
 
     /** 还原 fixture（段间隔离；workspaceId 由各段自建 app 重新创建） */
@@ -245,7 +245,7 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
             const servers = guard(data)
             expect(data.error).toBeUndefined()
             expect(byName(servers, 'new-web')).toMatchObject({
-                scope: 'user', transport: 'http', conflictScopes: [], system: false,
+                scope: 'user', transport: 'http', conflictScopes: [],
             })
             expect(byName(servers, 'new-web')!.config).toEqual({
                 type: 'http', url: 'https://example.com/new', headers: { Authorization: 'Bearer ${T}' },
@@ -317,7 +317,7 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
         }
     })
 
-    test('CLI 失败透传：exit≠0 → 502 + stderr 原文 + 重扫清单（状态可见）', async () => {
+    test('CLI 失败透传：exit≠0 → 502 + stderr 原文（失败瘦身：只带 error，不带清单）', async () => {
         // 不注入失败脚本：remove 不存在的 server 走 fake 的内置 not-found 分支
         // （复刻 CLI 实测 stderr：`No MCP server named "gone" in user scope` + exit 1）
         const { runner } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
@@ -328,8 +328,9 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
             const { status, data } = await post('/api/mcp/servers/gone/remove', { scope: 'user' })
             expect(status).toBe(502)
             expect(data.error).toBe('No MCP server named "gone" in user scope')
-            const servers = guard(data)
-            expect(byName(servers, 'pre-existing')).toBeDefined()
+            // 失败瘦身（2026-11-23 simplify E2/A1）：失败清单此前无消费方（web 失效缓存
+            // 重拉），validate 拦截路径还白扫一次盘——失败响应只带 error
+            expect(data.servers).toBeUndefined()
         } finally {
             cleanupApp()
             resetFixture()

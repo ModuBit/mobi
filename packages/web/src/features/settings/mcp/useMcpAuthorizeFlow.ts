@@ -31,15 +31,15 @@ import { App } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import type { McpServerInfo } from '@mobi/shared'
-import { MCP_SCOPE_GLOBAL } from '@mobi/shared'
-import { mcpAuthorizeWorkspaceId, useMcpAuthorize, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
+import { MCP_OAUTH_FLOW_TTL_MS, MCP_SCOPE_GLOBAL } from '@mobi/shared'
+import { MCP_STATUS_POLL_MS, mcpAuthorizeWorkspaceId, useMcpAuthorize, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
 import { queryKeys } from '@/core/lib/queryKeys'
 import { statusKey } from './mcpView'
 
-/** 授权等待期的状态轮询间隔（daemon 回调成功即触发重拨，前端轮询取回翻转结果） */
-export const MCP_AUTHORIZE_POLL_MS = 3000
-/** 授权等待超时（略大于 daemon 流 TTL 10 分钟：超时先于 daemon 只在极端网络下发生） */
-export const MCP_AUTHORIZE_TIMEOUT_MS = 630_000
+/** 授权等待期的状态轮询间隔（= 拨测轮询同一节奏；daemon 回调成功即触发重拨，前端轮询取回翻转结果） */
+export const MCP_AUTHORIZE_POLL_MS = MCP_STATUS_POLL_MS
+/** 授权等待超时（daemon 流 TTL + 30s 余量：超时先于 daemon 只在极端网络下发生） */
+export const MCP_AUTHORIZE_TIMEOUT_MS = MCP_OAUTH_FLOW_TTL_MS + 30_000
 
 /** 等待中的授权：发起时刻锚定的视角与行键（翻转收口只认这一份，不读组件当前视角） */
 interface PendingAuthorize {

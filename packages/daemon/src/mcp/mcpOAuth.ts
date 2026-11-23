@@ -57,18 +57,17 @@ import {
 } from '@mobi/node-core/utils/managedProbeDir'
 import { recurringTask, type RecurringTaskHandle } from '@mobi/node-core/utils/recurringTask'
 import { daemonLogger } from '../logger'
+import { MCP_OAUTH_FLOW_TTL_MS as MCP_OAUTH_FLOW_TTL_MS_SHARED } from '@mobi/shared'
 import { configuration } from '../configuration'
-import type { McpProbeView } from './mcpProber'
+import { viewKey, type McpProbeView } from './mcpProber'
 // seam 形状单一声明源在 mcpDeps（票 08）：本层与实现层（oauthProbeSession.ts）各自
 // 单向 import 本文件所在层，避免互相引用成环（depcruise no-circular）
 import type { McpOAuthDeps, McpOAuthProbeSession, McpCliLoginProcess } from './mcpDeps'
+import { MCP_OAUTH_CALLBACK_PATH } from './mcpDeps'
 import { spawnCliLoginProcess, spawnOAuthProbeSession } from './oauthProbeSession'
 
-// 兼容 re-export：既有测试与路由从本文件引 seam 类型；仅类型出边，无环
-export type { McpOAuthDeps, McpOAuthProbeSession, McpCliLoginProcess, OAuthSessionFactory, LoginSessionFactory } from './mcpDeps'
 
-/** flow TTL：10 分钟（对齐授权码典型有效期，spec 决策 6） */
-export const MCP_OAUTH_FLOW_TTL_MS = 600_000
+/** flow TTL 单源在 shared（web 等待预算同引）；对齐授权码典型有效期（spec 决策 6） */
 /** sweep 周期：60s（票 06 recurringTask 原语；tick 只做驱动，判定以 expiresAt 为准） */
 export const MCP_OAUTH_SWEEP_INTERVAL_MS = 60_000
 /** probe 会话 CLI 进程启动等待上限（毫秒） */
@@ -181,18 +180,17 @@ interface ManagedArtifacts {
     pidfilePath: string
 }
 
-/** 方案 D pending 流载荷（注册键 = flowId） */
+/** 方案 D pending 流载荷（注册键 = flowId，键即身份不再存字段） */
 interface SdkFlow {
-    flowId: string
     serverName: string
     view: McpProbeView
     session: McpOAuthProbeSession
     managed: ManagedArtifacts
 }
 
-/** 视角 + server 名 → 顶替键（global 与各 workspace 同名互不顶替） */
+/** 视角 + server 名 → 顶替键（global 与各 workspace 同名互不顶替；视角编码复用 viewKey 单源） */
 function serverKey(view: McpProbeView, serverName: string): string {
-    return `${view.kind === 'global' ? 'global' : `ws:${view.path}`}|${serverName}`
+    return `${viewKey(view)}|${serverName}`
 }
 
 // ── 统一到期注册表（expiring registry）──
@@ -308,7 +306,7 @@ function createExpiringRegistry<T>(opts: {
 }
 
 export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService {
-    const ttlMs = deps.ttlMs ?? MCP_OAUTH_FLOW_TTL_MS
+    const ttlMs = deps.ttlMs ?? MCP_OAUTH_FLOW_TTL_MS_SHARED
     const sweepIntervalMs = deps.sweepIntervalMs ?? MCP_OAUTH_SWEEP_INTERVAL_MS
     const initTimeoutMs = deps.initTimeoutMs ?? MCP_OAUTH_INIT_TIMEOUT_MS
     const loginUrlTimeoutMs = deps.loginUrlTimeoutMs ?? MCP_OAUTH_LOGIN_URL_TIMEOUT_MS
@@ -406,12 +404,12 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
         let session: McpOAuthProbeSession | null = null
         try {
             session = await spawnSession(cwd, pid => writePidfile(managed, pid))
-            const redirectUri = `${callbackBaseUrl()}/api/mcp/oauth/callback?flow=${encodeURIComponent(flowId)}`
+            const redirectUri = `${callbackBaseUrl()}${MCP_OAUTH_CALLBACK_PATH}?flow=${encodeURIComponent(flowId)}`
             const result = await session.authenticate(serverName, redirectUri)
 
             // 登记 pending 流：TTL 单发 timer 及时驱动（到期判定仍走 expiresAt；
             // 顶替/消费/回收摘走后的残响 timer 由注册表身份守卫挡下）
-            sdkFlows.register(flowId, { flowId, serverName, view, session, managed })
+            sdkFlows.register(flowId, { serverName, view, session, managed })
             flowsByServer.set(key, flowId)
             daemonLogger.info(`[mcp] OAuth 发起：${serverName}（flow=${flowId}，view=${view.kind}）`)
             return { authUrl: result.authUrl }
@@ -449,7 +447,7 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
             return 'failed'
         }
         sdkFlows.disposeValue(flow)
-        daemonLogger.info(`[mcp] OAuth 回调喂回成功：${flow.serverName}（flow=${flow.flowId}）→ 状态重拨`)
+        daemonLogger.info(`[mcp] OAuth 回调喂回成功：${flow.serverName}（flow=${flowId}）→ 状态重拨`)
         refreshStatus(flow.view)
         return 'success'
     }
@@ -519,11 +517,14 @@ export function createMcpOAuthService(deps: McpOAuthDeps = {}): McpOAuthService 
     // 失败只记日志（孤儿还有管道断裂自退兜着）。显式 start() 而非构造内嵌——构造保持纯
     // 函数语义（创建服务对象不扫盘/杀进程），由 daemon 装配层（web/server.ts 接线）调用
     function start(): void {
-        void sweepOrphanProbeSessions(tmpdir(), {
-            isAlive: pid => isProcessAlive(pid),
-            readPpid: pid => readPpidViaPs(pid),
-            kill: pid => killViaProcess(pid),
-        })
+        // 先让出当前 tick：sweep 本体是同步 fs+spawnSync，直接调用会在 listen 前的
+        // 启动调用栈上跑完，「fire-and-forget」名不符实
+        void Promise.resolve()
+            .then(() => sweepOrphanProbeSessions(tmpdir(), {
+                isAlive: pid => isProcessAlive(pid),
+                readPpid: pid => readPpidViaPs(pid),
+                kill: pid => killViaProcess(pid),
+            }))
             .then(count => {
                 if (count > 0) daemonLogger.info(`[mcp] 启动清孤儿：回收 ${count} 个 OAuth probe 孤儿进程`)
             })

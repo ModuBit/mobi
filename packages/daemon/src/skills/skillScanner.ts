@@ -31,7 +31,7 @@ import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { resolveClaudeConfigDir } from '@mobi/node-core/claudeSdk/claudeConfigDir'
+import { resolveClaudeConfigDir, resolveManagedSettingsPath } from '@mobi/node-core/claudeSdk/claudeConfigDir'
 import { ALL_BUNDLED_PLUGIN_NAMES, bundledPluginPath } from '@mobi/node-core/runtime/bundledPlugins'
 import type { BundledSkillInfo, SkillInfo, SkillOverrideState, SkillSettingsLayer, SkillSource } from '@mobi/shared'
 import { SKILL_OVERRIDE_STATES, skillNameKey } from '@mobi/shared'
@@ -50,14 +50,6 @@ export interface SkillScanRoots {
     managedSettingsPath?: string
 }
 
-/** macOS / Linux 的 managed settings 已知路径（不存在即跳过该层） */
-function defaultManagedSettingsPath(): string {
-    if (process.platform === 'darwin') {
-        return '/Library/Application Support/ClaudeCode/managed-settings.json'
-    }
-    return '/etc/claude-code/managed-settings.json'
-}
-
 /** 生产缺省扫描根 */
 export function defaultSkillScanRoots(): SkillScanRoots {
     return {
@@ -66,7 +58,7 @@ export function defaultSkillScanRoots(): SkillScanRoots {
         pluginDirs: ALL_BUNDLED_PLUGIN_NAMES
             .map(name => bundledPluginPath(name))
             .filter(dir => existsSync(join(dir, 'skills'))),
-        managedSettingsPath: defaultManagedSettingsPath(),
+        managedSettingsPath: resolveManagedSettingsPath(),
     }
 }
 

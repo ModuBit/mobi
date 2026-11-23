@@ -41,6 +41,7 @@ vi.mock('react-i18next', () => ({
     initReactI18next: { type: '3rd-party', init: () => {} },
 }))
 vi.mock('@/core/data/hooks/queries/useMcp', () => ({
+    MCP_STATUS_POLL_MS: 3000,
     // hook 只消费这三个导出；useMcpStatus 实现读 live flowState（rerender 可见翻转）
     useMcpStatus: vi.fn((viewId: string, opts?: { enabled?: boolean }) => {
         flowState.lastStatusCall = { viewId, enabled: opts?.enabled }
@@ -63,12 +64,12 @@ import { queryKeys } from '@/core/lib/queryKeys'
 
 /** 个人视角远程行（授权目标：user scope → 发起走 global probe） */
 const USER_LINEAR: McpServerInfo = {
-    name: 'linear', scope: 'user', transport: 'http', approval: null, conflictScopes: [], system: false,
+    name: 'linear', scope: 'user', transport: 'http', approval: null, conflictScopes: [],
     config: { type: 'http', url: 'https://mcp.linear.app/mcp' },
 }
 /** 项目视角远程行（授权目标：local scope → 发起落所在 workspace） */
 const LOCAL_CONTEXT7: McpServerInfo = {
-    name: 'context7', scope: 'local', transport: 'http', approval: null, conflictScopes: [], system: false,
+    name: 'context7', scope: 'local', transport: 'http', approval: null, conflictScopes: [],
     config: { type: 'http', url: 'https://mcp.context7.com/mcp' },
 }
 

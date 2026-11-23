@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { MCP_OAUTH_CALLBACK_PATH } from '../../mcp/mcpDeps'
 import type { MiddlewareHandler } from 'hono'
 import { z } from 'zod'
 import { jwtVerify } from 'jose'
@@ -41,7 +42,7 @@ export function createAuthMiddleware(jwtSecret: Uint8Array): MiddlewareHandler<W
         const path = c.req.path
         // /api/mcp/oauth/callback：IdP 302 浏览器重定向落点，不带鉴权头——豁免；安全
         // 凭据 = 回调 URL 里的 flow UUID（不可猜的 daemon 内存键，mcp-mgmt 票 08）
-        if (path === '/api/auth' || path === '/api/bind' || path === '/api/mcp/oauth/callback') {
+        if (path === '/api/auth' || path === '/api/bind' || path === MCP_OAUTH_CALLBACK_PATH) {
             await next()
             return
         }

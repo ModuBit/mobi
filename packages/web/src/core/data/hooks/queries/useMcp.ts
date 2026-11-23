@@ -20,7 +20,7 @@ import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
 
 /** 冷启动/重拨进行中（phase=pending）的轮询间隔（票 02：daemon 无自动轮询，结果由前端轮询取回） */
-const MCP_STATUS_POLL_MS = 3000
+export const MCP_STATUS_POLL_MS = 3000
 
 /** 空 statuses 稳定引用：pending/error 相共享同一实例，呈现层 useMemo 不空转 */
 const NO_STATUS: McpStatusRow[] = []
@@ -87,7 +87,7 @@ export function useMcpRefresh(workspaceId: string): () => void {
 // ── 写面 mutation（mcp-mgmt 票 05：create / edit / remove，包装票 04 路由） ──
 
 /**
- * 写面结果落缓存：响应自带写后重扫清单（票 04 协议），直写 acted 视角的清单缓存
+ * 写面结果落缓存：成功响应自带写后重扫清单（票 04 协议），直写 acted 视角的清单缓存
  * （免一次往返）；其余视角（user 定义会合并进各 workspace 视角）与拨测族走
  * mcpRoot 前缀失效——拨测缓存靠配置指纹变化自然重拨（票 02 语义）。
  */
@@ -103,6 +103,16 @@ function applyWriteResult(
     })
 }
 
+/**
+ * 写面失败臂（2026-11-23 simplify E2/A1 配套）：失败响应只带 error 不带清单（daemon
+ * 失败瘦身），旧缓存保持原值——失效 mcpRoot 让呈现层重拉新鲜态，错误展示归弹窗。
+ */
+function onWriteFailure(queryClient: ReturnType<typeof useQueryClient>) {
+    return () => {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpRoot })
+    }
+}
+
 /** 新增（表单走 add / JSON 走 add-json，模式由请求体判别） */
 export function useMcpCreate() {
     const api = useMobiApi()
@@ -113,6 +123,7 @@ export function useMcpCreate() {
             return res.data
         },
         onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
+        onError: onWriteFailure(queryClient),
     })
 }
 
@@ -126,6 +137,7 @@ export function useMcpEdit() {
             return res.data
         },
         onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
+        onError: onWriteFailure(queryClient),
     })
 }
 
@@ -140,6 +152,7 @@ export function useMcpRemove() {
             return res.data
         },
         onSuccess: (data, vars) => applyWriteResult(queryClient, vars.viewId, data),
+        onError: onWriteFailure(queryClient),
     })
 }
 

@@ -167,7 +167,6 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
                 config: { type: 'http', url: 'https://example.com/mcp' },
                 approval: null,
                 conflictScopes: [],
-                system: false,
             })
             // ${VAR} 原样透传到响应
             expect(web.config.headers).toEqual({ Authorization: 'Bearer ${MY_TOKEN}' })
@@ -182,7 +181,7 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
 
         test('系统名单行恒在且只读（scope=system / transport=sdk / description）', async () => {
             const { servers } = await listServers('?workspaceId=global')
-            const systemRows = servers.filter(s => s.system)
+            const systemRows = servers.filter(s => s.scope === 'system')
             expect(systemRows.map(s => s.name)).toEqual(['mobi-core', 'mobi-apps'])
             for (const row of systemRows) {
                 expect(row.scope).toBe('system')
@@ -363,7 +362,7 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             // 与票 01 清单按 name+scope 对齐：状态行都能在清单（去掉系统行）里找到同键行
             const res = await app2.request('/api/mcp/servers?workspaceId=global', { headers: authHeaders2 })
             const listRaw = await res.json() as unknown
-            const list = McpServerListResponseSchema.parse(listRaw).servers.filter(s => !s.system)
+            const list = McpServerListResponseSchema.parse(listRaw).servers.filter(s => s.scope !== 'system')
             for (const row of body.servers) {
                 const info = list.find(s => s.name === row.name)
                 expect(info).toBeDefined()
@@ -422,8 +421,8 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             try {
                 const { res, servers } = await listServers('?workspaceId=global')
                 expect(res.status).toBe(200)
-                expect(servers.filter(s => !s.system)).toEqual([])
-                expect(servers.filter(s => s.system)).toHaveLength(2)
+                expect(servers.filter(s => s.scope !== 'system')).toEqual([])
+                expect(servers.filter(s => s.scope === 'system')).toHaveLength(2)
             } finally {
                 writeClaudeJson({
                     'user-web': { type: 'http', url: 'https://example.com/mcp' },
@@ -439,7 +438,7 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
                 for (const query of ['?workspaceId=global', `?workspaceId=${workspaceId}`]) {
                     const { res, servers } = await listServers(query)
                     expect(res.status).toBe(200)
-                    expect(servers.filter(s => !s.system)).toEqual([])
+                    expect(servers.filter(s => s.scope !== 'system')).toEqual([])
                 }
             } finally {
                 // 还原（后续用例依赖）

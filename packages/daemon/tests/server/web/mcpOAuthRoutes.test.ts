@@ -39,7 +39,7 @@ import { Store } from '../../../src/store'
 import type { RpcRegistry } from '../../../src/socket/rpcRegistry'
 import type { SSEManager } from '../../../src/sse/sseManager'
 import { setupTestApp, getAuthToken } from '../helpers/setupTestApp'
-import type { McpOAuthProbeSession, McpCliLoginProcess, OAuthSessionFactory, LoginSessionFactory } from '../../../src/mcp/mcpOAuth'
+import type { McpOAuthProbeSession, McpCliLoginProcess, OAuthSessionFactory, LoginSessionFactory } from '../../../src/mcp/mcpDeps'
 import type { McpAuthenticateResult } from '@mobi/node-core/claudeSdk/types'
 
 const HOST_HOME = homedir()

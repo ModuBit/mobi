@@ -48,13 +48,9 @@ function sources(overrides: Partial<McpConfigSources> = {}): McpConfigSources {
     }
 }
 
-/** 便捷构造批准层 */
-function layer(
-    layerName: McpApprovalLayer['layer'],
-    enabled: string[] = [],
-    disabled: string[] = [],
-): McpApprovalLayer {
-    return { layer: layerName, enabled, disabled }
+/** 便捷构造批准层（无 layer 标识字段——层语义在调用实参位置可读） */
+function layer(enabled: string[] = [], disabled: string[] = []): McpApprovalLayer {
+    return { enabled, disabled }
 }
 
 function byName(servers: McpServerInfo[], name: string): McpServerInfo | undefined {
@@ -101,26 +97,26 @@ describe('resolveEffectiveServers（同名裁决）', () => {
 
 describe('resolveApprovalState（批准态归并，真机沙箱实锤语义）', () => {
     test('无任何层提及 → pending', () => {
-        expect(resolveApprovalState('x', [layer('user')])).toBe('pending')
+        expect(resolveApprovalState('x', [layer()])).toBe('pending')
     })
 
     test('任一层启用且无禁用 → approved', () => {
-        expect(resolveApprovalState('x', [layer('project', ['x'])])).toBe('approved')
-        expect(resolveApprovalState('x', [layer('user'), layer('local', [], []), layer('project', ['x'])])).toBe('approved')
+        expect(resolveApprovalState('x', [layer(['x'])])).toBe('approved')
+        expect(resolveApprovalState('x', [layer(), layer([], []), layer(['x'])])).toBe('approved')
     })
 
     test('跨层双向：disabled 压 enabled（user 禁压 local 启 / local 禁压 user 启）', () => {
-        expect(resolveApprovalState('x', [layer('user', [], ['x']), layer('local', ['x'])])).toBe('rejected')
-        expect(resolveApprovalState('x', [layer('user', ['x']), layer('local', [], ['x'])])).toBe('rejected')
+        expect(resolveApprovalState('x', [layer([], ['x']), layer(['x'])])).toBe('rejected')
+        expect(resolveApprovalState('x', [layer(['x']), layer([], ['x'])])).toBe('rejected')
     })
 
     test('同层既启又禁 → rejected（禁用恒胜）', () => {
-        expect(resolveApprovalState('x', [layer('project', ['x'], ['x'])])).toBe('rejected')
+        expect(resolveApprovalState('x', [layer(['x'], ['x'])])).toBe('rejected')
     })
 
     test('managed 层同样参与归并（最高层语义同权）', () => {
-        expect(resolveApprovalState('x', [layer('managed', ['x'])])).toBe('approved')
-        expect(resolveApprovalState('x', [layer('managed', [], ['x']), layer('user', ['x'])])).toBe('rejected')
+        expect(resolveApprovalState('x', [layer(['x'])])).toBe('approved')
+        expect(resolveApprovalState('x', [layer([], ['x']), layer(['x'])])).toBe('rejected')
     })
 })
 
@@ -149,7 +145,7 @@ describe('listMcpServers（完整清单合成）', () => {
             user: { web: { type: 'http', url: 'https://example.com/mcp' } },
             local: { localOnly: { command: 'echo' }, proj: { command: 'from-local' } },
             project: { proj: { command: 'from-project' } },
-            approvalLayers: [layer('user', [], []), layer('project', ['proj'])],
+            approvalLayers: [layer([], []), layer(['proj'])],
         }))
 
         const web = byName(servers, 'web')!
@@ -159,7 +155,6 @@ describe('listMcpServers（完整清单合成）', () => {
             config: { type: 'http', url: 'https://example.com/mcp' },
             approval: null,
             conflictScopes: [],
-            system: false,
         })
 
         // 生效层 local（同名遮蔽 project）→ 批准态不适用（null）；project 定义进冲突标记
@@ -196,13 +191,13 @@ describe('listMcpServers（完整清单合成）', () => {
             user: { zeta: { command: 'z' }, corrupt: { note: 'no endpoint' }, alpha: { command: 'a' } },
         }))
         expect(byName(servers, 'corrupt')).toBeUndefined()
-        const scanned = servers.filter(s => !s.system)
+        const scanned = servers.filter(s => s.scope !== 'system')
         expect(scanned.map(s => s.name)).toEqual(['alpha', 'zeta'])
     })
 
     test('系统名单恒在（两视角通用）：scope=system / transport=sdk / 只读标记 / 一句话职责', () => {
         const servers = listMcpServers(sources())
-        const systemRows = servers.filter(s => s.system)
+        const systemRows = servers.filter(s => s.scope === 'system')
         expect(systemRows.map(s => s.name)).toEqual(MOBI_SYSTEM_MCP_SERVERS.map(s => s.name))
         for (const row of systemRows) {
             expect(row.scope).toBe('system')
@@ -218,7 +213,7 @@ describe('listMcpServers（完整清单合成）', () => {
         const row = byName(servers, 'a')!
         expect('description' in row).toBe(false)
         expect(Object.keys(row).sort()).toEqual(
-            ['approval', 'config', 'conflictScopes', 'name', 'scope', 'system', 'transport'],
+            ['approval', 'config', 'conflictScopes', 'name', 'scope', 'transport'],
         )
     })
 })

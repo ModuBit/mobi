@@ -528,7 +528,8 @@ export function createMobiApi() {
                 client.get<McpStatusResponse>('/api/mcp/status', {
                     params: { workspaceId },
                 }),
-            // 写面（票 04/05）：成功或失败都带写后重扫清单（McpServerWriteResponse）；
+            // 写面（票 04/05）：成功带写后重扫清单、失败只带 error（2026-11-23 失败瘦身：
+            // 失败清单此前无消费方——web 侧失败时失效 mcpRoot 缓存重拉，见 useMcp.onWriteFailure）；
             // 校验拦截 400 / CLI 失败 502，业务错误文案在 response.data.error
             create: (request: McpServerCreateRequest) =>
                 client.post<McpServerWriteResponse>('/api/mcp/servers', request),

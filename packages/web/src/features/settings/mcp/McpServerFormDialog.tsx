@@ -237,7 +237,9 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
 
     // 草稿与两步确认相：编辑提交先进确认步（明示清授权代价），确认后才执行
     const [draft, setDraft] = useState<McpFormDraft>(() => (server ? draftFromServer(server) : createEmptyDraft()))
-    const [errors, setErrors] = useState<McpFormErrors>({})
+    /** 校验错误展示开关：errors 是 draft 的纯派生（提交过一次才亮——输入过程实时消错，不留 stale 快照） */
+    const [showErrors, setShowErrors] = useState(false)
+    const errors: McpFormErrors = showErrors ? validateDraft(draft) : {}
     /** daemon 400/502 透传（CLI stderr 原文，与终端一致） */
     const [submitError, setSubmitError] = useState<string | null>(null)
     /** JSON → 表单切换被拦的提示（合法 JSON 但表单不可表达） */
@@ -248,7 +250,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
     useEffect(() => {
         if (!open) return
         setDraft(server ? draftFromServer(server) : createEmptyDraft())
-        setErrors({})
+        setShowErrors(false)
         setSubmitError(null)
         setSwitchError(null)
         setPhase('edit')
@@ -271,7 +273,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
             return
         }
         setDraft(applied)
-        setErrors({})
+        setShowErrors(false)
     }
 
     /** 传输类型切换：ws 无表单形态 → 落 JSON 模式；JSON 模式内切换保留字段只换 type */
@@ -316,9 +318,8 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
     /** 主按钮：新建直接提交；编辑先过校验再进确认步（明示清授权代价） */
     const handlePrimary = async () => {
         setSubmitError(null)
-        const nextErrors = validateDraft(draft)
-        setErrors(nextErrors)
-        if (Object.keys(nextErrors).length > 0) return
+        setShowErrors(true)
+        if (Object.keys(validateDraft(draft)).length > 0) return
         if (isEdit) {
             setPhase('confirm')
             return

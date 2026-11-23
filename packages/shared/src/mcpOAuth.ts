@@ -29,6 +29,12 @@
 import { z } from 'zod'
 
 /**
+ * pending 流 TTL（协议级事实：web 的授权等待预算必须 ≥ 它，否则 web 先超时、daemon
+ * 仍在等回调，用户被误报超时）。daemon 流生命周期与 web 等待预算共同引用此单源。
+ */
+export const MCP_OAUTH_FLOW_TTL_MS = 600_000
+
+/**
  * 发起 / 清除授权请求：只需视角定位（probe cwd 规则的输入）。缺省 = global 视角
  * （user scope server 在任何 cwd 可见）。
  */

@@ -34,7 +34,7 @@
  *   claude.ai connector / 系统名单）丢弃不猜（spec 决策 2）
  */
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
@@ -98,14 +98,35 @@ function fingerprintFilePaths(roots: McpScanRoots, view: McpProbeView): string[]
     return paths
 }
 
+/**
+ * 指纹内容缓存（stat 签名短路）：getStatus 含 pending 相 3s 轮询与授权等待期长轮询，
+ * 每拍全量重读（claude.json 可达 MB 级）+ 重哈希是同步阻塞；statSync（µs 级）签名
+ * （mtimeMs:size）不变即复用上次内容——写面/CLI 落盘必然翻 mtime，语义等价。
+ */
+const fingerprintContentCache = new Map<string, { sig: string; content: string | null }>()
+
 /** 读视角指纹：容错读（缺文件 = null 占位，不报错）后过纯函数 */
 function readFingerprint(roots: McpScanRoots, view: McpProbeView): string {
     const contents = fingerprintFilePaths(roots, view).map(path => {
+        let sig: string
         try {
-            return readFileSync(path, 'utf-8')
+            const st = statSync(path)
+            sig = `${st.mtimeMs}:${st.size}`
         } catch {
-            return null
+            sig = 'missing'
         }
+        const cached = fingerprintContentCache.get(path)
+        if (cached && cached.sig === sig) return cached.content
+        let content: string | null = null
+        if (sig !== 'missing') {
+            try {
+                content = readFileSync(path, 'utf-8')
+            } catch {
+                content = null
+            }
+        }
+        fingerprintContentCache.set(path, { sig, content })
+        return content
     })
     return configFingerprint(contents)
 }
@@ -165,7 +186,7 @@ export async function probeMcpServers(cwd: string): Promise<McpServerStatus[]> {
 export function alignStatusRows(probeRows: readonly McpServerStatus[], inventory: readonly McpServerInfo[]): McpStatusRow[] {
     // 系统名单（mobi-core / mobi-apps）是会话宿主进程内注入的 createSdkMcpServer，
     // headless 拨测会话里物理不存在，永不参与对齐（防同名误标 scope=system）
-    const byName = new Map(inventory.filter(server => !server.system).map(server => [server.name, server]))
+    const byName = new Map(inventory.filter(server => server.scope !== 'system').map(server => [server.name, server]))
     const rows: McpStatusRow[] = []
     for (const row of probeRows) {
         const info = byName.get(row.name)
@@ -191,7 +212,8 @@ export interface McpStatusService {
     getStatus(view: McpProbeView, opts?: { refresh?: boolean }): Promise<McpStatusResponse>
 }
 
-function viewKey(view: McpProbeView): string {
+/** 视角键（拨测缓存与 OAuth 顶替索引共用同一编码，防两把键漂移） */
+export function viewKey(view: McpProbeView): string {
     return view.kind === 'global' ? 'global' : `ws:${view.path}`
 }
 

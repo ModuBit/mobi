@@ -37,7 +37,7 @@ import {
 } from '@/features/settings/mcp/mcpFormModel'
 
 function makeServer(config: Record<string, unknown>, name = 'files'): McpServerInfo {
-    return { name, scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], system: false, config }
+    return { name, scope: 'user', transport: 'stdio', approval: null, conflictScopes: [], config }
 }
 
 /** stdio 表单草稿（含 args / env 的全字段） */

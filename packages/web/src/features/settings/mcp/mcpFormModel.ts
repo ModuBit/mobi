@@ -275,11 +275,7 @@ export function applyJsonToForm(draft: McpFormDraft, jsonText: string): McpFormD
  */
 export function retypeJsonDraft(draft: McpFormDraft, transport: WritableTransport): McpFormDraft {
     const parsed = parseJsonDraft(draft.jsonText)
-    const nextConfig = parsed.ok
-        ? { ...parsed.config, type: transport }
-        : transport === 'ws'
-            ? { type: 'ws' as const }
-            : { type: transport }
+    const nextConfig = parsed.ok ? { ...parsed.config, type: transport } : { type: transport }
     return { ...draft, transport, jsonText: prettyJson(nextConfig), mode: 'json' }
 }
 
@@ -311,21 +307,14 @@ function writeBase(scope: McpWriteScope, workspaceId?: string) {
     return { scope, ...(scope === 'local' && workspaceId && { workspaceId }) }
 }
 
-/** 新建请求（mode=form 走 add 表单通道 / mode=json 走 add-json）。调用前须 validateDraft 通过 */
+/** 新建请求（mode=form 走 add 表单通道 / mode=json 走 add-json）。调用前须 validateDraft 通过。
+ *  一行派生自 draftToEditRequest（唯一差异 = name；两分支组装逻辑单源不镜像）。 */
 export function draftToCreateRequest(
     draft: McpFormDraft,
     scope: McpWriteScope,
     workspaceId?: string,
 ): McpServerCreateRequest {
-    const name = draft.name.trim()
-    if (draft.mode === 'json') {
-        const parsed = parseJsonDraft(draft.jsonText)
-        if (!parsed.ok) throw new Error('invalid JSON draft; validateDraft must pass first')
-        return { ...writeBase(scope, workspaceId), mode: 'json', name, json: parsed.config }
-    }
-    const form = formConfigFromDraft(draft)
-    if (!form) throw new Error('ws transport has no form config; use the json channel')
-    return { ...writeBase(scope, workspaceId), mode: 'form', name, form: form as never }
+    return { ...draftToEditRequest(draft, scope, workspaceId), name: draft.name.trim() }
 }
 
 /** 编辑请求（名字取 URL 路径段，body 不带 name；编辑 = remove + re-add） */

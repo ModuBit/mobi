@@ -43,10 +43,10 @@ import {
     type McpApprovalState,
     type McpServerInfo,
     type McpServerScope,
-    type McpSettingsLayer,
     type McpTransport,
 } from '@mobi/shared'
-import { resolveClaudeConfigDir } from '@mobi/node-core/claudeSdk/claudeConfigDir'
+import { resolveClaudeConfigDir, resolveManagedSettingsPath } from '@mobi/node-core/claudeSdk/claudeConfigDir'
+import { daemonLogger } from '../logger'
 
 /** 扫描根（生产缺省值见 defaultMcpScanRoots；测试注入 fixture） */
 export interface McpScanRoots {
@@ -56,14 +56,6 @@ export interface McpScanRoots {
     claudeConfigDir: string
     /** managed settings 路径（批准态读取层之一；可能不存在） */
     managedSettingsPath?: string
-}
-
-/** macOS / Linux 的 managed settings 已知路径（不存在即空层；与 skillScanner 同款） */
-function defaultManagedSettingsPath(): string {
-    if (process.platform === 'darwin') {
-        return '/Library/Application Support/ClaudeCode/managed-settings.json'
-    }
-    return '/etc/claude-code/managed-settings.json'
 }
 
 /**
@@ -78,7 +70,7 @@ export function defaultMcpScanRoots(): McpScanRoots {
             ? join(claudeConfigDir, '.claude.json')
             : join(homedir(), '.claude.json'),
         claudeConfigDir,
-        managedSettingsPath: defaultManagedSettingsPath(),
+        managedSettingsPath: resolveManagedSettingsPath(),
     }
 }
 
@@ -86,7 +78,6 @@ export function defaultMcpScanRoots(): McpScanRoots {
 
 /** settings 单层的批准态名单 */
 export interface McpApprovalLayer {
-    layer: McpSettingsLayer
     enabled: readonly string[]
     disabled: readonly string[]
 }
@@ -192,7 +183,6 @@ export function listMcpServers(sources: McpConfigSources): McpServerInfo[] {
                 // 批准态只属于 .mcp.json（project scope）准入：生效层是 user/local/system 时无需批准
                 approval: entry.scope === 'project' ? resolveApprovalState(entry.name, sources.approvalLayers) : null,
                 conflictScopes: entry.conflictScopes,
-                system: false,
             }
             return row
         })
@@ -206,7 +196,6 @@ export function listMcpServers(sources: McpConfigSources): McpServerInfo[] {
         config: {},
         approval: null,
         conflictScopes: [],
-        system: true,
         description: server.description,
     }))
     return [...rows, ...systemRows]
@@ -214,13 +203,27 @@ export function listMcpServers(sources: McpConfigSources): McpServerInfo[] {
 
 // ── fs 收集侧（容错读，喂纯核心） ──
 
-/** 读 JSON 对象文件：缺失/不可读/坏 JSON/非对象 → null（缺文件 = 空，不报错） */
+/**
+ * 读 JSON 对象文件：缺失 → null（缺文件 = 空，不报错）；存在但不可读/坏 JSON/非对象
+ * → null 并 warn——清单「空列表」与「配置损坏不可区分」是吞错（其余两面写面透传
+ * stderr、状态面有 error 相，读面不能静默假确定）。
+ */
 function readJsonObject(path: string): Record<string, unknown> | null {
+    let raw: string
     try {
-        const parsed = JSON.parse(readFileSync(path, 'utf-8')) as unknown
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+        raw = readFileSync(path, 'utf-8')
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            daemonLogger.warn(`[mcp] 配置文件不可读（按空层处理）：${path}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+        return null
+    }
+    try {
+        const parsed = JSON.parse(raw) as unknown
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a JSON object')
         return parsed as Record<string, unknown>
-    } catch {
+    } catch (error) {
+        daemonLogger.warn(`[mcp] 配置文件不是合法 JSON 对象（按空层处理）：${path}: ${error instanceof Error ? error.message : String(error)}`)
         return null
     }
 }
@@ -238,10 +241,9 @@ function readStringList(value: unknown): string[] {
 }
 
 /** 读单层 settings 的批准态名单（文件缺失/坏 JSON → 空名单层） */
-function readApprovalLayer(layer: McpSettingsLayer, path: string): McpApprovalLayer {
+function readApprovalLayer(path: string): McpApprovalLayer {
     const parsed = readJsonObject(path)
     return {
-        layer,
         enabled: parsed ? readStringList(parsed.enabledMcpjsonServers) : [],
         disabled: parsed ? readStringList(parsed.disabledMcpjsonServers) : [],
     }
@@ -257,21 +259,21 @@ function realpathOrSelf(path: string): string {
 }
 
 /** global 视角配置源：只有 user scope + 全局批准层（project/local 无 workspace 语境不参与） */
-export function collectGlobalSources(roots: McpScanRoots): McpConfigSources {
+function collectGlobalSources(roots: McpScanRoots): McpConfigSources {
     const claudeJson = readJsonObject(roots.claudeJsonPath)
     return {
         user: serverRecord(claudeJson?.mcpServers),
         local: {},
         project: {},
         approvalLayers: [
-            readApprovalLayer('managed', roots.managedSettingsPath ?? ''),
-            readApprovalLayer('user', join(roots.claudeConfigDir, 'settings.json')),
+            readApprovalLayer(roots.managedSettingsPath ?? ''),
+            readApprovalLayer(join(roots.claudeConfigDir, 'settings.json')),
         ],
     }
 }
 
 /** workspace 视角配置源：user + local（projects[wsPath]）+ project（.mcp.json）+ 全部批准层 */
-export function collectWorkspaceSources(roots: McpScanRoots, wsPath: string): McpConfigSources {
+function collectWorkspaceSources(roots: McpScanRoots, wsPath: string): McpConfigSources {
     const claudeJson = readJsonObject(roots.claudeJsonPath)
     // projects 键 = CLI 进程 cwd 原样（CLI 侧经 realpath 落键：macOS 下 /tmp 会成
     // /private/tmp）——workspace 路径与键可能差一个 realpath，两形态都试
@@ -282,10 +284,10 @@ export function collectWorkspaceSources(roots: McpScanRoots, wsPath: string): Mc
         local: serverRecord(localEntry.mcpServers),
         project: serverRecord(readJsonObject(join(wsPath, '.mcp.json'))?.mcpServers),
         approvalLayers: [
-            readApprovalLayer('managed', roots.managedSettingsPath ?? ''),
-            readApprovalLayer('local', join(wsPath, '.claude', 'settings.local.json')),
-            readApprovalLayer('project', join(wsPath, '.claude', 'settings.json')),
-            readApprovalLayer('user', join(roots.claudeConfigDir, 'settings.json')),
+            readApprovalLayer(roots.managedSettingsPath ?? ''),
+            readApprovalLayer(join(wsPath, '.claude', 'settings.local.json')),
+            readApprovalLayer(join(wsPath, '.claude', 'settings.json')),
+            readApprovalLayer(join(roots.claudeConfigDir, 'settings.json')),
         ],
     }
 }
