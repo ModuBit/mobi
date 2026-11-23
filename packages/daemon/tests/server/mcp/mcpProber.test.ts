@@ -302,7 +302,7 @@ describe('createMcpStatusService — 与票 01 清单按 name+scope 对齐', () 
         ])
     })
 
-    test('workspace 视角：project 行对齐清单 scope 与失败原因，行按名排序', async () => {
+    test('workspace 视角：归属口径清单对齐（user-only 行随清单丢弃），行按名排序', async () => {
         const svc = makeService()
         const view: McpProbeView = { kind: 'workspace', path: fixture.wsDir }
         await svc.getStatus(view)
@@ -310,9 +310,9 @@ describe('createMcpStatusService — 与票 01 清单按 name+scope 对齐', () 
         const result = await svc.getStatus(view)
         if (result.phase !== 'resolved') throw new Error('expected resolved')
 
+        // 归属口径（2026-11-23）：workspace 清单不含 user-only 行 → 拨测面同名行按清单对齐丢弃
         expect(result.servers).toEqual([
             { name: 'proj-srv', scope: 'project', status: 'failed', error: 'spawn echo ENOENT' },
-            { name: 'user-srv', scope: 'user', status: 'connected', tools: [{ name: 'tool_a', description: 'A 工具' }, { name: 'tool_b' }] },
         ])
         expect(typeof result.probedAt).toBe('number')
     })

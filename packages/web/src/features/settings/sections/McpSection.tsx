@@ -125,10 +125,12 @@ export function McpSection() {
 
     const statusMap = useMemo(() => statusIndex(statuses), [statuses])
 
+    // 排序对齐 skills 页 useScopeOptions 惯例：系统 | 个人 | 项目——系统是恒定项，
+    // 工作区动态增长，放尾部会被越推越远（2026-11-23 修正：此前误放尾部）
     const tabOptions = useMemo(() => [
+        { value: MCP_TAB_SYSTEM, label: t('settings.mcp.tabSystem') },
         { value: MCP_SCOPE_GLOBAL, label: t('settings.mcp.tabGlobal') },
         ...(workspaces ?? []).map(w => ({ value: w.id, label: w.name })),
-        { value: MCP_TAB_SYSTEM, label: t('settings.mcp.tabSystem') },
     ], [workspaces, t])
 
     /** scope 视角过滤 + 当前 tab 搜索过滤（两步走，空词全过） */

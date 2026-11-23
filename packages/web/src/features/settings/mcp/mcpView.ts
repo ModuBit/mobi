@@ -43,8 +43,8 @@ export function statusIndex(rows: McpStatusRow[] | undefined): Record<string, Mc
 
 /**
  * 当前 tab 该不该显示这行（scope 视角过滤，与 daemon 各视角的口径一致）：
- * 个人 = user；系统 = system；项目 = 该 cwd 生效的全部非系统行（project + local +
- * 被遮蔽投影的 user 定义，行上 scope 徽标区分）
+ * 个人 = user；系统 = system；项目 = 归属口径（project + local，对齐 skill 管理页；
+ * user-only 行由 daemon 项目视角不下发，同名遮蔽经生效行 conflictScopes 呈现）
  */
 export function belongsToTab(server: McpServerInfo, tab: string): boolean {
     if (tab === MCP_TAB_SYSTEM) return server.scope === 'system'

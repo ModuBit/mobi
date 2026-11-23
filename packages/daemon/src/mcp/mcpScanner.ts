@@ -303,9 +303,11 @@ export function listGlobalMcpServers(roots: McpScanRoots): McpServerInfo[] {
     return listMcpServers(collectGlobalSources(roots))
 }
 
-/** workspace 视角清单（项目 tab 数据源；project + local + user 三层 + 系统名单） */
+/** workspace 视角清单（项目 tab 数据源）：归属口径只装 project + local + 系统名单。
+ *  user-only 行不投影（个人定义归个人 tab，与 skill 管理页同口径；2026-11-23 修正
+ *  生效口径偏离 spec IA）；同名遮蔽不丢——project/local 生效行的 conflictScopes 仍标 user。 */
 export function listWorkspaceMcpServers(roots: McpScanRoots, wsPath: string): McpServerInfo[] {
-    return listMcpServers(collectWorkspaceSources(roots, wsPath))
+    return listMcpServers(collectWorkspaceSources(roots, wsPath)).filter(row => row.scope !== 'user')
 }
 
 /**

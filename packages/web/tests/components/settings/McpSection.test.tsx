@@ -132,10 +132,6 @@ const WS_SERVERS: McpServerInfo[] = [
         name: 'rejected-one', scope: 'project', transport: 'stdio', approval: 'rejected', conflictScopes: [],
         config: { type: 'stdio', command: 'node', args: ['r.js'] },
     },
-    {
-        name: 'global-shared', scope: 'user', transport: 'stdio', approval: null, conflictScopes: [],
-        config: { type: 'stdio', command: 'shared' },
-    },
 ]
 
 /** 系统名单（daemon 在每个清单响应尾部恒量追加；scope=system 静态只读） */
@@ -214,6 +210,15 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
         expect(tabs.getByText('settings.mcp.tabSystem')).toBeTruthy()
     })
 
+    it('tabs 排序对齐 skills 页惯例：系统 | 个人 | 项目（系统恒定项不随工作区增长被推远）', () => {
+        mockByScope()
+        renderSection()
+
+        const labels = Array.from(screen.getByTestId('mcp-tabs').querySelectorAll('[role="tab"]'))
+            .map(el => el.textContent)
+        expect(labels).toEqual(['settings.mcp.tabSystem', 'settings.mcp.tabGlobal', 'Demo Workspace'])
+    })
+
     it('切换项目 tab：project + local + user 行合流，scope 徽标区分；系统行不出现', async () => {
         mockByScope()
         renderSection()
@@ -223,8 +228,8 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
 
         expect(screen.getByText('settings.mcp.scope.local')).toBeTruthy()
         expect(screen.getAllByText('settings.mcp.scope.project').length).toBe(3)
-        // user scope 行也在此 cwd 生效（daemon 项目视角的合并口径）
-        expect(screen.getByText('global-shared')).toBeTruthy()
+        // 归属口径（2026-11-23 修正生效口径偏离，对齐 skill 管理页）：user-only 行不进项目 tab
+        expect(screen.queryByText('global-shared')).toBeNull()
         expect(screen.queryByText('mobi-apps')).toBeNull()
     })
 

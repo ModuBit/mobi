@@ -192,11 +192,11 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
     })
 
     describe('项目视角（workspaceId=<id>）', () => {
-        test('三层并扫：project + local + user 行齐；同名 local 胜并带冲突标记', async () => {
+        test('项目视角只装归属层：project + local；user-only 行不出现，同名裁决仍标 user 遮蔽', async () => {
             const { servers } = await listServers(`?workspaceId=${workspaceId}`)
 
-            // user 层照常出现（个人 tab 数据同源）
-            expect(byName(servers, 'user-web')!.scope).toBe('user')
+            // 归属口径（对齐 skill 管理页；user-only 行归个人 tab，2026-11-23 修正生效口径偏离）
+            expect(byName(servers, 'user-web')).toBeUndefined()
 
             const projApproved = byName(servers, 'proj-approved')!
             expect(projApproved).toMatchObject({ scope: 'project', transport: 'stdio', approval: 'approved' })
@@ -204,7 +204,7 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             const projRejected = byName(servers, 'proj-rejected')!
             expect(projRejected).toMatchObject({ scope: 'project', approval: 'rejected' })
 
-            // 同名三档：local 定义生效；project/user 进冲突标记；生效层是 local → 批准态不适用
+            // 同名三档：local 定义生效；project/user 进冲突标记（user 只参与裁决不投影成行）；生效层是 local → 批准态不适用
             const shadowed = byName(servers, 'shadowed')!
             expect(shadowed).toMatchObject({
                 scope: 'local',
@@ -380,8 +380,6 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             expect(body.servers).toEqual([
                 { name: 'proj-approved', scope: 'project', status: 'needs-auth' },
                 { name: 'shadowed', scope: 'local', status: 'failed', error: 'connect ECONNREFUSED 127.0.0.1:9' },
-                { name: 'user-stdio', scope: 'user', status: 'needs-auth' },
-                { name: 'user-web', scope: 'user', status: 'connected', tools: [{ name: 'fetch_page', description: '抓取网页' }] },
                 { name: 'ws-local', scope: 'local', status: 'connected', tools: [{ name: 'local_tool' }] },
             ])
             expect(seenCwds[seenCwds.length - 1]!).toBe(wsDir)
