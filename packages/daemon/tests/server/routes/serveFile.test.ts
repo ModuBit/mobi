@@ -37,7 +37,9 @@ const mockSession: Session = {
     permissionMode: 'default',
 }
 
-const FILE_CONTENT = new TextEncoder().encode('hello')
+// 完整文档（带 doctype/html 标记）——serve-file 普通档的默认素材。fragment 自动升档
+// （见下方「fragment 自动升档」组）会按内容判定：完整文档原样流式，裸 fragment 才组装。
+const FILE_CONTENT = new TextEncoder().encode('<!doctype html><html><body><p>hello</p></body></html>')
 
 // 记录 readFileMeta 收到的 absPath，验证 relPath→absPath 转换（join cwd）
 const metaCalls: string[] = []
@@ -89,7 +91,8 @@ describe('GET /api/sessions/:id/serve-file/* 静态资源（HTML 预览）', () 
         expect(res.status).toBe(200)
         expect(metaCalls).toContain('/tmp/test/output/index.html')
         const buf = new Uint8Array(await res.arrayBuffer())
-        expect(new TextDecoder().decode(buf)).toBe('hello')
+        // 完整文档原样流式（fragment 才会被自动升档组装，见下方专组）
+        expect(new TextDecoder().decode(buf)).toBe('<!doctype html><html><body><p>hello</p></body></html>')
     })
 
     test('nosniff 头存在（通用静态端点防 MIME 嗅探）', async () => {
@@ -265,6 +268,85 @@ describe('GET /api/sessions/:id/serve-file/* 静态资源（HTML 预览）', () 
 
         expect(res.status).toBe(200)
         expect(metaCalls).toContain('/tmp/test/a/b.css')
+    })
+})
+
+describe('GET /api/sessions/:id/serve-file/* fragment 自动升档', () => {
+    // 裸 fragment（viz 产物形态：无 doctype/html/head/body 标记）——离开气泡 inline
+    // （显式 viz=1）的入口（inspector 预览/复制链接直开）没人声明档位，裸渲染样式尽失
+    // （.card/.nav-pills 等语义类与 --viz-* token 全靠组装注入）。2026-11-23 用户报。
+    const FRAGMENT = new TextEncoder().encode('<div id="root"><nav class="nav-pills">tab</nav></div>')
+    const fragmentEngine = {
+        resolveSessionAccess: (_id: string, _ns: string) => ({
+            ok: true as const,
+            sessionId: 's1',
+            session: mockSession,
+        }),
+        executionAccess: {
+            readFileMeta: async () => ({
+                success: true,
+                meta: { mime: 'text/html', size: FRAGMENT.byteLength, etag: '5-1' },
+            }),
+            readFileRange: async (_s: string, _p: string, offset: number, length: number) => ({
+                success: true,
+                chunk: FRAGMENT.subarray(offset, offset + length),
+            }),
+        },
+    } as unknown as SyncEngine
+
+    test('text/html 且内容是 fragment → 自动按组装档返回（样式注入，无需 viz=1）', async () => {
+        const setup = await setupTestApp(fragmentEngine)
+        try {
+            const token = await getAuthToken(setup.app)
+            const res = await setup.app.request('/api/sessions/s1/serve-file/index.html', {
+                headers: { Authorization: `Bearer ${token}` },
+            })
+
+            expect(res.status).toBe(200)
+            // 组装档响应头形态（与显式 viz=1 一致）
+            expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8')
+            const body = await res.text()
+            // token/工具类已注入（fragment 裸文件里没有这些定义）
+            expect(body).toContain('--viz-bg')
+            // fragment 原文完整嵌入组装文档
+            expect(body).toContain('<div id="root"><nav class="nav-pills">tab</nav></div>')
+        } finally {
+            setup.cleanup()
+        }
+    })
+
+    test('fragment + download=1 → 不升档，取原始字节（下载语义 = 拿原文件）', async () => {
+        const setup = await setupTestApp(fragmentEngine)
+        try {
+            const token = await getAuthToken(setup.app)
+            const res = await setup.app.request('/api/sessions/s1/serve-file/index.html?download=1', {
+                headers: { Authorization: `Bearer ${token}` },
+            })
+
+            expect(res.status).toBe(200)
+            expect(res.headers.get('content-disposition')).toContain('attachment')
+            const buf = new Uint8Array(await res.arrayBuffer())
+            expect(new TextDecoder().decode(buf)).toBe('<div id="root"><nav class="nav-pills">tab</nav></div>')
+        } finally {
+            setup.cleanup()
+        }
+    })
+
+    test('显式 viz=1 优先（显式档不经过探测，行为不变）', async () => {
+        const setup = await setupTestApp(fragmentEngine)
+        try {
+            const token = await getAuthToken(setup.app)
+            const res = await setup.app.request('/api/sessions/s1/serve-file/index.html?viz=1', {
+                headers: { Authorization: `Bearer ${token}` },
+            })
+
+            expect(res.status).toBe(200)
+            const body = await res.text()
+            expect(body).toContain('--viz-bg')
+            expect(body).toContain('<div id="root">')
+        } finally {
+            setup.cleanup()
+        }
     })
 })
 
