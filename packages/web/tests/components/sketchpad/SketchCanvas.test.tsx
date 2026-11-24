@@ -101,17 +101,26 @@ function renderCanvas(onCancel: () => void, opts: { initialSketch?: Blob | null 
     }
 }
 
+/** 等画布就绪（指纹已捕获），以 `complete()` 不再返回 undefined 为判据——等事实不赌
+ *  固定时长。画布载入是异步链（loadSketch → updateScene → setTimeout(0) 捕指纹），
+ *  压载下可能晚于任何固定等待；固定等 10ms 赌时长正是本文件偶发失败的根因
+ *（2026-11-24 全量压载 1 次：complete 按契约返回 undefined）。5s 上限覆盖全量
+ *  压载的慢速档。complete 是纯读（指纹比对），轮询无副作用 */
+async function waitForCanvasReady(complete: SketchCanvasHandle['complete']) {
+    await waitFor(async () => {
+        await expect(complete()).resolves.not.toBeUndefined()
+    }, { timeout: 5000 })
+}
+
 describe('SketchCanvas 取消确认的变更检测', () => {
     afterEach(cleanup)
 
     it('画布未修改：取消直接关闭，不弹确认', async () => {
         fakeApiHost = makeFakeApi()
         const onCancel = vi.fn()
-        const { requestCancel } = renderCanvas(onCancel)
+        const { requestCancel, complete } = renderCanvas(onCancel)
         // 等 editor 注入 + 指纹捕获（setTimeout 0）
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        await waitForCanvasReady(complete)
         await act(async () => {
             requestCancel()
         })
@@ -121,10 +130,8 @@ describe('SketchCanvas 取消确认的变更检测', () => {
     it('画布有修改：取消弹确认拦截，onCancel 不立即执行', async () => {
         fakeApiHost = makeFakeApi()
         const onCancel = vi.fn()
-        const { requestCancel } = renderCanvas(onCancel)
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        const { requestCancel, complete } = renderCanvas(onCancel)
+        await waitForCanvasReady(complete)
         // 模拟用户画了一笔（场景内容变化）
         act(() => {
             fakeApiHost!.state.elements.push({ id: 'e1', type: 'freedraw', x: 1, y: 1 })
@@ -143,10 +150,8 @@ describe('SketchCanvas 取消确认的变更检测', () => {
      *  不再在调用点写死 z-index（写死会在移动端画板领号之后被自己的载体压住——点不到） */
     it('确认框由自适应壳渲染（不写死 z-index）', async () => {
         fakeApiHost = makeFakeApi()
-        const { requestCancel } = renderCanvas(vi.fn())
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        const { requestCancel, complete } = renderCanvas(vi.fn())
+        await waitForCanvasReady(complete)
         act(() => {
             fakeApiHost!.state.elements.push({ id: 'e1', type: 'freedraw', x: 1, y: 1 })
         })
@@ -163,10 +168,8 @@ describe('SketchCanvas 取消确认的变更检测', () => {
 
     /** 宿主（画板载体）的 ESC 监听靠它让路，否则 ESC 关掉确认框后会被重新弹出 */
     it('isConfirmOpen：确认框弹出/取消时如实反映', async () => {        fakeApiHost = makeFakeApi()
-        const { requestCancel, canvasHandle } = renderCanvas(vi.fn())
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        const { requestCancel, complete, canvasHandle } = renderCanvas(vi.fn())
+        await waitForCanvasReady(complete)
         expect(canvasHandle()!.isConfirmOpen()).toBe(false)
         act(() => {
             fakeApiHost!.state.elements.push({ id: 'e1', type: 'freedraw', x: 1, y: 1 })
@@ -193,10 +196,8 @@ describe('SketchCanvas 取消确认的变更检测', () => {
     it('确认框已在上时，再次 requestCancel 不叠第二层', async () => {
         fakeApiHost = makeFakeApi()
         const onCancel = vi.fn()
-        const { requestCancel } = renderCanvas(onCancel)
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        const { requestCancel, complete } = renderCanvas(onCancel)
+        await waitForCanvasReady(complete)
         act(() => {
             fakeApiHost!.state.elements.push({ id: 'e1', type: 'freedraw', x: 1, y: 1 })
         })
@@ -224,9 +225,7 @@ describe('SketchCanvas 完成语义的 unchanged 分流', () => {
         })
         fakeApiHost = makeFakeApi()
         const { complete } = renderCanvas(vi.fn(), { initialSketch: new Blob(['png']) })
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        await waitForCanvasReady(complete)
         // 场景已载入内容（1 个元素）且动过笔检测基准已捕获，但用户未再修改
         expect(fakeApiHost!.state.elements).toHaveLength(1)
         await act(async () => {
@@ -239,9 +238,7 @@ describe('SketchCanvas 完成语义的 unchanged 分流', () => {
     it('动笔后完成 → 走导出（免上传判据与取消确认同源）', async () => {
         fakeApiHost = makeFakeApi()
         const { complete } = renderCanvas(vi.fn())
-        await act(async () => {
-            await new Promise((r) => setTimeout(r, 10))
-        })
+        await waitForCanvasReady(complete)
         act(() => {
             fakeApiHost!.state.elements.push({ id: 'e1', type: 'freedraw', x: 1, y: 1 })
         })
