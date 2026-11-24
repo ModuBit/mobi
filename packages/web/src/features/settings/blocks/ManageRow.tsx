@@ -19,14 +19,14 @@
  * skill / mcp / plugin 各域的行组件在其上做语义皮肤（徽标内容与动作差异）。
  * 此前 SkillRow 与 BundledSkillRow 各持一份近乎逐字的五件套 styled（~60 行重复）。
  */
-import type { HTMLAttributes, ReactNode } from 'react'
+import type { HTMLAttributes, KeyboardEvent, MouseEvent, ReactNode } from 'react'
 import { theme as antTheme } from 'antd'
 import styled from '@emotion/styled'
 
 const { useToken } = antTheme
 type Token = ReturnType<typeof useToken>['token']
 
-const Row = styled.div<{ $opacity: number; $interactive: boolean }>`
+const Row = styled.div<{ $opacity: number; $activatable: boolean }>`
     position: relative;
     display: flex;
     align-items: center;
@@ -36,8 +36,9 @@ const Row = styled.div<{ $opacity: number; $interactive: boolean }>`
 
     /* 不透明度语义由调用方定：生效态 off 弱化（0.55）/ 只读行轻弱化（0.75）/ 常规（1） */
     opacity: ${p => p.$opacity};
-    /* 可点行才给小手（诚实 affordance）；hover 滑移底色由列表容器的 HoverGlideLayer 负责，行自身不画 */
-    cursor: ${p => (p.$interactive ? 'pointer' : 'default')};
+    /* 整行有动作才给小手（诚实 affordance）；hover 滑移底色由列表容器的 HoverGlideLayer
+       按行上的 data-glide-row 标记绘制，行自身不画 */
+    cursor: ${p => (p.$activatable ? 'pointer' : 'default')};
 `
 
 const Main = styled.div`
@@ -64,20 +65,6 @@ const Name = styled.span<{ $token: Token }>`
     text-overflow: ellipsis;
     white-space: nowrap;
     max-width: 100%;
-`
-
-const NameButton = styled(Name.withComponent('button'))`
-    appearance: none;
-    border: 0;
-    background: transparent;
-    padding: 0;
-    text-align: start;
-    cursor: pointer;
-    text-decoration: underline;
-    text-underline-offset: 3px;
-    min-height: 32px;
-
-    @media (pointer: coarse) { min-height: 44px; }
 `
 
 const Desc = styled.div<{ $token: Token }>`
@@ -114,8 +101,11 @@ const Right = styled.div`
 export interface ManageRowProps extends HTMLAttributes<HTMLDivElement> {
     /** 调用名（展示 + 行内 data 锚点由调用方经 ...attrs 透传） */
     name: string
-    /** 名称上的独立动作，不把来源链接嵌套进按钮。 */
-    onOpenName?: () => void
+    /**
+     * 整行动作（点击开详情 / 展开等）。传入即整行可激活：小手、悬停底色登记、按钮语义、
+     * 键盘可达与触发都由本件给齐——同一个动作在任何列表里都是同一种交互。
+     */
+    onActivate?: () => void
     /** 描述（缺省不渲染描述行） */
     description?: string
     /** 名字行徽标组（ManageRowTag 集合） */
@@ -126,20 +116,47 @@ export interface ManageRowProps extends HTMLAttributes<HTMLDivElement> {
     right?: ReactNode
     /** 整行不透明度（默认 1；弱化语义见 Row 注释） */
     opacity?: number
-    /** 可点行（光标 + 键盘可达语义由调用方配 role/tabIndex） */
-    interactive?: boolean
 }
 
-export function ManageRow({ name, onOpenName, description, badges, right, supporting, opacity = 1, interactive = false, ...attrs }: ManageRowProps) {
+/** 行内自带动作的元素：点了它们是它们的动作，不算点行。 */
+const EMBEDDED_CONTROL = 'a, button, input, select, textarea'
+
+/**
+ * 行自身获焦时的 Enter / Space。焦点落在行内的开关、链接等交互后代上时，键盘事件归它们
+ * （行级再拦会吞掉这些控件的键盘操作）。
+ */
+function activateOnKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target !== event.currentTarget) return
+    if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        event.currentTarget.click()
+    }
+}
+
+export function ManageRow({ name, onActivate, description, badges, right, supporting, opacity = 1, ...attrs }: ManageRowProps) {
     const { token } = useToken()
 
     return (
-        <Row $opacity={opacity} $interactive={interactive} {...attrs}>
+        // 整行可激活的几件套放在 ...attrs 之后：不许被调用方的透传属性拆散成「只有其中几样」
+        <Row
+            $opacity={opacity}
+            $activatable={!!onActivate}
+            {...attrs}
+            {...(onActivate && {
+                role: 'button',
+                tabIndex: 0,
+                'data-glide-row': '',
+                onClick: (event: MouseEvent<HTMLDivElement>) => {
+                    const control = (event.target as Element).closest(EMBEDDED_CONTROL)
+                    if (control && control !== event.currentTarget) return
+                    onActivate()
+                },
+                onKeyDown: activateOnKeyDown,
+            })}
+        >
             <Main>
                 <NameRow>
-                    {onOpenName
-                        ? <NameButton type="button" $token={token} onClick={onOpenName}>{name}</NameButton>
-                        : <Name $token={token}>{name}</Name>}
+                    <Name $token={token}>{name}</Name>
                     {badges}
                 </NameRow>
                 {description && <Desc $token={token}>{description}</Desc>}

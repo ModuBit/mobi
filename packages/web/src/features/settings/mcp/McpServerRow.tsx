@@ -114,22 +114,9 @@ export function McpServerRow({ server, status, previousStatus, fallbackStatus, e
             <ManageRow
                 name={server.plugin?.serverName ?? server.name}
                 description={server.plugin ? t('settings.plugins.providedBy', { name: server.plugin.displayName }) : undefined}
-                interactive
-                data-glide-row=""
-                data-mcp-name={server.name}
-                role="button"
-                tabIndex={0}
+                onActivate={onToggleExpand}
                 aria-expanded={expanded}
-                onClick={onToggleExpand}
-                onKeyDown={e => {
-                    // 只接管「行自身」获焦时的 Enter/Space：焦点在右槽授权钮等交互后代上时
-                    // 事件属于它们（行级再拦会吞掉按钮的键盘操作）
-                    if (e.target !== e.currentTarget) return
-                    if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        onToggleExpand()
-                    }
-                }}
+                data-mcp-name={server.name}
                 supporting={pluginVariant}
                 badges={
                     <>

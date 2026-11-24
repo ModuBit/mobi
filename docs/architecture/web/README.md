@@ -369,7 +369,7 @@ graph TD
 | `/settings/skills` | SkillsSection | 独立技能管理及只读插件技能 |
 | `/settings/mcp` | McpSection | 普通 MCP 管理、只读插件 MCP 与逐行拨测结果 |
 
-三页共用 [插件清单与连接状态 API](../daemon/web/api/mcp.md)。插件 Skill 在技能管理页和插件详情中均可点名称，就地打开同一个只读正文面板；「由 … 提供」仍定位到插件详情。正文按 `workspaceId`、`instanceId` 和 `definitionKey` 按需读取，不装配应用动作或交互围栏，不自动加载外部资源。
+三页共用 [插件清单与连接状态 API](../daemon/web/api/mcp.md)。插件 Skill 行在技能管理页和插件详情中与普通技能行是同一种交互：整行可点、可用键盘触发，就地打开同一个只读正文面板；「由 … 提供」仍定位到插件详情。正文按 `workspaceId`、`instanceId` 和 `definitionKey` 按需读取，不装配应用动作或交互围栏，不自动加载外部资源。
 
 同一工作区中，daemon 用 `displayGroupId` 确认是同一份插件内容时，三页只显示一行，插件详情保留各安装范围的说明。不同版本或定义仍分开，列表提示版本和范围。旧链接打开的是指定的原安装实例；MCP 行只读该实例的状态和工具，不借用同组其他实例的结果。
 

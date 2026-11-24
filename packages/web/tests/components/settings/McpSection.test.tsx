@@ -360,7 +360,10 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
         expect(screen.getByText('settings.plugins.intent.disabled')).toBeVisible()
         expect(screen.getByText('finder')).toBeVisible()
         expect(screen.queryByText('settings.plugins.openIn.mcp')).toBeNull()
-        fireEvent.click(screen.getByRole('button', { name: 'Guide' }))
+        // 与技能管理页同一交互：整行可点并登记为悬停行，不必点标题
+        const skillRow = screen.getByText('/docs:guide').closest('[data-glide-row]')!
+        expect(skillRow.getAttribute('role')).toBe('button')
+        fireEvent.click(screen.getByText('/docs:guide'))
         expect(await screen.findByText('PLUGIN SKILL BODY')).toBeVisible()
         expect(router.state.location.pathname).toBe('/settings/plugins')
     })

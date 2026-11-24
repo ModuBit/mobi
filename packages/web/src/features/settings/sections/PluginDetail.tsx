@@ -14,15 +14,25 @@
  * limitations under the License.
  */
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { theme as antTheme } from 'antd'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import styled from '@emotion/styled'
 import type { PluginInstance } from '@/core/data/api/types'
+import { HoverGlideLayer } from '@/ui/base/motion/GlideLayer'
 import { ManageRow, ManageRowTag } from '../blocks/ManageRow'
 import { SettingGroupCard } from '../blocks/SettingGroupCard'
 import { CapabilityCode, CapabilityHint, CapabilityLink, CapabilityStack } from '../blocks/capabilityRows'
 import { isPluginVisibleInCapabilityList } from '../blocks/pluginView'
 import { SkillDetailSheet } from '../skills/SkillDetailSheet'
+
+const { useToken } = antTheme
+
+/** 技能卡外层：滑移底色层（HoverGlideLayer）的定位与指针监听范围（技能管理页的列表容器同款） */
+const CardArea = styled.div`
+    position: relative;
+`
 
 export function PluginDetail({ plugin, workspaceId, installationScopes }: {
     plugin: PluginInstance
@@ -30,7 +40,10 @@ export function PluginDetail({ plugin, workspaceId, installationScopes }: {
     installationScopes: readonly PluginInstance['scope'][]
 }) {
     const { t } = useTranslation()
+    const { token } = useToken()
     const { instanceId } = plugin
+    /** 只挂在技能卡上：滑移层按它定位，MCP 卡的行没有整行动作、不参与悬停 */
+    const skillsCardRef = useRef<HTMLDivElement>(null)
     const [skillTarget, setSkillTarget] = useState<{ instanceId: string; definitionKey: string } | null>(null)
     const [skillOpen, setSkillOpen] = useState(false)
     const skill = skillTarget?.instanceId === instanceId
@@ -81,38 +94,49 @@ export function PluginDetail({ plugin, workspaceId, installationScopes }: {
                     ))}</ul>
                 </CapabilityHint>
             )}
-            {definitions.map(({ page, rows }) => (
-                <section key={page} aria-label={t(`settings.plugins.children.${page}`)}>
-                    <h3 className="mb-2 text-sm font-medium">{t(`settings.plugins.children.${page}`)}</h3>
-                    {rows.length === 0 ? (
-                        <CapabilityHint>{t(plugin.gaps.length ? 'settings.plugins.emptyPartial' : 'settings.plugins.emptyDefinitions')}</CapabilityHint>
-                    ) : (
-                        <SettingGroupCard>
-                            {rows.map(row => (
-                                <ManageRow
-                                    key={row.definitionKey}
-                                    name={row.name}
-                                    onOpenName={page === 'skills' ? () => openSkill(row.definitionKey) : undefined}
-                                    description={row.description}
-                                    supporting={<>
-                                        {row.fullName && <CapabilityCode>{row.fullName}</CapabilityCode>}
-                                        {page === 'mcp' && isPluginVisibleInCapabilityList(plugin) && (
-                                            <CapabilityLink
-                                                to="/settings/mcp"
-                                                search={{ workspaceId, instanceId, definitionKey: row.definitionKey }}
-                                                aria-label={t('settings.plugins.openDefinition', { name: row.name })}
-                                            >
-                                                {t('settings.plugins.openIn.mcp')}
-                                                <ArrowUpRight size={12} aria-hidden="true" />
-                                            </CapabilityLink>
-                                        )}
-                                    </>}
-                                />
-                            ))}
-                        </SettingGroupCard>
-                    )}
-                </section>
-            ))}
+            {definitions.map(({ page, rows }) => {
+                const card = rows.length === 0 ? null : (
+                    <SettingGroupCard>
+                        {rows.map(row => (
+                            <ManageRow
+                                key={row.definitionKey}
+                                name={row.name}
+                                // 技能行与技能管理页同一交互：整行可点、就地看正文；MCP 行只保留去 MCP 页的链接
+                                onActivate={page === 'skills' ? () => openSkill(row.definitionKey) : undefined}
+                                data-skill-name={page === 'skills' ? row.name : undefined}
+                                description={row.description}
+                                supporting={<>
+                                    {row.fullName && <CapabilityCode>{row.fullName}</CapabilityCode>}
+                                    {page === 'mcp' && isPluginVisibleInCapabilityList(plugin) && (
+                                        <CapabilityLink
+                                            to="/settings/mcp"
+                                            search={{ workspaceId, instanceId, definitionKey: row.definitionKey }}
+                                            aria-label={t('settings.plugins.openDefinition', { name: row.name })}
+                                        >
+                                            {t('settings.plugins.openIn.mcp')}
+                                            <ArrowUpRight size={12} aria-hidden="true" />
+                                        </CapabilityLink>
+                                    )}
+                                </>}
+                            />
+                        ))}
+                    </SettingGroupCard>
+                )
+                return (
+                    <section key={page} aria-label={t(`settings.plugins.children.${page}`)}>
+                        <h3 className="mb-2 text-sm font-medium">{t(`settings.plugins.children.${page}`)}</h3>
+                        {!card ? (
+                            <CapabilityHint>{t(plugin.gaps.length ? 'settings.plugins.emptyPartial' : 'settings.plugins.emptyDefinitions')}</CapabilityHint>
+                        ) : page === 'skills' ? (
+                            <CardArea ref={skillsCardRef}>
+                                {/* 滑移底色层：与技能管理页同一悬停反馈（整行可点的行才登记） */}
+                                <HoverGlideLayer containerRef={skillsCardRef} $background={token.colorBgTextHover} $radius="var(--radius-control-sm)" />
+                                {card}
+                            </CardArea>
+                        ) : card}
+                    </section>
+                )
+            })}
             {skill && <SkillDetailSheet pluginSkill={{ plugin, definition: skill }} scope={workspaceId} open={skillOpen} onClose={() => setSkillOpen(false)} />}
         </CapabilityStack>
     )

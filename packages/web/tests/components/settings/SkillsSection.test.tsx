@@ -287,9 +287,9 @@ describe('SkillsSection（票 02：tabs + 列表 + 搜索）', () => {
             { ...sameDefinition, instanceId: 'project-b', scope: 'project', version: '2' },
         ] }, isPending: false, isError: false } as ReturnType<typeof usePlugins>)
         render(<SkillsSection initialSearch={{ workspaceId: 'ws-1', instanceId: 'project-a', definitionKey: 'guide' }} />)
-        const open = screen.getAllByRole('button', { name: 'Fixture skill' })
+        const open = screen.getAllByText('Fixture skill')
         expect(open).toHaveLength(2)
-        fireEvent.click(open[0]!)
+        fireEvent.click(open[0]!.closest('[data-skill-name]')!)
         const detail = await screen.findByRole('dialog', { name: 'Fixture skill' })
         expect(await within(detail).findByText('SHARED INSTALL SKILL BODY')).toBeTruthy()
     })
@@ -308,10 +308,30 @@ describe('SkillsSection（票 02：tabs + 列表 + 搜索）', () => {
 
         expect(screen.queryByText('disabled-skill')).toBeNull()
         expect(screen.getByText('settings.plugins.intent.unknown')).toBeTruthy()
-        fireEvent.click(screen.getByRole('button', { name: 'unknown-skill' }))
+        fireEvent.click(screen.getByText('/unknown:skill'))
         const detail = await screen.findByRole('dialog', { name: 'unknown-skill' })
         expect(await within(detail).findByText('PLUGIN SKILL BODY')).toBeTruthy()
         expect(within(detail).queryByRole('switch')).toBeNull()
+    })
+
+    it('插件技能行与普通技能行同一交互：整行可点、登记为悬停行，不必点标题', async () => {
+        vi.mocked(useWorkspaces).mockReturnValue({ data: [] } as never)
+        vi.mocked(useSkills).mockImplementation(mockSkillsByScope)
+        vi.mocked(usePlugins).mockReturnValue({ data: { instances: [{
+            instanceId: 'unknown', pluginId: 'unknown@test', manifestName: 'unknown', displayName: 'unknown',
+            source: 'marketplace', scope: 'user', version: null, enabledIntent: { state: 'unknown' as const }, gaps: [], mcpServers: [],
+            skills: [{ definitionKey: 'same-key', name: 'unknown-skill', invocationName: '/unknown:skill' }],
+        }] }, isPending: false, isError: false } as ReturnType<typeof usePlugins>)
+        render(<SkillsSection />)
+
+        for (const name of ['alpha', 'unknown-skill']) {
+            const row = screen.getByText(name).closest('[data-skill-name]')!
+            expect(row.getAttribute('role')).toBe('button')
+            expect(row.hasAttribute('data-glide-row')).toBe(true)
+        }
+        // 点调用名（标题以外）同样打开正文
+        fireEvent.click(screen.getByText('/unknown:skill'))
+        expect(await screen.findByRole('dialog', { name: 'unknown-skill' })).toBeTruthy()
     })
 
     it('只有插件技能的工作区仍可进入，也仍是安装目标', async () => {

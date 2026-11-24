@@ -59,6 +59,41 @@ describe('ManageRow', () => {
         const normal = render(<ManageRow name="x" />).container.firstElementChild as HTMLElement
         expect(dimmed.className).not.toBe(normal.className)
     })
+
+    it('传入整行动作即整行可点：按钮语义、悬停登记、点击与键盘触发一并给齐', () => {
+        const activate = vi.fn()
+        const { container } = render(
+            <ManageRow
+                name="guide"
+                description="点哪里都能开"
+                onActivate={activate}
+                supporting={<button type="button">来源链接</button>}
+            />,
+        )
+        const row = container.firstElementChild as HTMLElement
+        expect(row.getAttribute('role')).toBe('button')
+        expect(row.getAttribute('tabindex')).toBe('0')
+        expect(row.hasAttribute('data-glide-row')).toBe(true)
+
+        // 点描述区域（不是标题）同样触发整行动作
+        fireEvent.click(screen.getByText('点哪里都能开'))
+        fireEvent.keyDown(row, { key: 'Enter' })
+        fireEvent.keyDown(row, { key: ' ' })
+        expect(activate).toHaveBeenCalledTimes(3)
+
+        // 行内交互后代（链接 / 开关 / 按钮）的点击与键盘归它自己，不被行级接管
+        fireEvent.click(screen.getByText('来源链接'))
+        fireEvent.keyDown(screen.getByText('来源链接'), { key: 'Enter' })
+        expect(activate).toHaveBeenCalledTimes(3)
+    })
+
+    it('没有整行动作的行保持只读：无按钮语义与悬停登记', () => {
+        const { container } = render(<ManageRow name="plain" description="只读说明" />)
+        const row = container.firstElementChild as HTMLElement
+        expect(row.getAttribute('role')).toBeNull()
+        expect(row.getAttribute('tabindex')).toBeNull()
+        expect(row.hasAttribute('data-glide-row')).toBe(false)
+    })
 })
 
 describe('useScopeOptions', () => {

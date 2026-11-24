@@ -76,21 +76,8 @@ export function SkillRow({ skill, onToggle, toggling = false, onOpen, supporting
             supporting={supporting}
             // 生效态 off 整行弱化（遮蔽行保留对比度：它的可操作性与表象不同）
             opacity={off && !shadowed ? 0.55 : 1}
-            interactive
-            data-glide-row=""
+            onActivate={onOpen}
             data-skill-name={skill.name}
-            role="button"
-            tabIndex={0}
-            onClick={onOpen}
-            onKeyDown={e => {
-                // 只接管「行自身」获焦时的 Enter/Space：焦点在右槽开关等交互后代上时，
-                // 键盘事件属于它们（行级再拦会把开关的键盘操作吞掉）
-                if (e.target !== e.currentTarget) return
-                if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    onOpen()
-                }
-            }}
             badges={
                 <>
                     <ManageRowTag>{t(SOURCE_TAG_KEY[skill.source])}</ManageRowTag>

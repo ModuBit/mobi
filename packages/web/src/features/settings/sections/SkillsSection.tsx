@@ -312,7 +312,7 @@ export function SkillsSection() {
             <ManageRow
                 data-skill-name={row.definition.name}
                 name={row.definition.name}
-                onOpenName={() => openPluginSkill(row)}
+                onActivate={() => openPluginSkill(row)}
                 description={row.definition.description}
                 badges={row.plugin.enabledIntent.state === 'unknown' && <ManageRowTag>{t('settings.plugins.intent.unknown')}</ManageRowTag>}
                 supporting={<>

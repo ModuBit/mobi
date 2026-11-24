@@ -13,8 +13,19 @@ last_verified: 2026-11-24
 - 用隔离的 `HOME`、`CLAUDE_CONFIG_DIR`、Mobi 数据目录和空闲端口启动官方 `scripts/e2e-bootstrap.sh`，不要动实际插件配置。用 `installed_plugins.json` v2 登记个人市场安装，隔离缓存写 `.claude-plugin/plugin.json` 和带独立标题的 `skills/guide/SKILL.md`。`enabledPlugins` 覆盖 `true`、`false`、**缺键**、非法值 `null`（真实未知），为后三类放合成 MCP 定义。当前夹具脚本位于 `.scratch/plugin-capabilities/e2e-progress/plugin-skill-preview.mjs`。
 - 验收从报障样本开始：先只读核对完整安装 ID 和实际配置形态，再在隔离环境用原生 `claude plugin list --json` 对照，不把 Mobi 自己的 `unknown` 当预期。原生 2.1.289 / 2.1.328 上，缺键市场安装的 `enabled` 是 `false`，不是未知；两张管理列表必须隐藏。API 继续保留插件定义，用来证明不是没装样本。`null` 的坏值对照保留并标「无法确认是否启用」，正常启用不受影响。
 - 验工作区去重：夹具对同一个缓存目录登记 project/local/user 三条安装，只在目标工作区的 `.claude/settings.local.json` 启用。插件、技能、MCP 三页各显示一行，插件详情说明两种安装范围，个人插件仍为「未启用」。再造一个同名但版本和缓存目录不同的 project/local 对照，三页各保留两行。已登录页面只读 `GET /api/plugins?workspaceId=…` 获取两个原实例 ID；用未默认展示的 project ID 打开旧 Skill 链接，点「由 … 提供」进插件详情，再跳 MCP，断言一直是原 ID 且仍只有一行。隔离的未连接样本只验链接和状态不冒充成功；连接结果不串由测试分别注入不同工具名验证。
-- 点 Skill 名称后 URL 不变、显示对应正文、抽屉无编辑/启用/卸载控件；点「由 … 提供」才导航到对应插件。插件详情保留停用子项，Skill 名仍可就地开正文，MCP 定义仍在但没有状态和工具跳转。
-- 在应用菜单切到浅色/深色，截图确认实际主题；CDP `colorScheme` 不能覆盖应用显式选择。手机用 `390x844x2,mobile,touch`，用真实点击开正文，并用 `elementFromPoint` 确认命中名称按钮（高度 44 CSS px）、面板遮罩阻止点到背后的行。通知提示遮挡页面时用「关闭」，不要给隔离环境授予通知权限。
+- 点 Skill 行任意位置（标题、描述、调用名或空白）后 URL 不变、显示对应正文、抽屉无编辑/启用/卸载控件；点「由 … 提供」才导航到对应插件，且不弹正文。插件详情保留停用子项，Skill 行同样整行可点、就地开正文；MCP 行没有整行动作（只留去 MCP 页的链接），不参与悬停。
+- 在应用菜单切到浅色/深色，截图确认实际主题；CDP `colorScheme` 不能覆盖应用显式选择。手机用 `390x844x2,mobile,touch`，用真实点击开正文，并用 `elementFromPoint` 确认点在行内、面板遮罩阻止点到背后的行。通知提示遮挡页面时用「关闭」，不要给隔离环境授予通知权限。
+
+## 列表行交互一致性探针（2026-11-24 修「插件技能行无小手 / 无悬停底色 / 只有点标题才开正文」）
+
+- **规则**：管理页行的整行动作只走 `ManageRow` 的 `onActivate`——小手、`data-glide-row` 悬停登记、`role="button"`、`tabIndex`、Enter / Space 由它一并给齐，行内 `a / button / input` 的点击不算点行。调用方不要再自己拼这几个属性，也不要把点击只挂在标题上。悬停底色由列表容器的 `HoverGlideLayer` 画：容器要 `position: relative`（技能页 / MCP 页的 `ListArea`、插件详情技能卡的 `CardArea`），行只登记。
+- **对照基准**：同一页签里放一个普通技能行作标尺（夹具在工作区目录放 `.claude/skills/row-alpha/SKILL.md`），插件行逐项与它相等才算过。
+- **DOM 断言**：a11y 快照里插件行与普通行同为 `button "名字 …"`（来源链接是行内 `link`）；`[data-skill-name]` 的 `role` / `tabindex="0"` / `data-glide-row` / `getComputedStyle(row).cursor === 'pointer'` 两类行一致；标题 `span` 无下划线。
+- **悬停（真鼠标）**：CDP `hover` 到行 → 滑移层 `data-on`，层 rect 与行 rect 的上下边相等、左右各外扩 1px（卡片边框，普通行同样）；底色暗档 `rgb(47, 47, 53)`、亮档 `rgb(233, 233, 238)`，半径 10px。`elementFromPoint(行左 + 300, 行底 − 6)` 的 `closest('[data-glide-row]')` 就是该行。进入可合成 `pointerover`，离开必须真鼠标（见 [list-glide-verify.md](list-glide-verify.md)）。
+- **触发**：`click` 工具点行（落在行中心空白）→ 出现 `[role="dialog"]`、URL 不变；`row.focus()` 后 `press_key Enter` 同样弹出，焦点环 `:focus-visible` 2px；真点「由 … 提供」→ 路由到 `/settings/plugins` 且没有 dialog。插件详情页的技能行重复悬停 + 点击两项。
+- **回归面**：MCP 页行仍 `aria-expanded` 随点击翻转、悬停层照常；移动端 390 宽 `documentElement.scrollWidth === clientWidth`，点行弹底部面板，面板上方命中遮罩。
+- **已知不算问题**：滑移层按整数 `offsetTop / offsetHeight` 取位，行高带小数时层底边比行短不到 1 CSS px，普通行与插件行表现相同（`GlidingHighlight` 既有特性）。
+- 夹具：`.scratch/plugin-capabilities/e2e-progress/row-afford-e2e.mjs`（隔离 HOME / CLAUDE_CONFIG_DIR / 数据目录，端口 2246 / 5189 / 12246，经官方 `e2e-bootstrap.sh` 启动后预置「交互测试工作区」）。
 
 ## 素材准备（expendable）
 
