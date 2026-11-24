@@ -368,12 +368,14 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
                             <ToolRowItems row={toolPresentation.row} shimmer={isLoading} />
                         ) : (
                             // 运行态扫光走自家 shimmer（CrossfadeText），不用 antdx Think 的 blink——
-                            // 与组头动态标题同一动画体系（base.css .shimmer-text），基线为文字本色
+                            // 与组头动态标题同一动画体系（base.css .shimmer-text），基线为文字本色。
+                            // flex 与 row 形态同语义（0 1 auto 自然宽度左聚）：曾用 1 1 0 恒占满，
+                            // 短 title（Monitor 这类）会把 description 尾缀顶到最右端，中间一大段空白
                             <CrossfadeText
                                 text={toolPresentation.title}
                                 shimmer={isLoading}
                                 ellipsis
-                                style={{ fontWeight: 500, fontSize: 13, flex: '1 1 0', minWidth: 0 }}
+                                style={{ fontWeight: 500, fontSize: 13, flex: '0 1 auto', maxWidth: '100%', minWidth: 0 }}
                             />
                         )}
                         {isBgAgent && (
