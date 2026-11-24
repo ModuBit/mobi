@@ -16,6 +16,7 @@
 
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { TURN_DIFF_EVENT } from '@mobi/shared'
+import type { NormalizedErrorEvent } from '@mobi/shared'
 import type { ChatBlock, ChatToolCall, ToolCallBlock, UserTextBlock, AgentTextBlock, AgentEventBlock } from '@/domain/chat'
 import type { ChatBlockContext } from '@/features/chat/blocks'
 import { buildChatBubbleItems } from '@/features/chat/buildBubbleItems'
@@ -484,6 +485,70 @@ describe('buildChatBubbleItems', () => {
             const items = buildChatBubbleItems([forkRow, diffCard], defaultCtx, false, defaultOptions)
             expect(items[0].classNames?.root).toBe('bubble-event-align-left')
             expect(items[1].classNames?.root).toBe('bubble-turn-diff-fullwidth')
+        })
+    })
+
+    /* ─── result 错误卡拆气泡：气泡是一个 shrink-to-fit 的宽度单元，错误卡与概要同气泡时
+         最宽者（长原文的错误卡）决定整气泡宽度、另一个被拉伸（2026-11-24 用户报概要被撑宽）─── */
+
+    describe('result 错误卡拆气泡', () => {
+        const errorDetail: NormalizedErrorEvent = {
+            attempt: 0,
+            maxRetries: 0,
+            status: 429,
+            message: 'API Error: Request rejected (429) · You have no credits remaining.',
+            isNetworkDown: false,
+            category: 'quota_exhausted',
+            evidence: { matchedBy: 'status', value: '429' },
+            raw: {},
+        }
+        /** reducer（getEventDisplay）对 turn-result 的渲染提示：靠左 */
+        const erroredResult = (id: string): AgentEventBlock => createAgentEvent({
+            id,
+            event: { type: 'turn-result', durationMs: 1000, tokens: 50, numTurns: 3, error: errorDetail.message, errorDetail },
+            display: { align: 'left' },
+        })
+
+        it('turn-result 携带 errorDetail → 拆成「错误卡气泡 + 概要气泡」，错误卡在前', () => {
+            const block = erroredResult('ev-err')
+            const items = buildChatBubbleItems([block], defaultCtx, false, defaultOptions)
+            // 概要气泡的 key 保持块 id（操作组配对 / 锚点都按它）；错误卡气泡取派生 key
+            expect(items.map(i => i.key)).toEqual(['ev-err:error', 'ev-err'])
+            // 错误卡与独立 error 事件同为过程性系统行（靠左）；概要保持 assistant
+            expect(items[0].role).toBe('system')
+            expect(items[0].classNames?.root).toBe('bubble-event-align-left')
+            expect(items[1].role).toBe('assistant')
+            // 两项同源同一块：装饰层按 block 取上下文 / 操作组，不因拆分丢失
+            expect(items[0].block).toBe(block)
+            expect(items[1].block).toBe(block)
+        })
+
+        it('渲染器按分面各画其一（part: error → summary）', () => {
+            vi.mocked(renderChatBlock).mockClear()
+            buildChatBubbleItems([erroredResult('ev-err')], defaultCtx, false, defaultOptions)
+            const parts = vi.mocked(renderChatBlock).mock.calls.map(call => (call[1] as ChatBlockContext).part)
+            expect(parts).toEqual(['error', 'summary'])
+        })
+
+        it('不带 errorDetail 的 turn-result 仍是一个气泡，不指定分面', () => {
+            vi.mocked(renderChatBlock).mockClear()
+            const blocks = [createAgentEvent({ id: 'ev-ok', event: { type: 'turn-result', durationMs: 1000, tokens: 50 } })]
+            const items = buildChatBubbleItems(blocks, defaultCtx, false, defaultOptions)
+            expect(items.map(i => i.key)).toEqual(['ev-ok'])
+            expect((vi.mocked(renderChatBlock).mock.calls[0]![1] as ChatBlockContext).part).toBeUndefined()
+        })
+
+        it('概要与 turn-diff 审核卡换位时两项同行：[审核卡, 错误卡, 概要]', () => {
+            const turnDiffCard: ChatBlock = {
+                kind: 'custom',
+                id: 'custom-diff',
+                localId: null,
+                createdAt: 1000,
+                blocks: [{ type: 'custom-event', name: TURN_DIFF_EVENT, value: { turnIndex: 1 } }],
+            }
+            const blocks: ChatBlock[] = [erroredResult('ev-err'), turnDiffCard]
+            const items = buildChatBubbleItems(blocks, defaultCtx, false, defaultOptions)
+            expect(items.map(i => i.key)).toEqual(['custom-diff', 'ev-err:error', 'ev-err'])
         })
     })
 

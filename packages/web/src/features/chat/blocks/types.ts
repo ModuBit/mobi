@@ -27,10 +27,19 @@ import type { SessionMetadataSummary } from '@/core/data/api/types'
 import type { MobiApi } from '@/core/data/api/client'
 import type { QuoteLocateFn } from '@/core/lib/quoteLocate'
 
+/**
+ * 分面渲染：装配器把一个块拆成多个气泡时，标记本气泡只渲染块的哪一部分。
+ * 目前仅 turn-result 携带 errorDetail 时使用——错误卡与概要各占一个气泡
+ * （拆分原因见 buildBubbleItems 装配循环）。
+ */
+export type ChatBlockPart = 'error' | 'summary'
+
 /** 渲染 chat block 的上下文 */
 export type ChatBlockContext = {
     metadata: SessionMetadataSummary | null
     isThinking: boolean
+    /** 分面渲染标记（缺省 = 整块，块的各部分同画）；取值见 ChatBlockPart */
+    part?: ChatBlockPart
     /** API 客户端（用于权限操作） */
     api?: MobiApi
     /** 会话 ID（用于权限操作） */

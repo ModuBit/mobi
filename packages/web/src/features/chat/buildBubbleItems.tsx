@@ -16,8 +16,8 @@
 
 import type React from 'react'
 import { Timer } from 'lucide-react'
-import type { ChatBlock, CustomBlock, ToolCallBlock, AgentReasoningBlock, WakeupEvent } from '@/domain/chat'
-import { TURN_DIFF_EVENT, type WakeupSource } from '@mobi/shared'
+import type { ChatBlock, CustomBlock, ToolCallBlock, AgentReasoningBlock, WakeupEvent, TurnResultEvent } from '@/domain/chat'
+import { TURN_DIFF_EVENT, type WakeupSource, type NormalizedErrorEvent } from '@mobi/shared'
 import { REWIND_COMMAND, isCompactStart } from '@/domain/chat/presentation'
 import { getUserPlainText } from '@/domain/chat/userContent'
 import type { ChatBlockContext } from './blocks/types'
@@ -57,6 +57,14 @@ function isTurnDiffCard(block: ChatBlock | GroupedBlock | undefined): block is C
     return block?.kind === 'custom' && block.blocks.some(
         (b) => b.type === 'custom-event' && b.name === TURN_DIFF_EVENT,
     )
+}
+
+/** turn-result 携带的错误分类结果（result 错误卡的卡片数据）；其余块返回 undefined */
+function resultErrorOf(block: ChatBlock | GroupedBlock): NormalizedErrorEvent | undefined {
+    // AgentEvent 末尾有 string 兜底成员，type 判别不收窄——经域类型 TurnResultEvent 取
+    return block.kind === 'agent-event' && block.event.type === 'turn-result'
+        ? (block.event as TurnResultEvent).errorDetail
+        : undefined
 }
 
 /**
@@ -286,6 +294,28 @@ export function buildChatBubbleItems(
             isThinking: block.kind === 'agent-reasoning' && isActiveReasoning(block),
         }
 
+        // result 错误卡拆气泡：错误卡独立成气泡，排在概要气泡之前。
+        // 气泡是 shrink-to-fit 的宽度单元——borderless 内容链按最宽子级定宽，其余块级子级被
+        // 拉伸到同一宽度。错误卡与概要同气泡时，长原文的错误卡会把概要撑宽、详情行 label 与
+        // value 被推到两端（2026-11-24 用户报）；拆开后各按自身内容定宽。
+        // 错误卡气泡与独立 error 事件同为过程性系统行；两项同源同一块（装饰层按 block 取
+        // 上下文 / 操作组）。概要气泡保持块 id 作 key；错误卡气泡取 `:error` 派生 key
+        //（同 agent 文本块 `:idx` 的派生约定，消息 id 不以该后缀结尾，不与真实块 id 撞 key）
+        const resultError = resultErrorOf(block)
+        if (resultError) {
+            const errorContent = options.renderBlock(block, { ...blockCtx, part: 'error' })
+            if (errorContent !== null) {
+                items.push({
+                    key: `${block.id}:error`,
+                    role: 'system',
+                    content: errorContent,
+                    variant: 'borderless',
+                    classNames: layoutClass ? { root: layoutClass } : undefined,
+                    block,
+                })
+            }
+        }
+
         // 流式 snapshot 块（未落库）逐字揭示，不依赖 turn running 状态：
         // snapshot 到达时 isRunning/isLastRunningBlock 可能尚未就绪（尤其首批），
         // 导致 isStreaming=false 全显。只要是未落库的 snapshot 就应逐字回放。
@@ -295,7 +325,7 @@ export function buildChatBubbleItems(
             isSnapshot
                 ? { ...block, isStreaming: true }
                 : block,
-            blockCtx,
+            resultError ? { ...blockCtx, part: 'summary' } : blockCtx,
         )
         if (content === null) continue
 

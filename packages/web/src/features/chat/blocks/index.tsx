@@ -100,7 +100,7 @@ export function renderChatBlock(block: ChatBlock, ctx: ChatBlockContext): React.
         case 'tool-call':
             return <ToolCallRenderer block={block} metadata={ctx.metadata} api={ctx.api} sessionId={ctx.sessionId} disabled={ctx.disabled} onDone={ctx.onDone} />
         case 'agent-event':
-            return <AgentEventBlock block={block} actions={ctx.turnResultActions?.(block)} errorCard={ctx.errorCard} />
+            return <AgentEventBlock block={block} actions={ctx.turnResultActions?.(block)} errorCard={ctx.errorCard} part={ctx.part} />
         case 'system-notice':
             return <SystemNoticeBlock block={block} />
         case 'custom':

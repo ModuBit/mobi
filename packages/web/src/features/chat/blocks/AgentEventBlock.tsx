@@ -22,10 +22,16 @@ import type { NormalizedErrorEvent } from '@mobi/shared'
 import { formatEvent } from '@/domain/chat'
 import { EventText } from '../EventText'
 import { ErrorEventCard } from './ErrorEventCard'
-import type { ErrorCardContext } from './types'
+import type { ChatBlockPart, ErrorCardContext } from './types'
 
-/** Agent 事件渲染。actions 仅 turn-result 概要行消费（复制/fork 操作组，挂行尾） */
-export const AgentEventBlock = memo(function AgentEventBlock({ block, actions, errorCard }: { block: AgentEventBlockType; actions?: ReactNode; errorCard?: ErrorCardContext }) {
+/** Agent 事件渲染。actions 仅 turn-result 概要行消费（复制/fork 操作组，挂行尾）。
+ *  part 见 ChatBlockPart：装配器把块拆成多个气泡时，本气泡只画指定分面 */
+export const AgentEventBlock = memo(function AgentEventBlock({ block, actions, errorCard, part }: {
+    block: AgentEventBlockType
+    actions?: ReactNode
+    errorCard?: ErrorCardContext
+    part?: ChatBlockPart
+}) {
     const { token } = antTheme.useToken()
 
     // 统一错误事件的卡片装配（error 事件与 result.errorDetail 两处共用）
@@ -47,6 +53,12 @@ export const AgentEventBlock = memo(function AgentEventBlock({ block, actions, e
     if (block.event.type === 'error') {
         return renderErrorCard(block.event as ErrorEvent)
     }
+
+    // result 携带的错误（票 05）与 api_error 同一张卡片。装配器把它拆成独立气泡、排在概要
+    // 气泡之前（原因见 buildBubbleItems「result 错误卡拆气泡」），按 part 指定本气泡画哪一面；
+    // 未指定 part 时整块同画——不经装配器的直接渲染不丢错误卡
+    const resultError = block.event.type === 'turn-result' ? (block.event as Extract<AgentEventBlockType['event'], { type: 'turn-result' }>).errorDetail : undefined
+    if (part === 'error') return resultError ? renderErrorCard(resultError) : null
 
     // 后台任务完成卡片
     if (block.event.type === 'bg-task-completed') {
@@ -94,9 +106,8 @@ export const AgentEventBlock = memo(function AgentEventBlock({ block, actions, e
     const formatted = formatEvent(block.event, block.createdAt)
     if (formatted === null) return null
 
-    // result 携带的错误与 api_error 同一张卡片（票 05），排在 turn 概要之前
-    const resultError = block.event.type === 'turn-result' ? (block.event as Extract<AgentEventBlockType['event'], { type: 'turn-result' }>).errorDetail : undefined
-    const errorCardNode = resultError ? renderErrorCard(resultError) : null
+    // 整块渲染（未指定 part）：错误卡排在 turn 概要之前
+    const errorCardNode = part === 'summary' ? null : resultError ? renderErrorCard(resultError) : null
 
     const d = block.display
     // 对齐由列表项声明（buildBubbleItems 的 bubble-event-align-*，消费方是 antd.css）；
