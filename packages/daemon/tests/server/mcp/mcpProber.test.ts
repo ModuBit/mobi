@@ -574,29 +574,37 @@ describe('createMcpStatusService — 缓存与拨测流转', () => {
         expect(second.probedAt).toBeGreaterThanOrEqual(probedAt)
     })
 
-    test('拨测失败 → error 相缓存（轮询不再重拨），refresh 才重试', async () => {
-        const svc = makeService()
+    test('异常终态同样保鲜 60 秒；手动可提前重试，过期后首次回访重试', async () => {
+        makeService()
+        let now = 0
         const boom = createMcpStatusService({
             roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            cacheNowMs: () => now,
             prober: () => {
                 probeCount += 1
                 return Promise.reject(new Error('probe timeout'))
             },
             versionProber: async () => version,
         })
-        expect((await boom.getStatus({ kind: 'global' })).phase).toBe('pending')
-        await settle()
-
-        const failed = await boom.getStatus({ kind: 'global' })
-        expect(failed).toEqual({ phase: 'error', error: 'probe timeout' })
-        // error 相缓存：再轮询不重拨
-        expect(await boom.getStatus({ kind: 'global' })).toEqual(failed)
-        expect(probeCount).toBe(1)
-
-        // refresh 清缓存重试
-        expect((await boom.getStatus({ kind: 'global' }, { refresh: true })).phase).toBe('pending')
-        await settle()
-        expect(probeCount).toBe(2)
+        const view = { kind: 'global' } as const
+        try {
+            expect((await boom.getStatus(view)).phase).toBe('pending')
+            await settle()
+            const failed = { phase: 'error', error: 'probe timeout' } as const
+            expect(await boom.getStatus(view)).toEqual(failed)
+            expect(probeCount).toBe(1)
+            now = 500
+            expect(await boom.getStatus(view, { refresh: true })).toEqual({ phase: 'pending', servers: [] })
+            await settle()
+            now = 60_499
+            expect(await boom.getStatus(view)).toEqual(failed)
+            expect(probeCount).toBe(2)
+            now = 60_500
+            expect(await boom.getStatus(view)).toEqual({ phase: 'pending', servers: [] })
+            expect(probeCount).toBe(3)
+        } finally {
+            await boom.stop()
+        }
     })
 
     test('版本探针失败 → 异常上抛（路由层 502 透传），不启动拨测', async () => {

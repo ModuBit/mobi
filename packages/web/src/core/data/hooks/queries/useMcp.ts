@@ -55,16 +55,20 @@ export function useMcpStatus(workspaceId: string, opts?: { enabled?: boolean; in
             return res.data
         },
         enabled: opts?.enabled ?? true,
+        // 回访、切视角和回到前台都让 daemon 判定能否复用；浏览器不计算保鲜期。
+        staleTime: 0,
         refetchInterval: pollQuery => {
             const data = pollQuery.state.data
             if (!data || pollQuery.state.error) return false
             return data.phase === 'pending' ? MCP_STATUS_POLL_MS : false
         },
     })
-    const phase = opts?.enabled === false ? undefined : query.isError ? 'error' : (query.data?.phase ?? 'pending')
+    const snapshot = opts?.enabled === false || query.isError ? undefined : query.data
+    const phase = opts?.enabled === false ? undefined : query.isError ? 'error' : (snapshot?.phase ?? 'pending')
     return {
-        statuses: phase && query.data && 'servers' in query.data ? query.data.servers : NO_STATUS,
+        statuses: snapshot?.servers ?? NO_STATUS,
         phase,
+        ...(snapshot?.phase === 'pending' && { previousServers: snapshot.previousServers }),
     }
 }
 

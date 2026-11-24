@@ -57,12 +57,16 @@ export type McpStatusRow = z.infer<typeof McpStatusRowSchema>
 
 /**
  * GET /api/mcp/status 响应三相：
- * - pending：拨测进行中，包含当前已观测的结果和仍需等待的行
+ * - pending：servers 只含本轮；previousServers 是同配置上一轮已确认的行，仅供暂时展示
  * - resolved：本轮观测结束，未取得连接结果的行标为 undetermined
  * - error：本轮拨测异常（可带异常前已确认的行）
  */
 export const McpStatusResponseSchema = z.discriminatedUnion('phase', [
-    z.object({ phase: z.literal('pending'), servers: z.array(McpStatusRowSchema) }),
+    z.object({
+        phase: z.literal('pending'),
+        servers: z.array(McpStatusRowSchema),
+        previousServers: z.array(McpStatusRowSchema).optional(),
+    }),
     z.object({ phase: z.literal('resolved'), probedAt: z.number(), servers: z.array(McpStatusRowSchema) }),
     z.object({ phase: z.literal('error'), error: z.string(), servers: z.array(McpStatusRowSchema).optional() }),
 ])

@@ -28,7 +28,7 @@
  * 冷启动 pending → 轮询 resolved、缓存命中 / refresh=1 强制重拨、清单对齐。
  */
 import { homedir, tmpdir } from 'node:os'
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import type { Server } from 'socket.io'
@@ -551,9 +551,85 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
                     { name: 'user-web', status: 'connected', tools: [] },
                 ] })
                 expect(launches).toBe(1)
-                expect((await get(true)).phase).toBe('pending')
+                expect(await get(true)).toMatchObject({ phase: 'pending', previousServers: [
+                    { name: 'user-stdio', status: 'needs-auth' },
+                    { name: 'user-web', status: 'connected', tools: [] },
+                ] })
+                expect(launches).toBe(2)
+                const freshSample = await waitForSample()
+                freshSample([{ name: 'user-web', status: 'connected' }])
+                const recheckSample = await waitForSample()
+                const refreshing = await get(true)
+                expect(refreshing).toMatchObject({ phase: 'pending', previousServers: [{ name: 'user-stdio' }] })
+                expect(refreshing.servers?.find(row => row.name === 'user-web')).toEqual({ name: 'user-web', scope: 'user', status: 'connected' })
+                recheckSample([{ name: 'user-web', status: 'pending' }])
+                await waitForSample()
+                expect(await get()).toMatchObject({ phase: 'pending', previousServers: [{ name: 'user-stdio' }] })
                 expect(launches).toBe(2)
             } finally {
+                await lifecycle.stop()
+            }
+        })
+
+        test('终态写入后满 60 秒才按需换轮，读取不续期，硬失效不带上次结果', async () => {
+            const { createMcpRoutes } = await import('../../../src/web/routes/mcp')
+            let now = 0
+            let launches = 0
+            let reply = Promise.withResolvers<McpServerStatus[]>()
+            const { app: routes, lifecycle } = createMcpRoutes(() => engine, {
+                scanRoots: { claudeJsonPath, claudeConfigDir: claudeDir },
+                status: {
+                    cacheNowMs: () => now,
+                    versionProber: async () => '2.1.999-test',
+                    prober: () => { launches++; return reply.promise },
+                },
+            })
+            const get = async (query = '?workspaceId=global') => {
+                const res = await routes.request(`/mcp/status${query}`)
+                expect(res.status).toBe(200)
+                return McpStatusResponseSchema.parse(await res.json())
+            }
+            const originalConfig = readFileSync(claudeJsonPath, 'utf8')
+            try {
+                expect(await get()).toEqual({ phase: 'pending', servers: [] })
+                now = 15_000
+                reply.resolve(fakeRows)
+                await settle()
+                const first = await get()
+                if (first.phase !== 'resolved') throw new Error('expected resolved')
+                now = 74_999
+                expect(await get()).toEqual(first)
+                now = 75_000
+                await settle()
+                expect(launches).toBe(1)
+                reply = Promise.withResolvers<McpServerStatus[]>()
+                const previousServers = first.servers
+                const requests = await Promise.all([get(), get(), get('?workspaceId=global&refresh=1')])
+                for (const result of requests) {
+                    expect(result).toMatchObject({ phase: 'pending', previousServers })
+                    expect(result.servers?.every(row => row.status === 'pending')).toBe(true)
+                }
+                expect(launches).toBe(2)
+                expect(await get(`?workspaceId=${workspaceId}`)).toEqual({ phase: 'pending', servers: [] })
+                const oldReply = reply
+                reply = Promise.withResolvers<McpServerStatus[]>()
+                const config = JSON.parse(originalConfig) as { mcpServers: Record<string, { url?: string }> }
+                config.mcpServers['user-web']!.url = 'https://changed.example.test/mcp'
+                writeFileSync(claudeJsonPath, JSON.stringify(config))
+                expect(await get()).toEqual({ phase: 'pending', servers: [] })
+                oldReply.resolve(fakeRows)
+                await settle()
+                const stillChecking = await get()
+                expect(stillChecking.phase).toBe('pending')
+                expect(stillChecking).not.toHaveProperty('previousServers')
+                expect(stillChecking.servers?.every(row => row.status === 'pending')).toBe(true)
+                reply.resolve([])
+                await settle()
+                const latest = await get()
+                expect(latest).toMatchObject({ phase: 'resolved', servers: [{ status: 'undetermined' }, { status: 'undetermined' }, { status: 'undetermined' }] })
+                expect(latest).not.toHaveProperty('previousServers')
+            } finally {
+                writeFileSync(claudeJsonPath, originalConfig)
                 await lifecycle.stop()
             }
         })

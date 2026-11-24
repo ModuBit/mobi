@@ -236,6 +236,43 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
         expect(screen.queryByTestId('mcp-row-delete')).toBeNull()
     })
 
+    it('只在检查中按身份显示上次结果；新连接不借旧工具，终态不借旧状态', () => {
+        mockByScope()
+        mockPlugins(() => [DOCS_PLUGIN])
+        const previousServers: McpStatusRow[] = [
+            ...GLOBAL_STATUS,
+            { name: 'plugin:docs:finder', scope: 'user', pluginInstanceId: 'another-install', status: 'connected' },
+        ]
+        let snapshot: ReturnType<typeof useMcpStatus> = {
+            phase: 'pending', statuses: [{ name: 'context7', scope: 'user', status: 'pending' }], previousServers,
+        }
+        let publish = () => {}
+        const subscribe = (listener: () => void) => { publish = listener; return () => { publish = () => {} } }
+        const getSnapshot = () => snapshot
+        vi.mocked(useMcpStatus).mockImplementation(function useObservedStatus() {
+            return useSyncExternalStore(subscribe, getSnapshot)
+        })
+        renderSection()
+        const history = 'settings.mcp.status.previousResult'
+        expect(within(rowOf('context7')).getByText(history)).toBeVisible()
+        expect(within(rowOf('linear')).getByText(history)).toBeVisible()
+        expect(within(rowOf('linear')).queryByTestId('mcp-row-authorize')).toBeNull()
+        expect(within(rowOf('finder')).queryByText(history)).toBeNull()
+        fireEvent.click(rowOf('context7'))
+        expect(screen.getByText('resolve-library-id')).toBeVisible()
+
+        const connected = { name: 'context7', scope: 'user', status: 'connected' } as const
+        act(() => { snapshot = { ...snapshot, statuses: [connected] }; publish() })
+        expect(within(rowOf('context7')).queryByText(history)).toBeNull()
+        expect(screen.queryByText('resolve-library-id')).toBeNull()
+        expect(screen.getByText('settings.mcp.detail.toolsUnknown')).toBeVisible()
+        expect(within(rowOf('linear')).getByText(history)).toBeVisible()
+
+        act(() => { snapshot = { phase: 'resolved', statuses: [connected] }; publish() })
+        expect(screen.queryByText(history)).toBeNull()
+        expect(within(rowOf('linear')).getByText('settings.mcp.status.undetermined')).toBeVisible()
+    })
+
     it('插件需要授权时只展示观测，不打开普通 MCP 授权入口', () => {
         mockByScope()
         mockPlugins(() => [DOCS_PLUGIN])

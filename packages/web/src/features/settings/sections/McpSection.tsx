@@ -122,10 +122,12 @@ export function McpSection() {
     const canProbe = !isSystem || pluginRows.some(row => !!row.observationKey && row.server.plugin?.enabled !== false)
     // 每份成功取得的插件清单使用独立状态快照；换清单后不能先读上一份的同名观测。
     const inventoryRevision = pluginRows.length ? pluginQuery.dataUpdatedAt : undefined
-    const { statuses, phase } = useMcpStatus(tab, { enabled: canProbe, ...(inventoryRevision && { inventoryRevision }) })
+    const { statuses, previousServers, phase } = useMcpStatus(tab, { enabled: canProbe, ...(inventoryRevision && { inventoryRevision }) })
     const refresh = useMcpRefresh(tab)
     const authorizeSession = useMcpAuthorizeSession()
     const statusMap = useMemo(() => statusIndex(statuses), [statuses])
+    const previousStatusMap = useMemo(() => statusIndex(phase === 'pending' ? previousServers : undefined), [phase, previousServers])
+    const fallbackStatus = phase === 'pending' ? 'pending' : 'undetermined'
     const { tabOptions } = useScopeOptions({ workspaces, systemValue: MCP_TAB_SYSTEM, bundledLabel: t('settings.mcp.tabSystem'), personalLabel: t('settings.mcp.tabGlobal') })
     const standalone = servers.filter(server => !server.plugin && belongsToTab(server, tab))
     const visible = standalone.filter(server => serverMatchesNeedle(server, keyword))
@@ -170,7 +172,7 @@ export function McpSection() {
 
     return (
         <Wrap $token={token}>
-            {/* 页级动作进标题行：「重新检测」= 失效当前视角的清单 + 拨测缓存（读面动作） */}
+            {/* 「重新检查」请求当前视角的新观测，并刷新清单。 */}
             <SettingsHeaderActions>
                 {!canProbe ? (
                     <Button variant="ghost" size="sm" onClick={refresh.reloadList} data-testid="mcp-list-refresh">
@@ -254,6 +256,8 @@ export function McpSection() {
                                                 key={rowKey}
                                                 server={server}
                                                 status={statusMap[observedKey]}
+                                                previousStatus={previousStatusMap[observedKey]}
+                                                fallbackStatus={fallbackStatus}
                                                 expanded={expandedKeys.has(rowKey)}
                                                 onToggleExpand={() => toggleExpand(rowKey)}
                                                 onEdit={isPersonal && isWritableServer(server) ? () => setFormTarget(server) : undefined}
@@ -269,14 +273,15 @@ export function McpSection() {
                                         const rowKey = JSON.stringify([tab, 'plugin', row.key])
                                         const selected = row === target
                                         const canObserve = !!observationKey && instance.enabledIntent.state !== 'disabled'
-                                        const status = canObserve && !refresh.busy ? statusMap[observationKey] : undefined
                                         return (
                                             <CapabilityTarget key={rowKey} selected={selected}>
                                                 <McpServerRow
                                                     server={server}
-                                                    status={status}
+                                                    status={canObserve ? statusMap[observationKey] : undefined}
+                                                    previousStatus={canObserve ? previousStatusMap[observationKey] : undefined}
+                                                    fallbackStatus={canObserve ? fallbackStatus : undefined}
                                                     runtimeName={definition.runtimeName}
-                                                    unobserved={!status && instance.enabledIntent.state !== 'disabled' && (!canObserve || (!refresh.busy && phase !== 'pending'))}
+                                                    unobserved={!canObserve && instance.enabledIntent.state !== 'disabled'}
                                                     provider={<PluginProviderLink plugin={instance} workspaceId={tab} />}
                                                     expanded={selected || expandedKeys.has(rowKey)}
                                                     onToggleExpand={() => selected ? clearTarget() : toggleExpand(rowKey)}

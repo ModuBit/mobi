@@ -56,6 +56,8 @@ export interface McpStatusDeps {
     probeTimeoutMs?: number
     sampleIntervalMs?: number
     probeArea?: ProbeArea
+    /** 缓存年龄的单调时钟，与拨测预算和对外时间戳独立。 */
+    cacheNowMs?: () => number
 }
 
 /** 缺文件与空文件分别编码，避免存在性变化丢失。 */
@@ -324,18 +326,22 @@ export function viewKey(view: McpProbeView): string {
     return view.kind === 'workspace' ? `ws:${view.path}` : view.kind
 }
 
+const STATUS_TTL_MS = 60_000
+
 type ProbeRound = {
     key: string
     abort: AbortController
     response: McpStatusResponse
+    finishedAt?: number
 }
 
-/** 每个视角只保留当前轮。配置变化或强刷替换轮次，而非复用旧凭据的采样。 */
+/** 每个视角一轮；进行中复用，终态仅在再次读取或手动刷新时判定是否换轮。 */
 export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusService {
     const roots = (): McpScanRoots => deps.roots ?? defaultMcpScanRoots()
     const versionProber = deps.versionProber ?? probeClaudeCliVersionCached
     const area = deps.probeArea ?? openPerProcessProbeArea('mobi-probe-mcp')
     const readFingerprint = createFingerprintReader()
+    const cacheNowMs = deps.cacheNowMs ?? (() => performance.now())
     const rounds = new Map<string, ProbeRound>()
     // 缓存失效不代表进程已退出；执行闩独立于结果表。
     const running = new Map<string, Promise<void>>()
@@ -368,7 +374,18 @@ export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusServi
     }
 
     function publish(vk: string, round: ProbeRound, view: McpProbeView, r: McpScanRoots, fingerprint: string, response: McpStatusResponse): void {
-        if (isCurrent(vk, round, view, r, fingerprint)) round.response = response
+        if (!isCurrent(vk, round, view, r, fingerprint)) return
+        const previous = round.response.phase === 'pending' ? round.response.previousServers : undefined
+        round.response = response
+        if (response.phase !== 'pending') {
+            round.finishedAt = cacheNowMs()
+        } else if (previous) {
+            // 每行第一次得到本轮结果后永久淘汰其历史，即使它后来重新等待。
+            const updated = new Set(response.servers.filter(row => row.status !== 'pending')
+                .map(row => statusRowKey(row.scope, row.name, row.pluginInstanceId)))
+            const previousServers = previous.filter(row => !updated.has(statusRowKey(row.scope, row.name, row.pluginInstanceId)))
+            if (previousServers.length) round.response = { ...response, previousServers }
+        }
     }
 
     async function run(vk: string, round: ProbeRound, view: McpProbeView, r: McpScanRoots, fingerprint: string, plugins: ReturnType<typeof scanPluginInventory>, remainingMs: number, version: string, machinePolicy?: MachinePolicy): Promise<void> {
@@ -473,8 +490,17 @@ export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusServi
             ])
             const key = `${version}|${fingerprint}|${policyRevision ?? ''}`
             const current = rounds.get(vk)
-            if (current?.key === key && (!opts?.refresh || current.response.phase === 'pending')) return current.response
-            const initial: McpStatusResponse = { phase: 'pending', servers: [] }
+            const sameConfig = current?.key === key ? current : undefined
+            if (sameConfig && (sameConfig.finishedAt === undefined
+                || (!opts?.refresh && cacheNowMs() - sameConfig.finishedAt < STATUS_TTL_MS))) {
+                return sameConfig.response
+            }
+            // 换配置或显式失效后绝不沿用历史；未确认的行也不算上次结果。
+            const previousServers = sameConfig?.response.servers?.filter(row => row.status !== 'pending' && row.status !== 'undetermined')
+            const initial: McpStatusResponse = {
+                phase: 'pending', servers: [],
+                ...(previousServers?.length && { previousServers }),
+            }
             const round: ProbeRound = { key, abort: new AbortController(), response: initial }
             rounds.set(vk, round)
             current?.abort.abort()

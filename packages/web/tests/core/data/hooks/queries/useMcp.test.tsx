@@ -15,7 +15,7 @@
  */
 
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
 import type { McpStatusResponse } from '@mobi/shared'
 import { afterEach, expect, it, vi } from 'vitest'
 import { useMcpRefresh, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
@@ -49,4 +49,30 @@ it('重新检测的旧快照不会覆盖晚取到的拨测终态', async () => {
     await act(async () => { response.resolve({ data: pending }) })
     await waitFor(() => expect(result.current.refresh.busy).toBe(false))
     expect(result.current.status.statuses).toEqual(resolved.servers)
+})
+
+it('回访、切视角与回前台都会请求 daemon，即使通用查询缓存仍新鲜', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } })
+    const resolved: McpStatusResponse = { phase: 'resolved', probedAt: 1, servers: [] }
+    queryClient.setQueryData(queryKeys.mcpStatus('global'), resolved)
+    status.mockClear().mockResolvedValue({ data: resolved })
+    focusManager.setFocused(false)
+    const { rerender, unmount } = renderHook(({ view }) => useMcpStatus(view), {
+        initialProps: { view: 'global' },
+        wrapper: ({ children }) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>,
+    })
+    try {
+        await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+        expect(status.mock.calls).toEqual([['global']])
+        act(() => focusManager.setFocused(true))
+        await waitFor(() => expect(status.mock.calls).toEqual([['global'], ['global']]))
+        rerender({ view: 'ws-1' })
+        await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+        rerender({ view: 'global' })
+        await waitFor(() => expect(status.mock.calls).toEqual([['global'], ['global'], ['ws-1'], ['global']]))
+    } finally {
+        unmount()
+        focusManager.setFocused(undefined)
+        queryClient.clear()
+    }
 })

@@ -369,7 +369,7 @@ graph TD
 | `/settings/skills` | SkillsSection | 独立技能管理及只读插件技能 |
 | `/settings/mcp` | McpSection | 普通 MCP 管理、只读插件 MCP 与逐行拨测结果 |
 
-三页共用 [插件清单与拨测 API](../daemon/web/api/mcp.md)。深链用 `workspaceId`、`instanceId` 和 `definitionKey` 定位，只用短名称无法区分同名安装。插件页和技能页只读定义；MCP 页独立查询连接状态，拨测期间逐行更新，终态停止轮询。
+三页共用 [插件清单与连接状态 API](../daemon/web/api/mcp.md)。深链用 `workspaceId`、`instanceId` 和 `definitionKey` 定位，只用短名称无法区分同名安装。插件页和技能页只读定义；MCP 页打开、切视角和回到前台时查询连接状态，由 daemon 判断是否复用缓存。检查时逐行更新；同配置的旧状态标「上次结果」，新结果覆盖对应行，终态停止轮询且不沿用历史。
 
 ## 数据流
 

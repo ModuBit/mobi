@@ -65,8 +65,10 @@ const ActionsGroup = styled.div`
 
 export interface McpServerRowProps {
     server: McpServerInfo
-    /** 拨测结果（缺 = 拨测未出该行结果：状态槽留空，详情不含失败原因与工具段） */
+    /** 本轮结果和上次结果分开；只有本轮状态能驱动授权操作。 */
     status?: McpStatusRow
+    previousStatus?: McpStatusRow
+    fallbackStatus?: McpStatusRow['status']
     /** 详情展开态（受控——展开集合归列表持有，搜索过滤/切 tab 时状态不漂移） */
     expanded: boolean
     onToggleExpand: () => void
@@ -85,9 +87,12 @@ export interface McpServerRowProps {
     unobserved?: boolean
 }
 
-export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth, provider, runtimeName, unobserved }: McpServerRowProps) {
+export function McpServerRow({ server, status, previousStatus, fallbackStatus, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth, provider, runtimeName, unobserved }: McpServerRowProps) {
     const { token } = useToken()
     const { t } = useTranslation()
+    const historical = previousStatus && (!status || status.status === 'pending') ? previousStatus : undefined
+    const displayed = historical ?? status
+    const displayState = displayed?.status ?? fallbackStatus
 
     // 系统行（mobi 注入名单）：静态只读——职责说明即描述行，轻弱化表示不可管理
     if (server.scope === 'system' && !server.plugin) {
@@ -129,6 +134,7 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
                         <ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>
                         <ManageRowTag>{server.transport}</ManageRowTag>
                         {server.plugin?.enabled === false && <ManageRowTag>{t('settings.plugins.intent.disabled')}</ManageRowTag>}
+                        {historical && <ManageRowTag>{t('settings.mcp.status.previousResult')}</ManageRowTag>}
                         {unobserved && <ManageRowTag>{t('settings.mcp.status.unobserved')}</ManageRowTag>}
                         {server.conflictScopes.length > 0 && (
                             <ConflictTag $token={token}>{t('settings.mcp.conflict')}</ConflictTag>
@@ -137,7 +143,7 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
                 }
                 right={
                     <RightSlot onClick={e => e.stopPropagation()} role="presentation">
-                        {status && <McpStatusBadge status={status.status} error={status.error} />}
+                        {displayState && <McpStatusBadge status={displayState} error={displayed?.error} />}
                         {/* 授权钮（票 08）：needs-auth 行专属；等待态转「授权中…」disabled */}
                         {status?.status === 'needs-auth' && onAuthorize && (
                             <Button
@@ -169,7 +175,7 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
             {expanded && (
                 <McpServerDetail
                     server={server}
-                    status={status}
+                    status={displayed}
                     provider={provider}
                     runtimeName={runtimeName}
                     actions={onEdit || onDelete ? (

@@ -21,11 +21,12 @@
 - `GET /api/plugins?workspaceId=global|system|<id>` 返回当前归属的 `instances`（市场安装、目录插件或 Mobi 自带插件），供 Plugin、Skills、MCP 三页查询。实例 ID 与子项 `definitionKey` 联合定位；响应仅给定义、启用意图和读取缺口，不运行 CLI 或探测连接。清单级读取缺口只返回 `incomplete: true`，不下发路径或原始诊断。
 - `GET /api/mcp/servers?workspaceId=global|system|<id>` 返回 `{ servers, unreadableFiles?, incompletePlugins? }`。配置损坏或不可读取时保留其他层、报告跳过的文件；文件不存在不报错。
 - 个人视角读 user 定义。项目视角用工作区主目录，按 `local > project > user` 裁决，只展示 local/project 行；user 定义只参与冲突判定。系统视角显示自带插件的能力及静态宿主 MCP（`mobi-core`、`mobi-apps`）；仅前者按系统默认环境自动拨测，不读取工作区或把结果写到项目视角。
-- `GET /api/mcp/status?workspaceId=...[&refresh=1]`：`pending` 返回当前 `servers` 快照，`resolved` 另含 `probedAt`，`error` 可保留异常前已确认的行。启动前版本探针失败返回 HTTP 502。Web 只在 `pending` 期间轮询。
+- `GET /api/mcp/status?workspaceId=...[&refresh=1]`：`pending` 的 `servers` 只含本轮，可附 `previousServers` 表示同配置的上次已确认结果。新观测逐行淘汰历史；终态从不携带历史。`resolved` 另含 `probedAt`，`error` 可保留异常前已确认的行。启动前版本探针失败返回 HTTP 502。Web 在打开、切视角和回前台时读取，由 daemon 判定是否复用，仅在 `pending` 期间轮询。
 - 普通行用运行时名与归属对齐，SDK 若明确报告其他来源则不回填同名行。市场插件行还带独立安装实例标识；检测结果必须明确来自 `plugin`，有歧义不归给任一实例。列表不返回插件命令、地址、headers 或原始配置，状态不返回插件连接原始错误。
 - 每轮只启动一个 headless query。启动前核对工作区信任、逐服务批准与组织策略；把允许的普通 MCP 写入私有显式配置，市场插件使用私有市场索引和安装登记，目录插件使用隔离的 `skills/` 树，自带插件使用 Mobi 的默认装配。不会把原插件的 hook 或未批准兄弟服务带进本轮。macOS/Linux 经本地描述符移交私有文件，不把原始 MCP 配置放进命令行。原安全存储根沿用，凭据不复制到私有目录。市场与目录拨测只为已验证的 CLI 2.1.328 放行；已可靠读取的归档定义可以展示，但不在隔离拨测中执行。工作区归属和启用意图来自原清单，不从临时装配反推。
 - Query 在同一实例重复调用 `mcpServerStatus()`。快服务先出结果；缺行不覆盖已确认状态。已连接但未返回 `tools` 时继续采样，只有明确收到 `[]` 才表示无工具。到期仍无连接结果的行记为 `undetermined`，其余已确认状态和工具保留。没有目标不启动 query。
-- 缓存按视角、CLI 版本及相关 MCP 配置指纹区分；项目视角包含继承的目录信任标记，文件凭据只记录 `.credentials.json` 的文件修订，不读凭据内容。外部 Keychain 变化不经过此文件，不能靠该指纹即时发现，需重新检测。CLI 自写的运行元数据不参与。进行中的同配置强刷复用当前轮次，结束后强刷才开新轮。已撤销轮次不能发布；发布前再次校验配置。写操作可撤销旧结果而不主动启动新一轮，OAuth 成功或清除授权则先撤销旧轮再重测。
+- 缓存按视角、CLI 版本、相关配置（含插件清单）和组织策略区分。`resolved` 与 `error` 从写入终态起保鲜 60 秒，读取不续期；满 60 秒后首次状态请求才重测，没有后台定时任务。手动「重新检查」可绕过保鲜期，但同配置进行中仍复用当前轮。
+- 已知配置变化不等保鲜期。项目指纹包含继承的目录信任，文件凭据只记录 `.credentials.json` 修订，不读内容；CLI 自写的运行元数据不参与。外部 Keychain 或远端状态变化通过到期回访或手动检查反映，不监听 Keychain。被撤销的轮次不得发布，发布前再次校验配置。写操作可撤销状态而不主动重测；OAuth 成功或清除授权则先撤销旧轮再重测。硬失效不保留「上次结果」。
 - 同视角的下一轮等上一轮收尾；Web 服务停止时先撤销观测，再在预算内等拨测和 OAuth 各自结束。普通拨测在 macOS/Linux 由独立 keeper 启动 Claude Code 进程组。daemon 正常关停或被强杀，都会关闭 keeper 的输入写端。keeper 先给 CLI 关闭输入的机会，再对本轮进程组发 `SIGTERM`、必要时发 `SIGKILL`，并等待组退出、删除它创建的目录。回收未确认时拒绝同视角再开新轮。此机制不覆盖主动脱离该进程组的后代；Windows 仍沿用 SDK 原有关闭路径。
 
 ## 写入
