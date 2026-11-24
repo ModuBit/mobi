@@ -82,12 +82,13 @@ export interface McpServerRowProps {
     /** 清除授权入口（票 08）：个人 tab 远程行专属（logout 语义，确认弹窗归调用方） */
     onClearAuth?: () => void
     provider?: ReactNode
+    pluginVariant?: ReactNode
     runtimeName?: string | null
     /** 仅插件行缺乏观测时补充说明；不把未知判成失败。 */
     unobserved?: boolean
 }
 
-export function McpServerRow({ server, status, previousStatus, fallbackStatus, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth, provider, runtimeName, unobserved }: McpServerRowProps) {
+export function McpServerRow({ server, status, previousStatus, fallbackStatus, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth, provider, pluginVariant, runtimeName, unobserved }: McpServerRowProps) {
     const { token } = useToken()
     const { t } = useTranslation()
     const historical = previousStatus && (!status || status.status === 'pending') ? previousStatus : undefined
@@ -129,9 +130,10 @@ export function McpServerRow({ server, status, previousStatus, fallbackStatus, e
                         onToggleExpand()
                     }
                 }}
+                supporting={pluginVariant}
                 badges={
                     <>
-                        <ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>
+                        {!server.plugin && <ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>}
                         <ManageRowTag>{server.transport}</ManageRowTag>
                         {server.plugin?.enabled === null && <ManageRowTag>{t('settings.plugins.intent.unknown')}</ManageRowTag>}
                         {historical && <ManageRowTag>{t('settings.mcp.status.previousResult')}</ManageRowTag>}

@@ -20,11 +20,15 @@ import { useTranslation } from 'react-i18next'
 import type { PluginInstance } from '@/core/data/api/types'
 import { ManageRow, ManageRowTag } from '../blocks/ManageRow'
 import { SettingGroupCard } from '../blocks/SettingGroupCard'
-import { CapabilityCode, CapabilityHint, CapabilityLink, CapabilityStack, PluginScopeTag } from '../blocks/capabilityRows'
+import { CapabilityCode, CapabilityHint, CapabilityLink, CapabilityStack } from '../blocks/capabilityRows'
 import { isPluginVisibleInCapabilityList } from '../blocks/pluginView'
 import { SkillDetailSheet } from '../skills/SkillDetailSheet'
 
-export function PluginDetail({ plugin, workspaceId }: { plugin: PluginInstance; workspaceId: string }) {
+export function PluginDetail({ plugin, workspaceId, installationScopes }: {
+    plugin: PluginInstance
+    workspaceId: string
+    installationScopes: readonly PluginInstance['scope'][]
+}) {
     const { t } = useTranslation()
     const { instanceId } = plugin
     const [skillTarget, setSkillTarget] = useState<{ instanceId: string; definitionKey: string } | null>(null)
@@ -52,7 +56,6 @@ export function PluginDetail({ plugin, workspaceId }: { plugin: PluginInstance; 
                     name={plugin.displayName}
                     description={plugin.pluginId}
                     badges={<>
-                        <PluginScopeTag scope={plugin.scope} />
                         <ManageRowTag>{t(`settings.plugins.source.${plugin.source}`)}</ManageRowTag>
                         <ManageRowTag>{t(`settings.plugins.intent.${plugin.enabledIntent.state}`)}</ManageRowTag>
                         {plugin.version && <ManageRowTag>{plugin.version}</ManageRowTag>}
@@ -61,6 +64,12 @@ export function PluginDetail({ plugin, workspaceId }: { plugin: PluginInstance; 
                         ? <CapabilityCode>{plugin.manifestName}</CapabilityCode> : undefined}
                 />
             </SettingGroupCard>
+            <section aria-labelledby="plugin-installation-heading">
+                <h3 id="plugin-installation-heading" className="mb-2 text-sm font-medium">{t('settings.plugins.installation.title')}</h3>
+                <CapabilityHint as="ul" className="list-disc space-y-1 ps-5">
+                    {installationScopes.map(scope => <li key={scope}>{t(`settings.plugins.installation.${scope}`)}</li>)}
+                </CapabilityHint>
+            </section>
             {plugin.activation === 'memory-hindsight' && (
                 <CapabilityHint>{t('settings.plugins.memoryMount')}</CapabilityHint>
             )}

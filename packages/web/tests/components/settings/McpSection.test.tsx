@@ -328,6 +328,29 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
         expect(screen.queryByText('shared-only-tool')).toBeNull()
     })
 
+    it('同一份插件内容只成一行，详情保留两种安装范围，旧 MCP 链接仍精确对应结果', async () => {
+        mockByScope()
+        const shared = { ...DOCS_PLUGIN, scope: 'project' as const, displayGroupId: 'install-b' }
+        const local = { ...DOCS_PLUGIN, instanceId: 'install-b', scope: 'local' as const, displayGroupId: 'install-b' }
+        mockPlugins(view => view === 'ws-1' ? [shared, local] : [])
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
+            name: 'plugin:docs:finder', scope: 'project', pluginInstanceId: 'install-a', status: 'connected', tools: [{ name: 'shared-only-tool' }],
+        }, {
+            name: 'plugin:docs:finder', scope: 'local', pluginInstanceId: 'install-b', status: 'connected', tools: [{ name: 'local-only-tool' }],
+        }] })
+        await router.navigate({ to: '/settings/plugins', search: { workspaceId: 'ws-1' } })
+        renderSection()
+        expect(screen.getAllByRole('link', { name: /Docs/ })).toHaveLength(1)
+        await act(async () => { await router.navigate({ to: '/settings/plugins', search: { workspaceId: 'ws-1', instanceId: 'install-a' } }) })
+        expect(await screen.findByText('settings.plugins.installation.project')).toBeVisible()
+        expect(screen.getByText('settings.plugins.installation.local')).toBeVisible()
+        fireEvent.click(screen.getByText('settings.plugins.openIn.mcp'))
+        expect(await screen.findByText('shared-only-tool')).toBeVisible()
+        expect(screen.queryByText('local-only-tool')).toBeNull()
+        expect(screen.getAllByText('finder')).toHaveLength(1)
+        expect(router.state.location.search).toEqual({ workspaceId: 'ws-1', instanceId: 'install-a', definitionKey: 'mcp-finder' })
+    })
+
     it('停用插件详情仍列出 Skill 和 MCP，但只有 Skill 可在原页查看正文', async () => {
         mockByScope()
         mockPlugins(() => [{ ...DOCS_PLUGIN, enabledIntent: { state: 'disabled' },

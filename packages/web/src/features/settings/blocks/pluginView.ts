@@ -41,6 +41,38 @@ export function pluginDefinitionKey(instanceId: string, definitionKey: string) {
     return JSON.stringify([instanceId, definitionKey])
 }
 
+export function pluginDisplayKey(plugin: PluginInstance, definitionKey?: string) {
+    const id = plugin.displayGroupId ?? plugin.instanceId
+    return definitionKey === undefined ? id : pluginDefinitionKey(id, definitionKey)
+}
+
+/** 只按 daemon 确认的展示组折叠；有精确链接时保留该行原身份和数据。 */
+export function collapsePluginRows<T>(rows: readonly T[], identify: (row: T) => { plugin: PluginInstance; definitionKey?: string },
+    isTarget: (row: T) => boolean = () => false): T[] {
+    const groups = new Map<string, { row: T; priority: number }>()
+    for (const row of rows) {
+        const { plugin, definitionKey } = identify(row)
+        const key = pluginDisplayKey(plugin, definitionKey)
+        const priority = isTarget(row) ? 2 : plugin.displayGroupId === plugin.instanceId ? 1 : 0
+        const existing = groups.get(key)
+        if (!existing || existing.priority < priority) groups.set(key, { row, priority })
+    }
+    return [...groups.values()].map(({ row }) => row)
+}
+
+/** 同 ID 的不同内容仍分开显示；只有这类行需要给版本及范围提示。 */
+export function separatePluginVersions(instances: readonly PluginInstance[]): ReadonlySet<string> {
+    const first = new Map<string, string>()
+    const separate = new Set<string>()
+    for (const plugin of instances) {
+        const key = pluginDisplayKey(plugin)
+        const existing = first.get(plugin.pluginId)
+        if (existing === undefined) first.set(plugin.pluginId, key)
+        else if (existing !== key) separate.add(plugin.pluginId)
+    }
+    return separate
+}
+
 export interface PluginSkillRowData {
     plugin: PluginInstance
     definition: PluginSkillDefinition

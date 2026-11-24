@@ -24,9 +24,9 @@ import { MCP_SCOPE_GLOBAL, type McpServerInfo } from '@mobi/shared'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
 import { useMcpRefresh, useMcpServers, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
 import { usePlugins } from '@/core/data/hooks/queries/usePlugins'
-import { CapabilityHint, CapabilityTarget, PluginProviderLink } from '@/features/settings/blocks/capabilityRows'
+import { CapabilityHint, CapabilityTarget, PluginProviderLink, PluginVariantHint } from '@/features/settings/blocks/capabilityRows'
 import { useCapabilityFilter, useCapabilityLocation } from '@/features/settings/blocks/capabilityLocation'
-import { isPluginVisibleInCapabilityList, matchesCapability, pluginsForView } from '@/features/settings/blocks/pluginView'
+import { collapsePluginRows, isPluginVisibleInCapabilityList, matchesCapability, pluginDisplayKey, pluginsForView, separatePluginVersions } from '@/features/settings/blocks/pluginView'
 import { useScopeOptions } from '@/features/settings/blocks/useScopeOptions'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
@@ -133,8 +133,13 @@ export function McpSection() {
     const standalone = servers.filter(server => !server.plugin && belongsToTab(server, tab))
     const visible = standalone.filter(server => serverMatchesNeedle(server, keyword))
     const target = definitionKey ? pluginRows.find(row => row.instance.instanceId === instanceId && row.definition.definitionKey === definitionKey) : undefined
-    const visiblePlugins = pluginRows.filter(row => row === target || serverMatchesNeedle(row.server, keyword)
-        || matchesCapability(keyword, row.instance.manifestName))
+    const visiblePlugins = collapsePluginRows(
+        pluginRows.filter(row => row === target || serverMatchesNeedle(row.server, keyword)
+            || matchesCapability(keyword, row.instance.manifestName)),
+        ({ instance, definition }) => ({ plugin: instance, definitionKey: definition.definitionKey }),
+        row => row === target,
+    )
+    const separate = separatePluginVersions(viewPlugins.filter(isPluginVisibleInCapabilityList))
     const targetDisabled = !!definitionKey && viewPlugins.some(plugin => plugin.instanceId === instanceId
         && !isPluginVisibleInCapabilityList(plugin) && plugin.mcpServers.some(def => def.definitionKey === definitionKey))
     const targetMissing = !!definitionKey && !pluginQuery.isPending && !pluginQuery.isError && !target && !targetDisabled
@@ -276,9 +281,10 @@ export function McpSection() {
                                         const rowKey = JSON.stringify([tab, 'plugin', row.key])
                                         const selected = row === target
                                         return (
-                                            <CapabilityTarget key={rowKey} selected={selected}>
+                                            <CapabilityTarget key={pluginDisplayKey(instance, definition.definitionKey)} selected={selected}>
                                                 <McpServerRow
                                                     server={server}
+                                                    pluginVariant={separate.has(instance.pluginId) ? <PluginVariantHint plugin={instance} /> : undefined}
                                                     status={observationKey ? statusMap[observationKey] : undefined}
                                                     previousStatus={observationKey ? previousStatusMap[observationKey] : undefined}
                                                     fallbackStatus={observationKey ? fallbackStatus : undefined}

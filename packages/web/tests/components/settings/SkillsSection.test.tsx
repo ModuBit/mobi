@@ -121,8 +121,10 @@ vi.mock('@/core/data/hooks/queries/useSkills', () => ({
 vi.mock('@/core/data/hooks/queries/usePlugins', () => ({
     usePlugins: vi.fn(() => ({ data: { instances: [] }, isPending: false, isError: false })),
     usePluginSkillDetail: (_view: string, target: { instanceId: string; definitionKey: string } | null) => ({
-        data: target?.instanceId === 'unknown' && target.definitionKey === 'same-key'
-            ? { body: 'PLUGIN SKILL BODY', meta: {} } : undefined,
+        data: target?.instanceId === 'project-a' && target.definitionKey === 'guide'
+            ? { body: 'SHARED INSTALL SKILL BODY', meta: {} }
+            : target?.instanceId === 'unknown' && target.definitionKey === 'same-key'
+                ? { body: 'PLUGIN SKILL BODY', meta: {} } : undefined,
         isPending: false, error: null,
     }),
 }))
@@ -269,6 +271,27 @@ describe('SkillsSection（票 02：tabs + 列表 + 搜索）', () => {
         expect(screen.getByText('Directory skill')).toBeTruthy()
         expect(screen.getByText('alpha')).toBeTruthy()
         expect(screen.queryByText('beta')).toBeNull()
+    })
+
+    it('合并同一份插件 Skill，但不吞同名的不同定义，旧链接仍可看正文', async () => {
+        vi.mocked(useWorkspaces).mockReturnValue({ data: [{ id: 'ws-1', name: 'Demo Workspace' }] } as never)
+        vi.mocked(useSkills).mockReturnValue({ skills: [], isLoading: false })
+        const sameDefinition = {
+            pluginId: 'fixture@marketplace', manifestName: 'fixture', displayName: 'Fixture', source: 'marketplace' as const,
+            version: '1', enabledIntent: { state: 'enabled' as const }, gaps: [], mcpServers: [],
+            skills: [{ definitionKey: 'guide', name: 'Fixture skill', invocationName: '/fixture:guide' }],
+        }
+        vi.mocked(usePlugins).mockReturnValue({ data: { instances: [
+            { ...sameDefinition, instanceId: 'project-a', scope: 'project', displayGroupId: 'local-a' },
+            { ...sameDefinition, instanceId: 'local-a', scope: 'local', displayGroupId: 'local-a' },
+            { ...sameDefinition, instanceId: 'project-b', scope: 'project', version: '2' },
+        ] }, isPending: false, isError: false } as ReturnType<typeof usePlugins>)
+        render(<SkillsSection initialSearch={{ workspaceId: 'ws-1', instanceId: 'project-a', definitionKey: 'guide' }} />)
+        const open = screen.getAllByRole('button', { name: 'Fixture skill' })
+        expect(open).toHaveLength(2)
+        fireEvent.click(open[0]!)
+        const detail = await screen.findByRole('dialog', { name: 'Fixture skill' })
+        expect(await within(detail).findByText('SHARED INSTALL SKILL BODY')).toBeTruthy()
     })
 
     it('隐藏明确停用的插件 Skill，未知态可就地打开只读正文', async () => {

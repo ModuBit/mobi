@@ -20,7 +20,6 @@ import { Link } from '@tanstack/react-router'
 import { ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PluginInstance } from '@/core/data/api/types'
-import { ManageRowTag } from './ManageRow'
 import { useCapabilityTargetRef, type CapabilitySearch } from './capabilityLocation'
 
 export const CapabilityStack = styled.div`
@@ -81,9 +80,15 @@ export function PluginProviderLink({ plugin, workspaceId }: { plugin: PluginInst
     )
 }
 
-export function PluginScopeTag({ scope }: { scope: PluginInstance['scope'] }) {
+/** 同一插件确有不同内容时才在列表提示区别，无需每行重复当前标签的归属。 */
+export function PluginVariantHint({ plugin }: { plugin: PluginInstance }) {
     const { t } = useTranslation()
-    return <ManageRowTag>{t(`settings.plugins.scope.${scope}`)}</ManageRowTag>
+    return (
+        <CapabilityHint>
+            {plugin.version && <>{t('settings.plugins.version', { version: plugin.version })} · </>}
+            {t(`settings.plugins.variantScope.${plugin.scope}`)}
+        </CapabilityHint>
+    )
 }
 
 const Target = styled.div`

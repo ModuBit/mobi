@@ -38,7 +38,7 @@ import { Store } from '../../../src/store'
 import type { RpcRegistry } from '../../../src/socket/rpcRegistry'
 import type { SSEManager } from '../../../src/sse/sseManager'
 import { setupTestApp, getAuthToken } from '../helpers/setupTestApp'
-import { McpServerListResponseSchema, McpStatusResponseSchema, type McpServerInfo, type McpStatusResponse } from '@mobi/shared'
+import { McpServerListResponseSchema, McpStatusResponseSchema, PluginListResponseSchema, type McpServerInfo, type McpStatusResponse } from '@mobi/shared'
 
 /** workspaces 路由校验 folders 须落在宿主 home 内（401 起硬约束，同 skills 路由测试） */
 const HOST_HOME = homedir()
@@ -215,8 +215,8 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
         put(registry, { version: 2, plugins: {
             'market-name@fixture': [{ scope: 'user', installPath: root }],
             'repo-name@fixture': [
-                { scope: 'project', projectPath: wsDir, installPath: repoRoot },
-                { scope: 'local', projectPath: wsDir, installPath: repoRoot },
+                { scope: 'project', projectPath: wsDir, installPath: repoRoot, version: '1.0.0' },
+                { scope: 'local', projectPath: wsDir, installPath: repoRoot, version: '1.0.0' },
             ],
             'foreign@fixture': [{ scope: 'project', projectPath: fixtureRoot, installPath: root }],
         } })
@@ -266,9 +266,38 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             expect(definitions.map(row => row.scope).sort()).toEqual(['local', 'project'])
             expect(definitions.every(row => row.approval === null && row.plugin?.id === 'repo-name@fixture' && row.plugin.enabled)).toBe(true)
             expect(new Set(definitions.map(row => row.plugin?.instanceId)).size).toBe(2)
-            const projectGuide = await app.request(detailPath(workspaceId, definitions[0]!.plugin!.instanceId), { headers: authHeaders })
-            expect(projectGuide.status).toBe(200)
-            expect(await projectGuide.json()).toMatchObject({ body: expect.stringMatching(/^\s*project-skill-body\s*$/) })
+            const workspacePlugins = async () => {
+                const response = await app.request(`/api/plugins?workspaceId=${workspaceId}`, { headers: authHeaders })
+                expect(response.status).toBe(200)
+                return PluginListResponseSchema.parse(await response.json()).instances
+            }
+            const registered = await workspacePlugins()
+            expect(registered.map(row => row.scope).sort()).toEqual(['local', 'project'])
+            expect(registered.map(row => row.instanceId).sort()).toEqual(definitions.map(row => row.plugin!.instanceId).sort())
+            expect(registered[0]?.displayGroupId).toBeTruthy()
+            expect(registered[1]?.displayGroupId).toBe(registered[0]?.displayGroupId)
+            for (const instance of registered) {
+                const projectGuide = await app.request(detailPath(workspaceId, instance.instanceId), { headers: authHeaders })
+                expect(projectGuide.status).toBe(200)
+                expect(await projectGuide.json()).toMatchObject({ body: expect.stringMatching(/^\s*project-skill-body\s*$/) })
+            }
+            // 同 ID 和同名能力，不同版本或定义根不能合并。
+            const differentRoot = join(plugins, 'cache', 'fixture', 'repo-name', '2.0.0')
+            mkdirSync(join(differentRoot, '.claude-plugin'), { recursive: true })
+            put(join(differentRoot, '.claude-plugin', 'plugin.json'), { name: 'manifest-name', mcpServers: { extra: { command: 'different' } } })
+            installGuide(differentRoot, 'different-skill-body')
+            for (const changed of [
+                { installPath: differentRoot, version: '1.0.0' },
+                { installPath: repoRoot, version: '2.0.0' },
+            ]) {
+                put(registry, { version: 2, plugins: { 'repo-name@fixture': [
+                    { scope: 'project', projectPath: wsDir, installPath: repoRoot, version: '1.0.0' },
+                    { scope: 'local', projectPath: wsDir, ...changed },
+                ] } })
+                const separate = await workspacePlugins()
+                expect(separate).toHaveLength(2)
+                expect(separate.every(row => !('displayGroupId' in row))).toBe(true)
+            }
         } finally {
             rmSync(registry, { force: true })
             rmSync(projectSettings, { force: true })

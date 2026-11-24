@@ -40,9 +40,9 @@ import { SettingsHeaderActions } from '@/features/settings/blocks/settingsHeader
 import { ScopeTabbedSection } from '@/features/settings/blocks/ScopeTabbedSection'
 import { useScopeOptions } from '@/features/settings/blocks/useScopeOptions'
 import { ManageRow, ManageRowTag } from '@/features/settings/blocks/ManageRow'
-import { CapabilityCode, CapabilityHint, CapabilityTarget, PluginProviderLink, PluginScopeTag } from '@/features/settings/blocks/capabilityRows'
+import { CapabilityCode, CapabilityHint, CapabilityTarget, PluginProviderLink, PluginVariantHint } from '@/features/settings/blocks/capabilityRows'
 import { useCapabilityFilter, useCapabilityLocation } from '@/features/settings/blocks/capabilityLocation'
-import { isPluginVisibleInCapabilityList, matchesCapability, mergeBundledPluginSkills, pluginDefinitionKey, pluginsForView, type PluginSkillRowData } from '@/features/settings/blocks/pluginView'
+import { collapsePluginRows, isPluginVisibleInCapabilityList, matchesCapability, mergeBundledPluginSkills, pluginDisplayKey, pluginsForView, separatePluginVersions, type PluginSkillRowData } from '@/features/settings/blocks/pluginView'
 import { SkillRow } from '@/features/settings/skills/SkillRow'
 import { BundledSkillRow } from '@/features/settings/skills/BundledSkillRow'
 import { SkillDetailSheet } from '@/features/settings/skills/SkillDetailSheet'
@@ -246,7 +246,9 @@ export function SkillsSection() {
     const matchesPlugin = (row: PluginSkillRowData) => isPluginVisibleInCapabilityList(row.plugin)
         && (isTarget(row) || matchesCapability(keyword, row.definition.name, row.definition.description, row.definition.invocationName,
             row.plugin.displayName, row.plugin.pluginId, row.plugin.manifestName))
-    const visiblePluginSkills = unmerged.filter(matchesPlugin)
+    const visiblePluginSkills = collapsePluginRows(unmerged.filter(matchesPlugin),
+        ({ plugin, definition }) => ({ plugin, definitionKey: definition.definitionKey }), isTarget)
+    const separate = separatePluginVersions(viewPlugins.filter(isPluginVisibleInCapabilityList))
     const visibleBundled = bundledRows.filter(({ skill, match }) => {
         if (match) return matchesPlugin(match)
         // 旧系统清单的 pluginName 是内置目录名，即共享清单的 pluginId。定义有缺口也不能漏过滤。
@@ -306,17 +308,15 @@ export function SkillsSection() {
         setDetailOpen(true)
     }
     const renderPluginSkill = (row: PluginSkillRowData) => (
-        <CapabilityTarget key={pluginDefinitionKey(row.plugin.instanceId, row.definition.definitionKey)} selected={isTarget(row)}>
+        <CapabilityTarget key={pluginDisplayKey(row.plugin, row.definition.definitionKey)} selected={isTarget(row)}>
             <ManageRow
                 data-skill-name={row.definition.name}
                 name={row.definition.name}
                 onOpenName={() => openPluginSkill(row)}
                 description={row.definition.description}
-                badges={<>
-                    <PluginScopeTag scope={row.plugin.scope} />
-                    {row.plugin.enabledIntent.state === 'unknown' && <ManageRowTag>{t('settings.plugins.intent.unknown')}</ManageRowTag>}
-                </>}
+                badges={row.plugin.enabledIntent.state === 'unknown' && <ManageRowTag>{t('settings.plugins.intent.unknown')}</ManageRowTag>}
                 supporting={<>
+                    {separate.has(row.plugin.pluginId) && <PluginVariantHint plugin={row.plugin} />}
                     <CapabilityCode>{row.definition.invocationName ?? t('settings.plugins.invocationUnknown')}</CapabilityCode>
                     <PluginProviderLink plugin={row.plugin} workspaceId={tab} />
                 </>}

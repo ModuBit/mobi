@@ -100,6 +100,8 @@ export interface PluginSnapshot<T extends PluginInstance = PluginInstance> {
     inventory: PluginInventory<T>
     /** 内容修订只是轮次输入之一，仍须由调用方组合 CLI、信任、环境、凭据等修订。 */
     roundRevision(): string
+    /** 仅用于列表去重，不替代原安装实例，不参与进程装配。 */
+    displayGroupIds(): ReadonlyMap<string, string>
     /** 仅当前归属的已识别定义可读；已停用仍可从插件详情查看。 */
     readSkillDetail(instanceId: string, definitionKey: string): ParsedSkillDetail | undefined
     /** 原始声明留在 daemon 内；不展开变量、不构成可启动配置或启动许可。 */
@@ -397,6 +399,32 @@ function readUserPluginInventory(input: MarketplacePluginInventoryInput, include
         [configDir, pluginsDir, workspace, settingsRevision(settings, ids, markets)])
 }
 
+/** 只合并同一工作区的两种登记，且必须确认它们读取的是同版本的同一本地定义根。 */
+function displayGroups(instances: readonly PluginInstance[], roots: ReadonlyMap<string, string>, owned: ReadonlySet<string>) {
+    const candidates = new Map<string, PluginInstance[]>()
+    for (const instance of instances) {
+        const { instanceId, pluginId, scope, version, source, enabledIntent, gaps } = instance
+        if (!owned.has(instanceId) || source !== 'marketplace' || (scope !== 'project' && scope !== 'local') || !version || gaps.length) continue
+        const root = roots.get(instanceId)
+        if (!root) continue
+        // 定义扫描按同一根及读取方式复用快照，正文和私有 MCP 配置也相同；路径不出 daemon。
+        const key = canonical([pluginId, version, root, instance.definitionSource, enabledIntent.state])
+        const group = candidates.get(key)
+        if (group) group.push(instance)
+        else candidates.set(key, [instance])
+    }
+    const ids = new Map<string, string>()
+    for (const group of candidates.values()) {
+        if (group.length !== 2) continue
+        const local = group.find(instance => instance.scope === 'local')
+        const project = group.find(instance => instance.scope === 'project')
+        if (!local || !project) continue
+        ids.set(project.instanceId, local.instanceId)
+        ids.set(local.instanceId, local.instanceId)
+    }
+    return ids
+}
+
 /** 统一收口归属投影、内部数据与轮次哈希；原定义和路径只在闭包里。 */
 function createInventoryScan() {
     const instances: PluginInstance[] = []
@@ -423,6 +451,7 @@ function createInventoryScan() {
             return {
                 inventory: { instances, ownedInstanceIds, diagnostics },
                 roundRevision: () => revision,
+                displayGroupIds: () => displayGroups(instances, roots, new Set(ownedInstanceIds)),
                 readSkillDetail(instanceId, definitionKey) {
                     if (!ownedInstanceIds.includes(instanceId)) return undefined
                     const root = roots.get(instanceId)

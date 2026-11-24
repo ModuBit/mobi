@@ -132,11 +132,16 @@ export function createMcpRoutes(
         c.json(scanInventoryWithWarnings(scanRoots(), view))))
 
     app.get('/plugins', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, (_engine, view) => {
-        const { instances, ownedInstanceIds, diagnostics } = readPluginsForView(scanRoots(), view).inventory
+        const snapshot = readPluginsForView(scanRoots(), view)
+        const { instances, ownedInstanceIds, diagnostics } = snapshot.inventory
         const owned = new Set(ownedInstanceIds)
+        const groups = snapshot.displayGroupIds()
         // 同步、会话注入等非管辖来源不算读取失败；真正的缺口只下发汇总标记。
         const incomplete = diagnostics.some(issue => issue.reason !== 'unsupported-source')
-        const visible = instances.filter(instance => owned.has(instance.instanceId))
+        const visible = instances.filter(instance => owned.has(instance.instanceId)).map(instance => {
+            const displayGroupId = groups.get(instance.instanceId)
+            return displayGroupId ? { ...instance, displayGroupId } : instance
+        })
         return c.json(PluginListResponseSchema.parse({ instances: visible, ...(incomplete && { incomplete: true }) }))
     }))
 

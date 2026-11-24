@@ -26,6 +26,8 @@ export const PluginListResponseSchema = z.object({
     incomplete: z.literal(true).optional(),
     instances: z.array(z.object({
         instanceId: z.string(),
+        /** 同视角下已确认读取同一份定义的安装；只用于合并展示，不用于详情或运行观测。 */
+        displayGroupId: z.string().optional(),
         pluginId: z.string(),
         source: z.enum(['marketplace', 'skills-dir', 'bundled']),
         scope: z.enum(MCP_SERVER_SCOPES),
