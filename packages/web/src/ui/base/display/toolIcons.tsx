@@ -21,7 +21,7 @@
  */
 
 import type { CSSProperties, ComponentType, ReactNode } from 'react'
-import { CalendarClock, CheckCheck, FolderGit2, LineSquiggle, UserRoundX } from 'lucide-react'
+import { CalendarClock, CheckCheck, ClipboardList, Database, Eye, FolderGit2, LineSquiggle, Search, UserRoundX, Users, Workflow } from 'lucide-react'
 import {
     RocketOutlined,
     TeamOutlined,
@@ -86,10 +86,18 @@ export const TOOL_ICON_MAP: Record<string, ComponentType<{ style?: CSSProperties
     Skill: ApiOutlined,
     EnterWorktree: FolderGit2,
     ExitWorktree: FolderGit2,
+    Monitor: Eye,
+    Workflow: Workflow,
+    ToolSearch: Search,
+    ListAgents: Users,
+    EnterPlanMode: ClipboardList,
+    ListMcpResourcesTool: Database,
+    ReadMcpResourceTool: Database,
+    ReadMcpResourceDirTool: Database,
 }
 
 /** Lucide 图标工具名 */
-export const LUCIDE_TOOL_NAMES = new Set(['TaskList', 'TaskGet', 'TaskOutput', 'TaskStop', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'EnterWorktree', 'ExitWorktree', 'TeamDelete'])
+export const LUCIDE_TOOL_NAMES = new Set(['TaskList', 'TaskGet', 'TaskOutput', 'TaskStop', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'EnterWorktree', 'ExitWorktree', 'TeamDelete', 'Monitor', 'Workflow', 'ToolSearch', 'ListAgents', 'EnterPlanMode', 'ListMcpResourcesTool', 'ReadMcpResourceTool', 'ReadMcpResourceDirTool'])
 
 /**
  * 根据工具名返回对应的图标。

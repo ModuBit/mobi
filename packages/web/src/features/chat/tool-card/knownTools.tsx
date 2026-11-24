@@ -538,6 +538,79 @@ export const knownTools: Record<string, {
             return action ? `Exit worktree (${action})` : 'Exit worktree'
         },
         minimal: true
+    },
+    // ── CC 新工具族（Monitor/Workflow/延迟检索/MCP 资源）——注册兜底前先查
+    // CC 工具的 input schema，subtitle 只捞人话字段（description/uri），不捞 command 脚本
+    Monitor: {
+        icon: () => renderToolIcon('Monitor'),
+        // input.description 是挂监听时写的一句话（如 "errors in deploy.log"），比 command 脚本可读
+        title: (opts) => getInputStringAny(opts.input, ['description']) ?? 'Monitor',
+        minimal: true
+    },
+    Workflow: {
+        icon: () => renderToolIcon('Workflow'),
+        title: (opts) => {
+            const name = getInputStringAny(opts.input, ['name'])
+            const title = getInputStringAny(opts.input, ['title'])
+            if (title && name && title !== name) return `${title} (${name})`
+            if (title) return title
+            if (name) return `Workflow: ${name}`
+            return 'Workflow'
+        },
+        subtitle: (opts) => {
+            const description = getInputStringAny(opts.input, ['description'])
+            return description ? truncate(description, 120) : null
+        },
+        minimal: true
+    },
+    ToolSearch: {
+        icon: () => renderToolIcon('ToolSearch'),
+        title: (opts) => {
+            const query = getInputStringAny(opts.input, ['query'])
+            return query ? `ToolSearch(${truncate(query, 60)})` : 'ToolSearch'
+        },
+        minimal: true
+    },
+    ListAgents: {
+        icon: () => renderToolIcon('ListAgents'),
+        title: () => 'List agents',
+        minimal: true
+    },
+    EnterPlanMode: {
+        icon: () => renderToolIcon('EnterPlanMode'),
+        title: () => 'Plan mode',
+        minimal: true
+    },
+    CronList: {
+        icon: () => renderToolIcon('CronList'),
+        title: () => 'Cron list',
+        minimal: true
+    },
+    ListMcpResourcesTool: {
+        icon: () => renderToolIcon('ListMcpResourcesTool'),
+        title: (opts) => {
+            const server = getInputStringAny(opts.input, ['server'])
+            return server ? `MCP resources (${server})` : 'MCP resources'
+        },
+        minimal: true
+    },
+    ReadMcpResourceTool: {
+        icon: () => renderToolIcon('ReadMcpResourceTool'),
+        title: (opts) => {
+            const uri = getInputStringAny(opts.input, ['uri'])
+            return uri ? `MCP resource: ${truncate(uri, 60)}` : 'Read MCP resource'
+        },
+        subtitle: (opts) => getInputStringAny(opts.input, ['server']),
+        minimal: true
+    },
+    ReadMcpResourceDirTool: {
+        icon: () => renderToolIcon('ReadMcpResourceDirTool'),
+        title: (opts) => {
+            const uri = getInputStringAny(opts.input, ['uri'])
+            return uri ? `MCP dir: ${truncate(uri, 60)}` : 'List MCP directory'
+        },
+        subtitle: (opts) => getInputStringAny(opts.input, ['server']),
+        minimal: true
     }
 }
 
