@@ -30,8 +30,7 @@ import { App, theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import { Plus, X } from 'lucide-react'
-import type { McpServerInfo } from '@mobi/shared'
-import { extractHttpDetail, mcpWriteTarget } from '@mobi/shared'
+import { extractHttpDetail, McpEditRecoverySchema, mcpWriteTarget, type McpEditRecovery, type McpServerInfo } from '@mobi/shared'
 import { useMcpCreate, useMcpEdit } from '@/core/data/hooks/queries/useMcp'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
@@ -241,8 +240,10 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
     /** 校验错误展示开关：errors 是 draft 的纯派生（提交过一次才亮——输入过程实时消错，不留 stale 快照） */
     const [showErrors, setShowErrors] = useState(false)
     const errors: McpFormErrors = showErrors ? validateDraft(draft) : {}
-    /** daemon 400/502 透传（CLI stderr 原文，与终端一致） */
-    const [submitError, setSubmitError] = useState<string | null>(null)
+    /** CLI 错误就地展示，结构化恢复状态决定下一步是否仍可编辑。 */
+    const [submitError, setSubmitError] = useState<{ message: string; recovery?: McpEditRecovery } | null>(null)
+    const recovery = submitError?.recovery
+    const needsRecovery = recovery === 'missing' || recovery === 'conflict' || recovery === 'unknown'
     /** JSON → 表单切换被拦的提示（合法 JSON 但表单不可表达） */
     const [switchError, setSwitchError] = useState<string | null>(null)
     const [phase, setPhase] = useState<'edit' | 'confirm'>('edit')
@@ -306,7 +307,11 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
             // scope/视角策略经 mcpWriteTarget 单源投影（写目标策略随入口演进只改 shared 一处）
             const target = mcpWriteTarget(server ?? 'new', viewId)
             if (isEdit && server) {
-                await editMutation.mutateAsync({ name: server.name, request: draftToEditRequest(draft, target.scope, target.workspaceId), viewId: target.cacheViewId })
+                await editMutation.mutateAsync({
+                    name: server.name,
+                    request: { ...draftToEditRequest(draft, target.scope, target.workspaceId), expectedConfig: server.config },
+                    viewId: target.cacheViewId,
+                })
                 message.success(t('settings.mcp.toastSaved'))
             } else {
                 await createMutation.mutateAsync({ request: draftToCreateRequest(draft, target.scope, target.workspaceId), viewId: target.cacheViewId })
@@ -314,7 +319,25 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
             }
             onClose()
         } catch (error) {
-            setSubmitError(extractHttpDetail(error) ?? t('settings.mcp.toastFailed'))
+            const response = (error as { response?: { data?: { editRecovery?: unknown } } } | null)?.response?.data
+            const parsed = McpEditRecoverySchema.safeParse(response?.editRecovery)
+            setSubmitError({ message: extractHttpDetail(error) ?? t('settings.mcp.toastFailed'), recovery: parsed.data })
+        }
+    }
+
+    /** 只在精确目标确认缺失时提供恢复；新增原定义不会覆盖外部后来添加的同名配置。 */
+    const restoreOriginal = async () => {
+        if (!server || recovery !== 'missing') return
+        const target = mcpWriteTarget(server, viewId)
+        try {
+            await createMutation.mutateAsync({
+                request: { mode: 'json', name: server.name, scope: target.scope, workspaceId: target.workspaceId, json: server.config },
+                viewId: target.cacheViewId,
+            })
+            message.success(t('settings.mcp.editConfirm.restored'))
+            onClose()
+        } catch (error) {
+            setSubmitError({ message: extractHttpDetail(error) ?? t('settings.mcp.toastFailed'), recovery: 'missing' })
         }
     }
 
@@ -345,18 +368,25 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                 width={520}
                 body={(
                     <FieldStack>
-                        <HintText $token={token}>{t('settings.mcp.editConfirm.warning')}</HintText>
-                        {submitError && <ErrorText $token={token}>{submitError}</ErrorText>}
+                        {!needsRecovery && <HintText $token={token}>{t('settings.mcp.editConfirm.warning')}</HintText>}
+                        {submitError && <ErrorText $token={token}>{submitError.message}</ErrorText>}
                     </FieldStack>
                 )}
                 footer={(
                     <>
-                        <Button variant="secondary" disabled={isPending} onClick={() => { setSubmitError(null); setPhase('edit') }}>
-                            {t('settings.mcp.editConfirm.back')}
+                        <Button variant="secondary" disabled={isPending} onClick={needsRecovery ? onClose : () => { setSubmitError(null); setPhase('edit') }}>
+                            {needsRecovery ? t('common.close') : t('settings.mcp.editConfirm.back')}
                         </Button>
-                        <Button variant="danger" loading={isPending} onClick={runMutation} data-testid="mcp-edit-confirm">
-                            {t('settings.mcp.editConfirm.confirm')}
-                        </Button>
+                        {recovery === 'missing' && (
+                            <Button variant="primary" loading={isPending} onClick={restoreOriginal}>
+                                {t('settings.mcp.editConfirm.restore')}
+                            </Button>
+                        )}
+                        {!needsRecovery && (
+                            <Button variant="danger" loading={isPending} onClick={runMutation} data-testid="mcp-edit-confirm">
+                                {t('settings.mcp.editConfirm.confirm')}
+                            </Button>
+                        )}
                     </>
                 )}
             />
@@ -506,7 +536,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                 </>
             )}
 
-            {submitError && <ErrorText $token={token}>{submitError}</ErrorText>}
+            {submitError && <ErrorText $token={token}>{submitError.message}</ErrorText>}
         </FieldStack>
     )
 

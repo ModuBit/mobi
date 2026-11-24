@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
+import type { McpLoginPastebackRequest, McpOAuthFlowStatus } from '@mobi/shared'
 import { useMemo } from 'react'
 import axios, { type AxiosInstance, type AxiosError } from 'axios'
-import type { Session, DecryptedMessage, MessagesResponse, DaemonStatus, ListDirectoryResponse, ListFilesResponse, Workspace, WorkspaceFolder, WorkspaceSessionsResponse, ArchivedSessionsPage, ArchivedBatchResponse, ArchivedBatchItemResult } from './types'
+import type { Session, DecryptedMessage, MessagesResponse, DaemonStatus, ListDirectoryResponse, ListFilesResponse, PluginInventoryResponse, Workspace, WorkspaceFolder, WorkspaceSessionsResponse, ArchivedSessionsPage, ArchivedBatchResponse, ArchivedBatchItemResult } from './types'
 import type { RedactedMemorySettings, MemorySettingsSubmission, MemoryEndpointCheckResult, RedactedTelemetrySettings, TelemetrySettingsSubmission, MapSettingsSubmission, MapSettingsView, PermissionAnnotations, PermissionAnswers, PermissionMode, PermissionUpdate, RedactedWebToolsConfig, WebToolsConfigSubmission, WebToolProviderId, StopKind, UserMessageContent, ClearableRuntimeStateField, DiffTarget, ReviewActionResult, ReviewCommitsResult, ReviewContentsResult, ReviewFilesResult, ReviewOverview, ReviewPatchResult, UiMessageOrigin, WorktreeListResponse, MergeBackResult, MergeBackRequest, DiscardResult, DeleteSessionResponse, SkillListResponse, SkillInfo, BundledSkillsResponse, SkillDetailResponse, SkillAvailableResponse, SkillRegistrySearchResponse, SkillUpdateCheckResponse, McpServerListResponse, McpStatusResponse, McpServerCreateRequest, McpServerEditRequest, McpServerRemoveRequest, McpServerWriteResponse, McpAuthenticateResponse, McpLoginStartResponse } from '@mobi/shared'
 import type { ReadFileMetaResponse } from '@mobi/shared/fileMeta'
 import { encodeArchivedWorkspaceId } from '@mobi/shared'
@@ -514,6 +515,12 @@ export function createMobiApi() {
             bundled: () => client.get<BundledSkillsResponse>('/api/skills/bundled'),
         },
 
+        // 插件安装与定义：同一视角由 Skills、MCP、Plugins 共用，不触发拨测。
+        plugins: {
+            list: (workspaceId: string, signal?: AbortSignal) =>
+                client.get<PluginInventoryResponse>('/api/plugins', { params: { workspaceId }, signal }),
+        },
+
         // MCP 管理页（mcp-mgmt 票 01 读面 / 票 02 拨测状态 / 票 04 写面接线）
         mcp: {
             // 配置清单（global=个人视角 + 系统名单尾部恒量追加；workspaceId=该项目
@@ -538,18 +545,18 @@ export function createMobiApi() {
                 client.post<McpServerWriteResponse>(`/api/mcp/servers/${encodeURIComponent(name)}/remove`, request),
             edit: (name: string, request: McpServerEditRequest) =>
                 client.post<McpServerWriteResponse>(`/api/mcp/servers/${encodeURIComponent(name)}/edit`, request),
-            // OAuth 发起（票 08）：daemon spawn probe 会话 + mcpAuthenticate → authUrl
-            // 交新窗口打开；失败（SDK 控制请求 reject）→ 502，调用方降级方案 C
-            authenticate: (name: string, workspaceId?: string) =>
-                client.post<McpAuthenticateResponse>(`/api/mcp/servers/${encodeURIComponent(name)}/authenticate`, { workspaceId }),
-            // 清除授权（mcpClearAuth logout 语义）
+            authenticate: (name: string, workspaceId?: string, signal?: AbortSignal) =>
+                client.post<McpAuthenticateResponse>(`/api/mcp/servers/${encodeURIComponent(name)}/authenticate`, { workspaceId }, { signal, timeout: 35_000 }),
+            oauthFlowStatus: (flowId: string, signal?: AbortSignal) =>
+                client.get<McpOAuthFlowStatus>(`/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`, { signal }),
+            cancelOAuthFlow: (flowId: string) =>
+                client.delete<{ ok: true }>(`/api/mcp/oauth/flows/${encodeURIComponent(flowId)}`, { timeout: 5_000 }),
             clearAuth: (name: string) =>
                 client.post<{ ok: true }>(`/api/mcp/servers/${encodeURIComponent(name)}/clear-auth`, {}),
-            // 方案 C 兜底：`claude mcp login --no-browser` → 授权 URL；用户粘贴回调 URL 回填
-            loginStart: (name: string, workspaceId?: string) =>
-                client.post<McpLoginStartResponse>(`/api/mcp/servers/${encodeURIComponent(name)}/login`, { workspaceId }),
-            loginPasteback: (name: string, callbackUrl: string, workspaceId?: string) =>
-                client.post<{ ok: true }>(`/api/mcp/servers/${encodeURIComponent(name)}/login/pasteback`, { callbackUrl, workspaceId }),
+            loginStart: (name: string, workspaceId?: string, signal?: AbortSignal) =>
+                client.post<McpLoginStartResponse>(`/api/mcp/servers/${encodeURIComponent(name)}/login`, { workspaceId }, { signal, timeout: 35_000 }),
+            loginPasteback: (name: string, request: McpLoginPastebackRequest, signal?: AbortSignal) =>
+                client.post<{ ok: true }>(`/api/mcp/servers/${encodeURIComponent(name)}/login/pasteback`, request, { signal, timeout: 65_000 }),
         },
 
         // Host / daemon（单机：daemon 即宿主；机器列表这一层随 machine 概念移除退场）

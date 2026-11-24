@@ -51,6 +51,7 @@ const SOURCE_TAG_KEY: Record<SkillSource, string> = {
 }
 
 export interface SkillRowProps {
+    supporting?: React.ReactNode
     skill: SkillInfo
     /** 启停回调（仅 overrideable 行传入）；未传 = 只读行无开关 */
     onToggle?: (enabled: boolean) => void
@@ -60,7 +61,7 @@ export interface SkillRowProps {
     onOpen: () => void
 }
 
-export function SkillRow({ skill, onToggle, toggling = false, onOpen }: SkillRowProps) {
+export function SkillRow({ skill, onToggle, toggling = false, onOpen, supporting }: SkillRowProps) {
     const { token } = useToken()
     const { t } = useTranslation()
 
@@ -72,6 +73,7 @@ export function SkillRow({ skill, onToggle, toggling = false, onOpen }: SkillRow
         <ManageRow
             name={skill.name}
             description={skill.description}
+            supporting={supporting}
             // 生效态 off 整行弱化（遮蔽行保留对比度：它的可操作性与表象不同）
             opacity={off && !shadowed ? 0.55 : 1}
             interactive

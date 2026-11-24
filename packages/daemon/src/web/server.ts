@@ -90,8 +90,8 @@ function serveEmbeddedAsset(asset: EmbeddedWebAsset): Response {
  * 杀进程）只属于生产 daemon。
  */
 export interface WebAppAssembly {
-    /** MCP OAuth 流服务生命周期：装配层拿到句柄自行决定何时 start（stop 留待 daemon 关停接线） */
-    onMcpOAuthLifecycle?: (lifecycle: McpRoutesAssembly['oauth']) => void
+    /** 测试可接管生命周期；生产由 startWebServer 持有。 */
+    onMcpLifecycle?: (lifecycle: McpRoutesAssembly['lifecycle']) => void
 }
 
 export function createWebApp(options: WebAppDeps, assembly: WebAppAssembly = {}): Hono<WebAppEnv> {
@@ -175,7 +175,7 @@ export function createWebApp(options: WebAppDeps, assembly: WebAppAssembly = {})
     const mcp = createMcpRoutes(options.getSyncEngine, options.mcp)
     app.route('/api', mcp.app)
     // 服务生命周期交装配层（不传即不触发——测试装配不扫盘）
-    assembly.onMcpOAuthLifecycle?.(mcp.oauth)
+    assembly.onMcpLifecycle?.(mcp.lifecycle)
     app.route('/api', createWorktreesRoutes(options))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
     app.route('/api', createPermissionsRoutes(options.getSyncEngine))
@@ -337,17 +337,13 @@ export function startHostServer(options: {
 
 export async function startWebServer(options: WebAppDeps & {
     socketEngine: SocketEngine
-}): Promise<BunServer<WebSocketData>> {
+}): Promise<{ stop(): Promise<void> }> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
-    // spread 透传（架构深化候选①）：字段清单不手抄——WebAppDeps 加字段自动到达
-    // createWebApp，漏字段由类型约束在编译期暴露（getWarmOnOpen 漏抄前科的根治）
     const { socketEngine, ...appDeps } = options
+    const lifecycle: { mcp?: McpRoutesAssembly['lifecycle'] } = {}
     const app = createWebApp({ ...appDeps, embeddedAssetMap }, {
-        // MCP OAuth 流服务生命周期接线（daemon web 装配期，唯一生产路径）：显式 start
-        // 启动孤儿清扫保险层。不放进 createWebApp——路由测试（setupTestApp）直构 app，
-        // 不能连带扫盘/杀进程；stop 的 daemon 关停接线留待后续。
-        onMcpOAuthLifecycle: lifecycle => lifecycle.start(),
+        onMcpLifecycle: mcp => { lifecycle.mcp = mcp },
     })
 
     const socketHandler = options.socketEngine.handler()
@@ -368,8 +364,15 @@ export async function startWebServer(options: WebAppDeps & {
         }
     })
 
+    // 监听成功后才执行孤儿清理；纯路由测试不触发此副作用。
+    lifecycle.mcp?.start()
     daemonLogger.info(`[Web] Mobi Daemon listening on ${configuration.listenHost}:${configuration.listenPort}`)
     daemonLogger.info(`[Web] public URL: ${configuration.publicUrl}`)
 
-    return server
+    return {
+        async stop() {
+            const stopping = lifecycle.mcp?.stop()
+            await Promise.all([server.stop(true), stopping])
+        },
+    }
 }

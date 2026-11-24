@@ -141,18 +141,28 @@ export interface McpServerDetailProps {
     status?: McpStatusRow
     /** 写面操作区（票 05 经行注入：编辑 / 删除；可写行才传） */
     actions?: ReactNode
+    provider?: ReactNode
+    runtimeName?: string | null
 }
 
-export function McpServerDetail({ server, status, actions }: McpServerDetailProps) {
+export function McpServerDetail({ server, status, actions, provider, runtimeName }: McpServerDetailProps) {
     const { token } = useToken()
     const { t } = useTranslation()
 
     const configRows = configEchoRows(server.config)
-    const tools = status?.tools
+    const tools = status?.status === 'connected' ? status.tools : undefined
     const pendingApproval = server.approval === 'pending' || server.approval === 'rejected'
 
     return (
         <Panel $token={token} data-testid="mcp-server-detail">
+            {server.plugin && (
+                <Section>
+                    <SectionLabel $token={token}>{t('settings.mcp.detail.runtimeName')}</SectionLabel>
+                    <ConfigValue as="code" $token={token} style={{ textAlign: 'start' }}>{runtimeName ?? t('settings.plugins.invocationUnknown')}</ConfigValue>
+                    <HintText $token={token}>{t('settings.mcp.pluginReadOnly')}</HintText>
+                    {provider}
+                </Section>
+            )}
             {status?.error && (
                 <Section>
                     <SectionLabel $token={token}>{t('settings.mcp.detail.error')}</SectionLabel>
@@ -200,10 +210,12 @@ export function McpServerDetail({ server, status, actions }: McpServerDetailProp
                 </Section>
             )}
 
-            {tools && (
+            {(tools || status?.status === 'connected') && (
                 <Section>
                     <SectionLabel $token={token}>{t('settings.mcp.detail.tools')}</SectionLabel>
-                    {tools.length > 0 ? (
+                    {!tools ? (
+                        <HintText $token={token}>{t('settings.mcp.detail.toolsUnknown')}</HintText>
+                    ) : tools.length > 0 ? (
                         tools.map(tool => (
                             <ToolItem key={tool.name}>
                                 <ToolName $token={token}>{tool.name}</ToolName>

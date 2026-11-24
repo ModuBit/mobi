@@ -29,7 +29,9 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
+import type { McpServerInfo } from '@mobi/shared'
 import {
+    alignStatusRows,
     configFingerprint,
     createMcpStatusService,
     type McpProbeView,
@@ -74,6 +76,39 @@ describe('configFingerprint（三档文件内容指纹）', () => {
     })
 })
 
+describe('插件拨测结果归属', () => {
+    const name = 'plugin:fixture:service'
+    const target: McpServerInfo = {
+        name, scope: 'user', transport: 'http', config: {}, approval: null, conflictScopes: [],
+        plugin: { id: 'fixture@market', instanceId: 'fixture-install', definitionKey: 'service', displayName: 'Fixture', serverName: 'service', enabled: true },
+    }
+
+    test('旧 SDK 缺来源的 dynamic 行不能证明插件归属', () => {
+        expect(alignStatusRows([{ name, scope: 'dynamic', status: 'connected', tools: [] }], [target])).toEqual([])
+    })
+
+    test('插件的底层错误不随连接状态透出请求内容', () => {
+        expect(alignStatusRows([{
+            name, source: 'plugin', scope: 'dynamic', status: 'failed',
+            error: 'Failed: https://fixture.invalid/mcp?secret=synthetic-fixture',
+        }], [target])).toEqual([{ name, scope: 'user', pluginInstanceId: 'fixture-install', status: 'failed' }])
+    })
+
+    test('明确来自托管或其他归属的普通服务不回填同名行', () => {
+        const ordinary: McpServerInfo = { ...target, name: 'plain', plugin: undefined }
+        expect(alignStatusRows([
+            { name: 'plain', source: 'enterprise', scope: 'user', status: 'connected', tools: [] },
+            { name: 'plain', source: 'project', scope: 'project', status: 'connected', tools: [] },
+            { name: 'plain', scope: 'claudeai', status: 'connected', tools: [] },
+        ], [ordinary])).toEqual([])
+    })
+
+    test('多个安装实例命中同一运行时名时不猜测归属', () => {
+        const second: McpServerInfo = { ...target, plugin: { ...target.plugin!, id: 'fixture@second-market', instanceId: 'second-install' } }
+        expect(alignStatusRows([{ name, source: 'plugin', scope: 'dynamic', status: 'connected', tools: [] }], [target, second])).toEqual([])
+    })
+})
+
 describe('createMcpStatusService — cwd 选择规则', () => {
     let fixture: ReturnType<typeof makeFixture>
     const seenCwds: string[] = []
@@ -98,7 +133,7 @@ describe('createMcpStatusService — cwd 选择规则', () => {
     test('workspace 视角 → 拨测 cwd = workspace 自身目录（用户目录用后不动）', async () => {
         const svc = makeService()
         const view: McpProbeView = { kind: 'workspace', path: fixture.wsDir }
-        expect(await svc.getStatus(view)).toEqual({ phase: 'pending' })
+        expect(await svc.getStatus(view)).toEqual({ phase: 'pending', servers: [] })
         await settle()
         expect(await svc.getStatus(view)).toMatchObject({ phase: 'resolved' })
         expect(seenCwds).toEqual([fixture.wsDir])
@@ -107,7 +142,7 @@ describe('createMcpStatusService — cwd 选择规则', () => {
 
     test('global 视角 → 拨测 cwd = $TMPDIR/mobi-probe-mcp-<pid> 托管目录，用完即删', async () => {
         const svc = makeService()
-        expect(await svc.getStatus({ kind: 'global' })).toEqual({ phase: 'pending' })
+        expect(await svc.getStatus({ kind: 'global' })).toEqual({ phase: 'pending', servers: [] })
         await settle()
         const resolved = await svc.getStatus({ kind: 'global' })
         expect(resolved.phase).toBe('resolved')
@@ -185,6 +220,208 @@ describe('createMcpStatusService — 缓存与拨测流转', () => {
         expect(probeCount).toBe(1)
     })
 
+    test('同一进程等待目标首次出现并达到终态，无关 pending 不拖住本轮', async () => {
+        fixture = makeFixture()
+        let opened = 0
+        let closed = 0
+        const samples: (() => void)[] = []
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            sampleIntervalMs: 0,
+            openProbe: async () => {
+                opened++
+                const results: McpServerStatus[][] = [
+                    [],
+                    [{ name: 'user-srv', status: 'pending' }],
+                    [{ name: 'user-srv', status: 'connected' }],
+                    [{ name: 'user-srv', status: 'connected', tools: [] }, { name: 'unrelated', status: 'pending' }],
+                ]
+                return {
+                    sample: () => new Promise(resolve => { samples.push(() => resolve(results.shift()!)) }),
+                    close: () => { closed++ },
+                }
+            },
+        })
+        const view: McpProbeView = { kind: 'global' }
+        expect((await svc.getStatus(view)).phase).toBe('pending')
+        for (const i of [0, 1, 2, 3]) {
+            await Bun.sleep(5)
+            expect((await svc.getStatus(view)).phase).toBe('pending')
+            samples[i]!()
+        }
+        await settle()
+        expect(await svc.getStatus(view)).toMatchObject({ phase: 'resolved', servers: [{ name: 'user-srv', status: 'connected', tools: [] }] })
+        expect([opened, closed]).toEqual([1, 1])
+    })
+
+    test('旧轮尚在回收时，同视角替代轮等待，关停也等待实际回收', async () => {
+        fixture = makeFixture()
+        const firstClosing = Promise.withResolvers<void>()
+        const firstClosed = Promise.withResolvers<void>()
+        const secondClosing = Promise.withResolvers<void>()
+        const secondClosed = Promise.withResolvers<void>()
+        const secondStarted = Promise.withResolvers<void>()
+        let opened = 0
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            openProbe: async () => {
+                const first = ++opened === 1
+                if (!first) secondStarted.resolve()
+                return {
+                    sample: () => new Promise(() => {}),
+                    close: () => {
+                        ;(first ? firstClosing : secondClosing).resolve()
+                        return (first ? firstClosed : secondClosed).promise
+                    },
+                }
+            },
+        })
+        const view: McpProbeView = { kind: 'global' }
+        await svc.getStatus(view)
+        svc.invalidate(view)
+        await svc.getStatus(view)
+        await firstClosing.promise
+        expect(opened).toBe(1)
+        firstClosed.resolve()
+        await secondStarted.promise
+        const stopped = Promise.resolve(svc.stop())
+        await secondClosing.promise
+        const marker = Symbol('still closing')
+        expect(await Promise.race([stopped, Promise.resolve(marker)])).toBe(marker)
+        await expect(svc.getStatus(view)).rejects.toThrow()
+        secondClosed.resolve()
+        await stopped
+    })
+
+    test('等待旧轮关闭超过预算，替代轮独立终态且不再启动', async () => {
+        fixture = makeFixture()
+        const closing = Promise.withResolvers<void>()
+        const closed = Promise.withResolvers<void>()
+        let opened = 0
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            probeTimeoutMs: 50,
+            openProbe: async () => {
+                opened++
+                return { sample: () => new Promise(() => {}), close: () => { closing.resolve(); return closed.promise } }
+            },
+        })
+        const view: McpProbeView = { kind: 'global' }
+        try {
+            await svc.getStatus(view)
+            svc.invalidate(view)
+            await closing.promise
+            expect((await svc.getStatus(view)).phase).toBe('pending')
+            await Bun.sleep(100)
+            expect(await svc.getStatus(view)).toMatchObject({ phase: 'error', error: '等待拨测启动超时' })
+            closed.resolve()
+            await settle()
+            expect(opened).toBe(1)
+        } finally {
+            closed.resolve()
+            await svc.stop()
+        }
+    })
+
+    test('等待启动期间配置已被撤销，不开旧轮进程', async () => {
+        fixture = makeFixture()
+        const opening = Promise.withResolvers<void>()
+        const resume = Promise.withResolvers<void>()
+        const finished = Promise.withResolvers<void>()
+        const started: string[] = []
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            openProbe: async (_cwd, _signal, launch) => {
+                opening.resolve()
+                await resume.promise
+                try {
+                    launch.verifyBeforeSpawn()
+                    started.push('started')
+                    return { sample: async () => [], close: () => {} }
+                } finally { finished.resolve() }
+            },
+        })
+        try {
+            await svc.getStatus({ kind: 'global' })
+            await opening.promise
+            writeFileSync(fixture.claudeJsonPath, JSON.stringify({ mcpServers: {} }))
+            resume.resolve()
+            await finished.promise
+            expect(started).toEqual([])
+        } finally {
+            resume.resolve()
+            await svc.stop()
+        }
+    })
+
+    test('工厂在取消后才交付的进程必须关闭，且不能进行采样', async () => {
+        fixture = makeFixture()
+        let sampled = 0
+        const sample = async () => { sampled++; return [] }
+        const opened = Promise.withResolvers<{ sample: typeof sample; close(): void }>()
+        let closed = 0
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            openProbe: () => opened.promise,
+        })
+        await svc.getStatus({ kind: 'global' })
+        const stopping = svc.stop()
+        opened.resolve({ sample, close: () => { closed++ } })
+        await stopping
+        expect(closed).toBe(1)
+        expect(sampled).toBe(0)
+    })
+
+    test('控制请求不返回 → 截止时标记未确定并释放进程', async () => {
+        fixture = makeFixture()
+        let closed = 0
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            probeTimeoutMs: 20,
+            openProbe: async () => ({ sample: () => new Promise(() => {}), close: () => { closed++ } }),
+        })
+        const view: McpProbeView = { kind: 'global' }
+        await svc.getStatus(view)
+        await Bun.sleep(60)
+        expect(await svc.getStatus(view)).toMatchObject({ phase: 'resolved', servers: [{ name: 'user-srv', status: 'undetermined' }] })
+        expect(closed).toBe(1)
+    })
+
+    test('凭据变更显式失效、普通强刷复用；新配置不会被旧结果覆盖', async () => {
+        fixture = makeFixture()
+        const probes: ((rows: McpServerStatus[]) => void)[] = []
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            prober: () => new Promise(resolve => { probes.push(resolve) }),
+        })
+        const view: McpProbeView = { kind: 'global' }
+        await svc.getStatus(view)
+        await svc.getStatus(view, { refresh: true })
+        expect(probes).toHaveLength(1)
+        svc.invalidate(view)
+        await svc.getStatus(view)
+        await settle()
+        expect(probes).toHaveLength(2)
+        writeFileSync(fixture.claudeJsonPath, JSON.stringify({ mcpServers: { 'user-srv': { command: 'new-command' } } }))
+        await svc.getStatus(view)
+        await settle()
+        expect(probes).toHaveLength(3)
+        probes[2]!([{ name: 'user-srv', status: 'connected' }])
+        await settle()
+        probes[1]!([{ name: 'user-srv', status: 'failed' }])
+        probes[0]!([{ name: 'user-srv', status: 'needs-auth' }])
+        await settle()
+        expect(await svc.getStatus(view)).toMatchObject({ phase: 'resolved', servers: [{ status: 'connected' }] })
+        expect(probes).toHaveLength(3)
+    })
+
     test('配置指纹失效：claude.json / .mcp.json 任一变化 → 重拨', async () => {
         const svc = makeService()
         const wsView: McpProbeView = { kind: 'workspace', path: fixture.wsDir }
@@ -203,6 +440,107 @@ describe('createMcpStatusService — 缓存与拨测流转', () => {
         expect((await svc.getStatus({ kind: 'global' })).phase).toBe('pending')
         await settle()
         expect(probeCount).toBe(3)
+    })
+
+    test('插件状态用运行时名称和来源关联；禁用不拨，改声明后废弃旧快照', async () => {
+        fixture = makeFixture()
+        const plugins = join(fixture.claudeDir, 'plugins')
+        const installPath = join(plugins, 'cache', 'market', 'registry', '1.0.0')
+        mkdirSync(join(installPath, '.claude-plugin'), { recursive: true })
+        const write = (file: string, data: unknown) => writeFileSync(file, JSON.stringify(data))
+        const settings = join(fixture.claudeDir, 'settings.json')
+        const config = join(installPath, '.mcp.json')
+        write(join(plugins, 'installed_plugins.json'), { version: 2, plugins: { 'registry@market': [{ scope: 'user', installPath }] } })
+        write(join(installPath, '.claude-plugin', 'plugin.json'), { name: 'manifest' })
+        write(settings, { enabledPlugins: { 'registry@market': true } })
+        write(config, { only: { command: 'first' } })
+        let count = 0
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            prober: async () => {
+                count++
+                return [
+                    { name: 'plugin:manifest:only', scope: 'user', source: 'user', status: 'failed' },
+                    { name: 'plugin:manifest:only', scope: 'dynamic', source: 'plugin', status: 'connected', tools: [{ name: 'fixture_tool' }] },
+                ]
+            },
+        })
+        const view: McpProbeView = { kind: 'global' }
+        await svc.getStatus(view)
+        await settle()
+        const result = await svc.getStatus(view)
+        if (result.phase !== 'resolved') throw new Error('expected resolved')
+        const plugin = result.servers.find(row => row.pluginInstanceId)
+        expect(plugin).toMatchObject({
+            name: 'plugin:manifest:only', scope: 'user', pluginInstanceId: expect.any(String), status: 'connected', tools: [{ name: 'fixture_tool' }],
+        })
+        write(config, { only: { command: 'second' } })
+        expect((await svc.getStatus(view)).phase).toBe('pending')
+        expect(count).toBe(2)
+        await settle()
+        // 原始定义的 ${user_config.*} 占位符未改，但实际连接参数已经换了。
+        write(settings, { enabledPlugins: { 'registry@market': true }, pluginConfigs: { 'registry@market': { options: { token: 'synthetic' } } } })
+        expect((await svc.getStatus(view)).phase).toBe('pending')
+        expect(count).toBe(3)
+        await settle()
+        write(settings, { enabledPlugins: { 'registry@market': false } })
+        write(fixture.claudeJsonPath, {})
+        await svc.getStatus(view)
+        expect(await svc.getStatus(view)).toMatchObject({ phase: 'resolved', servers: [{ pluginInstanceId: plugin?.pluginInstanceId, status: 'disabled' }] })
+        expect(count).toBe(3)
+        svc.stop()
+    })
+
+    test('CLI 写运行元数据不会取消正在建立的连接或使结果失效', async () => {
+        const svc = makeService()
+        const view: McpProbeView = { kind: 'global' }
+        deferred = { resolve: () => {} }
+        await svc.getStatus(view)
+        const firstProbe = deferred.resolve
+        writeFileSync(fixture.claudeJsonPath, JSON.stringify({ mcpServers: { 'user-srv': { command: 'echo' } }, firstStartTime: Date.now(), pluginUsage: { test: 1 } }))
+        expect((await svc.getStatus(view)).phase).toBe('pending')
+        expect(probeCount).toBe(1)
+        firstProbe(probeRows())
+        await settle()
+        expect((await svc.getStatus(view)).phase).toBe('resolved')
+    })
+
+    test('上级目录的信任变更只使相关工作区旧轮失效', async () => {
+        const svc = makeService()
+        const global: McpProbeView = { kind: 'global' }
+        const view: McpProbeView = { kind: 'workspace', path: fixture.wsDir }
+        const userServers = { 'user-srv': { command: 'echo' } }
+        const writeTrust = (accepted: boolean) => writeFileSync(fixture.claudeJsonPath, JSON.stringify({
+            mcpServers: userServers,
+            projects: { [fixture.root]: { hasTrustDialogAccepted: accepted } },
+        }))
+        writeTrust(true)
+        await svc.getStatus(global)
+        await svc.getStatus(view)
+        await settle()
+        expect(probeCount).toBe(2)
+        writeTrust(false)
+        expect((await svc.getStatus(global)).phase).toBe('resolved')
+        expect((await svc.getStatus(view)).phase).toBe('pending')
+        await settle()
+        expect(probeCount).toBe(3)
+        await svc.stop()
+    })
+
+    test('外部重写本地凭据文件使旧轮失效，不需要重新检测', async () => {
+        const svc = makeService()
+        const view: McpProbeView = { kind: 'global' }
+        const credentials = join(fixture.claudeDir, '.credentials.json')
+        writeFileSync(credentials, '{"mcpOAuth":{"test":{"accessToken":"fixture-1"}}}')
+        await svc.getStatus(view)
+        await settle()
+        expect((await svc.getStatus(view)).phase).toBe('resolved')
+        writeFileSync(credentials, '{"mcpOAuth":{"test":{"accessToken":"fixture-2"}}}')
+        expect((await svc.getStatus(view)).phase).toBe('pending')
+        await settle()
+        expect(probeCount).toBe(2)
+        await svc.stop()
     })
 
     test('CLI 版本失效：版本探针变化 → 重拨', async () => {

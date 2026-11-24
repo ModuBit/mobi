@@ -38,9 +38,10 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { McpAuthenticateResult } from '@mobi/node-core/claudeSdk/types'
-import type { McpProbeView } from '../../../src/mcp/mcpProber'
+import type { McpConfigView } from '../../../src/mcp/mcpScanner'
 import { createMcpOAuthService, sweepOrphanProbeSessions } from '../../../src/mcp/mcpOAuth'
-import type { McpCliLoginProcess, McpOAuthProbeSession, LoginSessionFactory, OAuthSessionFactory } from '../../../src/mcp/mcpDeps'
+import type { McpOAuthDeps, McpCliLoginProcess, McpOAuthProbeSession, LoginSessionFactory, OAuthSessionFactory } from '../../../src/mcp/mcpDeps'
+import { spawnCliLoginProcess } from '../../../src/mcp/oauthProbeSession'
 
 /** 标准授权响应（票 07 实证形状） */
 const AUTH_RESULT: McpAuthenticateResult = {
@@ -155,13 +156,8 @@ function makeLoginSessionFactory(opts: { loginUrl?: string; readLoginUrlError?: 
 interface ServiceHarness {
     fakeNow: number
     probeRoot: string
-    refreshViews: McpProbeView[]
-    makeService(opts?: {
-        spawnSession?: OAuthSessionFactory
-        loginSpawn?: LoginSessionFactory
-        ttlMs?: number
-        sweepIntervalMs?: number
-    }): ReturnType<typeof createMcpOAuthService>
+    refreshViews: McpConfigView[]
+    makeService(opts?: Pick<McpOAuthDeps, 'spawnSession' | 'loginSpawn' | 'ttlMs' | 'sweepIntervalMs' | 'initTimeoutMs' | 'writeTimeoutMs'>): ReturnType<typeof createMcpOAuthService>
     cleanup(): void
 }
 
@@ -170,7 +166,7 @@ function makeHarness(): ServiceHarness {
     const fixtureRoot = mkdtempSync(join(tmpdir(), 'mobi-mcp-oauth-fx-'))
     const probeRoot = join(fixtureRoot, 'probe-root')
     mkdirSync(probeRoot, { recursive: true })
-    const refreshViews: McpProbeView[] = []
+    const refreshViews: McpConfigView[] = []
     const cleanupFns: Array<() => void> = []
 
     const harness: ServiceHarness = {
@@ -179,11 +175,10 @@ function makeHarness(): ServiceHarness {
         probeRoot,
         refreshViews,
         makeService(opts = {}) {
-            const defaults = opts.spawnSession ? {} : { spawnSession: makeSessionFactory().factory }
             const service = createMcpOAuthService({
-                ...defaults,
-                spawnSession: opts.spawnSession,
-                loginSpawn: opts.loginSpawn,
+                ...opts,
+                spawnSession: opts.spawnSession ?? makeSessionFactory().factory,
+                claudeExecutablePath: async () => '/test/claude',
                 callbackBaseUrl: 'http://daemon.test',
                 refreshStatus: view => refreshViews.push(view),
                 // fake 时钟注入（bun fake timers 不 patch Date.now，时钟与 timers 双轨推进）
@@ -215,8 +210,8 @@ async function advance(harness: ServiceHarness, ms: number): Promise<void> {
     for (let i = 0; i < 4; i++) await Promise.resolve()
 }
 
-const GLOBAL_VIEW: McpProbeView = { kind: 'global' }
-const WS_VIEW = (path: string): McpProbeView => ({ kind: 'workspace', path })
+const GLOBAL_VIEW: McpConfigView = { kind: 'global' }
+const WS_VIEW = (path: string): McpConfigView => ({ kind: 'workspace', path })
 
 /** 会话 / CLI 进程的被杀次数（「到期恰一次 dispose」不变量断言用） */
 function killCount(target: { calls: string[] }): number {
@@ -517,7 +512,7 @@ describe('createMcpOAuthService — 方案 C（CLI login paste-back）', () => {
     let harness: ServiceHarness
     afterEach(() => harness?.cleanup())
 
-    test('startCliLogin：CLI 参数与 cwd 正确（user scope 无 cwd；workspace 落目录）、返回授权 URL、条目登记', async () => {
+    test('startCliLogin：个人走中性 cwd、项目走工作区，返回绑定回填的 flowId', async () => {
         vi.useFakeTimers()
         harness = makeHarness()
         const wsDir = join(harness.probeRoot, '..', 'ws3')
@@ -528,7 +523,7 @@ describe('createMcpOAuthService — 方案 C（CLI login paste-back）', () => {
         const global = await service.startCliLogin('linear', GLOBAL_VIEW)
         expect(global.loginUrl).toBe('https://idp.test/authorize?x=1')
         expect(login.seenArgs[0]!.args).toEqual(['mcp', 'login', 'linear', '--no-browser'])
-        expect(login.seenArgs[0]!.cwd).toBeUndefined()
+        expect(login.seenArgs[0]!.cwd).toBe(join(harness.probeRoot, global.flowId))
 
         await service.startCliLogin('local-srv', WS_VIEW(wsDir))
         expect(login.seenArgs[1]!.cwd).toBe(wsDir)
@@ -540,12 +535,11 @@ describe('createMcpOAuthService — 方案 C（CLI login paste-back）', () => {
         const login = makeLoginSessionFactory()
         const service = harness.makeService({ loginSpawn: login.factory })
 
-        await service.startCliLogin('linear', GLOBAL_VIEW)
-        await service.submitCliLoginPasteback('linear', GLOBAL_VIEW, 'http://daemon.test/api/mcp/oauth/callback?code=pasted')
+        const { flowId } = await service.startCliLogin('linear', GLOBAL_VIEW)
+        await service.submitCliLoginPasteback('linear', GLOBAL_VIEW, flowId, 'http://daemon.test/api/mcp/oauth/callback?code=pasted')
         expect(login.processes[0]!.pastedUrl).toBe('http://daemon.test/api/mcp/oauth/callback?code=pasted')
         expect(harness.refreshViews).toEqual([GLOBAL_VIEW])
-        // 条目已清：再次 pasteback 报无流程
-        await expect(service.submitCliLoginPasteback('linear', GLOBAL_VIEW, 'http://x')).rejects.toThrow()
+        await expect(service.submitCliLoginPasteback('linear', GLOBAL_VIEW, flowId, 'http://x')).rejects.toThrow()
     })
 
     test('同 server 重复发起 → 旧 login 进程被杀；pasteback 无流程 → 报错不静默', async () => {
@@ -558,7 +552,7 @@ describe('createMcpOAuthService — 方案 C（CLI login paste-back）', () => {
         await service.startCliLogin('linear', GLOBAL_VIEW)
         expect(login.processes[0]!.calls).toContain('kill')
 
-        await expect(service.submitCliLoginPasteback('nope', GLOBAL_VIEW, 'http://x')).rejects.toThrow()
+        await expect(service.submitCliLoginPasteback('nope', GLOBAL_VIEW, 'unknown', 'http://x')).rejects.toThrow()
     })
 
     test('CLI login 失败（读不到授权 URL）→ 抛错 + 无条目残留', async () => {
@@ -569,7 +563,7 @@ describe('createMcpOAuthService — 方案 C（CLI login paste-back）', () => {
 
         await expect(service.startCliLogin('nope', GLOBAL_VIEW)).rejects.toThrow()
         expect(login.processes[0]!.calls).toContain('kill')
-        await expect(service.submitCliLoginPasteback('nope', GLOBAL_VIEW, 'http://x')).rejects.toThrow()
+        await expect(service.submitCliLoginPasteback('nope', GLOBAL_VIEW, 'unknown', 'http://x')).rejects.toThrow()
     })
 })
 
@@ -593,6 +587,205 @@ describe('createMcpOAuthService — 清除授权（mcpClearAuth）', () => {
         // 短命会话托管产物不残留
         expect(readdirSync(harness.probeRoot)).toHaveLength(0)
     })
+})
+
+describe('OAuth 跨通道身份和凭据写入顺序', () => {
+    let harness: ServiceHarness
+    afterEach(() => harness?.cleanup())
+
+    test('D 的迟到授权链接不能顶替较新 C，旧 D 回调不能写凭据', async () => {
+        harness = makeHarness()
+        const reachedAuthenticate = Promise.withResolvers<string>()
+        const delayedResult = Promise.withResolvers<McpAuthenticateResult>()
+        const old = makeFakeSession()
+        old.authenticate = (_name, redirect) => {
+            reachedAuthenticate.resolve(redirect)
+            return delayedResult.promise
+        }
+        const login = makeLoginSessionFactory()
+        const service = harness.makeService({ spawnSession: async () => old, loginSpawn: login.factory })
+
+        const startOld = service.startFlow('linear', GLOBAL_VIEW).catch(error => error)
+        const callback = await reachedAuthenticate.promise
+        await service.startCliLogin('linear', GLOBAL_VIEW)
+        delayedResult.resolve(AUTH_RESULT)
+
+        expect(await startOld).toBeInstanceOf(Error)
+        expect(await service.handleCallbackUrl(`${callback}&code=old`)).toBe('expired-or-unknown')
+        expect(old.submittedUrls).toEqual([])
+        expect(login.processes[0]!.calls).not.toContain('kill')
+    })
+
+    test('清除授权撤销未提交的旧 D 回调', async () => {
+        harness = makeHarness()
+        const { sessions, factory } = makeSessionFactory()
+        const service = harness.makeService({ spawnSession: factory })
+        await service.startFlow('linear', GLOBAL_VIEW)
+        const callback = `${sessions[0]!.redirectUris[0]}&code=old`
+
+        await service.clearAuth('linear', GLOBAL_VIEW)
+        expect(await service.handleCallbackUrl(callback)).toBe('expired-or-unknown')
+        expect(sessions[0]!.submittedUrls).toEqual([])
+    })
+
+    test('清除等待已开始的凭据交换真正终止，不能让迟写覆盖清除', async () => {
+        harness = makeHarness()
+        const entered = Promise.withResolvers<void>()
+        const finishWrite = Promise.withResolvers<void>()
+        let authorized = false
+        const auth = makeFakeSession()
+        auth.submitCallbackUrl = async () => {
+            entered.resolve()
+            await finishWrite.promise
+            authorized = true
+        }
+        const clear = makeFakeSession()
+        clear.clearAuth = async () => { authorized = false; return {} }
+        const sessions = [auth, clear]
+        const service = harness.makeService({ spawnSession: async () => sessions.shift()! })
+
+        await service.startFlow('linear', GLOBAL_VIEW)
+        const submit = service.handleCallbackUrl(`${auth.redirectUris[0]}&code=old`)
+        await entered.promise
+        const clearing = service.clearAuth('linear', GLOBAL_VIEW)
+        await Bun.sleep(0)
+        expect(sessions).toEqual([clear])
+        finishWrite.resolve()
+        expect(await submit).not.toBe('success')
+        await clearing
+        expect(authorized).toBe(false)
+    })
+
+    test('迟到 C 链接不可登记；旧 flowId、错视角的回填不能写入当前同名流程', async () => {
+        harness = makeHarness()
+        const entered = Promise.withResolvers<void>()
+        const link = Promise.withResolvers<string>()
+        const login = makeLoginSessionFactory({ loginUrl: 'https://idp.test/authorize?state=current' })
+        let first = true
+        const service = harness.makeService({ loginSpawn: async (...args) => {
+            const proc = await login.factory(...args)
+            if (first) {
+                first = false
+                proc.readLoginUrl = () => { entered.resolve(); return link.promise }
+            }
+            return proc
+        } })
+        const firstStart = service.startCliLogin('linear', GLOBAL_VIEW).catch(error => error)
+        await entered.promise
+        const older = await service.startCliLogin('linear', GLOBAL_VIEW)
+        const latest = await service.startCliLogin('linear', GLOBAL_VIEW)
+        link.resolve('https://idp.test/authorize?state=late')
+        expect(await firstStart).toBeInstanceOf(Error)
+
+        await expect(service.submitCliLoginPasteback('linear', WS_VIEW('/workspace'), latest.flowId, 'http://localhost/?state=current')).rejects.toThrow()
+        await service.submitCliLoginPasteback('linear', GLOBAL_VIEW, latest.flowId, 'http://localhost/?state=current')
+        await expect(service.submitCliLoginPasteback('linear', GLOBAL_VIEW, older.flowId, 'http://localhost/?state=current')).rejects.toThrow()
+        expect(login.processes.map(proc => proc.pastedUrl)).toEqual([null, null, 'http://localhost/?state=current'])
+    })
+
+    test('C 拒绝属于其他链接的 state，失败 flow 不可再提交', async () => {
+        harness = makeHarness()
+        const login = makeLoginSessionFactory({ loginUrl: 'https://idp.test/authorize?state=current' })
+        const service = harness.makeService({ loginSpawn: login.factory })
+        const { flowId } = await service.startCliLogin('linear', GLOBAL_VIEW)
+        await expect(service.submitCliLoginPasteback('linear', GLOBAL_VIEW, flowId, 'http://localhost/?state=old')).rejects.toThrow('不属于本次授权')
+        await expect(service.submitCliLoginPasteback('linear', GLOBAL_VIEW, flowId, 'http://localhost/?state=current')).rejects.toThrow('无进行中')
+        expect(login.processes[0]!.pastedUrl).toBeNull()
+        expect(service.getFlowStatus(flowId)).toEqual({ status: 'failed' })
+    })
+
+    test('发起与回填分别有截止时间；控制请求不返回也关闭进程和托管目录', async () => {
+        harness = makeHarness()
+        const blockedStart = makeFakeSession()
+        blockedStart.authenticate = () => new Promise(() => {})
+        const blockedSubmit = makeFakeSession()
+        blockedSubmit.submitCallbackUrl = () => new Promise(() => {})
+        const queue = [blockedStart, blockedSubmit]
+        const service = harness.makeService({ spawnSession: async () => queue.shift()!, initTimeoutMs: 25, writeTimeoutMs: 25 })
+        // 给真实超时一个 ref，测试进程不能因为 AbortSignal.timeout 不持有事件循环而提前退出。
+        const ref = setTimeout(() => {}, 300)
+        try {
+            await expect(service.startFlow('linear', GLOBAL_VIEW)).rejects.toThrow()
+            const { flowId } = await service.startFlow('linear', GLOBAL_VIEW)
+            expect(await service.handleCallbackUrl(`${blockedSubmit.redirectUris[0]}&code=slow`)).toBe('failed')
+            expect(service.getFlowStatus(flowId)).toEqual({ status: 'failed' })
+            expect([killCount(blockedStart), killCount(blockedSubmit)]).toEqual([1, 1])
+            expect(readdirSync(harness.probeRoot)).toEqual([])
+        } finally { clearTimeout(ref) }
+    })
+
+    test('stop 在回填时取消，且等待真实退出屏障（控制请求没返回也可以终结）', async () => {
+        harness = makeHarness()
+        const exit = Promise.withResolvers<void>()
+        const entered = Promise.withResolvers<void>()
+        const session = {
+            ...makeFakeSession(),
+            exited: exit.promise,
+            submitCallbackUrl: () => { entered.resolve(); return new Promise(() => {}) },
+        }
+        const service = harness.makeService({ spawnSession: async (_cwd, onPid) => { onPid(session.pid!); return session } })
+        await service.startFlow('linear', GLOBAL_VIEW)
+        const response = service.handleCallbackUrl(`${session.redirectUris[0]}&code=slow`)
+        await entered.promise
+        let stopped = false
+        const stopping = service.stop().then(() => { stopped = true })
+        expect(await response).toBe('expired-or-unknown')
+        expect(stopped).toBe(false)
+        const pendingPidfiles = readdirSync(harness.probeRoot).filter(file => file.endsWith('.pid'))
+        exit.resolve()
+        expect(pendingPidfiles).toHaveLength(1)
+        await stopping
+        expect(stopped).toBe(true)
+        expect(readdirSync(harness.probeRoot)).toEqual([])
+    })
+
+    test('stop 撤销仍卡在发起中的 SDK 操作并释放托管产物', async () => {
+        harness = makeHarness()
+        const entered = Promise.withResolvers<void>()
+        const blocked = Promise.withResolvers<McpAuthenticateResult>()
+        const session = makeFakeSession()
+        session.authenticate = () => { entered.resolve(); return blocked.promise }
+        const service = harness.makeService({ spawnSession: async (_cwd, onPid) => { onPid(session.pid!); return session } })
+        const starting = service.startFlow('linear', GLOBAL_VIEW).catch(error => error)
+        await entered.promise
+        service.stop()
+        const outcome = await Promise.race([starting, Bun.sleep(20).then(() => 'still waiting')])
+        expect(outcome).toBeInstanceOf(Error)
+        expect(killCount(session)).toBe(1)
+        expect(readdirSync(harness.probeRoot)).toEqual([])
+    })
+})
+
+const testPty = process.platform === 'darwin' ? test : test.skip
+
+testPty('macOS PTY：原样透传子进程非零终态，不把 Authenticated 提示判成落盘成功', async () => {
+    const signal = AbortSignal.timeout(2_000)
+    const proc = await spawnCliLoginProcess('/bin/sh', ['-c', 'printf "https://idp.test/link\\n"; read -r callback; printf "Authenticated\\n"; read -r enter; exit 9'], tmpdir(), { signal })
+    try {
+        expect(await proc.readLoginUrl()).toBe('https://idp.test/link')
+        await expect(proc.pasteback('http://localhost/?code=fake', signal)).rejects.toThrow('exit=9')
+    } finally { proc.kill(); await proc.exited }
+})
+
+testPty('macOS PTY：等子进程确认授权并实际以零退出才成功', async () => {
+    const signal = AbortSignal.timeout(2_000)
+    const proc = await spawnCliLoginProcess('/bin/sh', ['-c', 'printf "https://idp.test/link\\n"; read -r callback; printf "Authenticated\\n"; read -r enter; exit 0'], tmpdir(), { signal })
+    try {
+        expect(await proc.readLoginUrl()).toBe('https://idp.test/link')
+        await proc.pasteback('http://localhost/?code=fake', signal)
+    } finally { proc.kill(); await proc.exited }
+})
+
+testPty('macOS PTY：关闭包装也终止并回收仍在等待的子进程', async () => {
+    const signal = AbortSignal.timeout(2_000)
+    const proc = await spawnCliLoginProcess('/bin/sh', ['-c', 'printf "https://idp.test/%s\\n" "$$"; read -r callback'], tmpdir(), { signal })
+    try {
+        const child = new URL(await proc.readLoginUrl()).pathname.slice(1)
+        proc.kill()
+        await proc.exited
+        const ps = Bun.spawnSync(['ps', '-p', child])
+        expect(ps.exitCode).not.toBe(0)
+    } finally { proc.kill(); await proc.exited }
 })
 
 describe('sweepOrphanProbeSessions — 启动清孤儿', () => {

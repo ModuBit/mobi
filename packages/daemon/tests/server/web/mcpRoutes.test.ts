@@ -145,15 +145,114 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
         rmSync(wsDir, { recursive: true, force: true })
     })
 
-    async function listServers(query: string): Promise<{ res: Response; servers: McpServerInfo[] }> {
+    async function listServers(query: string): Promise<{ res: Response; servers: McpServerInfo[]; unreadableFiles?: string[] }> {
         const res = await app.request(`/api/mcp/servers${query}`, { headers: authHeaders })
         if (res.status !== 200) return { res, servers: [] }
         const body = await res.json() as unknown
         // 协议守卫：响应整体必须过 shared schema
         const parsed = McpServerListResponseSchema.safeParse(body)
         expect(parsed.success).toBe(true)
-        return { res, servers: parsed.success ? parsed.data.servers : [] }
+        return { res, servers: parsed.success ? parsed.data.servers : [], unreadableFiles: parsed.data?.unreadableFiles }
     }
+
+    test('坏配置报告受影响文件且保留其他层；缺配置文件不告警', async () => {
+        const path = join(wsDir, '.claude', 'settings.local.json')
+        writeFileSync(path, '{')
+        try {
+            const { res, servers, unreadableFiles } = await listServers(`?workspaceId=${workspaceId}`)
+            expect(res.status).toBe(200)
+            expect(byName(servers, 'ws-local')).toBeDefined()
+            expect(unreadableFiles).toEqual([path])
+        } finally {
+            rmSync(path, { force: true })
+        }
+        expect((await listServers(`?workspaceId=${workspaceId}`)).unreadableFiles).toBeUndefined()
+    })
+
+    test('安装登记损坏时报告清单不完整，不把原始文件或内容下发', async () => {
+        const plugins = join(claudeDir, 'plugins')
+        mkdirSync(plugins, { recursive: true })
+        const registry = join(plugins, 'installed_plugins.json')
+        writeFileSync(registry, '{opaque-registry-data')
+        try {
+            const res = await app.request('/api/plugins?workspaceId=global', { headers: authHeaders })
+            expect(res.status).toBe(200)
+            expect(await res.json()).toEqual({ instances: [], incomplete: true })
+        } finally {
+            rmSync(registry, { force: true })
+        }
+        const res = await app.request('/api/plugins?workspaceId=global', { headers: authHeaders })
+        expect(await res.json()).toEqual({ instances: [] })
+    })
+
+    test('没有拨测时也列出插件 MCP；作用域隔离、manifest 名及配置覆盖独立于连接状态', async () => {
+        const plugins = join(claudeDir, 'plugins')
+        mkdirSync(plugins, { recursive: true })
+        const registry = join(plugins, 'installed_plugins.json')
+        const userSettings = join(claudeDir, 'settings.json')
+        const projectSettings = join(wsDir, '.claude', 'settings.json')
+        const root = join(plugins, 'cache', 'fixture', 'market-name', '1.0.0')
+        const repoRoot = join(plugins, 'cache', 'fixture', 'repo-name', '1.0.0')
+        mkdirSync(join(root, '.claude-plugin'), { recursive: true })
+        mkdirSync(join(repoRoot, '.claude-plugin'), { recursive: true })
+        const put = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value))
+        put(join(root, '.mcp.json'), { mcpServers: { only: { command: 'not-executed' } } })
+        put(join(root, 'extra.json'), { only: {
+            type: 'http', url: 'https://fixture.invalid/mcp?token=synthetic-fixture',
+            headers: { Authorization: 'Bearer synthetic-fixture' },
+        } })
+        const manifest = { name: 'manifest-name', mcpServers: ['./extra.json', { extra: { command: 'not-executed' } }] }
+        put(join(root, '.claude-plugin', 'plugin.json'), manifest)
+        put(join(repoRoot, '.claude-plugin', 'plugin.json'), manifest)
+        put(join(repoRoot, 'extra.json'), { only: { type: 'http', url: 'https://another-fixture.invalid/mcp' } })
+        put(registry, { version: 2, plugins: {
+            'market-name@fixture': [{ scope: 'user', installPath: root }],
+            'repo-name@fixture': [
+                { scope: 'project', projectPath: wsDir, installPath: repoRoot },
+                { scope: 'local', projectPath: wsDir, installPath: repoRoot },
+            ],
+            'foreign@fixture': [{ scope: 'project', projectPath: fixtureRoot, installPath: root }],
+        } })
+        put(userSettings, { enabledPlugins: { 'market-name@fixture': false } })
+        put(projectSettings, { enabledPlugins: { 'repo-name@fixture': true, 'foreign@fixture': true } })
+        try {
+            const personal = (await listServers('?workspaceId=global')).servers.filter(s => s.name.startsWith('plugin:'))
+            expect(personal).toHaveLength(2)
+            expect(byName(personal, 'plugin:manifest-name:only')).toMatchObject({
+                scope: 'user', transport: 'http', approval: null,
+                plugin: { id: 'market-name@fixture', serverName: 'only', enabled: false },
+            })
+            expect(personal.map(row => row.config)).toEqual([{}, {}])
+            const pluginsUri = '/api/plugins?workspaceId=global'
+            expect((await app.request(pluginsUri)).status).toBe(401)
+            const pluginResponse = await app.request(pluginsUri, { headers: authHeaders })
+            expect(pluginResponse.status).toBe(200)
+            const pluginBody = await pluginResponse.text()
+            expect(pluginBody).not.toContain('synthetic-fixture')
+            expect(pluginBody).not.toContain(root)
+            const pluginList = JSON.parse(pluginBody)
+            expect(pluginList.instances).toHaveLength(1)
+            const only = byName(personal, 'plugin:manifest-name:only')!.plugin!
+            expect(pluginList.instances[0]).toMatchObject({
+                instanceId: only.instanceId, pluginId: 'market-name@fixture', scope: 'user',
+                enabledIntent: { state: 'disabled' },
+                mcpServers: expect.arrayContaining([expect.objectContaining({
+                    definitionKey: only.definitionKey, name: 'only', runtimeName: 'plugin:manifest-name:only', transport: 'http',
+                })]),
+            })
+            expect(typeof only.definitionKey).toBe('string')
+            const project = (await listServers(`?workspaceId=${workspaceId}`)).servers.filter(s => s.name.startsWith('plugin:'))
+            expect(project).toHaveLength(4)
+            const definitions = project.filter(row => row.name === 'plugin:manifest-name:extra')
+            expect(definitions.map(row => row.scope).sort()).toEqual(['local', 'project'])
+            expect(definitions.every(row => row.approval === null && row.plugin?.id === 'repo-name@fixture' && row.plugin.enabled)).toBe(true)
+            expect(new Set(definitions.map(row => row.plugin?.instanceId)).size).toBe(2)
+        } finally {
+            rmSync(registry, { force: true })
+            rmSync(projectSettings, { force: true })
+            put(userSettings, { enabledMcpjsonServers: ['proj-approved'], disabledMcpjsonServers: ['proj-rejected'] })
+        }
+    })
 
     describe('global 视角（workspaceId=global）', () => {
         test('只扫 user scope：user 行在，project/local 行不在；批准态对 user 行不适用', async () => {
@@ -337,7 +436,7 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
         test('冷启动 pending → 轮询 resolved；行按 name+scope 对齐清单，清单外与系统行丢弃', async () => {
             const first = await fetchStatus('?workspaceId=global')
             expect(first.res.status).toBe(200)
-            expect(first.body).toEqual({ phase: 'pending' })
+            expect(first.body).toEqual({ phase: 'pending', servers: [] })
 
             await settle()
             const second = await fetchStatus('?workspaceId=global')
@@ -379,6 +478,7 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             if (body.phase !== 'resolved') throw new Error('expected resolved')
             expect(body.servers).toEqual([
                 { name: 'proj-approved', scope: 'project', status: 'needs-auth' },
+                { name: 'proj-rejected', scope: 'project', status: 'undetermined' },
                 { name: 'shadowed', scope: 'local', status: 'failed', error: 'connect ECONNREFUSED 127.0.0.1:9' },
                 { name: 'ws-local', scope: 'local', status: 'connected', tools: [{ name: 'local_tool' }] },
             ])
@@ -393,6 +493,69 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             expect(probeCount).toBe(countBefore + 1)
             const second = await fetchStatus('?workspaceId=global')
             expect(second.body.phase).toBe('resolved')
+        })
+
+        test('同轮逐行公布状态和工具，进行中刷新复用，截止保留已知结果', async () => {
+            const { createMcpRoutes } = await import('../../../src/web/routes/mcp')
+            const samples: ((rows: McpServerStatus[]) => void)[] = []
+            let launches = 0
+            const { app: routes, lifecycle } = createMcpRoutes(() => engine, {
+                scanRoots: { claudeJsonPath, claudeConfigDir: claudeDir },
+                status: {
+                    versionProber: async () => '2.1.999-test',
+                    probeTimeoutMs: 600,
+                    sampleIntervalMs: 0,
+                    openProbe: async () => {
+                        launches++
+                        return { sample: () => new Promise(resolve => samples.push(resolve)), close() {} }
+                    },
+                },
+            })
+            const get = async (refresh = false) => {
+                const res = await routes.request(`/mcp/status?workspaceId=global${refresh ? '&refresh=1' : ''}`)
+                expect(res.status).toBe(200)
+                return McpStatusResponseSchema.parse(await res.json())
+            }
+            async function waitForSample() {
+                for (let i = 0; i < 40 && !samples.length; i++) await Bun.sleep(2)
+                const reply = samples.shift()
+                if (!reply) throw new Error('SDK 未请求下一次采样')
+                return reply
+            }
+            try {
+                expect((await get()).phase).toBe('pending')
+                const first = await waitForSample()
+                first([
+                    { name: 'user-web', status: 'connected' },
+                    { name: 'user-stdio', status: 'needs-auth' },
+                ])
+                const next = await waitForSample()
+                const partial = await get(true)
+                expect(launches).toBe(1)
+                expect(partial).toMatchObject({ phase: 'pending', servers: [
+                    { name: 'shadowed', status: 'pending' },
+                    { name: 'user-stdio', status: 'needs-auth' },
+                    { name: 'user-web', status: 'connected' },
+                ] })
+                next([{ name: 'user-web', status: 'connected', tools: [] }])
+                await waitForSample()
+                expect(await get()).toMatchObject({ phase: 'pending', servers: [
+                    { name: 'shadowed', status: 'pending' },
+                    { name: 'user-stdio', status: 'needs-auth' },
+                    { name: 'user-web', status: 'connected', tools: [] },
+                ] })
+                await Bun.sleep(620)
+                expect(await get()).toMatchObject({ phase: 'resolved', servers: [
+                    { name: 'shadowed', status: 'undetermined' },
+                    { name: 'user-stdio', status: 'needs-auth' },
+                    { name: 'user-web', status: 'connected', tools: [] },
+                ] })
+                expect(launches).toBe(1)
+                expect((await get(true)).phase).toBe('pending')
+                expect(launches).toBe(2)
+            } finally {
+                await lifecycle.stop()
+            }
         })
 
         test('无效 workspaceId → 404', async () => {

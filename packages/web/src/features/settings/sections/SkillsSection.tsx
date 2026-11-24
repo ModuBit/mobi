@@ -26,10 +26,11 @@ import { theme as antTheme } from 'antd'
 import { Plus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import { SKILL_SCOPE_BUNDLED, SKILL_SCOPE_GLOBAL, skillNameKey } from '@mobi/shared'
+import { SKILL_SCOPE_GLOBAL, skillNameKey } from '@mobi/shared'
 import type { SkillInfo } from '@mobi/shared'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
-import { useBundledSkills, useSkillOccupancy, useSkills } from '@/core/data/hooks/queries/useSkills'
+import { useBundledSkills, useSkills } from '@/core/data/hooks/queries/useSkills'
+import { usePlugins } from '@/core/data/hooks/queries/usePlugins'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
 import { Combobox } from '@/ui/base/interactive/combobox/Combobox'
@@ -38,6 +39,10 @@ import { SettingGroupCard } from '@/features/settings/blocks/SettingGroupCard'
 import { SettingsHeaderActions } from '@/features/settings/blocks/settingsHeaderSlot'
 import { ScopeTabbedSection } from '@/features/settings/blocks/ScopeTabbedSection'
 import { useScopeOptions } from '@/features/settings/blocks/useScopeOptions'
+import { ManageRow, ManageRowTag } from '@/features/settings/blocks/ManageRow'
+import { CapabilityCode, CapabilityHint, CapabilityTarget, PluginProviderLink, PluginScopeTag } from '@/features/settings/blocks/capabilityRows'
+import { useCapabilityFilter, useCapabilityLocation } from '@/features/settings/blocks/capabilityLocation'
+import { matchesCapability, mergeBundledPluginSkills, pluginDefinitionKey, pluginsForView, type PluginSkillRowData } from '@/features/settings/blocks/pluginView'
 import { SkillRow } from '@/features/settings/skills/SkillRow'
 import { BundledSkillRow } from '@/features/settings/skills/BundledSkillRow'
 import { SkillDetailSheet } from '@/features/settings/skills/SkillDetailSheet'
@@ -214,27 +219,41 @@ const TargetChip = styled.div<{ $token: Token }>`
 export function SkillsSection() {
     const { token } = useToken()
     const { t } = useTranslation()
-    const [tab, setTab] = useState<string>(SKILL_SCOPE_GLOBAL)
+    const { workspaceId: tab, instanceId, definitionKey, changeScope } = useCapabilityLocation('skills')
+    const { keyword, setKeyword } = useCapabilityFilter(tab, instanceId, definitionKey)
     const listAreaRef = useRef<HTMLDivElement>(null)
 
     const { data: workspaces } = useWorkspaces()
-    const { workspaceIds: occupiedWorkspaceIds } = useSkillOccupancy()
-    // bundled 是纯前端视角（数据走 useBundledSkills），不发列表请求
-    const isBundled = tab === SKILL_SCOPE_BUNDLED
+    const isBundled = tab === 'system'
     const { skills, isLoading } = useSkills(tab, { enabled: !isBundled })
-    // bundled 行的同名遮蔽判定基准恒为个人视角名单（bundled tab 下主列表停发，由这次查询兜底；
-    // 其余视角主列表已覆盖同 key，无需重复发）
     const { skills: personalSkills } = useSkills(SKILL_SCOPE_GLOBAL, { enabled: isBundled })
-    // 内置名单只属系统 tab；搜索词也参与内置行过滤
     const { bundled, isLoading: bundledLoading, error: bundledError } = useBundledSkills(isBundled)
+    const pluginQuery = usePlugins(tab)
     const actions = useSkillsActions()
 
+    // 普通 Skill 的占用接口不含插件定义；工作区可能只有插件 Skill，不能按旧清单隐藏。
     const { tabOptions, promptOptions } = useScopeOptions({
         workspaces,
-        occupiedWorkspaceIds,
+        systemValue: 'system',
         bundledLabel: t('settings.skills.tabBundled'),
         personalLabel: t('settings.skills.tabGlobal'),
     })
+
+    const pluginSkills = pluginsForView(pluginQuery.data?.instances, tab).flatMap(plugin =>
+        plugin.skills.map(definition => ({ plugin, definition })))
+    const { rows: bundledRows, unmerged } = mergeBundledPluginSkills(isBundled ? bundled : [], pluginSkills)
+    const isTarget = (row: PluginSkillRowData) => row.plugin.instanceId === instanceId && row.definition.definitionKey === definitionKey
+    const matchesPlugin = (row: PluginSkillRowData) => isTarget(row) || matchesCapability(keyword,
+        row.definition.name, row.definition.description, row.definition.invocationName,
+        row.plugin.displayName, row.plugin.pluginId, row.plugin.manifestName)
+    const visiblePluginSkills = unmerged.filter(matchesPlugin)
+    const visibleBundled = bundledRows.filter(({ skill, match }) => match ? matchesPlugin(match)
+        : matchesCapability(keyword, skill.name, skill.description, skill.pluginName))
+    const visibleSkills = isBundled ? [] : skills.filter(skill => skill.source !== 'plugin'
+        && matchesCapability(keyword, skill.name, skill.description, skill.installSource))
+    const hasRows = visibleBundled.length + visiblePluginSkills.length + visibleSkills.length > 0
+    const listPending = pluginQuery.isPending || (isBundled ? bundledLoading : isLoading)
+    const targetMissing = !!definitionKey && !pluginQuery.isPending && !pluginQuery.isError && !pluginSkills.some(isTarget)
 
     /** 个人视角名单的名字键集合（内置行同名遮蔽判定：用户胜；与 daemon 扫描层同一 nameKey 规则） */
     const listedNames = useMemo(() => new Set(personalSkills.map(s => skillNameKey(s.name))), [personalSkills])
@@ -255,18 +274,22 @@ export function SkillsSection() {
     const installBusy = installFlow.state.installing || installFlow.state.fetching
     // 安装弹窗的初始目标：bundled 是只读视角，不可作为安装 scope（daemon 也不认）——
     // 从系统 tab 打开时回落到个人层，而不是把 bundled 哨兵带进弹窗选项（不在 options 里）
-    const openInstall = () => installFlow.open(tab === SKILL_SCOPE_BUNDLED ? SKILL_SCOPE_GLOBAL : tab)
+    const openInstall = () => installFlow.open(isBundled ? SKILL_SCOPE_GLOBAL : tab)
 
-    /** 详情 sheet（点击行展开；scope 跟随打开行所在视角——系统 tab 的插件行走 global，
-        daemon detail 端点对 global 视角查不到的插件携带 skill 兜底解析） */
-    const [detailSkill, setDetailSkill] = useState<SkillInfo | null>(null)
-    const [detailScope, setDetailScope] = useState<string>(SKILL_SCOPE_GLOBAL)
+    // 只保留标识，弹窗内容和写能力从当前清单派生。系统旧行仍用原 global 详情端点读正文。
+    const [detailTarget, setDetailTarget] = useState<{ workspaceId: string; path: string } | null>(null)
     const [detailOpen, setDetailOpen] = useState(false)
-
-    const openDetail = (skill: SkillInfo, scope: string = tab) => {
-        setDetailSkill(skill)
-        setDetailScope(scope)
+    const detailScope = isBundled ? SKILL_SCOPE_GLOBAL : tab
+    const detailSkill = detailTarget?.workspaceId === tab
+        ? (isBundled ? bundled.flatMap(row => row.skill ?? []) : skills).find(skill => skill.path === detailTarget.path) ?? null
+        : null
+    const openDetail = (skill: SkillInfo) => {
+        setDetailTarget({ workspaceId: tab, path: skill.path })
         setDetailOpen(true)
+    }
+    const onScopeChange = (next: string) => {
+        setDetailOpen(false)
+        changeScope(next)
     }
 
     /** 列表壳：加载骨架 / 空态提示（bundled 与视角列表两支共用，文案随分支传入） */
@@ -297,43 +320,59 @@ export function SkillsSection() {
             <ScopeTabbedSection
                 options={tabOptions}
                 activeScope={tab}
-                onScopeChange={setTab}
+                onScopeChange={onScopeChange}
                 tabsTestId="skills-tabs"
                 tabsAriaLabel={t('settings.skills.tabsAria')}
             >
+                <SearchField value={keyword} onValueChange={setKeyword} placeholder={t('settings.skills.searchPlaceholder')} aria-label={t('settings.skills.searchPlaceholder')} />
+                {pluginQuery.isError && <CapabilityHint role="alert">{t('settings.plugins.listFailed')}</CapabilityHint>}
+                {isBundled && bundledError && emptyCard(t('settings.skills.bundledFailed'))}
+                {targetMissing && <CapabilityHint role="status">{t('settings.plugins.targetMissing')}</CapabilityHint>}
                 <ListArea ref={listAreaRef}>
-                    {/* 滑移底色层：hover 最淡一档跨行弹簧滑移（SettingsPage 侧栏同款；可点行才标记 data-glide-row） */}
                     <HoverGlideLayer containerRef={listAreaRef} $background={token.colorBgTextHover} $radius="var(--radius-control-sm)" />
-                    {isBundled ? (
-                        bundledLoading ? loadingCard
-                            : bundledError ? emptyCard(t('settings.skills.bundledFailed'))
-                                : bundled.length > 0 ? (
-                                    <SettingGroupCard>
-                                        {bundled.map(b => {
-                                            // 插件携带行：完整管理行由 daemon 扫描层合成（skill 字段），
-                                            // 详情 sheet 直接用它作兜底；缺失时退化为只读内置行
-                                            const info = b.skill
-                                            if (!info) {
-                                                return <BundledSkillRow key={b.name} skill={b} covered={listedNames.has(skillNameKey(b.name))} />
-                                            }
-                                            return <SkillRow key={`plugin:${b.name}`} skill={info} onOpen={() => openDetail(info, SKILL_SCOPE_GLOBAL)} />
-                                        })}
-                                    </SettingGroupCard>
-                                ) : emptyCard(t('settings.skills.emptyBundled'))
-                    ) : isLoading ? loadingCard
-                        : skills.length > 0 ? (
-                            <SettingGroupCard>
-                                {skills.map(skill => (
-                                    <SkillRow
-                                        key={`${skill.source}:${skill.name}`}
-                                        skill={skill}
-                                        onToggle={skill.overrideable ? (enabled: boolean) => actions.toggle(skill, enabled, tab) : undefined}
-                                        toggling={actions.isToggling(skill.name)}
-                                        onOpen={() => openDetail(skill)}
+                    {hasRows ? (
+                        <SettingGroupCard>
+                            {visibleBundled.map(({ skill, match }) => skill.skill ? (
+                                <CapabilityTarget key={skill.skill.path} selected={!!match && isTarget(match)}>
+                                    <SkillRow skill={skill.skill} onOpen={() => openDetail(skill.skill!)} supporting={match && (
+                                        <>
+                                            {match.definition.invocationName && <CapabilityCode>{match.definition.invocationName}</CapabilityCode>}
+                                            {match.plugin.enabledIntent.state === 'disabled' && <CapabilityHint>{t('settings.plugins.intent.disabled')}</CapabilityHint>}
+                                            <PluginProviderLink plugin={match.plugin} workspaceId={tab} />
+                                        </>
+                                    )} />
+                                </CapabilityTarget>
+                            ) : <BundledSkillRow key={skill.name} skill={skill} covered={listedNames.has(skillNameKey(skill.name))} />)}
+                            {visibleSkills.map(skill => (
+                                <SkillRow
+                                    key={`${skill.source}:${skill.name}`}
+                                    skill={skill}
+                                    onToggle={skill.overrideable ? (enabled: boolean) => actions.toggle(skill, enabled, tab) : undefined}
+                                    toggling={actions.isToggling(skill.name)}
+                                    onOpen={() => openDetail(skill)}
+                                />
+                            ))}
+                            {visiblePluginSkills.map(row => (
+                                <CapabilityTarget key={pluginDefinitionKey(row.plugin.instanceId, row.definition.definitionKey)} selected={isTarget(row)}>
+                                    <ManageRow
+                                        data-skill-name={row.definition.name}
+                                        name={row.definition.name}
+                                        description={row.definition.description}
+                                        badges={<>
+                                            <PluginScopeTag scope={row.plugin.scope} />
+                                            {row.plugin.enabledIntent.state === 'disabled' && <ManageRowTag>{t('settings.plugins.intent.disabled')}</ManageRowTag>}
+                                        </>}
+                                        supporting={<>
+                                            <CapabilityCode>{row.definition.invocationName ?? t('settings.plugins.invocationUnknown')}</CapabilityCode>
+                                            <PluginProviderLink plugin={row.plugin} workspaceId={tab} />
+                                        </>}
                                     />
-                                ))}
-                            </SettingGroupCard>
-                        ) : emptyCard(t('settings.skills.empty'))}
+                                </CapabilityTarget>
+                            ))}
+                        </SettingGroupCard>
+                    ) : listPending ? loadingCard
+                        : !pluginQuery.isError && !(isBundled && bundledError) && emptyCard(t(keyword.trim() ? 'settings.skills.searchEmpty'
+                            : isBundled ? 'settings.skills.emptyBundled' : 'settings.skills.empty'))}
                 </ListArea>
             </ScopeTabbedSection>
             <AdaptiveDialog

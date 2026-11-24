@@ -19,6 +19,7 @@ import { createRootRoute, createRoute, createRouter, redirect, useNavigate } fro
 import { App } from './App'
 import { lazyRoute, routeChunkLoaders } from '@/app/routeChunks'
 import { SETTINGS_WIDE_QUERY } from '@/features/settings/sections/registry'
+import { validateCapabilitySearch } from '@/features/settings/blocks/capabilityLocation'
 import { DEFAULT_SETTINGS_SECTION, readLastSettingsSection } from '@/features/settings/sections/lastSettingsSection'
 
 // 页面组件用 React.lazy 拆成独立 chunk（加载器与预取定义见 @/app/routeChunks，
@@ -38,6 +39,7 @@ const SettingsIndex = lazyRoute(routeChunkLoaders.SettingsIndex)
 const WebToolsSection = lazyRoute(routeChunkLoaders.WebToolsSection)
 const SkillsSection = lazyRoute(routeChunkLoaders.SkillsSection)
 const McpSection = lazyRoute(routeChunkLoaders.McpSection)
+const PluginsSection = lazyRoute(routeChunkLoaders.PluginsSection)
 const MemorySection = lazyRoute(routeChunkLoaders.MemorySection)
 const TelemetrySection = lazyRoute(routeChunkLoaders.TelemetrySection)
 const MapSection = lazyRoute(routeChunkLoaders.MapSection)
@@ -164,13 +166,21 @@ const settingsWebToolsRoute = createRoute({
 const settingsSkillsRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'skills',
+    validateSearch: validateCapabilitySearch,
     component: SkillsSection,
 })
 // MCP 管理分区（mcp-mgmt 迭代 2）
 const settingsMcpRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'mcp',
+    validateSearch: validateCapabilitySearch,
     component: McpSection,
+})
+const settingsPluginsRoute = createRoute({
+    getParentRoute: () => settingsRoute,
+    path: 'plugins',
+    validateSearch: validateCapabilitySearch,
+    component: PluginsSection,
 })
 // 长期记忆分区
 const settingsMemoryRoute = createRoute({
@@ -237,6 +247,7 @@ export const router = createRouter({
                 settingsWebToolsRoute,
                 settingsSkillsRoute,
                 settingsMcpRoute,
+                settingsPluginsRoute,
                 settingsMemoryRoute,
                 settingsArchivedRoute,
                 settingsTelemetryRoute,

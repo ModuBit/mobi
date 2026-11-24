@@ -14,32 +14,22 @@
  * limitations under the License.
  */
 
-/**
- * MCP 写面 CLI 执行层（mcp-mgmt 票 04）：spawn `claude mcp` 子命令 + edit 编排。
- *
- * 写面一律包装 CLI 不直写 CC 文件（spec 决策 4）——CLI 的校验/原子写/OAuth 注册清理
- * 语义全部继承，不产生第二事实源。CC CLI 无真事务，edit = remove + re-add 由本层编排：
- * - 新配置校验先于 remove（fail-fast——删了才发现装不回去是最劣终态）
- * - remove 失败短路（状态未动，如实上报）
- * - re-add 失败如实交代「已删除」的部分状态（错误不静默，状态可见性由路由层写后重扫兜底）
- *
- * CLI 实测语义（2026-11-19，CLI 2.1.289）：成功消息走 stdout + exit 0；失败消息走
- * stderr + exit 1（保留名 / 非法名 / not-found / add-json 形状校验全走此通道）——
- * stderr 原文透传给调用方，用户在 web 端看到与终端一致的错误。
- *
- * TODO(mcp-mgmt 票 02)：写成功后拨测缓存依赖配置指纹变化自然失效，此处不显式清缓存；
- * 票 02 合入后确认指纹源覆盖 local scope 落盘（projects[cwd] 键在同一 claude.json 内，
- * 内容指纹天然覆盖）。
- */
+/** MCP 写面只包装 CLI，不直写 CC 文件；编辑是有补偿的 remove + add，不是跨进程事务。 */
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { prepareClaudeSpawn } from '@mobi/node-core/claudeSdk/claudeSpawn'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
 import {
     McpServerFormConfigSchema,
     validateMcpServerName,
+    type McpEditRecovery,
     type McpServerFormConfig,
     type McpWriteScope,
 } from '@mobi/shared'
 import { buildMcpFormAddArgs, buildMcpJsonAddArgs, buildMcpRemoveArgs } from './mcpCommands'
+import { defaultMcpScanRoots, readMcpWriteDefinition, type McpScanRoots } from './mcpScanner'
 import { daemonLogger } from '../logger'
 
 // ── 依赖注入 seam（fake 测试 / 生产 spawn 双实现） ──
@@ -53,22 +43,25 @@ export interface McpCliSpawnResult {
 
 /**
  * CLI 执行器 seam：注入 fake 即零进程单测；生产实现走 Bun.spawn（同版本探针手势）。
- * cwd 语义在此收口：local scope 传 workspace 主目录，user scope 传 undefined。
+ * cwd 语义：local scope 传 workspace 主目录；隔离校验用临时 cwd 和配置目录。
  */
 export type McpCliRunner = (
     exe: string,
     args: string[],
     cwd: string | undefined,
+    isolatedConfigDir?: string,
 ) => Promise<McpCliSpawnResult>
 
 /** 生产 runner：claude 是 bun-compile 二进制，必须剥离调试 env（BUN_INSPECT 占用即子进程 EADDRINUSE） */
-export const defaultMcpCliRunner: McpCliRunner = async (exe, args, cwd) => {
+export const defaultMcpCliRunner: McpCliRunner = async (exe, args, cwd, isolatedConfigDir) => {
     const proc = Bun.spawn([exe, ...args], {
         cwd,
         stdin: 'ignore',
         stdout: 'pipe',
         stderr: 'pipe',
-        env: childEnvWithoutDebugger(),
+        env: { ...childEnvWithoutDebugger(), ...(isolatedConfigDir ? { CLAUDE_CONFIG_DIR: isolatedConfigDir } : {}) },
+        timeout: 15_000,
+        killSignal: 'SIGKILL',
     })
     const [stdout, stderr, exitCode] = await Promise.all([
         new Response(proc.stdout).text(),
@@ -83,13 +76,13 @@ export type McpWriteDeps = {
     cliRunner?: McpCliRunner
     /** 测试桩注入点；生产缺省 = 编译态提取路径 / dev 态 undefined（回退裸 claude 走 PATH） */
     claudeExecutablePath?: () => Promise<string | undefined>
+    scanRoots?: () => McpScanRoots
 }
 
-// ── 编排产物（路由按 step 翻译 HTTP 状态码：validate → 400，add/remove → 502） ──
+export type McpWriteStep = 'validate' | 'prepare' | 'conflict' | 'add' | 'remove'
 
-export type McpWriteStep = 'validate' | 'add' | 'remove'
-
-export type McpWriteOutcome = { ok: true } | { ok: false; step: McpWriteStep; message: string }
+type WriteFailure = { ok: false; step: McpWriteStep; message: string; editRecovery?: McpEditRecovery }
+export type McpWriteOutcome = { ok: true } | WriteFailure
 
 /** add / edit 的写入内容（form 与 json 二选一；路由层 schema 已保证恰一侧在位） */
 export interface McpServerWriteInput {
@@ -99,6 +92,10 @@ export interface McpServerWriteInput {
     cwd?: string
     form?: McpServerFormConfig
     json?: Record<string, unknown>
+}
+
+export interface McpServerEditInput extends McpServerWriteInput {
+    expectedConfig?: Record<string, unknown>
 }
 
 /** remove 目标（只需定位：名字 + 从哪层移除 + local 的落盘 cwd） */
@@ -136,14 +133,15 @@ async function runCli(
     args: string[],
     cwd: string | undefined,
     step: McpWriteStep,
+    options?: { exe: string; isolatedConfigDir?: string },
 ): Promise<McpWriteOutcome> {
     const runner = deps.cliRunner ?? defaultMcpCliRunner
-    const exe = await resolveClaudeExe(deps)
     let result: McpCliSpawnResult
     try {
-        result = await runner(exe, args, cwd)
+        const exe = options?.exe ?? await resolveClaudeExe(deps)
+        result = await runner(exe, args, cwd, options?.isolatedConfigDir)
     } catch (error) {
-        return { ok: false, step, message: error instanceof Error ? error.message : String(error) }
+        return { ok: false, step: step === 'validate' ? 'prepare' : step, message: error instanceof Error ? error.message : String(error) }
     }
     if (result.exitCode !== 0) {
         return { ok: false, step, message: cliFailureMessage(result) }
@@ -205,14 +203,22 @@ function buildAddArgs(input: McpServerWriteInput): string[] {
     return buildMcpJsonAddArgs(input.name, input.scope, input.json!)
 }
 
-// ── 三个写操作 ──
+// user/local 都由 CLI 更新同一份 claude.json；锁到文件而非 server 名，避免两个读改写互相覆盖。
+// 只约束本 daemon；终端里的 CLI 不参加此锁。
+let writeTail = Promise.resolve()
+function serializeWrite<T>(operation: () => Promise<T>): Promise<T> {
+    const result = writeTail.then(operation)
+    writeTail = result.then(() => {}, () => {})
+    return result
+}
 
 /** 新增：校验 → add（表单走 `mcp add`，复杂配置走 `mcp add-json`） */
 export async function addMcpServer(deps: McpWriteDeps, input: McpServerWriteInput): Promise<McpWriteOutcome> {
     const validationError = validateWriteInput(input)
     if (validationError) return { ok: false, step: 'validate', message: validationError }
 
-    const outcome = await runCli(deps, buildAddArgs(input), input.cwd, 'add')
+    const args = buildAddArgs(input)
+    const outcome = await serializeWrite(() => runCli(deps, args, input.cwd, 'add'))
     if (outcome.ok) {
         daemonLogger.info(`[mcp] server added: ${input.name} (${input.scope} scope${input.cwd ? `, cwd=${input.cwd}` : ''})`)
     } else {
@@ -234,7 +240,10 @@ export async function removeMcpServer(deps: McpWriteDeps, target: McpRemoveTarge
     const scopeError = validateScope(target.scope)
     if (scopeError) return { ok: false, step: 'validate', message: scopeError }
 
-    const outcome = await runCli(deps, buildMcpRemoveArgs(target.name, target.scope), target.cwd, 'remove')
+    if (target.scope === 'local' && !target.cwd) {
+        return { ok: false, step: 'validate', message: 'local scope requires a workspace cwd to write into.' }
+    }
+    const outcome = await serializeWrite(() => runCli(deps, buildMcpRemoveArgs(target.name, target.scope), target.cwd, 'remove'))
     if (outcome.ok) {
         daemonLogger.info(`[mcp] server removed: ${target.name} (${target.scope} scope)`)
     } else {
@@ -243,32 +252,137 @@ export async function removeMcpServer(deps: McpWriteDeps, target: McpRemoveTarge
     return outcome
 }
 
-/**
- * 编辑 = remove + re-add（CC 官方编辑语义：清除该 server 已保存的 OAuth 授权）。
- * 事务语义（CLI 无真事务，daemon 保证错误不静默）：
- * 1. 新配置校验先于 remove——fail-fast，绝不在「装不回去」的配置上动刀；
- * 2. remove 失败 → 短路如实上报（目标层不存在 / 权限等，状态未动）；
- * 3. re-add 失败 → message 明示「已删除待重装」的部分状态（调用方写后重扫，状态可见）。
- */
-export async function editMcpServer(deps: McpWriteDeps, input: McpServerWriteInput): Promise<McpWriteOutcome> {
-    // 第 0 步：新配置先过校验（一个 spawn 都不发）
-    const validationError = validateWriteInput(input)
-    if (validationError) return { ok: false, step: 'validate', message: validationError }
-
-    // 第 1 步：remove（失败短路——状态未动）
-    const removed = await runCli(deps, buildMcpRemoveArgs(input.name, input.scope), input.cwd, 'remove')
-    if (!removed.ok) return removed
-
-    // 第 2 步：re-add（失败如实交代部分状态：server 已删除待重装）
-    const reAdded = await runCli(deps, buildAddArgs(input), input.cwd, 'add')
-    if (!reAdded.ok) {
-        daemonLogger.warn(`[mcp] edit left server removed: ${input.name}: ${reAdded.message}`)
-        return {
-            ok: false,
-            step: 'add',
-            message: `Server "${input.name}" was removed but re-adding the new config failed: ${reAdded.message}`,
+/** 在独立配置和中性 cwd 用同一 CLI 做真实落盘校验，不加载 MCP 连接。 */
+async function preflightAdd(
+    deps: McpWriteDeps,
+    exe: string,
+    target: McpRemoveTarget,
+    args: string[],
+    step: 'validate' | 'prepare',
+): Promise<WriteFailure | { ok: true; definition: Record<string, unknown> }> {
+    const directory = mkdtempSync(join(tmpdir(), 'mobi-mcp-edit-'))
+    try {
+        const result = await runCli(deps, args, directory, step, { exe, isolatedConfigDir: directory })
+        if (!result.ok) return result
+        const definition = readMcpWriteDefinition({
+            claudeJsonPath: join(directory, '.claude.json'),
+            claudeConfigDir: directory,
+        }, { ...target, cwd: directory })
+        if (!definition) return { ok: false, step: 'prepare', message: 'CLI did not write an MCP definition during validation.' }
+        return { ok: true, definition }
+    } finally {
+        try {
+            rmSync(directory, { recursive: true, force: true })
+        } catch {
+            daemonLogger.warn(`[mcp] could not clean up edit validation directory: ${directory}`)
         }
     }
-    daemonLogger.info(`[mcp] server edited: ${input.name} (${input.scope} scope)`)
-    return { ok: true }
+}
+
+/** CLI add-json 会为 stdio 补 args:[]；只有这个已验证的缺省值与旧定义等价。 */
+function matchesOriginal(actual: Record<string, unknown> | undefined, original: Record<string, unknown>): boolean {
+    if (isDeepStrictEqual(actual, original)) return true
+    return (original.type === undefined || original.type === 'stdio')
+        && typeof original.command === 'string' && !Object.hasOwn(original, 'args')
+        && isDeepStrictEqual(actual, { ...original, args: [] })
+}
+
+function beforeRemoveConflict(target: McpRemoveTarget): WriteFailure {
+    return {
+        ok: false, step: 'conflict', editRecovery: 'conflict',
+        message: `The ${target.scope} definition for "${target.name}" changed or disappeared. Refresh the list and reopen the current definition before editing. No configuration was removed by this edit.`,
+    }
+}
+
+const AUTH_RECOVERY_NOTE = 'OAuth credentials may have been cleared by removal and are not restored with the configuration. Reauthorize if needed.'
+
+/** 只在精确 scope 已确认空缺时尝试回放。CLI 拒绝重复新增，不用 remove 强行恢复。 */
+async function recoverEdit(
+    readCurrent: () => Record<string, unknown> | undefined,
+    original: Record<string, unknown>,
+    restore: () => Promise<McpWriteOutcome>,
+    failure: WriteFailure,
+): Promise<WriteFailure> {
+    const withRecovery = (editRecovery: McpEditRecovery, detail: string): WriteFailure => ({
+        ...failure, editRecovery, message: `${failure.message} ${detail} ${AUTH_RECOVERY_NOTE}`,
+    })
+    try {
+        let current = readCurrent()
+        let restoration: McpWriteOutcome | undefined
+        if (!current) {
+            restoration = await restore()
+            current = readCurrent()
+        }
+        if (!current) {
+            const reason = restoration && !restoration.ok ? ` (${restoration.message})` : ''
+            return withRecovery('missing', `The definition is missing and automatic restoration did not succeed${reason}. To recover, add the original JSON in the same scope.`)
+        }
+        if (matchesOriginal(current, original)) {
+            return withRecovery('restored', 'The original MCP definition is present.')
+        }
+        return withRecovery('conflict', 'A different definition is now present. It was not overwritten by recovery. Refresh and inspect it before retrying.')
+    } catch {
+        return withRecovery('unknown', 'The final configuration could not be verified. Inspect the target scope before retrying; do not remove or replace an existing definition to recover.')
+    }
+}
+
+/** 编辑 = 预检候选和旧定义的可回放性 → 双重回读 → remove + add → 必要时恢复。 */
+export async function editMcpServer(deps: McpWriteDeps, input: McpServerEditInput): Promise<McpWriteOutcome> {
+    const validationError = validateWriteInput(input)
+    if (validationError) return { ok: false, step: 'validate', message: validationError }
+    return serializeWrite(async () => {
+        try {
+            const roots = (deps.scanRoots ?? defaultMcpScanRoots)()
+            // CLI 以物理 cwd 为 local 键（符号链接别名可能另存了一项）；读写必须选同一物理目录。
+            const cwd = input.scope === 'local' && input.cwd ? realpathSync(input.cwd) : undefined
+            const readCurrent = () => readMcpWriteDefinition(roots, { ...input, cwd })
+            const original = readCurrent()
+            if (!original || (input.expectedConfig && !matchesOriginal(original, input.expectedConfig))) {
+                return beforeRemoveConflict(input)
+            }
+
+            // 可执行版本在整个编辑中固定；预检不在用户配置上尝试写入。
+            const exe = await resolveClaudeExe(deps)
+            const addArgs = buildAddArgs(input)
+            const restoreArgs = buildMcpJsonAddArgs(input.name, input.scope, original)
+            const candidate = await preflightAdd(deps, exe, input, addArgs, 'validate')
+            if (!candidate.ok) return candidate
+            const rollback = await preflightAdd(deps, exe, input, restoreArgs, 'prepare')
+            if (!rollback.ok || !matchesOriginal(rollback.definition, original)) {
+                const detail = rollback.ok ? '' : `: ${rollback.message}`
+                return { ok: false, step: 'prepare', message: `CLI could not faithfully restore the original MCP definition${detail}. No configuration was removed.` }
+            }
+            if (!isDeepStrictEqual(readCurrent(), original)) return beforeRemoveConflict(input)
+
+            const restore = () => runCli(deps, restoreArgs, cwd, 'add', { exe })
+            const removed = await runCli(deps, buildMcpRemoveArgs(input.name, input.scope), cwd, 'remove', { exe })
+            if (!removed.ok) return recoverEdit(readCurrent, original, restore, removed)
+
+            try {
+                if (readCurrent()) {
+                    return recoverEdit(readCurrent, original, restore, {
+                        ok: false, step: 'remove', message: 'A definition was found after removal; the edit was stopped.',
+                    })
+                }
+                const added = await runCli(deps, addArgs, cwd, 'add', { exe })
+                if (!added.ok) return recoverEdit(readCurrent, original, restore, added)
+                if (isDeepStrictEqual(readCurrent(), candidate.definition)) {
+                    daemonLogger.info(`[mcp] server edited: ${input.name} (${input.scope} scope)`)
+                    return { ok: true }
+                }
+                return recoverEdit(readCurrent, original, restore, {
+                    ok: false, step: 'add', message: 'The new MCP definition was not found as written.',
+                })
+            } catch {
+                return recoverEdit(readCurrent, original, restore, {
+                    ok: false, step: 'add', message: 'Could not read the target MCP definition after removal.',
+                })
+            }
+        } catch (error) {
+            return {
+                ok: false, step: 'prepare',
+                message: `Could not prepare MCP edit: ${error instanceof Error ? error.message : String(error)}. No configuration was removed.`,
+            }
+        }
+    })
 }

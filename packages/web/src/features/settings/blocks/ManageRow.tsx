@@ -104,6 +104,8 @@ export interface ManageRowProps extends HTMLAttributes<HTMLDivElement> {
     description?: string
     /** 名字行徽标组（ManageRowTag 集合） */
     badges?: ReactNode
+    /** 描述下方的补充信息，例如完整调用名或来源链接。 */
+    supporting?: ReactNode
     /** 右槽（状态徽标 + 动作钮）；不传 = 纯只读行无右槽 */
     right?: ReactNode
     /** 整行不透明度（默认 1；弱化语义见 Row 注释） */
@@ -112,7 +114,7 @@ export interface ManageRowProps extends HTMLAttributes<HTMLDivElement> {
     interactive?: boolean
 }
 
-export function ManageRow({ name, description, badges, right, opacity = 1, interactive = false, ...attrs }: ManageRowProps) {
+export function ManageRow({ name, description, badges, right, supporting, opacity = 1, interactive = false, ...attrs }: ManageRowProps) {
     const { token } = useToken()
 
     return (
@@ -123,6 +125,7 @@ export function ManageRow({ name, description, badges, right, opacity = 1, inter
                     {badges}
                 </NameRow>
                 {description && <Desc $token={token}>{description}</Desc>}
+                {supporting}
             </Main>
             {right && <Right>{right}</Right>}
         </Row>

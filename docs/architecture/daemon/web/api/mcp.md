@@ -1,54 +1,54 @@
 # MCP 管理 API
 
-**文件**: [`packages/daemon/src/web/routes/mcp.ts`](/packages/daemon/src/web/routes/mcp.ts)
-
-MCP server 的管理面：配置清单（读面）、拨测状态（状态面）、增删改（写面）、OAuth 授权（授权面）。协议单源在 [`@mobi/shared`](/packages/shared/src/mcp.ts)（清单 + 写面请求）与 [`mcpStatus.ts`](/packages/shared/src/mcpStatus.ts)（状态三相）；域实现按票拆分：
+路由入口：[`packages/daemon/src/web/routes/mcp.ts`](/packages/daemon/src/web/routes/mcp.ts)。协议由 `@mobi/shared` 的 `mcp.ts`、`mcpStatus.ts`、`mcpOAuth.ts` 定义。
 
 | 模块 | 职责 |
-|------|------|
-| [`mcp/mcpScanner.ts`](/packages/daemon/src/mcp/mcpScanner.ts) | 读面扫描：三档来源合并，同名冲突 local > project > user 取生效定义 + 冲突标记；批准态（approved/rejected/pending）全仓唯一判定点 |
-| [`mcp/mcpProber.ts`](/packages/daemon/src/mcp/mcpProber.ts) | 拨测：一次性 headless SDK query，在流开启期首个模型回帧处就地采样 `mcpServerStatus`（流读完再调必得 Query closed）；缓存键 = CLI 版本 + 三档文件内容指纹 |
-| [`mcp/mcpWriter.ts`](/packages/daemon/src/mcp/mcpWriter.ts) | 写面编排：一律包装 `claude mcp` CLI 不直写 CC 文件；edit = remove + re-add（CC 官方语义，清除已存 OAuth 授权），校验先于 remove fail-fast |
-| [`mcp/mcpOAuth.ts`](/packages/daemon/src/mcp/mcpOAuth.ts) | OAuth 流生命周期：pending 流注册表（expiring-registry）、TTL 10min、同 server 顶替杀旧、60s sweep 兜底；构造纯函数，孤儿清扫经显式 `start()`（daemon web 装配期调用） |
-| [`mcp/oauthProbeSession.ts`](/packages/daemon/src/mcp/oauthProbeSession.ts) | 长驻 probe 会话 + 方案 C 兜底（`claude mcp login --no-browser` 的 PTY 包装，Authed 后须补回车才落盘 token） |
-| [`mcp/mcpDeps.ts`](/packages/daemon/src/mcp/mcpDeps.ts) | 依赖注入形状（cliRunner / prober / spawnSession 等各有生产 + 测试双 adapter） |
+|---|---|
+| [`mcpScanner.ts`](/packages/daemon/src/mcp/mcpScanner.ts) | 配置清单、同名裁决、批准态、读取诊断；编辑时精确读取目标归属层 |
+| [`mcpProber.ts`](/packages/daemon/src/mcp/mcpProber.ts) | 维护各视角的当前拨测轮次、期限、配置指纹及结果 |
+| [`plugins/`](/packages/daemon/src/plugins) | 从已安装登记、目录及 Mobi 自带注册读取插件定义；公开清单和拨测共用此快照 |
+| [`mcpProbePolicy.ts`](/packages/daemon/src/mcp/mcpProbePolicy.ts) | 启动前验证信任、批准及组织策略；无法确认时不放行 |
+| [`mcpProbeLaunch.ts`](/packages/daemon/src/mcp/mcpProbeLaunch.ts) | 从私有快照只投影本轮获准的 MCP，生成隔离配置 |
+| [`mcpProbeKeeper.ts`](/packages/daemon/src/mcp/mcpProbeKeeper.ts) | 独立持有本轮 POSIX 进程组并确认回收 |
+| [`headlessMcpQuery.ts`](/packages/daemon/src/mcp/headlessMcpQuery.ts) | 拨测和 OAuth 方案 D 共用的 SDK 控制通道，不提交用户消息，不等模型回帧 |
+| [`mcpWriter.ts`](/packages/daemon/src/mcp/mcpWriter.ts) | 包装 `claude mcp` CLI；同进程写入串行；编辑预校验与失败恢复 |
+| [`mcpOAuth.ts`](/packages/daemon/src/mcp/mcpOAuth.ts) | D/C 流程登记、顶替、取消、过期、凭据写入协调与进程回收 |
+| [`oauthProbeSession.ts`](/packages/daemon/src/mcp/oauthProbeSession.ts) | SDK 授权进程与 macOS CLI login 的 PTY 适配 |
+| [`mcpOperation.ts`](/packages/daemon/src/mcp/mcpOperation.ts) | 把外部异步操作接到取消信号；进程资源仍由调用方关闭 |
 
-## 端点
+## 清单与拨测
 
-| 方法 | 路径 | 说明 |
-|------|------|------|
-| `GET` | `/api/mcp/servers?workspaceId=global\|<id>` | 配置清单（尾部恒量追加系统名单 mobi-core / mobi-apps） |
-| `GET` | `/api/mcp/status?workspaceId=...[&refresh=1]` | 拨测状态（三相协议，前端轮询） |
-| `POST` | `/api/mcp/servers` | 新增（mode=form 走 `mcp add`；mode=json 走 `mcp add-json`） |
-| `POST` | `/api/mcp/servers/:name/remove` | 删除 |
-| `POST` | `/api/mcp/servers/:name/edit` | 编辑（remove + re-add） |
-| `POST` | `/api/mcp/servers/:name/authenticate` | OAuth 发起（方案 D）：spawn 长驻 probe 会话 + `mcpAuthenticate`，redirectUri = 本 daemon 回调 URL 含 flow 键 |
-| `GET` | `/api/mcp/oauth/callback` | IdP 302 落点（**免鉴权**——浏览器重定向，凭据 = flow UUID；命中喂回同一会话，未命中 200 过期页不 500） |
-| `POST` | `/api/mcp/servers/:name/login`、`/login/pasteback` | 方案 C 兜底：`claude mcp login --no-browser` + paste-back |
-| `POST` | `/api/mcp/servers/:name/clear-auth` | 清除授权（`mcpClearAuth` logout 语义） |
+- `GET /api/plugins?workspaceId=global|system|<id>` 返回当前归属的 `instances`（市场安装、目录插件或 Mobi 自带插件），供 Plugin、Skills、MCP 三页查询。实例 ID 与子项 `definitionKey` 联合定位；响应仅给定义、启用意图和读取缺口，不运行 CLI 或探测连接。清单级读取缺口只返回 `incomplete: true`，不下发路径或原始诊断。
+- `GET /api/mcp/servers?workspaceId=global|system|<id>` 返回 `{ servers, unreadableFiles?, incompletePlugins? }`。配置损坏或不可读取时保留其他层、报告跳过的文件；文件不存在不报错。
+- 个人视角读 user 定义。项目视角用工作区主目录，按 `local > project > user` 裁决，只展示 local/project 行；user 定义只参与冲突判定。系统视角显示自带插件的能力及静态宿主 MCP（`mobi-core`、`mobi-apps`）；仅前者按系统默认环境自动拨测，不读取工作区或把结果写到项目视角。
+- `GET /api/mcp/status?workspaceId=...[&refresh=1]`：`pending` 返回当前 `servers` 快照，`resolved` 另含 `probedAt`，`error` 可保留异常前已确认的行。启动前版本探针失败返回 HTTP 502。Web 只在 `pending` 期间轮询。
+- 普通行用运行时名与归属对齐，SDK 若明确报告其他来源则不回填同名行。市场插件行还带独立安装实例标识；检测结果必须明确来自 `plugin`，有歧义不归给任一实例。列表不返回插件命令、地址、headers 或原始配置，状态不返回插件连接原始错误。
+- 每轮只启动一个 headless query。启动前核对工作区信任、逐服务批准与组织策略；把允许的普通 MCP 写入私有显式配置，市场插件使用私有市场索引和安装登记，目录插件使用隔离的 `skills/` 树，自带插件使用 Mobi 的默认装配。不会把原插件的 hook 或未批准兄弟服务带进本轮。macOS/Linux 经本地描述符移交私有文件，不把原始 MCP 配置放进命令行。原安全存储根沿用，凭据不复制到私有目录。市场与目录拨测只为已验证的 CLI 2.1.328 放行；已可靠读取的归档定义可以展示，但不在隔离拨测中执行。工作区归属和启用意图来自原清单，不从临时装配反推。
+- Query 在同一实例重复调用 `mcpServerStatus()`。快服务先出结果；缺行不覆盖已确认状态。已连接但未返回 `tools` 时继续采样，只有明确收到 `[]` 才表示无工具。到期仍无连接结果的行记为 `undetermined`，其余已确认状态和工具保留。没有目标不启动 query。
+- 缓存按视角、CLI 版本及相关 MCP 配置指纹区分；项目视角包含继承的目录信任标记，文件凭据只记录 `.credentials.json` 的文件修订，不读凭据内容。外部 Keychain 变化不经过此文件，不能靠该指纹即时发现，需重新检测。CLI 自写的运行元数据不参与。进行中的同配置强刷复用当前轮次，结束后强刷才开新轮。已撤销轮次不能发布；发布前再次校验配置。写操作可撤销旧结果而不主动启动新一轮，OAuth 成功或清除授权则先撤销旧轮再重测。
+- 同视角的下一轮等上一轮收尾；Web 服务停止时先撤销观测，再在预算内等拨测和 OAuth 各自结束。普通拨测在 macOS/Linux 由独立 keeper 启动 Claude Code 进程组。daemon 正常关停或被强杀，都会关闭 keeper 的输入写端。keeper 先给 CLI 关闭输入的机会，再对本轮进程组发 `SIGTERM`、必要时发 `SIGKILL`，并等待组退出、删除它创建的目录。回收未确认时拒绝同视角再开新轮。此机制不覆盖主动脱离该进程组的后代；Windows 仍沿用 SDK 原有关闭路径。
 
-错误翻译规则：validate 失败 → 400，CLI/SDK 失败 → 502（message 透传 stderr 原文）。OAuth 四端点的同款骨架由 `postAuthAction` helper 单源收口。
+## 写入
 
-## scope 视角与写面 cwd
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| `POST` | `/api/mcp/servers` | 表单走 `mcp add`；JSON 走 `mcp add-json` |
+| `POST` | `/api/mcp/servers/:name/remove` | 删除指定归属层 |
+| `POST` | `/api/mcp/servers/:name/edit` | 预校验后删除并重加；可携带 `expectedConfig` 防止旧表单覆盖新定义 |
 
-- `global` 视角只扫 user scope；workspace 视角扫该 workspace 的 project + local + user 三层（扫描根 = 主 folder）
-- 写面 scope 只有 user / local（`.mcp.json` 是 repo 文件，mobi 不直写 project 档）；local 落盘 cwd = 目标 workspace 主目录（CLI 把 local 定义落到 `projects[cwd]`），user scope cwd 无关
-- server 名校验（charset + 保留名黑名单）单源在 shared `validateMcpServerName`，daemon 写面与 web 表单两端共用
+只写 user/local；local 的 cwd 为工作区主目录，不直写 `.mcp.json`。编辑先用同一 CLI 在隔离目录验证候选与旧定义的可恢复性，再核对精确归属层。真实写入失败时，仅在目标确认空缺时恢复旧定义，不覆盖其他定义。失败用 `editRecovery` 告知恢复结果或冲突；恢复配置不等于恢复 OAuth 凭据。外部 CLI 不共享 daemon 的写锁，多步编辑不是跨进程事务。
 
-## 拨测状态三相
+## OAuth
 
-```json
-{ "phase": "pending" }
-{ "phase": "resolved", "probedAt": 1700000000000, "servers": [{ "name": "x", "scope": "user", "status": "connected", "tools": [] }] }
-{ "phase": "error", "error": "..." }
-```
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| `POST` | `/api/mcp/servers/:name/authenticate` | D：返回 `{ authUrl, flowId }`，在同一 SDK query 保留 PKCE 状态 |
+| `GET` | `/api/mcp/oauth/callback` | IdP 重定向；只此回调路径免鉴权。根据流程标识喂回对应 query，返回成功、失败或过期页 |
+| `GET` / `DELETE` | `/api/mcp/oauth/flows/:flowId` | 鉴权后查询流程状态或取消；状态不包含 URL 或凭据 |
+| `POST` | `/api/mcp/servers/:name/login` | C：返回 `{ loginUrl, flowId }`，目前仅 macOS |
+| `POST` | `/api/mcp/servers/:name/login/pasteback` | C：按目标及 `flowId` 回填；验证真实 CLI 子进程终态 |
+| `POST` | `/api/mcp/servers/:name/clear-auth` | 撤销同目标旧流程，等待已开始的凭据写入收尾后清除 |
 
-五态（SDK `McpServerStatus.status` 原样透传）：`connected / failed / needs-auth / pending / disabled`。缓存直至配置指纹变化或 `refresh=1` 强制重拨，无自动轮询；管理页无「重连」按钮（pending #132）。
-
-## OAuth 流生命周期
-
-- 发起与喂回必须**同一 query 实例**（PKCE code_verifier 在该 CLI 进程内存）——probe 会话常驻至流终结
-- pending 流 TTL 10min：expiresAt 惰性判定为主 + 单发 timer 驱动 + 60s sweep 兜底（`recurringTask` 原语）；到期 = 杀 probe + 清托管目录
-- 同 server 重发顶替杀旧流（旧 verifier 随进程亡）
-- daemon 重启孤儿回收三防线：管道断裂自退（stdin EOF ~2s）+ pidfile + `ppid==1` 判定按 pid 精确杀（防误杀并存 daemon）；清扫时机在 `startWebServer` 装配期显式 `start()`
-- 托管目录：global 视角用 node-core `managedProbeDir` 原语的共享托管区（区根永不删，子目录 dispose）；workspace 视角用用户 cwd（原语 unmanaged 形态，无删除入口）
+- D/C 对同一视角与 server 名共享流程身份。流程在异步启动前登记；顶替、超时、取消均撤销旧身份并关闭其进程。总 TTL 默认 10 分钟，发起、凭据写入和 daemon 关停另有限时。生产 Web 装配成功监听后启动孤儿清扫，关停时撤销拨测和授权。
+- 个人视角使用中性托管目录，项目视角使用工作区 cwd；不删除工作区目录。C 的 PTY 等到授权完成提示后补回车，实际子进程非零退出不会报成功。
+- D 弹窗被拦只改为手动打开同一链接，不重新发起 C。授权完成由对应流程报告，连接结果由独立拨测报告。授权或清除成功后触发新一轮拨测；C 回填失败需换新链接。

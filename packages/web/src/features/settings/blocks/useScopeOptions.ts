@@ -37,6 +37,8 @@ export interface ScopeOptionsInput {
     /** 有技能的 workspaceId 集合（useSkillOccupancy；undefined = 未到位时不过滤） */
     occupiedWorkspaceIds?: ReadonlyArray<string>
     bundledLabel: string
+    /** 系统标签的路由值，旧调用方仍可用 bundled。 */
+    systemValue?: string
     personalLabel: string
 }
 
@@ -46,7 +48,7 @@ export interface ScopeOptions {
     promptOptions: ScopeOption[]
 }
 
-export function useScopeOptions({ workspaces, occupiedWorkspaceIds, bundledLabel, personalLabel }: ScopeOptionsInput): ScopeOptions {
+export function useScopeOptions({ workspaces, occupiedWorkspaceIds, bundledLabel, personalLabel, systemValue = SKILL_SCOPE_BUNDLED }: ScopeOptionsInput): ScopeOptions {
     return useMemo(() => {
         const occupied = occupiedWorkspaceIds && new Set(occupiedWorkspaceIds)
         const projectOptions = (workspaces ?? [])
@@ -54,8 +56,8 @@ export function useScopeOptions({ workspaces, occupiedWorkspaceIds, bundledLabel
             .map(w => ({ value: w.id, label: w.name }))
         const allProjectOptions = (workspaces ?? []).map(w => ({ value: w.id, label: w.name }))
         return {
-            tabOptions: [{ value: SKILL_SCOPE_BUNDLED, label: bundledLabel }, { value: SKILL_SCOPE_GLOBAL, label: personalLabel }, ...projectOptions],
+            tabOptions: [{ value: systemValue, label: bundledLabel }, { value: SKILL_SCOPE_GLOBAL, label: personalLabel }, ...projectOptions],
             promptOptions: [{ value: SKILL_SCOPE_GLOBAL, label: personalLabel }, ...allProjectOptions],
         }
-    }, [workspaces, occupiedWorkspaceIds, bundledLabel, personalLabel])
+    }, [workspaces, occupiedWorkspaceIds, bundledLabel, personalLabel, systemValue])
 }

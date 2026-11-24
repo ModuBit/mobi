@@ -27,8 +27,8 @@
 import { z } from 'zod'
 import { MCP_SERVER_SCOPES } from './mcp'
 
-/** 状态生命周期五态（SDK McpServerStatus.status 原样透传，不增不减） */
-export const MCP_STATUS_STATES = ['connected', 'failed', 'needs-auth', 'pending', 'disabled'] as const
+/** SDK 状态加上本轮已停止观测、但没有测得终态的 undetermined。 */
+export const MCP_STATUS_STATES = ['connected', 'failed', 'needs-auth', 'pending', 'disabled', 'undetermined'] as const
 export type McpStatusState = (typeof MCP_STATUS_STATES)[number]
 
 /** 工具清单行（SDK tools 的投影：name + description；annotations/_meta 不下发） */
@@ -44,24 +44,26 @@ export const McpStatusRowSchema = z.object({
     name: z.string(),
     /** 生效定义所在 scope（取自清单裁决结果，非 SDK scope 字段——两套裁决词汇不同源） */
     scope: z.enum(MCP_SERVER_SCOPES),
+    /** 插件状态只归给实际安装实例，不能借用同 ID、不同归属的安装。 */
+    pluginInstanceId: z.string().optional(),
     /** 连接状态五态 */
     status: z.enum(MCP_STATUS_STATES),
     /** 失败原因（failed 时 CLI 给出） */
     error: z.string().optional(),
-    /** 工具清单（connected 时 CLI 给出） */
+    /** 缺失 = 未取得；空数组 = 已确认没有工具。 */
     tools: z.array(McpStatusToolSchema).optional(),
 })
 export type McpStatusRow = z.infer<typeof McpStatusRowSchema>
 
 /**
  * GET /api/mcp/status 响应三相：
- * - pending：冷启动 / 重拨进行中（无自动轮询，前端轮询本接口取结果）
- * - resolved：拨测结果（缓存键 = claude CLI 版本 + 三档文件内容指纹）
- * - error：本轮拨测失败（缓存直至手动 refresh=1 重试）
+ * - pending：拨测进行中，包含当前已观测的结果和仍需等待的行
+ * - resolved：本轮观测结束，未取得连接结果的行标为 undetermined
+ * - error：本轮拨测异常（可带异常前已确认的行）
  */
 export const McpStatusResponseSchema = z.discriminatedUnion('phase', [
-    z.object({ phase: z.literal('pending') }),
+    z.object({ phase: z.literal('pending'), servers: z.array(McpStatusRowSchema) }),
     z.object({ phase: z.literal('resolved'), probedAt: z.number(), servers: z.array(McpStatusRowSchema) }),
-    z.object({ phase: z.literal('error'), error: z.string() }),
+    z.object({ phase: z.literal('error'), error: z.string(), servers: z.array(McpStatusRowSchema).optional() }),
 ])
 export type McpStatusResponse = z.infer<typeof McpStatusResponseSchema>

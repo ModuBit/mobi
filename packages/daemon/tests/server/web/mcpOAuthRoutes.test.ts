@@ -215,11 +215,17 @@ describe('MCP OAuth 授权面（票 08）', () => {
             body: JSON.stringify({}),
         })
         expect(res.status).toBe(200)
-        const body = await res.json() as { authUrl?: string }
+        const body = await res.json() as { authUrl: string; flowId: string }
         expect(body.authUrl).toBe(AUTH_RESULT.authUrl)
 
         const redirectUri = sessions[0]!.redirectUris[0]!
-        expect(redirectUri.startsWith(`${CALLBACK_BASE}/api/mcp/oauth/callback?flow=`)).toBe(true)
+        expect(redirectUri).toBe(`${CALLBACK_BASE}/api/mcp/oauth/callback?flow=${body.flowId}`)
+        const statusPath = `/api/mcp/oauth/flows/${body.flowId}`
+        const noAuth = await app.request(statusPath)
+        expect(noAuth.status).toBe(401)
+        const status = await app.request(statusPath, { headers: authHeaders })
+        expect(status.headers.get('cache-control')).toBe('no-store')
+        expect(await status.json()).toEqual({ status: 'pending' })
     })
 
     test('workspace 视角：body.workspaceId → probe cwd = workspace 目录', async () => {
@@ -286,6 +292,8 @@ describe('MCP OAuth 授权面（票 08）', () => {
         expect(session.submittedUrls[0]).toContain('state=st-1')
         expect(session.calls).toContain('kill')
         expect(refreshViews.length).toBe(1)
+        const status = await app.request(`/api/mcp/oauth/flows/${flow}`, { headers: authHeaders })
+        expect(await status.json()).toEqual({ status: 'success' })
     })
 
     test('回调未命中（未知 / 迟到 flow）→ 200 HTML 过期页（不 500）', async () => {
@@ -314,13 +322,14 @@ describe('MCP OAuth 授权面（票 08）', () => {
             body: JSON.stringify({}),
         })
         expect(start.status).toBe(200)
-        expect(await start.json()).toEqual({ loginUrl: 'https://idp.test/authorize?client_id=xyz' })
+        const started = await start.json() as { flowId: string; loginUrl: string }
+        expect(started).toEqual({ flowId: expect.any(String), loginUrl: 'https://idp.test/authorize?client_id=xyz' })
 
         const refreshBefore = refreshViews.length
         const paste = await app.request('/api/mcp/servers/user-web/login/pasteback', {
             method: 'POST',
             headers: authHeaders,
-            body: JSON.stringify({ callbackUrl: 'http://localhost:8765/callback?code=pasted' }),
+            body: JSON.stringify({ flowId: started.flowId, callbackUrl: 'http://localhost:8765/callback?code=pasted' }),
         })
         expect(paste.status).toBe(200)
         expect(await paste.json()).toEqual({ ok: true })
@@ -331,7 +340,7 @@ describe('MCP OAuth 授权面（票 08）', () => {
         const again = await app.request('/api/mcp/servers/user-web/login/pasteback', {
             method: 'POST',
             headers: authHeaders,
-            body: JSON.stringify({ callbackUrl: 'http://x' }),
+            body: JSON.stringify({ flowId: started.flowId, callbackUrl: 'http://x' }),
         })
         expect(again.status).toBe(502)
     })

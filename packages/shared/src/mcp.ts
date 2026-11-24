@@ -61,7 +61,7 @@ export const McpServerInfoSchema = z.object({
     scope: z.enum(MCP_SERVER_SCOPES),
     /** 传输类型（config 推断；系统行恒 sdk） */
     transport: z.enum(MCP_TRANSPORTS),
-    /** 生效配置原样（${VAR} 引用不展开，对齐 CLI 防泄露语义；系统行为空对象） */
+    /** 普通 MCP 生效配置原样（不展开变量）；系统与插件行不下发配置原文。 */
     config: z.record(z.string(), z.unknown()),
     /**
      * 批准态（仅 project scope 行有值；user/local 生效行无需批准，system 行不适用）。
@@ -74,12 +74,26 @@ export const McpServerInfoSchema = z.object({
     conflictScopes: z.array(z.enum(MCP_SERVER_SCOPES)),
     /** 一句话职责（现仅系统行携带；扫描行 undefined 不下发该键） */
     description: z.string().optional(),
+    /** 插件来源独立于安装归属；name 仍为 Claude Code 运行时全名。 */
+    plugin: z.object({
+        id: z.string(),
+        instanceId: z.string(),
+        definitionKey: z.string(),
+        displayName: z.string(),
+        serverName: z.string(),
+        /** null 表示无法确认启用意图，不等同于停用。 */
+        enabled: z.boolean().nullable(),
+    }).optional(),
 })
 
 export type McpServerInfo = z.infer<typeof McpServerInfoSchema>
 
 export const McpServerListResponseSchema = z.object({
     servers: z.array(McpServerInfoSchema),
+    /** 已跳过的不可读配置文件；缺省的配置文件不计入。 */
+    unreadableFiles: z.array(z.string()).optional(),
+    /** 有声明无法从本地 JSON 清单读取的已安装插件。 */
+    incompletePlugins: z.array(z.string()).optional(),
 })
 
 export type McpServerListResponse = z.infer<typeof McpServerListResponseSchema>
@@ -198,9 +212,14 @@ export type McpServerCreateRequest = z.infer<typeof McpServerCreateRequestSchema
  * 编辑请求（POST /api/mcp/servers/<name>/edit）：与新增同形但名字取 URL 路径段。
  * 编辑 = remove + re-add（CC 官方语义，会清除该 server 已保存的 OAuth 授权）。
  */
+const McpServerEditBaseSchema = McpServerWriteBaseSchema.extend({
+    /** 打开编辑时读到的旧定义；新版客户端传入，拒绝覆盖已被修改的定义。 */
+    expectedConfig: z.record(z.string(), z.unknown()).optional(),
+})
+
 export const McpServerEditRequestSchema = z.discriminatedUnion('mode', [
-    McpServerWriteBaseSchema.extend({ mode: z.literal('form'), form: McpServerFormConfigSchema }),
-    McpServerWriteBaseSchema.extend({ mode: z.literal('json'), json: z.record(z.string(), z.unknown()) }),
+    McpServerEditBaseSchema.extend({ mode: z.literal('form'), form: McpServerFormConfigSchema }),
+    McpServerEditBaseSchema.extend({ mode: z.literal('json'), json: z.record(z.string(), z.unknown()) }),
 ])
 
 export type McpServerEditRequest = z.infer<typeof McpServerEditRequestSchema>
@@ -227,16 +246,17 @@ export function mcpWriteTarget(
     return { scope: 'user', cacheViewId: MCP_SCOPE_GLOBAL }
 }
 
-/**
- * 写面响应：成功带写后重扫清单；失败只带 error（HTTP 状态码区分成败：校验拦截 400 /
- * CLI 失败 502），状态可见性由客户端失效清单/拨测缓存重拉达成——失败清单直付此前无消费方
- * （web 只挂 onSuccess），validate 拦截路径还白扫一次盘。
- */
+/** 编辑失败后的定义状态；描述配置而非 OAuth 凭据。missing 才能提供「新增旧定义」入口。 */
+export const McpEditRecoverySchema = z.enum(['restored', 'missing', 'conflict', 'unknown'])
+export type McpEditRecovery = z.infer<typeof McpEditRecoverySchema>
+
+/** 写面成功带清单；失败带错误和可选的编辑恢复状态。 */
 export const McpServerWriteResponseSchema = z.object({
     /** 写后重扫清单（仅成功响应携带） */
     servers: z.array(McpServerInfoSchema).optional(),
     /** 仅失败时出现 */
     error: z.string().optional(),
+    editRecovery: McpEditRecoverySchema.optional(),
 })
 
 export type McpServerWriteResponse = z.infer<typeof McpServerWriteResponseSchema>

@@ -23,21 +23,30 @@
  * system）与批准态（.mcp.json 准入）是两个概念；本页两者都只做展示。
  */
 import type { McpServerInfo, McpServerScope, McpTransport, McpStatusRow } from '@mobi/shared'
-import { MCP_SCOPE_GLOBAL } from '@mobi/shared'
-import { normalizeNeedle } from '@/ui/base/interactive/optionSearch'
+import { MCP_SCOPE_GLOBAL, PLUGIN_SCOPE_SYSTEM } from '@mobi/shared'
+import type { PluginInstance, PluginMcpDefinition } from '@/core/data/api/types'
+import { matchesCapability, pluginDefinitionKey } from '../blocks/pluginView'
 
-/** 系统 tab 哨兵：纯前端视角，不发请求——系统名单随 global 清单尾部恒量下发（票 01 路由语义） */
-export const MCP_TAB_SYSTEM = 'system'
+export const MCP_TAB_SYSTEM = PLUGIN_SCOPE_SYSTEM
 
-/** 状态面对齐键（协议单源语义：行按 name+scope 与清单对齐，票 02 mcpStatus.ts） */
-export function statusKey(scope: string, name: string): string {
-    return `${scope}:${name}`
+/** 清单与状态按归属、运行时名称及插件安装实例对齐。 */
+export function statusKey(scope: string, name: string, pluginInstanceId?: string): string {
+    return JSON.stringify([scope, name, pluginInstanceId])
 }
 
-/** scope:name → 拨测结果投影（仅 resolved 相的行；pending/error 相无结果表） */
+/** 投影任一阶段已确认的行，不借用其他安装实例的结果。 */
 export function statusIndex(rows: McpStatusRow[] | undefined): Record<string, McpStatusRow> {
     const index: Record<string, McpStatusRow> = {}
-    for (const r of rows ?? []) index[statusKey(r.scope, r.name)] = r
+    const ambiguous = new Set<string>()
+    for (const row of rows ?? []) {
+        const key = statusKey(row.scope, row.name, row.pluginInstanceId)
+        if (row.pluginInstanceId && key in index) {
+            ambiguous.add(key)
+            delete index[key]
+        } else if (!ambiguous.has(key)) {
+            index[key] = row
+        }
+    }
     return index
 }
 
@@ -49,7 +58,50 @@ export function statusIndex(rows: McpStatusRow[] | undefined): Record<string, Mc
 export function belongsToTab(server: McpServerInfo, tab: string): boolean {
     if (tab === MCP_TAB_SYSTEM) return server.scope === 'system'
     if (tab === MCP_SCOPE_GLOBAL) return server.scope === 'user'
-    return server.scope !== 'system'
+    return server.scope === 'local' || server.scope === 'project'
+}
+
+export interface PluginMcpRow {
+    instance: PluginInstance
+    definition: PluginMcpDefinition
+    server: McpServerInfo
+    key: string
+    /** 只有同一实例内完整运行时名能唯一对齐时才有观测键。 */
+    observationKey?: string
+}
+
+export function projectPluginMcpRows(instances: PluginInstance[], listed: McpServerInfo[]): PluginMcpRow[] {
+    const byDefinition = new Map(listed.flatMap(server => server.plugin
+        ? [[pluginDefinitionKey(server.plugin.instanceId, server.plugin.definitionKey), server] as const] : []))
+    return instances.flatMap(instance => {
+        const runtimeCounts = new Map<string, number>()
+        for (const { runtimeName } of instance.mcpServers) {
+            if (runtimeName) runtimeCounts.set(runtimeName, (runtimeCounts.get(runtimeName) ?? 0) + 1)
+        }
+        return instance.mcpServers.map(definition => {
+            const { runtimeName, definitionKey, name } = definition
+            const key = pluginDefinitionKey(instance.instanceId, definitionKey)
+            const metadata = byDefinition.get(key)
+            const server: McpServerInfo = {
+                name: runtimeName ?? name,
+                scope: instance.scope,
+                transport: definition.transport,
+                approval: runtimeName && metadata?.scope === instance.scope && metadata.name === runtimeName ? metadata.approval : null,
+                conflictScopes: [],
+                config: {},
+                plugin: {
+                    id: instance.pluginId, instanceId: instance.instanceId, definitionKey,
+                    displayName: instance.displayName, serverName: name,
+                    enabled: instance.enabledIntent.state === 'unknown' ? null : instance.enabledIntent.state === 'enabled',
+                },
+            }
+            return {
+                instance, definition, server, key,
+                observationKey: runtimeName && runtimeCounts.get(runtimeName) === 1
+                    ? statusKey(instance.scope, runtimeName, instance.instanceId) : undefined,
+            }
+        })
+    })
 }
 
 /** scope 徽标文案键（个人/项目/本地/系统四档） */
@@ -90,11 +142,8 @@ export function configEchoRows(config: Record<string, unknown>): Array<{ key: st
 
 /** 搜索匹配：名字 / 职责描述 / 传输类型包含（空词全过；大小写规整走全站 normalizeNeedle） */
 export function serverMatchesNeedle(server: McpServerInfo, keyword: string): boolean {
-    const needle = normalizeNeedle(keyword)
-    if (!needle) return true
-    return [server.name, server.description, server.transport].some(
-        field => typeof field === 'string' && field.toLocaleLowerCase().includes(needle),
-    )
+    return matchesCapability(keyword, server.name, server.description, server.transport,
+        server.plugin?.serverName, server.plugin?.id, server.plugin?.displayName)
 }
 
 /**
@@ -102,5 +151,5 @@ export function serverMatchesNeedle(server: McpServerInfo, keyword: string): boo
  * （mobi 注入）静态只读；project/local 行的项目 tab 写入口归后续票。
  */
 export function isWritableServer(server: McpServerInfo): boolean {
-    return server.scope === 'user'
+    return server.scope === 'user' && !server.plugin
 }

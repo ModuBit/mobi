@@ -28,7 +28,8 @@
 import type { McpAuthenticateResult } from '@mobi/node-core/claudeSdk/types'
 import type { McpCliRunner } from './mcpWriter'
 import type { McpScanRoots } from './mcpScanner'
-import type { McpProbeView, McpStatusDeps } from './mcpProber'
+import type { McpStatusDeps } from './mcpProber'
+import type { McpConfigView } from './mcpScanner'
 
 /**
  * IdP 回调路径单源（routes/mcp.ts 域内段 + auth 中间件豁免 + redirectUri 构造三处共引）：
@@ -39,8 +40,14 @@ import type { McpProbeView, McpStatusDeps } from './mcpProber'
 export const MCP_OAUTH_CALLBACK_ROUTE = '/mcp/oauth/callback'
 export const MCP_OAUTH_CALLBACK_PATH = `/api${MCP_OAUTH_CALLBACK_ROUTE}`
 
+/** 生产 adapter 提供确认退出的屏障；无此句柄时只能等凭据写操作本身落定。 */
+export interface McpOAuthProcess {
+    readonly exited?: Promise<void>
+    kill(): void
+}
+
 /** OAuth probe 会话：SDK query 长驻句柄的最小消费面（authenticate 与喂回必须同实例） */
-export interface McpOAuthProbeSession {
+export interface McpOAuthProbeSession extends McpOAuthProcess {
     /** CLI 子进程 pid（onProcessSpawned 上报；未知为 null） */
     readonly pid: number | null
     /** 发起授权（subtype mcp_authenticate）；失败 reject Error（CLI 错误文本） */
@@ -57,23 +64,24 @@ export interface McpOAuthProbeSession {
 export type OAuthSessionFactory = (
     cwd: string,
     onPid: (pid: number) => void,
+    signal: AbortSignal,
 ) => Promise<McpOAuthProbeSession>
 
 /** 方案 C CLI login 进程（`claude mcp login --no-browser`）的最小消费面 */
-export interface McpCliLoginProcess {
+export interface McpCliLoginProcess extends McpOAuthProcess {
     pid: number
     /** 读 CLI stdout 打印的授权 URL；进程退出仍未出现 → reject */
     readLoginUrl(): Promise<string>
     /** 粘贴回调 URL 进 stdin（CLI paste-back 语义）并等进程退出；非零退出 → reject */
-    pasteback(callbackUrl: string): Promise<void>
-    kill(): void
+    pasteback(callbackUrl: string, signal: AbortSignal): Promise<void>
 }
 
-/** 方案 C 进程工厂 seam：exe / argv / cwd（user scope = undefined） */
+/** 方案 C 进程工厂 seam：exe / argv / 显式目标 cwd / 取消信号 */
 export type LoginSessionFactory = (
     exe: string,
     args: string[],
-    cwd: string | undefined,
+    cwd: string,
+    signal: AbortSignal,
 ) => Promise<McpCliLoginProcess>
 
 /** 流服务（mcpOAuth.ts）可注入依赖（测试 fake 注入面；缺省均为生产实现） */
@@ -87,15 +95,17 @@ export interface McpOAuthDeps {
     /** 回调基址（缺省生产 = configuration.publicUrl；测试注入固定值） */
     callbackBaseUrl?: string | (() => string)
     /** 状态重拨出口（回调成功 / clearAuth 后触发；生产 = 路由层注入 statusService refresh） */
-    refreshStatus?: (view: McpProbeView) => void
+    refreshStatus?: (view: McpConfigView) => void
     /** flow TTL（毫秒；缺省 10 分钟） */
     ttlMs?: number
     /** sweep 周期（毫秒；缺省 60s） */
     sweepIntervalMs?: number
     /** probe 进程启动等待上限（毫秒；缺省 30s） */
     initTimeoutMs?: number
-    /** 方案 C 读授权 URL 上限（毫秒；缺省 30s） */
+    /** 方案 C 从解析可执行文件到授权 URL 的上限（毫秒；缺省 30s） */
     loginUrlTimeoutMs?: number
+    /** 同目标写入排队及回填/清除操作上限（毫秒；缺省 60s） */
+    writeTimeoutMs?: number
     /** 时间源注入（fake clock 测试口；缺省 Date.now） */
     now?: () => number
     /** probe 托管根目录（缺省 = managedProbeDir 原语按进程命名 $TMPDIR/mobi-probe-oauth-<pid>；测试注入 fixture 根） */

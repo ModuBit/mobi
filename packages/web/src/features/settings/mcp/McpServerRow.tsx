@@ -23,6 +23,7 @@
  * 静态只读：职责说明作描述行展示，不可展开、无状态徽标、无任何操作。
  * data-mcp-name 供测试按行锚定（SkillRow 的 data-skill-name 同手势）。
  */
+import type { ReactNode } from 'react'
 import { theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
@@ -78,14 +79,18 @@ export interface McpServerRowProps {
     authorizing?: boolean
     /** 清除授权入口（票 08）：个人 tab 远程行专属（logout 语义，确认弹窗归调用方） */
     onClearAuth?: () => void
+    provider?: ReactNode
+    runtimeName?: string | null
+    /** 仅插件行缺乏观测时补充说明；不把未知判成失败。 */
+    unobserved?: boolean
 }
 
-export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth }: McpServerRowProps) {
+export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit, onDelete, onAuthorize, authorizing, onClearAuth, provider, runtimeName, unobserved }: McpServerRowProps) {
     const { token } = useToken()
     const { t } = useTranslation()
 
     // 系统行（mobi 注入名单）：静态只读——职责说明即描述行，轻弱化表示不可管理
-    if (server.scope === 'system') {
+    if (server.scope === 'system' && !server.plugin) {
         return (
             <ManageRow
                 name={server.name}
@@ -101,7 +106,8 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
     return (
         <>
             <ManageRow
-                name={server.name}
+                name={server.plugin?.serverName ?? server.name}
+                description={server.plugin ? t('settings.plugins.providedBy', { name: server.plugin.displayName }) : undefined}
                 interactive
                 data-glide-row=""
                 data-mcp-name={server.name}
@@ -122,6 +128,8 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
                     <>
                         <ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>
                         <ManageRowTag>{server.transport}</ManageRowTag>
+                        {server.plugin?.enabled === false && <ManageRowTag>{t('settings.plugins.intent.disabled')}</ManageRowTag>}
+                        {unobserved && <ManageRowTag>{t('settings.mcp.status.unobserved')}</ManageRowTag>}
                         {server.conflictScopes.length > 0 && (
                             <ConflictTag $token={token}>{t('settings.mcp.conflict')}</ConflictTag>
                         )}
@@ -162,6 +170,8 @@ export function McpServerRow({ server, status, expanded, onToggleExpand, onEdit,
                 <McpServerDetail
                     server={server}
                     status={status}
+                    provider={provider}
+                    runtimeName={runtimeName}
                     actions={onEdit || onDelete ? (
                         <ActionsGroup>
                             {onEdit && (

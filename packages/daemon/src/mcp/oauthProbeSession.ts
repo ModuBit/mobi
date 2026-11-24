@@ -31,123 +31,118 @@
  *   stdout 扫首个 http(s) token 即授权 URL；paste-back 语义 = 写入回调 URL 后等
  *   Authenticated、补回车关闭 continue 提示，CLI 在该路径完成 token 持久化后退出。
  */
-import { query } from '@anthropic-ai/claude-agent-sdk'
-import type { Options, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
-import type { QueryOptionsWithProcessHook } from '@mobi/node-core/claudeSdk/types'
-// seam 形状单一声明源在 mcpDeps（票 08）：实现层单向 import，不反向依赖编排层（mcpOAuth.ts）
+import { isProcessAlive } from '@mobi/node-core/utils/process'
 import type { McpOAuthProbeSession, McpCliLoginProcess } from './mcpDeps'
+import { openHeadlessMcpQuery } from './headlessMcpQuery'
+import { waitForMcpOperation } from './mcpOperation'
 
 /** probe 会话 spawn 选项 */
 export interface OAuthProbeSpawnOptions {
-    /** CLI 进程启动等待上限（毫秒）：spawn 事件未在时限内到达则杀会话并 reject（startFlow 转失败响应） */
-    initTimeoutMs: number
+    /** 自流程登记起覆盖解析可执行文件与进程启动。 */
+    signal: AbortSignal
     /** CLI pid 上报（pidfile 落盘出口） */
     onPid?: (pid: number) => void
 }
 
-/**
- * 生产 probe 会话：SDK query 长驻（细节见文件头）。init 未在时限内到达或会话
- * 提前终止 → 杀会话并 reject，调用方（流服务）负责产物清理。
- */
 export async function spawnOAuthProbeSession(cwd: string, opts: OAuthProbeSpawnOptions): Promise<McpOAuthProbeSession> {
-    // 编译态二进制内没有 node_modules，SDK 自动解析 native CLI 必失败——显式传提取路径
-    // （mcpProber 同款；dev 态返回 undefined 交 SDK 自动解析）
-    const claudeExecutable = await getClaudeExecutablePath()
-
-    // 长驻输入流：生成器 await 释放句柄、不让出 user message；kill / 流闭时放行收尾
-    let releaseInput: () => void = () => {}
-    const inputClosed = new Promise<void>(resolve => { releaseInput = resolve })
-    let releaseSpawn: () => void = () => {}
-    const spawnSeen = new Promise<void>(resolve => { releaseSpawn = resolve })
-
-    let pid: number | null = null
-    // onProcessSpawned 是 undocumented（Options 为 type alias 无法 augmentation），
-    // 交叉类型构造后断言传入——防漂移说明见 oauthControlApi.ts
-    const options: QueryOptionsWithProcessHook = {
-        cwd,
-        pathToClaudeCodeExecutable: claudeExecutable,
-        env: childEnvWithoutDebugger(),
-        onProcessSpawned: spawnedPid => {
-            pid = spawnedPid
-            opts.onPid?.(spawnedPid)
-            releaseSpawn()
-        },
-    }
-
-    // 永不让出的 prompt：await inputClosed 后自然结束、不 yield 任何 user message——
-    // CLI 长驻空转、控制请求（mcpAuthenticate 等）不依赖 user message、零 LLM 消耗
-    // eslint-disable-next-line require-yield
-    async function* keepOpenInput(): AsyncGenerator<SDKUserMessage> {
-        await inputClosed
-    }
-
-    const q = query({ prompt: keepOpenInput(), options: options as Options })
-
-    // 背景排水：消费输出流（防背压堵管道）并感知流闭；流闭 / 杀会话 = 正常终局。
-    // 不做就绪判定——init 在永不让出形态下不来（见文件头真机实锤），就绪门在 spawn
-    void (async () => {
-        try {
-            for await (const _message of q) {
-                // 逐帧消费即可，无需按类型处理
-            }
-        } catch {
-            // 会话被杀 / CLI 退出——正常终局
-        }
-        releaseInput()
-    })()
-
-    // CLI 进程就绪等待上限：spawn 失败 / 二进制不可用时不无限悬挂（错误转发起失败响应）
-    await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-            // 超时即杀（泄漏修复 2026-11-23）：q 与随后（哪怕超时才）spawn 的 headless
-            // CLI 不能留在无人持有的状态——spawnSession 抛错后 startFlow 的 catch 里
-            // session 还是 null 无从 kill；close 后输入流断，迟到的 CLI 亦收 EOF 自退
-            q.close()
-            reject(new Error(`OAuth probe 启动超时（${opts.initTimeoutMs}ms）：CLI 未就绪`))
-        }, opts.initTimeoutMs)
-        timer.unref?.()
-        spawnSeen.then(
-            () => { clearTimeout(timer); resolve() },
-            () => { clearTimeout(timer); reject(new Error('OAuth probe 会话在启动前终止')) },
-        )
-    })
-
+    const { q, close, pid } = await openHeadlessMcpQuery(cwd, opts.signal, opts.onPid)
+    const exited = Promise.withResolvers<void>()
+    let closing = false
     return {
-        get pid() { return pid },
+        pid,
+        exited: exited.promise,
         authenticate: (serverName, redirectUri) => q.mcpAuthenticate(serverName, redirectUri),
         submitCallbackUrl: (serverName, callbackUrl) => q.mcpSubmitOAuthCallbackUrl(serverName, callbackUrl),
         clearAuth: serverName => q.mcpClearAuth(serverName),
         kill() {
-            releaseInput()
-            q.close()
+            if (closing) return
+            closing = true
+            try { close() }
+            finally {
+                // SDK 持有子进程句柄并负责 SIGTERM / SIGKILL；控制请求先 reject 并不代表进程已退出。
+                if (!isProcessAlive(pid)) exited.resolve()
+                else {
+                    const timer = setInterval(() => {
+                        if (isProcessAlive(pid)) return
+                        clearInterval(timer)
+                        exited.resolve()
+                    }, 50)
+                    timer.unref?.()
+                }
+            }
         },
     }
 }
 
 /** CLI login 进程 spawn 选项 */
 export interface CliLoginSpawnOptions {
-    /** 读授权 URL 等待上限（毫秒）：超时杀进程并 reject */
-    loginUrlTimeoutMs: number
+    signal: AbortSignal
 }
+
+/** macOS 的 PTY 主端可能在子进程退出后仍不报 EOF，终态必须主动 waitpid。 */
+const CLI_LOGIN_PTY = `
+import errno, os, pty, select, signal, sys
+child = None
+
+def terminate(sig, frame):
+    if child:
+        try: os.kill(child, signal.SIGKILL)
+        except ProcessLookupError: pass
+        try: os.waitpid(child, 0)
+        except ChildProcessError: pass
+    sys.exit(128 + sig)
+
+signal.signal(signal.SIGTERM, terminate)
+mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
+child, master = pty.fork()
+signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+if child == 0:
+    os.execvp(sys.argv[1], sys.argv[1:])
+
+os.set_blocking(master, False)
+pending = b''
+
+def forward_output():
+    try: data = os.read(master, 4096)
+    except OSError as error:
+        if error.errno not in (errno.EAGAIN, errno.EIO): raise
+        return False
+    if data: sys.stdout.buffer.write(data); sys.stdout.buffer.flush()
+    return bool(data)
+
+while True:
+    readers, writers, _ = select.select([master] + ([] if pending else [0]), [master] if pending else [], [], 0.05)
+    if master in readers: forward_output()
+    if 0 in readers:
+        pending = os.read(0, 4096)
+        if not pending: terminate(signal.SIGTERM, None)
+    if master in writers:
+        try: pending = pending[os.write(master, pending):]
+        except OSError as error:
+            if error.errno not in (errno.EAGAIN, errno.EIO): raise
+            if error.errno == errno.EIO: pending = b''
+    pid, status = os.waitpid(child, os.WNOHANG)
+    if pid:
+        child = None
+        while forward_output(): pass
+        code = os.waitstatus_to_exitcode(status)
+        sys.exit(code if code >= 0 else 128 - code)
+`
 
 /** pasteback 后等 Authenticated 文案的上限（毫秒）：交换+落盘提示通常秒级 */
 const MCP_CLI_LOGIN_AUTH_WAIT_MS = 15_000
 /** pasteback 回车补发间隔（毫秒）：continue 提示可能不止一段，空行回车无害 */
 const MCP_CLI_LOGIN_ENTER_INTERVAL_MS = 3_000
-/** paste-back 整体等待上限（毫秒）：网络慢的 IdP 换取也该在分钟级内完成 */
-const MCP_CLI_LOGIN_PASTE_TIMEOUT_MS = 60_000
 
 /**
  * 生产方案 C 进程：`claude mcp login <name> --no-browser`（cwd 由调用方按视角规则
- * 传，user scope = undefined）。授权 URL 取 stdout 首个 http(s) token——CLI 打印带
+ * 显式传入）。授权 URL 取 stdout 首个 http(s) token——CLI 打印带
  * 说明文字，不锚定具体行格式；进程退出仍未见 URL → reject（stderr 尾巴进错误文案）。
  *
  * **真机实锤三则**（2026-11-19/20，驱动实现形态）：
  * ① CLI 对 stdin 做 TTY 检查，pipe stdin 直接拒绝（「stdin isn't a terminal」）——
- *    darwin 经 `/usr/bin/python3 -c 'import pty; pty.spawn(...)'` 包一层 PTY 再跑
- *    （pty.spawn 对父进程 stdin 无要求；`script -q` 亦要求自身 stdin 是 tty，不可用）；
+ *    darwin 经 `/usr/bin/python3` 包一层 PTY 再跑（`script -q` 仍要求自身 stdin 是 tty）；
  * ② PTY 输出带 ANSI 色码与 OSC 8 超链接包装，URL 匹配必须停在 ESC/BEL 边界——
  *    否则尾部 `[39m]8;;` 混进 URL 污染 state 参数；
  * ③ paste-back 换取成功后 CLI 停在「continue」提示等回车——**该提示被回车关闭时
@@ -167,7 +162,8 @@ export async function spawnCliLoginProcess(
     if (process.platform !== 'darwin') {
         throw new Error('方案 C 手动授权当前仅 macOS 支持（claude mcp login 要求终端 stdin，非 darwin 平台的 pty 包装待补）')
     }
-    const argv = ['/usr/bin/python3', '-c', 'import sys; import pty; pty.spawn(sys.argv[1:])', exe, ...args]
+    opts.signal.throwIfAborted()
+    const argv = ['/usr/bin/python3', '-c', CLI_LOGIN_PTY, exe, ...args]
     const proc = Bun.spawn(argv, {
         cwd,
         stdin: 'pipe',
@@ -188,79 +184,69 @@ export async function spawnCliLoginProcess(
     // Authenticated 观测：CLI 换取成功后停在「continue」提示——**2026-11-20 真机实锤**：
     // 该提示被回车关闭时 CLI 才完成 token 持久化并退出（EOF/EOT 路径跳过落盘），故
     // pasteback 须先等 Authenticated 再补回车。reader 因此在 URL 命中后继续消费流。
-    let settled = false
-    let resolveUrl: (url: string) => void = () => {}
-    let rejectUrl: (error: Error) => void = () => {}
-    const loginUrl = new Promise<string>((resolve, reject) => { resolveUrl = resolve; rejectUrl = reject })
-    let releaseAuthSeen: () => void = () => {}
-    const authSeen = new Promise<void>(resolve => { releaseAuthSeen = resolve })
-    const settleUrl = (fn: typeof resolveUrl | typeof rejectUrl, value: string | Error) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timeoutTimer)
-        ;(fn as (v: string | Error) => void)(value)
-    }
-    const timeoutTimer = setTimeout(
-        () => settleUrl(rejectUrl, new Error(`读取授权 URL 超时（${opts.loginUrlTimeoutMs}ms）`)),
-        opts.loginUrlTimeoutMs,
-    )
-    timeoutTimer.unref?.()
-    void proc.exited.then(exitCode => {
-        settleUrl(rejectUrl, new Error(`claude mcp login 提前退出（exit=${exitCode}）${stderrTail.trim() ? `：${stderrTail.trim()}` : ''}`))
-    })
-    void (async () => {
+    const loginUrl = Promise.withResolvers<string>()
+    const authSeen = Promise.withResolvers<void>()
+    let authenticated = false
+    void loginUrl.promise.catch(() => {})
+    const readOutput = (async () => {
         try {
             let buffer = ''
+            const decoder = new TextDecoder()
             for await (const chunk of proc.stdout) {
-                buffer += new TextDecoder().decode(chunk)
-                // URL 匹配停在 ESC/BEL 边界（实锤②）：PTY 输出的 ANSI/OSC 包装若混入
-                // 会污染 query 参数（state 等）；尾部标点照旧修剪。
+                buffer += decoder.decode(chunk, { stream: true })
+                // 等到空白或终端转义，避免把跨 chunk 的授权 URL 截断。
                 // eslint-disable-next-line no-control-regex -- ESC/BEL 即边界本身，属有意匹配
-                const match = buffer.match(/https?:\/\/[^\s\x1b\u0007]+/)
-                if (match) settleUrl(resolveUrl, match[0].replace(/[.,;:)\]}"'》）]+$/, ''))
-                // Authenticated 观测（实锤③）：ANSI 剥离后匹配成功文案
+                const match = buffer.match(/https?:\/\/[^\s\x1b\u0007]+(?=[\s\x1b\u0007])/)
+                if (match) loginUrl.resolve(match[0].replace(/[.,;:)\]}"'》）]+$/, ''))
                 // eslint-disable-next-line no-control-regex -- 同上，剥离转义序列
-                if (/Authenticated/.test(buffer.replace(/\x1b\[[0-9;:?]*[A-Za-z]/g, ''))) releaseAuthSeen()
+                if (/\bAuthenticated\b/.test(buffer.replace(/\x1b\[[0-9;:?]*[A-Za-z]/g, ''))) {
+                    authenticated = true
+                    authSeen.resolve()
+                }
+                buffer = buffer.slice(-32_768)
             }
-            settleUrl(rejectUrl, new Error(`stdout 关闭且未见授权 URL${stderrTail.trim() ? `：${stderrTail.trim()}` : ''}`))
-        } catch (error) {
-            settleUrl(rejectUrl, error instanceof Error ? error : new Error(String(error)))
-        }
+        } catch { /* 退出码仍为终态事实源 */ }
     })()
+    const exitError = (code: number) => new Error(`claude mcp login 失败（exit=${code}）${stderrTail.trim() ? `：${stderrTail.trim()}` : ''}`)
+    const exit = Promise.all([proc.exited, readOutput]).then(([code]) => {
+        loginUrl.reject(code !== 0 ? exitError(code) : new Error('claude mcp login 退出但未提供授权链接'))
+        return code
+    })
 
     return {
         pid: proc.pid,
-        readLoginUrl: () => loginUrl,
-        async pasteback(callbackUrl) {
-            // CLI paste-back 语义（实锤①③）：回调 URL 写 stdin → CLI 换取并打印
-            // Authenticated → 停在「continue」提示；回车关闭提示，CLI 在该路径完成
-            // token 持久化后退出（exit 0 = 成功；非零 = 失败）。提示可能不止一段——
-            // 周期性补回车直到退出（readline 对空行回车无害），整体有界防悬挂
+        exited: proc.exited.then(() => {}),
+        readLoginUrl: () => loginUrl.promise,
+        async pasteback(callbackUrl, signal) {
+            signal.throwIfAborted()
             proc.stdin.write(`${callbackUrl}\n`)
             proc.stdin.flush()
-            // 等 Authenticated（有界：文案变化或更快退出时不阻塞流程）
-            await Promise.race([authSeen, Bun.sleep(MCP_CLI_LOGIN_AUTH_WAIT_MS)])
-            const enterTimer = setInterval(() => {
-                try {
-                    proc.stdin.write('\n')
-                    proc.stdin.flush()
-                } catch { /* 已退出 */ }
-            }, MCP_CLI_LOGIN_ENTER_INTERVAL_MS)
-            enterTimer.unref?.()
-            const exitCode = await Promise.race([
-                proc.exited.then(code => ({ code })),
-                Bun.sleep(MCP_CLI_LOGIN_PASTE_TIMEOUT_MS).then(() => null),
-            ])
-            clearInterval(enterTimer)
-            if (exitCode === null) {
-                throw new Error(`claude mcp login paste-back 超时（${MCP_CLI_LOGIN_PASTE_TIMEOUT_MS}ms）无退出`)
+            const enter = () => {
+                if (signal.aborted) return
+                try { proc.stdin.write('\n'); proc.stdin.flush() }
+                catch { /* 已退出 */ }
             }
-            if (exitCode.code !== 0) {
-                throw new Error(`claude mcp login 失败（exit=${exitCode.code}）${stderrTail.trim() ? `：${stderrTail.trim()}` : ''}`)
+            let retryTimer: ReturnType<typeof setInterval> | undefined
+            const ready = Promise.withResolvers<void>()
+            const waitTimer = setTimeout(ready.resolve, MCP_CLI_LOGIN_AUTH_WAIT_MS)
+            waitTimer.unref?.()
+            try {
+                const earlyExit = await waitForMcpOperation(Promise.race([authSeen.promise, ready.promise, exit]), signal)
+                if (earlyExit === undefined) {
+                    enter()
+                    retryTimer = setInterval(enter, MCP_CLI_LOGIN_ENTER_INTERVAL_MS)
+                    retryTimer.unref?.()
+                }
+                const code = earlyExit ?? await waitForMcpOperation(exit, signal)
+                if (code !== 0) throw exitError(code)
+                if (!authenticated) throw new Error('claude mcp login 退出但未确认授权成功')
+            } finally {
+                clearTimeout(waitTimer)
+                clearInterval(retryTimer)
             }
         },
         kill() {
-            try { proc.kill() } catch { /* 已退出 */ }
+            try { proc.kill('SIGTERM') } catch { /* 已退出 */ }
         },
     }
 }

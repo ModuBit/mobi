@@ -31,6 +31,7 @@ HTTP 服务器，使用 Hono 框架。
 | `/api/git/*` | [JWT](./auth.md) | [Git 与文件操作](./api/git.md) |
 | `/api/push/*` | [JWT](./auth.md) | [推送订阅](./api/push.md) |
 | `/api/mcp/*` | [JWT](./auth.md)（回调端点免鉴权） | [MCP 管理](./api/mcp.md) |
+| `/api/plugins` | [JWT](./auth.md) | [插件定义清单](./api/mcp.md#清单与拨测) |
 | `/*` | - | 静态资源（Web UI） |
 
 ## 路由注册顺序

@@ -102,6 +102,8 @@ export const queryKeys = {
     skillsOccupancy: [...skillsRoot, 'occupancy'] as const,
     /** CC 内置名单（独立顶层键：与 skill 变更无因果关系，不被 skillsRoot 前缀失效连带重拉） */
     skillsBundled: ['skills-bundled'] as const,
+    /** 当前视角的插件安装清单，三页共用。 */
+    plugins: (workspaceId: string) => ['plugins', workspaceId] as const,
     /** mcp 查询族根前缀（批量失效所有视角的清单/拨测查询；写面票 04/05 接入时复用） */
     mcpRoot,
     /** mcp 配置清单（mcp-mgmt 票 01；global | workspaceId 视角；前缀失效走 mcpRoot） */
@@ -110,5 +112,6 @@ export const queryKeys = {
     isMcpServersKey: (key: readonly unknown[], viewId: string) =>
         key.length === 3 && key[0] === 'mcp' && key[1] === 'servers' && key[2] === viewId,
     /** mcp 拨测状态（票 02；冷启动行态 pending，前端轮询至 resolved） */
-    mcpStatus: (workspaceId: string) => [...mcpRoot, 'status', workspaceId] as const,
+    mcpStatus: (workspaceId: string, inventoryRevision?: number) =>
+        [...mcpRoot, 'status', workspaceId, ...(inventoryRevision === undefined ? [] : [inventoryRevision])] as const,
 }

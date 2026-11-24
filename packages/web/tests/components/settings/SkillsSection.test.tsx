@@ -118,9 +118,27 @@ vi.mock('@/core/data/hooks/queries/useSkills', () => ({
         error: null,
     })),
 }))
-vi.mock('@tanstack/react-router', () => ({
-    useNavigate: () => mockNavigate,
+vi.mock('@/core/data/hooks/queries/usePlugins', () => ({
+    usePlugins: vi.fn(() => ({ data: { instances: [] }, isPending: false, isError: false })),
 }))
+vi.mock('@tanstack/react-router', () => ({
+    Link: () => null,
+    useSearch: () => mockRoute.search,
+    useNavigate: () => mockRoute.navigate,
+}))
+
+// 既有技能写面测试只需同步替换路由视角；实际链接由内存路由集成测试覆盖。
+const mockRoute = vi.hoisted(() => ({ search: {}, navigate: (..._args: unknown[]) => {} }))
+function SkillsSection({ initialSearch = {} }: { initialSearch?: object }) {
+    const [search, setSearch] = useState(initialSearch)
+    mockRoute.search = search
+    mockRoute.navigate = (...args) => {
+        const options = args[0] as { to?: string; search?: object }
+        if (options.to === '/settings/skills') setSearch(options.search ?? {})
+        else mockNavigate(...args)
+    }
+    return <SkillsSectionUnderTest />
+}
 vi.mock('@/core/lib/draftText', () => ({
     saveDraftText: mockSaveDraftText,
     consumeDraftText: vi.fn(() => null),
@@ -129,8 +147,9 @@ vi.mock('@/core/data/api/client', () => ({
     useMobiApi: () => ({ skills: {} }),
 }))
 
-import { SkillsSection } from '@/features/settings/sections/SkillsSection'
-import { useSkills, useSkillVisibility, useBundledSkills, useSkillOccupancy, useSkillDetail, useSkillAvailable } from '@/core/data/hooks/queries/useSkills'
+import { SkillsSection as SkillsSectionUnderTest } from '@/features/settings/sections/SkillsSection'
+import { useSkills, useSkillVisibility, useBundledSkills, useSkillDetail, useSkillAvailable } from '@/core/data/hooks/queries/useSkills'
+import { usePlugins } from '@/core/data/hooks/queries/usePlugins'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
 
 afterEach(() => {
@@ -230,17 +249,39 @@ describe('SkillsSection（票 02：tabs + 列表 + 搜索）', () => {
         expect(screen.getByText('settings.skills.empty')).toBeTruthy()
     })
 
-    it('无技能的工作区不出现在 tabs，但安装弹窗 scope 选择器仍可选（空项目可装第一个 skill）', async () => {
-        vi.mocked(useWorkspaces).mockReturnValue({ data: [{ id: 'ws-1', name: 'Demo Workspace' }] } as never)
+    it('从插件链接定位的 Skill 不被不匹配的搜索词隐藏', () => {
+        vi.mocked(useWorkspaces).mockReturnValue({ data: [] } as never)
         vi.mocked(useSkills).mockImplementation(mockSkillsByScope)
-        vi.mocked(useSkillOccupancy).mockReturnValue({ workspaceIds: [] })
+        vi.mocked(usePlugins).mockReturnValue({ data: { instances: [{
+            instanceId: 'directory-a', pluginId: 'directory@skills-dir', manifestName: 'directory', displayName: 'Directory',
+            source: 'skills-dir', scope: 'user', version: null, enabledIntent: { state: 'enabled' }, gaps: [], mcpServers: [],
+            skills: [{ definitionKey: 'skill-a', name: 'Directory skill', invocationName: 'directory:skill' }],
+        }] }, isPending: false, isError: false } as ReturnType<typeof usePlugins>)
+        render(<SkillsSection initialSearch={{ workspaceId: 'global', instanceId: 'directory-a', definitionKey: 'skill-a' }} />)
+
+        expect(screen.getByText('Directory skill')).toBeTruthy()
+        fireEvent.change(screen.getByRole('searchbox', { name: 'settings.skills.searchPlaceholder' }), { target: { value: 'alpha' } })
+        expect(screen.getByText('Directory skill')).toBeTruthy()
+        expect(screen.getByText('alpha')).toBeTruthy()
+        expect(screen.queryByText('beta')).toBeNull()
+    })
+
+    it('只有插件技能的工作区仍可进入，也仍是安装目标', async () => {
+        vi.mocked(useWorkspaces).mockReturnValue({ data: [{ id: 'ws-1', name: 'Demo Workspace' }] } as never)
+        vi.mocked(useSkills).mockReturnValue({ skills: [], isLoading: false })
+        vi.mocked(usePlugins).mockImplementation(view => ({ data: { instances: view === 'ws-1' ? [{
+            instanceId: 'directory-a', pluginId: 'directory@skills-dir', manifestName: 'directory', displayName: 'Directory',
+            source: 'skills-dir', scope: 'local', version: null, enabledIntent: { state: 'enabled' }, gaps: [], mcpServers: [],
+            skills: [{ definitionKey: 'skill-a', name: 'Directory skill', invocationName: 'directory:skill' }],
+        }] : [] }, isPending: false, isError: false }) as ReturnType<typeof usePlugins>)
 
         render(<SkillsSection />)
+        const projectTab = within(screen.getByTestId('skills-tabs')).getByText('Demo Workspace')
+        fireEvent.click(projectTab)
+        expect(screen.getByText('Directory skill')).toBeTruthy()
 
-        // tabs 里没有空项目（tabs 容器内限定——弹窗选项的同名文本不参与）
-        expect(within(screen.getByTestId('skills-tabs')).queryByText('Demo Workspace')).toBeNull()
-
-        // 安装弹窗 scope 选择器（自管 Combobox）仍有该项目（目标 scope 用全量清单）
+        // 没有普通 Skill 的工作区仍是合法安装目标。
+        fireEvent.click(screen.getByText('settings.skills.tabGlobal'))
         screen.getByTestId('skills-install').click()
         fireEvent.click(await screen.findByRole('combobox', { name: 'settings.skills.installScopeLabel' }))
         expect(await screen.findByRole('option', { name: 'Demo Workspace' })).toBeTruthy()

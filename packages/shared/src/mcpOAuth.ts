@@ -43,14 +43,23 @@ export const McpAuthenticateRequestSchema = z.object({
 })
 export type McpAuthenticateRequest = z.infer<typeof McpAuthenticateRequestSchema>
 
+export const McpOAuthFlowIdSchema = z.uuid()
+
+export const McpOAuthFlowStatusSchema = z.object({
+    status: z.enum(['pending', 'success', 'failed', 'expired', 'cancelled']),
+})
+export type McpOAuthFlowStatus = z.infer<typeof McpOAuthFlowStatusSchema>
+
 /** 发起授权响应：authUrl 交 web 新窗口打开（PKCE 授权页） */
 export const McpAuthenticateResponseSchema = z.object({
+    flowId: McpOAuthFlowIdSchema,
     authUrl: z.string(),
 })
 export type McpAuthenticateResponse = z.infer<typeof McpAuthenticateResponseSchema>
 
 /** 方案 C 发起响应（`claude mcp login --no-browser` 打印的授权 URL） */
 export const McpLoginStartResponseSchema = z.object({
+    flowId: McpOAuthFlowIdSchema,
     loginUrl: z.string(),
 })
 export type McpLoginStartResponse = z.infer<typeof McpLoginStartResponseSchema>
@@ -59,8 +68,8 @@ export type McpLoginStartResponse = z.infer<typeof McpLoginStartResponseSchema>
  * 方案 C 回填请求（CLI paste-back 语义）：用户在 IdP 登录后把浏览器最终跳转地址
  * 完整粘贴回填；workspaceId 与发起时同源定位（同名 server 多视角防串流）。
  */
-export const McpLoginPastebackRequestSchema = z.object({
+export const McpLoginPastebackRequestSchema = McpAuthenticateRequestSchema.extend({
+    flowId: McpOAuthFlowIdSchema,
     callbackUrl: z.string().min(1),
-    workspaceId: z.string().optional(),
 })
 export type McpLoginPastebackRequest = z.infer<typeof McpLoginPastebackRequestSchema>

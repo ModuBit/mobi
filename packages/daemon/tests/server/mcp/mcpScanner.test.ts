@@ -58,6 +58,12 @@ function byName(servers: McpServerInfo[], name: string): McpServerInfo | undefin
 }
 
 describe('resolveEffectiveServers（同名裁决）', () => {
+    test('继承属性不算更高优先级的定义', () => {
+        expect(resolveEffectiveServers(sources({ user: JSON.parse('{"constructor":{"command":"x"},"__proto__":{"command":"y"}}') }))).toEqual([
+            { name: 'constructor', scope: 'user', config: { command: 'x' }, conflictScopes: [] },
+            { name: '__proto__', scope: 'user', config: { command: 'y' }, conflictScopes: [] },
+        ])
+    })
     test('三档同名：local 胜，生效 config 取 local，冲突标记含 project+user（优先级序）', () => {
         const resolved = resolveEffectiveServers(sources({
             user: { shared: { command: 'user-cmd' } },

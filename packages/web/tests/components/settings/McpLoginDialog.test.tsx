@@ -103,12 +103,20 @@ describe('McpLoginDialog（纯呈现：session → 呈现，意图 → 回调）
         expect(onSubmit).toHaveBeenCalledWith('http://localhost:8765/callback?code=abc')
     })
 
-    it('提交在途：loading 且输入禁用；cancel 被守卫拦截（提交中不许关）', () => {
+    it('提交在途：禁用输入，但仍可取消', () => {
         const onClose = vi.fn()
         renderDialog(makeSession({ submitting: true }), vi.fn(), onClose)
         expect(screen.getByTestId('mcp-login-paste')).toBeDisabled()
         fireEvent.click(screen.getByText('common.cancel'))
-        expect(onClose).not.toHaveBeenCalled()
+        expect(onClose).toHaveBeenCalledOnce()
+    })
+
+    it('回填失败只提供获取新链接，不允许提交旧值', () => {
+        const retry = vi.fn()
+        renderDialog(makeSession({ loginUrl: null, retry, pastebackError: Error('failed') }))
+        expect(screen.queryByTestId('mcp-login-submit')).toBeNull()
+        fireEvent.click(screen.getByText('settings.mcp.login.retry'))
+        expect(retry).toHaveBeenCalledOnce()
     })
 
     it('空闲态：cancel 触发关闭意图', () => {

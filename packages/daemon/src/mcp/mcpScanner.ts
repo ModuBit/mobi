@@ -40,13 +40,18 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
     MOBI_SYSTEM_MCP_SERVERS,
+    MemorySettingsSchema,
     type McpApprovalState,
     type McpServerInfo,
     type McpServerScope,
     type McpTransport,
+    type McpWriteScope,
+    type McpServerListResponse,
 } from '@mobi/shared'
 import { resolveClaudeConfigDir, resolveManagedSettingsPath } from '@mobi/node-core/claudeSdk/claudeConfigDir'
 import { daemonLogger } from '../logger'
+import { getConfiguration } from '../configuration'
+import { readPluginInventory, type SystemPluginInventoryInput } from '../plugins'
 
 /** 扫描根（生产缺省值见 defaultMcpScanRoots；测试注入 fixture） */
 export interface McpScanRoots {
@@ -56,13 +61,16 @@ export interface McpScanRoots {
     claudeConfigDir: string
     /** managed settings 路径（批准态读取层之一；可能不存在） */
     managedSettingsPath?: string
+    systemPlugins?: Omit<SystemPluginInventoryInput, 'memory'>
+    systemSettingsFile?: string | (() => string)
 }
 
 /**
  * 管理域视角（清单 / 拨测 / OAuth 三面共用）：global = user 级全局视角；workspace =
  * 该 cwd 三层合并视角。类型归 scanner（读面单源），prober 域 re-export 兼容。
  */
-export type McpProbeView = { kind: 'global' } | { kind: 'workspace'; path: string }
+export type McpConfigView = { kind: 'global' } | { kind: 'workspace'; path: string }
+export type McpProbeView = McpConfigView | { kind: 'system' }
 
 /**
  * 生产缺省扫描根。claude.json 位置按 CLI 实测钉死：配了 CLAUDE_CONFIG_DIR 时
@@ -77,6 +85,7 @@ export function defaultMcpScanRoots(): McpScanRoots {
             : join(homedir(), '.claude.json'),
         claudeConfigDir,
         managedSettingsPath: resolveManagedSettingsPath(),
+        systemSettingsFile: () => getConfiguration().settingsFile,
     }
 }
 
@@ -137,13 +146,13 @@ export function resolveEffectiveServers(
     }
     const resolved: ResolvedServer[] = []
     for (const name of names) {
-        const scope = EFFECTIVE_PRIORITY.find(s => name in byScope[s])
+        const scope = EFFECTIVE_PRIORITY.find(s => Object.hasOwn(byScope[s], name))
         if (!scope) continue
         resolved.push({
             name,
             scope,
             config: serverRecord(byScope[scope][name]),
-            conflictScopes: EFFECTIVE_PRIORITY.filter(s => s !== scope && name in byScope[s]),
+            conflictScopes: EFFECTIVE_PRIORITY.filter(s => s !== scope && Object.hasOwn(byScope[s], name)),
         })
     }
     return resolved
@@ -209,27 +218,25 @@ export function listMcpServers(sources: McpConfigSources): McpServerInfo[] {
 
 // ── fs 收集侧（容错读，喂纯核心） ──
 
-/**
- * 读 JSON 对象文件：缺失 → null（缺文件 = 空，不报错）；存在但不可读/坏 JSON/非对象
- * → null 并 warn——清单「空列表」与「配置损坏不可区分」是吞错（其余两面写面透传
- * stderr、状态面有 error 相，读面不能静默假确定）。
- */
-function readJsonObject(path: string): Record<string, unknown> | null {
-    let raw: string
+function readConfigObject(path: string): Record<string, unknown> | null {
     try {
-        raw = readFileSync(path, 'utf-8')
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-            daemonLogger.warn(`[mcp] 配置文件不可读（按空层处理）：${path}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-        return null
-    }
-    try {
-        const parsed = JSON.parse(raw) as unknown
+        const parsed: unknown = JSON.parse(readFileSync(path, 'utf-8'))
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not a JSON object')
         return parsed as Record<string, unknown>
     } catch (error) {
-        daemonLogger.warn(`[mcp] 配置文件不是合法 JSON 对象（按空层处理）：${path}: ${error instanceof Error ? error.message : String(error)}`)
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw error
+    }
+}
+
+/** 坏层不掩盖其他层；清单调用方显式提示读取不完整。 */
+function readJsonObject(path: string | undefined, unreadable?: Set<string>): Record<string, unknown> | null {
+    if (!path) return null
+    try {
+        return readConfigObject(path)
+    } catch {
+        unreadable?.add(path)
+        daemonLogger.warn(`[mcp] 配置文件不可读或不是合法 JSON 对象：${path}`)
         return null
     }
 }
@@ -246,16 +253,15 @@ function readStringList(value: unknown): string[] {
     return value.filter((v): v is string => typeof v === 'string')
 }
 
-/** 读单层 settings 的批准态名单（文件缺失/坏 JSON → 空名单层） */
-function readApprovalLayer(path: string): McpApprovalLayer {
-    const parsed = readJsonObject(path)
+/** 读单层 settings 的批准态名单。 */
+function readApprovalLayer(path: string | undefined, unreadable?: Set<string>): McpApprovalLayer {
+    const parsed = readJsonObject(path, unreadable)
     return {
         enabled: parsed ? readStringList(parsed.enabledMcpjsonServers) : [],
         disabled: parsed ? readStringList(parsed.disabledMcpjsonServers) : [],
     }
 }
 
-/** realpath 解析（目录不存在/系统不支持 → 原样返回） */
 function realpathOrSelf(path: string): string {
     try {
         return realpathSync(path)
@@ -264,56 +270,130 @@ function realpathOrSelf(path: string): string {
     }
 }
 
-/** global 视角配置源：只有 user scope + 全局批准层（project/local 无 workspace 语境不参与） */
-function collectGlobalSources(roots: McpScanRoots): McpConfigSources {
-    const claudeJson = readJsonObject(roots.claudeJsonPath)
+function collectGlobalSources(roots: McpScanRoots, unreadable?: Set<string>): McpConfigSources {
+    const claudeJson = readJsonObject(roots.claudeJsonPath, unreadable)
     return {
         user: serverRecord(claudeJson?.mcpServers),
         local: {},
         project: {},
         approvalLayers: [
-            readApprovalLayer(roots.managedSettingsPath ?? ''),
-            readApprovalLayer(join(roots.claudeConfigDir, 'settings.json')),
+            readApprovalLayer(roots.managedSettingsPath, unreadable),
+            readApprovalLayer(join(roots.claudeConfigDir, 'settings.json'), unreadable),
         ],
     }
 }
 
-/** workspace 视角配置源：user + local（projects[wsPath]）+ project（.mcp.json）+ 全部批准层 */
-function collectWorkspaceSources(roots: McpScanRoots, wsPath: string): McpConfigSources {
-    const claudeJson = readJsonObject(roots.claudeJsonPath)
-    // projects 键 = CLI 进程 cwd 原样（CLI 侧经 realpath 落键：macOS 下 /tmp 会成
-    // /private/tmp）——workspace 路径与键可能差一个 realpath，两形态都试
+/** CLI 按 cwd 落 local 定义；接受同一路径的原样和 realpath 两种键。 */
+export function claudeProjectConfig(claudeJson: Record<string, unknown> | null, wsPath: string): Record<string, unknown> {
     const projects = serverRecord(claudeJson?.projects)
-    const localEntry = serverRecord(projects[wsPath] ?? projects[realpathOrSelf(wsPath)])
+    return serverRecord(projects[wsPath] ?? projects[realpathOrSelf(wsPath)])
+}
+
+/** 编辑回滚只读取精确的归属层，不使用生效投影；坏文件须拒绝编辑，不能当成缺失。 */
+export function readMcpWriteDefinition(roots: McpScanRoots, target: { name: string; scope: McpWriteScope; cwd?: string }): Record<string, unknown> | undefined {
+    const doc = readConfigObject(roots.claudeJsonPath)
+    if (!doc) return undefined
+    const object = (value: unknown): Record<string, unknown> => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid configuration in the target scope')
+        return value as Record<string, unknown>
+    }
+    let layer = doc
+    if (target.scope === 'local') {
+        if (!target.cwd) throw new Error('Missing workspace cwd')
+        if (doc.projects === undefined) return undefined
+        const projects = object(doc.projects)
+        const key = Object.hasOwn(projects, target.cwd) ? target.cwd : realpathOrSelf(target.cwd)
+        if (!Object.hasOwn(projects, key)) return undefined
+        layer = object(projects[key])
+    }
+    if (layer.mcpServers === undefined) return undefined
+    const servers = object(layer.mcpServers)
+    return Object.hasOwn(servers, target.name) ? object(servers[target.name]) : undefined
+}
+
+function collectWorkspaceSources(roots: McpScanRoots, wsPath: string, unreadable?: Set<string>): McpConfigSources {
+    const claudeJson = readJsonObject(roots.claudeJsonPath, unreadable)
+    const localEntry = claudeProjectConfig(claudeJson, wsPath)
     return {
         user: serverRecord(claudeJson?.mcpServers),
         local: serverRecord(localEntry.mcpServers),
-        project: serverRecord(readJsonObject(join(wsPath, '.mcp.json'))?.mcpServers),
+        project: serverRecord(readJsonObject(join(wsPath, '.mcp.json'), unreadable)?.mcpServers),
         approvalLayers: [
-            readApprovalLayer(roots.managedSettingsPath ?? ''),
-            readApprovalLayer(join(wsPath, '.claude', 'settings.local.json')),
-            readApprovalLayer(join(wsPath, '.claude', 'settings.json')),
-            readApprovalLayer(join(roots.claudeConfigDir, 'settings.json')),
+            readApprovalLayer(roots.managedSettingsPath, unreadable),
+            readApprovalLayer(join(wsPath, '.claude', 'settings.local.json'), unreadable),
+            readApprovalLayer(join(wsPath, '.claude', 'settings.json'), unreadable),
+            readApprovalLayer(join(roots.claudeConfigDir, 'settings.json'), unreadable),
         ],
     }
 }
 
-/** global 视角清单（个人 tab 数据源；user scope + 系统名单） */
-export function listGlobalMcpServers(roots: McpScanRoots): McpServerInfo[] {
-    return listMcpServers(collectGlobalSources(roots))
+export function listGlobalMcpServers(roots: McpScanRoots, unreadable?: Set<string>): McpServerInfo[] {
+    return listMcpServers(collectGlobalSources(roots, unreadable))
 }
 
-/** workspace 视角清单（项目 tab 数据源）：归属口径只装 project + local + 系统名单。
- *  user-only 行不投影（个人定义归个人 tab，与 skill 管理页同口径；2026-11-23 修正
- *  生效口径偏离 spec IA）；同名遮蔽不丢——project/local 生效行的 conflictScopes 仍标 user。 */
-export function listWorkspaceMcpServers(roots: McpScanRoots, wsPath: string): McpServerInfo[] {
-    return listMcpServers(collectWorkspaceSources(roots, wsPath)).filter(row => row.scope !== 'user')
+/** 项目页以归属为准，user 定义只参与同名裁决而不单独成行。 */
+export function listWorkspaceMcpServers(roots: McpScanRoots, wsPath: string, unreadable?: Set<string>): McpServerInfo[] {
+    return listMcpServers(collectWorkspaceSources(roots, wsPath, unreadable)).filter(row => row.scope !== 'user')
 }
 
-/**
- * 视角 → 清单扫描配对单源（清单响应 / 写后重扫 / 拨测结果对齐三处共用）：
- * 「哪个视角配哪个扫描函数」随视角走，新增视角形态只改此处。
- */
-export function scanInventory(roots: McpScanRoots, view: McpProbeView): McpServerInfo[] {
-    return view.kind === 'global' ? listGlobalMcpServers(roots) : listWorkspaceMcpServers(roots, view.path)
+export function scanConfiguredInventory(roots: McpScanRoots, view: McpProbeView, unreadable?: Set<string>): McpServerInfo[] {
+    switch (view.kind) {
+        case 'global': return listGlobalMcpServers(roots, unreadable)
+        case 'workspace': return listWorkspaceMcpServers(roots, view.path, unreadable)
+        case 'system': return listMcpServers({ user: {}, local: {}, project: {}, approvalLayers: [] })
+    }
+}
+
+export function readSystemMcpMemory(roots: McpScanRoots) {
+    const source = roots.systemSettingsFile
+    const result = MemorySettingsSchema.safeParse(readJsonObject(typeof source === 'function' ? source() : source)?.memory)
+    return result.success ? { ...result.data, disabledWorkspaces: undefined } : undefined
+}
+
+export function readPluginsForView(roots: McpScanRoots, view: McpProbeView) {
+    return readPluginInventory({
+        configDir: roots.claudeConfigDir,
+        managedSettingsPath: roots.managedSettingsPath,
+        workspace: view.kind === 'workspace' ? view.path : undefined,
+        system: view.kind === 'system' ? { ...roots.systemPlugins, memory: readSystemMcpMemory(roots) } : undefined,
+        pluginsDir: process.env.CLAUDE_CODE_PLUGIN_CACHE_DIR || undefined,
+    })
+}
+
+export function scanPluginInventory(roots: McpScanRoots, view: McpProbeView) {
+    const snapshot = readPluginsForView(roots, view)
+    const { instances, ownedInstanceIds } = snapshot.inventory
+    const owned = new Set(ownedInstanceIds)
+    const counts = new Map<string, number>()
+    const rows: McpServerInfo[] = []
+    const incomplete: string[] = []
+    for (const instance of instances) {
+        const enabled = instance.enabledIntent.state === 'unknown' ? null : instance.enabledIntent.state === 'enabled'
+        const visible = owned.has(instance.instanceId)
+        if (visible && instance.gaps.some(gap => gap.area !== 'skills')) incomplete.push(instance.pluginId)
+        for (const def of instance.mcpServers) {
+            if (!def.runtimeName) continue
+            // 继承的个人安装不在项目页成行，但仍可能与项目安装争用同一个运行时名。
+            if (enabled !== false) counts.set(def.runtimeName, (counts.get(def.runtimeName) ?? 0) + 1)
+            if (!visible) continue
+            rows.push({
+                name: def.runtimeName, scope: instance.scope, transport: def.transport,
+                config: {}, approval: null, conflictScopes: [],
+                plugin: { id: instance.pluginId, instanceId: instance.instanceId, definitionKey: def.definitionKey, displayName: instance.displayName, serverName: def.name, enabled },
+            })
+        }
+    }
+    const ambiguous = rows.filter(row => (counts.get(row.name) ?? 0) > 1).map(row => row.name)
+    return { rows, ambiguous, incomplete: [...new Set(incomplete)], revision: snapshot.roundRevision(), snapshot }
+}
+
+export function scanInventoryWithWarnings(roots: McpScanRoots, view: McpProbeView): McpServerListResponse {
+    const unreadable = new Set<string>()
+    const configured = scanConfiguredInventory(roots, view, unreadable)
+    const plugins = scanPluginInventory(roots, view)
+    return {
+        servers: [...configured.filter(row => row.scope !== 'system'), ...plugins.rows, ...configured.filter(row => row.scope === 'system')],
+        ...(unreadable.size ? { unreadableFiles: [...unreadable] } : {}),
+        ...(plugins.incomplete.length ? { incompletePlugins: plugins.incomplete } : {}),
+    }
 }

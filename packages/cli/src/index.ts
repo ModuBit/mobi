@@ -21,6 +21,12 @@ import { loadProfile } from '@mobi/shared/profile'
 import { installExitLogger, installExitHandlers, resolveMobiLogsDir } from '@mobi/shared/exitLogger'
 import { ensureLoopbackBypassesProxy } from '@mobi/node-core/utils/proxyEnv'
 
+// 内部拨测守护不读取 profile、不安装会话或服务退出钩子，stdout 留给 SDK 协议。
+if (process.argv[2] === '--internal-mcp-probe-keeper') {
+    const { runMcpProbeKeeper } = await import('@mobi/daemon/mcp/mcpProbeKeeper')
+    process.exit(await runMcpProbeKeeper(process.argv.slice(3)))
+}
+
 // 加载 profile 并从 process.argv 中移除 --profile 参数
 // （loadProfile 会 splice 传入的数组，这里直接传 argv 切片以同步移除）
 const argvSlice = process.argv.slice(2)

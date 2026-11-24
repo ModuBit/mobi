@@ -332,6 +332,7 @@ describe('McpServerFormDialog（编辑：两步确认）', () => {
                     env: { FILES_ROOT: '${HOME}/files' },
                 },
                 scope: 'user',
+                expectedConfig: EDIT_SERVER.config,
             },
             viewId: 'global',
         })
@@ -352,6 +353,36 @@ describe('McpServerFormDialog（编辑：两步确认）', () => {
         fireEvent.click(okButton())
         expect(await screen.findByText('settings.mcp.editConfirm.warning')).toBeInTheDocument()
         expect(mockEditAsync).not.toHaveBeenCalled()
+    })
+
+    it('自动恢复失败且目标缺失时，用新增恢复原定义，而不是再次编辑', async () => {
+        const onClose = vi.fn()
+        mockEditAsync.mockRejectedValueOnce({ response: { data: { error: 'automatic recovery failed', editRecovery: 'missing' } } })
+        renderDialog({ server: EDIT_SERVER, onClose })
+        fireEvent.change(screen.getByLabelText('settings.mcp.form.command'), { target: { value: 'new-command' } })
+        fireEvent.click(okButton())
+        fireEvent.click(await screen.findByTestId('mcp-edit-confirm'))
+
+        expect(await screen.findByText('automatic recovery failed')).toBeInTheDocument()
+        expect(screen.queryByTestId('mcp-edit-confirm')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'settings.mcp.editConfirm.restore' }))
+        await waitFor(() => expect(mockCreateAsync).toHaveBeenCalledWith({
+            request: { mode: 'json', name: 'files', scope: 'user', json: EDIT_SERVER.config },
+            viewId: 'global',
+        }))
+        expect(mockEditAsync).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(onClose).toHaveBeenCalled())
+    })
+
+    it('外部修改冲突要求重新打开当前定义，不重复提交旧草稿', async () => {
+        mockEditAsync.mockRejectedValueOnce({ response: { data: { error: 'definition changed', editRecovery: 'conflict' } } })
+        renderDialog({ server: EDIT_SERVER })
+        fireEvent.click(okButton())
+        fireEvent.click(await screen.findByTestId('mcp-edit-confirm'))
+
+        expect(await screen.findByText('definition changed')).toBeInTheDocument()
+        expect(screen.queryByTestId('mcp-edit-confirm')).not.toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'settings.mcp.editConfirm.restore' })).not.toBeInTheDocument()
     })
 
     it('编辑确认失败（daemon 502）：错误透传展示，弹窗不关', async () => {

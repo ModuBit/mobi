@@ -759,6 +759,10 @@
         "title": "MCP",
         "desc": "Status and configuration of MCP servers"
       },
+      "plugins": {
+        "title": "Plugins",
+        "desc": "View installed plugins and the skills and MCP servers they provide"
+      },
       "memory": {
         "title": "Long-term Memory",
         "desc": "Mobi remembers across sessions"
@@ -1011,6 +1015,8 @@
     "skills": {
       "tabGlobal": "Personal",
       "tabsAria": "Skill scopes",
+      "searchPlaceholder": "Search skills, invocation names, or plugins",
+      "searchEmpty": "No matching skills",
       "empty": "No skills yet",
       "source": {
         "personal": "Personal",
@@ -1092,11 +1098,50 @@
         "updated": "Updated"
       }
     },
+    "plugins": {
+      "tabGlobal": "Personal",
+      "tabSystem": "System",
+      "tabsAria": "Plugin scopes",
+      "searchPlaceholder": "Search plugins",
+      "searchEmpty": "No matching plugins",
+      "empty": "No plugins installed in this scope",
+      "listFailed": "Could not load the plugin list. Please try again.",
+      "listPartial": "Some plugin sources could not be read. This list may be incomplete.",
+      "targetMissing": "The linked item was not found in this scope.",
+      "clearTarget": "Clear selection",
+      "backToList": "Back to plugins",
+      "providedBy": "Provided by {{name}}",
+      "invocationUnknown": "Name not confirmed",
+      "partial": "Definitions incomplete",
+      "emptyDefinitions": "No definitions",
+      "emptyPartial": "No definitions could be read. There may be more.",
+      "memoryMount": "The memory plugin loads according to memory settings and workspace conditions. System status reflects only the default environment.",
+      "openDefinition": "Locate {{name}}",
+      "children": { "skills": "Skills", "mcp": "MCP servers" },
+      "openIn": { "skills": "View in Skills", "mcp": "View in MCP" },
+      "source": { "marketplace": "Marketplace", "skills-dir": "Skills directory", "bundled": "Bundled with Mobi" },
+      "scope": { "user": "Personal", "project": "Shared with project", "local": "This machine only", "system": "System" },
+      "intent": { "enabled": "Configured to be enabled", "disabled": "Configured to be disabled", "unknown": "Enablement unknown" },
+      "gapArea": { "root": "Plugin directory", "manifest": "Manifest", "skills": "Skills", "mcp": "MCP" },
+      "gapReason": {
+        "missing": "Not found",
+        "unreadable": "Could not read",
+        "unsafe-path": "Path outside the safe read scope",
+        "not-regular": "Not a regular file",
+        "limit": "Read limit exceeded",
+        "invalid": "Invalid format",
+        "unresolved": "Source could not be confirmed",
+        "unsupported-reference": "Reference not supported",
+        "unsupported-bundle": "Bundle format not supported",
+        "remote-reference": "Remote reference not read"
+      }
+    },
     "mcp": {
       "tabsAria": "MCP scopes",
       "tabGlobal": "Personal",
       "tabSystem": "System",
-      "searchPlaceholder": "Search servers",
+      "searchPlaceholder": "Search servers, runtime names, or plugins",
+      "systemProbeHint": "Connections and tools reflect the default system environment, not any workspace.",
       "searchEmpty": "No matching servers",
       "empty": "No MCP servers",
       "emptySystem": "No system servers",
@@ -1105,6 +1150,13 @@
       "actionEdit": "Edit",
       "actionDelete": "Delete",
       "refresh": "Re-probe",
+      "reloadList": "Refresh list",
+      "listFailed": "Could not load the MCP server list. Please try again.",
+      "listPartial": "The list is incomplete: these configuration files could not be read.",
+      "pluginSource": "From plugin {{id}}",
+      "pluginListPartial": "Some plugin MCP definitions could not be read locally.",
+      "pluginReadOnly": "This configuration comes from a plugin. Use Claude Code to manage the plugin or authorize it.",
+      "probeFailed": "Could not get connection status. Select Re-probe to try again.",
       "scope": {
         "user": "Personal",
         "project": "Project",
@@ -1116,7 +1168,9 @@
         "failed": "Failed",
         "needsAuth": "Auth required",
         "pending": "Probing",
-        "disabled": "Disabled"
+        "disabled": "Disabled",
+        "unobserved": "No runtime observation",
+        "undetermined": "Not determined"
       },
       "conflict": "Name conflict",
       "conflictDetail": "Also defined in {{others}}; showing the effective {{effective}} definition",
@@ -1124,6 +1178,8 @@
       "authorizeHint": "Complete OAuth sign-in in a new window",
       "authorizing": "Authorizing…",
       "authorizeSuccess": "{{name}} authorized",
+      "authorizeFailed": "Authorization for {{name}} did not complete. Start authorization again.",
+      "authorizeCancelled": "Authorization for {{name}} was cancelled.",
       "authorizeTimeout": "Timed out waiting for {{name}} authorization, please retry",
       "clearAuth": {
         "action": "Clear auth",
@@ -1136,7 +1192,10 @@
       },
       "login": {
         "title": "Manual authorization",
-        "fallbackHint": "Automatic authorization failed or the popup was blocked. Switched to manual mode: open the link below to sign in, then paste the full callback URL your browser ends up on.",
+        "openLinkTitle": "Open the authorization link",
+        "openLinkHint": "The browser blocked the popup. Open the same link below to continue; no callback URL is needed here.",
+        "fallbackHint": "Automatic authorization could not start. Sign in using the link below, then paste the full URL your browser lands on.",
+        "retry": "Get a new authorization link",
         "step1": "1. Open the authorization link and sign in",
         "starting": "Fetching the authorization link…",
         "startFailed": "Failed to fetch the authorization link",
@@ -1152,6 +1211,8 @@
         "config": "Configuration",
         "tools": "Tools",
         "noTools": "No tools provided",
+        "runtimeName": "Runtime name",
+        "toolsUnknown": "Tools not yet available",
         "security": "Security note"
       },
       "approval": {
@@ -1203,9 +1264,11 @@
       },
       "editConfirm": {
         "title": "Confirm edit",
-        "warning": "Editing removes and re-adds this server: its saved OAuth authorization will be cleared (official semantics) and you will need to sign in again.",
+        "warning": "Applying an edit removes and re-adds this server. Even if the original configuration is restored, you may need to authorize again.",
         "back": "Back to editing",
-        "confirm": "Confirm edit"
+        "confirm": "Confirm edit",
+        "restore": "Restore original configuration",
+        "restored": "Original configuration restored. Reauthorize if needed."
       },
       "delete": {
         "title": "Delete Server",

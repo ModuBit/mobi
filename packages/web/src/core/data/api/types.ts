@@ -31,6 +31,8 @@ import type {
     SessionSummary,
     SyncEvent,
     WorktreeMetadata,
+    PluginListInstance,
+    PluginListResponse,
 } from '@mobi/shared'
 
 // ============ 从 @mobi/shared 重新导出 ============
@@ -47,6 +49,13 @@ export type {
     SyncEvent,
     WorktreeMetadata,
 }
+
+// ============ 插件安装清单（只读） ============
+
+export type PluginInstance = PluginListInstance
+export type PluginInventoryResponse = PluginListResponse
+export type PluginSkillDefinition = PluginListInstance['skills'][number]
+export type PluginMcpDefinition = PluginListInstance['mcpServers'][number]
 
 // ============ 消息类型 ============
 

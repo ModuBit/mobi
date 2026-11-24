@@ -75,10 +75,12 @@ export interface McpLoginDialogProps {
 export function McpLoginDialog({ session, onSubmit, onClose }: McpLoginDialogProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const [callbackUrl, setCallbackUrl] = useState('')
+    const [draft, setDraft] = useState<{ flowId?: string; value: string } | null>(null)
 
     if (!session) return null
-    const { loginUrl, starting, startError, submitting, pastebackError } = session
+    const { mode, flowId, loginUrl, starting, startError, submitting, pastebackError, retry } = session
+    const openLinkOnly = mode === 'open-link'
+    const callbackUrl = draft && draft.flowId === flowId ? draft.value : ''
 
     const handleSubmit = () => {
         if (callbackUrl.trim().length === 0) return
@@ -88,13 +90,13 @@ export function McpLoginDialog({ session, onSubmit, onClose }: McpLoginDialogPro
     return (
         <AdaptiveDialog
             open
-            onOpenChange={next => { if (!next && !starting && !submitting) onClose() }}
-            title={t('settings.mcp.login.title')}
+            onOpenChange={next => { if (!next) onClose() }}
+            title={t(openLinkOnly ? 'settings.mcp.login.openLinkTitle' : 'settings.mcp.login.title')}
             width={520}
             body={(
                 <FieldStack>
-                    <StepLabel $token={token}>{t('settings.mcp.login.fallbackHint')}</StepLabel>
-                    <StepLabel $token={token}>{t('settings.mcp.login.step1')}</StepLabel>
+                    <StepLabel $token={token}>{t(openLinkOnly ? 'settings.mcp.login.openLinkHint' : 'settings.mcp.login.fallbackHint')}</StepLabel>
+                    {!openLinkOnly && <StepLabel $token={token}>{t('settings.mcp.login.step1')}</StepLabel>}
                     {starting && <StepLabel $token={token}>{t('settings.mcp.login.starting')}</StepLabel>}
                     {loginUrl && (
                         <UrlLine
@@ -112,15 +114,17 @@ export function McpLoginDialog({ session, onSubmit, onClose }: McpLoginDialogPro
                             {extractHttpDetail(startError) ?? t('settings.mcp.login.startFailed')}
                         </ErrorText>
                     )}
-                    <StepLabel $token={token}>{t('settings.mcp.login.step2')}</StepLabel>
-                    <Input
-                        value={callbackUrl}
-                        onChange={e => setCallbackUrl(e.target.value)}
-                        placeholder={t('settings.mcp.login.pastePlaceholder')}
-                        aria-label={t('settings.mcp.login.step2')}
-                        disabled={loginUrl === null || submitting}
-                        data-testid="mcp-login-paste"
-                    />
+                    {!openLinkOnly && !retry && <>
+                        <StepLabel $token={token}>{t('settings.mcp.login.step2')}</StepLabel>
+                        <Input
+                            value={callbackUrl}
+                            onChange={e => setDraft({ flowId, value: e.target.value })}
+                            placeholder={t('settings.mcp.login.pastePlaceholder')}
+                            aria-label={t('settings.mcp.login.step2')}
+                            disabled={loginUrl === null || submitting}
+                            data-testid="mcp-login-paste"
+                        />
+                    </>}
                     {pastebackError !== null && pastebackError !== undefined && (
                         <ErrorText $token={token}>
                             {extractHttpDetail(pastebackError) ?? t('settings.mcp.login.pasteFailed')}
@@ -130,18 +134,20 @@ export function McpLoginDialog({ session, onSubmit, onClose }: McpLoginDialogPro
             )}
             footer={(
                 <>
-                    <Button variant="secondary" disabled={starting || submitting} onClick={onClose}>
+                    <Button variant="secondary" onClick={onClose}>
                         {t('common.cancel')}
                     </Button>
-                    <Button
-                        variant="primary"
-                        loading={submitting}
-                        disabled={loginUrl === null || callbackUrl.trim().length === 0}
-                        onClick={handleSubmit}
-                        data-testid="mcp-login-submit"
-                    >
-                        {t('settings.mcp.login.submit')}
-                    </Button>
+                    {retry ? <Button variant="primary" onClick={retry}>{t('settings.mcp.login.retry')}</Button> : !openLinkOnly && (
+                        <Button
+                            variant="primary"
+                            loading={submitting}
+                            disabled={loginUrl === null || callbackUrl.trim().length === 0}
+                            onClick={handleSubmit}
+                            data-testid="mcp-login-submit"
+                        >
+                            {t('settings.mcp.login.submit')}
+                        </Button>
+                    )}
                 </>
             )}
         />

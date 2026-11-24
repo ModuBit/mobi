@@ -365,6 +365,11 @@ graph TD
 | `/settings/notifications` | NotificationsSection | 通知分区（包 NotificationSettings） |
 | `/settings/web-tools` | WebToolsSection | Web 工具分区（路由卡 + provider 卡 + 凭据编辑器） |
 | `/settings/debug` | DebugSectionRoute | 调试分区（未解锁渲染空分区） |
+| `/settings/plugins` | PluginsSection / PluginDetail | 按系统、个人与工作区查插件安装；详情按 Skill 与 MCP 分组 |
+| `/settings/skills` | SkillsSection | 独立技能管理及只读插件技能 |
+| `/settings/mcp` | McpSection | 普通 MCP 管理、只读插件 MCP 与逐行拨测结果 |
+
+三页共用 [插件清单与拨测 API](../daemon/web/api/mcp.md)。深链用 `workspaceId`、`instanceId` 和 `definitionKey` 定位，只用短名称无法区分同名安装。插件页和技能页只读定义；MCP 页独立查询连接状态，拨测期间逐行更新，终态停止轮询。
 
 ## 数据流
 

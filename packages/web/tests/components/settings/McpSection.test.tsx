@@ -15,7 +15,9 @@
  */
 
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { useSyncExternalStore } from 'react'
+import { render, screen, cleanup, fireEvent, waitFor, within, act } from '@testing-library/react'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import '@testing-library/jest-dom/vitest'
 import { App as AntdApp } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -26,10 +28,10 @@ const { mockCreateAsync, mockEditAsync, mockRemoveAsync, mockAuthorizeAsync, moc
     mockCreateAsync: vi.fn(async () => ({ data: { servers: [] } })),
     mockEditAsync: vi.fn(async () => ({ data: { servers: [] } })),
     mockRemoveAsync: vi.fn(async () => ({ data: { servers: [] } })),
-    mockAuthorizeAsync: vi.fn(async () => ({ authUrl: 'https://idp.test/authorize?client_id=abc' })),
+    mockAuthorizeAsync: vi.fn(async () => ({ flowId: 'sdk-id', authUrl: 'https://idp.test/authorize?client_id=abc' })),
     mockClearAuthAsync: vi.fn(async () => undefined),
-    mockLoginStartAsync: vi.fn(async () => ({ loginUrl: 'https://idp.test/authorize?client_id=xyz' })),
-    mockPastebackAsync: vi.fn(async () => undefined),
+    mockLoginStartAsync: vi.fn(async (_vars: { name: string; workspaceId?: string }) => ({ flowId: 'cli-id', loginUrl: 'https://idp.test/authorize?client_id=xyz' })),
+    mockPastebackAsync: vi.fn(async (_vars: { name: string; callbackUrl: string }) => undefined),
 }))
 
 vi.mock('react-i18next', () => ({
@@ -40,13 +42,17 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
     useWorkspaces: vi.fn(),
 }))
+vi.mock('@/core/data/hooks/queries/usePlugins', () => ({
+    usePlugins: vi.fn(() => ({ data: { instances: [] }, isPending: false, isError: false })),
+}))
 vi.mock('@/core/data/hooks/queries/useMcp', async () => {
     const { useMutation } = await import('@tanstack/react-query')
+    const oauthFlow = { getStatus: async () => 'pending', cancel: async () => {} }
     return {
     MCP_STATUS_POLL_MS: 3000,
     useMcpServers: vi.fn(),
     useMcpStatus: vi.fn(),
-    useMcpRefresh: vi.fn(() => () => {}),
+    useMcpRefresh: vi.fn(() => ({ run: () => {}, reloadList: () => {}, busy: false, failed: false })),
     // 票 05：写面 mutation（弹窗常驻挂载，钩子必须齐备）
     useMcpCreate: vi.fn(() => ({ mutateAsync: mockCreateAsync, isPending: false })),
     useMcpEdit: vi.fn(() => ({ mutateAsync: mockEditAsync, isPending: false })),
@@ -54,6 +60,7 @@ vi.mock('@/core/data/hooks/queries/useMcp', async () => {
     // 票 08：OAuth 授权面（同上；纯函数定位器照实复刻；mutate 为 react-query 文档承诺的稳定引用）
     mcpAuthorizeWorkspaceId: (server: { scope: string }, viewId: string) => (server.scope === 'user' ? undefined : viewId),
     useMcpAuthorize: vi.fn(() => ({ mutateAsync: mockAuthorizeAsync, isPending: false })),
+    useMcpOAuthFlow: () => oauthFlow,
     useMcpClearAuth: vi.fn(() => ({ mutateAsync: mockClearAuthAsync, isPending: false })),
     useMcpLoginStart: () => useMutation({ mutationFn: (vars: { name: string; workspaceId?: string }) => mockLoginStartAsync(vars) }),
     useMcpLoginPasteback: () => useMutation({ mutationFn: (vars: { name: string; callbackUrl: string; workspaceId?: string }) => mockPastebackAsync(vars) }),
@@ -61,6 +68,10 @@ vi.mock('@/core/data/hooks/queries/useMcp', async () => {
 })
 
 import { McpSection } from '@/features/settings/sections/McpSection'
+import { PluginsSection } from '@/features/settings/sections/PluginsSection'
+import { validateCapabilitySearch } from '@/features/settings/blocks/capabilityLocation'
+import { usePlugins } from '@/core/data/hooks/queries/usePlugins'
+import type { PluginInstance } from '@/core/data/api/types'
 import { useMcpServers, useMcpStatus } from '@/core/data/hooks/queries/useMcp'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
 
@@ -68,12 +79,25 @@ import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
  * 统一渲染壳（票 08 起 McpSection 持 useQueryClient + App.useApp——授权轮询与
  * 成功/超时提示）：QueryClientProvider + AntdApp 包一层。
  */
+function createSettingsRouter(path: string) {
+    const root = createRootRoute()
+    const mcp = createRoute({ getParentRoute: () => root, path: '/settings/mcp', validateSearch: validateCapabilitySearch, component: McpSection })
+    const plugins = createRoute({ getParentRoute: () => root, path: '/settings/plugins', validateSearch: validateCapabilitySearch, component: PluginsSection })
+    return createRouter({ routeTree: root.addChildren([mcp, plugins]), history: createMemoryHistory({ initialEntries: [path] }) })
+}
+
+let router: ReturnType<typeof createSettingsRouter>
+beforeEach(async () => {
+    router = createSettingsRouter('/settings/mcp')
+    await router.load()
+})
+
 function renderSection() {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
         <QueryClientProvider client={qc}>
             <AntdApp>
-                <McpSection />
+                <RouterProvider router={router} />
             </AntdApp>
         </QueryClientProvider>,
     )
@@ -162,11 +186,13 @@ function mockByScope() {
         servers: workspaceId === 'global'
             ? [...GLOBAL_SERVERS, ...SYSTEM_SERVERS]
             : [...WS_SERVERS, ...SYSTEM_SERVERS],
+        unreadableFiles: undefined,
+        failed: false,
         isLoading: false,
     }))
     vi.mocked(useMcpStatus).mockImplementation((workspaceId: string) => ({
         statuses: workspaceId === 'global' ? GLOBAL_STATUS : WS_STATUS,
-        isLoading: false,
+        phase: 'resolved',
     }))
 }
 
@@ -175,7 +201,113 @@ function rowOf(name: string): HTMLElement {
     return screen.getByText(name).closest('[data-mcp-name]')!
 }
 
+const DOCS_PLUGIN: PluginInstance = {
+    pluginId: 'package@catalog', instanceId: 'install-a', scope: 'user', source: 'marketplace',
+    manifestName: 'docs', displayName: 'Docs', version: '1', enabledIntent: { state: 'enabled' },
+    skills: [{ definitionKey: 'skill-finder', name: 'find-docs', invocationName: 'docs:find-docs' }],
+    mcpServers: [{ definitionKey: 'mcp-finder', name: 'finder', runtimeName: 'plugin:docs:finder', transport: 'http' }],
+    gaps: [],
+}
+
+function mockPlugins(getInstances: (view: string) => PluginInstance[]) {
+    vi.mocked(usePlugins).mockImplementation(view => ({
+        data: { instances: getInstances(view) }, isPending: false, isError: false, dataUpdatedAt: 100,
+    }) as ReturnType<typeof usePlugins>)
+}
+
 describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
+    it('插件 MCP 从插件清单成行，连接后才显示工具，不提供配置写面或 OAuth 入口', () => {
+        mockByScope()
+        mockPlugins(view => view === 'global' ? [DOCS_PLUGIN] : [])
+        const { runtimeName } = DOCS_PLUGIN.mcpServers[0]!
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
+            name: runtimeName!, scope: 'user', pluginInstanceId: DOCS_PLUGIN.instanceId, status: 'connected',
+            tools: [{ name: 'fixture_tool' }],
+        }] })
+        renderSection()
+        const row = rowOf('finder')
+        expect(within(row).getByText(/settings\.plugins\.providedBy.*Docs/)).toBeVisible()
+        expect(within(row).getByText('settings.mcp.status.connected')).toBeVisible()
+        expect(within(row).queryByTestId('mcp-row-clear-auth')).toBeNull()
+        fireEvent.click(row)
+        expect(screen.getByText('fixture_tool')).toBeVisible()
+        expect(screen.getByText('settings.mcp.pluginReadOnly')).toBeVisible()
+        expect(screen.queryByTestId('mcp-row-edit')).toBeNull()
+        expect(screen.queryByTestId('mcp-row-delete')).toBeNull()
+    })
+
+    it('插件需要授权时只展示观测，不打开普通 MCP 授权入口', () => {
+        mockByScope()
+        mockPlugins(() => [DOCS_PLUGIN])
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
+            name: 'plugin:docs:finder', scope: 'user', pluginInstanceId: 'install-a', status: 'needs-auth',
+        }] })
+        renderSection()
+        expect(within(rowOf('finder')).getByText('settings.mcp.status.needsAuth')).toBeVisible()
+        expect(within(rowOf('finder')).queryByTestId('mcp-row-authorize')).toBeNull()
+    })
+
+    it('插件登记不完整时显示部分结果提示，不报成没有安装', async () => {
+        mockByScope()
+        vi.mocked(usePlugins).mockReturnValue({
+            data: { instances: [], incomplete: true }, isPending: false, isError: false,
+        } as ReturnType<typeof usePlugins>)
+        await router.navigate({ to: '/settings/plugins' })
+        renderSection()
+        expect(screen.getByText('settings.plugins.listPartial')).toBeInTheDocument()
+        expect(screen.queryByText('settings.plugins.empty')).not.toBeInTheDocument()
+    })
+
+    it('插件清单到详情再到同名 MCP 的确切实例；反向来源链接和历史保留项目视角', async () => {
+        mockByScope()
+        const shared = { ...DOCS_PLUGIN, scope: 'project' as const, displayName: 'Shared Docs' }
+        const local = { ...DOCS_PLUGIN, instanceId: 'install-b', scope: 'local' as const, displayName: 'Local Docs' }
+        mockPlugins(view => view === 'ws-1' ? [shared, local] : [DOCS_PLUGIN])
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
+            name: 'plugin:docs:finder', scope: 'project', pluginInstanceId: 'install-a', status: 'connected', tools: [{ name: 'shared-only-tool' }],
+        }, {
+            name: 'plugin:docs:finder', scope: 'local', pluginInstanceId: 'install-b', status: 'connected', tools: [{ name: 'local-only-tool' }],
+        }] })
+        await router.navigate({ to: '/settings/plugins', search: { workspaceId: 'ws-1' } })
+        renderSection()
+        fireEvent.click(screen.getByRole('link', { name: /Local Docs/ }))
+        fireEvent.click(await screen.findByText('settings.plugins.openIn.mcp'))
+        expect(await screen.findByText('local-only-tool')).toBeVisible()
+        expect(screen.queryByText('shared-only-tool')).toBeNull()
+        expect(screen.getByRole('tab', { name: 'Demo Workspace' })).toHaveAttribute('aria-selected', 'true')
+        expect(screen.getAllByText('finder')).toHaveLength(2)
+        expect(router.state.location.search).toEqual({ workspaceId: 'ws-1', instanceId: 'install-b', definitionKey: 'mcp-finder' })
+
+        fireEvent.click(screen.getByRole('link', { name: /Local Docs/ }))
+        expect(await screen.findByText('settings.plugins.openIn.mcp')).toBeVisible()
+        expect(router.state.location.search).toEqual({ workspaceId: 'ws-1', instanceId: 'install-b', definitionKey: undefined })
+        await act(async () => { router.history.back() })
+        expect(await screen.findByText('local-only-tool')).toBeVisible()
+        expect(screen.queryByText('shared-only-tool')).toBeNull()
+    })
+
+    it('系统插件只读取系统默认环境，停用定义不继承任何旧观测', async () => {
+        mockByScope()
+        const active = { ...DOCS_PLUGIN, scope: 'system' as const, source: 'bundled' as const }
+        const disabled = { ...active, instanceId: 'disabled-bundled', enabledIntent: { state: 'disabled' as const },
+            mcpServers: [{ definitionKey: 'mcp-sleep', name: 'sleep', runtimeName: 'plugin:docs:sleep', transport: 'stdio' as const }] }
+        mockPlugins(view => view === 'system' ? [active, disabled] : [])
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
+            name: 'plugin:docs:finder', scope: 'system', pluginInstanceId: 'install-a', status: 'connected', tools: [],
+        }, {
+            name: 'plugin:docs:sleep', scope: 'system', pluginInstanceId: 'disabled-bundled', status: 'connected', tools: [{ name: 'stale-tool' }],
+        }] })
+        await router.navigate({ to: '/settings/mcp', search: { workspaceId: 'system', instanceId: 'install-a', definitionKey: 'mcp-finder' } })
+        renderSection()
+        expect(useMcpStatus).toHaveBeenCalledWith('system', { enabled: true, inventoryRevision: 100 })
+        expect(screen.getByText('settings.mcp.systemProbeHint')).toBeVisible()
+        expect(screen.getByText('settings.mcp.detail.noTools')).toBeVisible()
+        expect(rowOf('mobi-apps')).toHaveAttribute('data-mcp-system', 'true')
+        expect(within(rowOf('sleep')).getByText('settings.plugins.intent.disabled')).toBeVisible()
+        fireEvent.click(rowOf('sleep'))
+        expect(screen.queryByText('stale-tool')).toBeNull()
+    })
+
     it('默认个人 tab：只渲染 user scope 行，系统名单不出现；状态徽标与 scope/transport 徽标齐备', () => {
         mockByScope()
         renderSection()
@@ -288,22 +420,23 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
         await waitFor(() => expect(openSpy).toHaveBeenCalledWith('https://idp.test/authorize?client_id=abc', '_blank'))
         // 发起视角：user scope server 恒走 global（workspaceId undefined）
-        expect(mockAuthorizeAsync).toHaveBeenCalledWith({ name: 'linear', workspaceId: undefined })
+        expect(mockAuthorizeAsync).toHaveBeenCalledWith(expect.objectContaining({ name: 'linear', workspaceId: undefined }))
         // 等待态：钮转「授权中…」并 disabled（原页面轮询直至翻转）
         await waitFor(() => expect(within(rowOf('linear')).getByTestId('mcp-row-authorize')).toBeDisabled())
         expect(within(rowOf('linear')).getByTestId('mcp-row-authorize').textContent).toContain('settings.mcp.authorizing')
         openSpy.mockRestore()
     })
 
-    it('新窗口被拦（open 返回 null）→ 自动降级手动授权弹窗（方案 C）', async () => {
+    it('新窗口被拦（open 返回 null）→ 展示同一个 D 授权链接，不切换到 C', async () => {
         mockByScope()
         // 不带 noopener 特性时 open 返回 null 才是真实的「被拦」信号（票 09 发现的恒假分支修复）
         vi.spyOn(window, 'open').mockReturnValue(null)
         renderSection()
 
         fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
-        expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=xyz')
-        expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
+        expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=abc')
+        expect(screen.queryByTestId('mcp-login-paste')).toBeNull()
+        expect(mockLoginStartAsync).not.toHaveBeenCalled()
     })
 
     it('发起失败（SDK 控制请求失败）→ 自动降级手动授权弹窗（方案 C）', async () => {
@@ -314,7 +447,7 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         fireEvent.click(within(rowOf('linear')).getByTestId('mcp-row-authorize'))
         // 弹窗打开并展示 daemon 取回的授权 URL
         expect(await screen.findByTestId('mcp-login-url')).toHaveTextContent('https://idp.test/authorize?client_id=xyz')
-        expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual({ name: 'linear', workspaceId: undefined })
+        expect(mockLoginStartAsync.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ name: 'linear', workspaceId: undefined }))
         // 不进入「授权中…」等待态（发起在途的短暂置位随失败回弹——Button label 相切
         // 换的 exit 动画会让旧文案暂留 DOM，textContent 拼接两段；精确匹配只认在位
         // label，disabled 复位一并断言）
@@ -328,7 +461,7 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         // ws 视角覆盖出 needs-auth 行（fixture 里 context7 是 connected，无授权钮）
         vi.mocked(useMcpStatus).mockImplementation((workspaceId: string) => ({
             statuses: workspaceId === 'global' ? GLOBAL_STATUS : [{ name: 'context7', scope: 'local', status: 'needs-auth' }],
-            isLoading: false,
+            phase: 'resolved',
         }))
         const openSpy = vi.spyOn(window, 'open').mockReturnValue({} as Window)
         renderSection()
@@ -336,7 +469,7 @@ describe('McpSection（票 08：OAuth 授权链路）', () => {
         await waitFor(() => expect(screen.getByText('context7')).toBeTruthy())
 
         fireEvent.click(within(rowOf('context7')).getByTestId('mcp-row-authorize'))
-        await waitFor(() => expect(mockAuthorizeAsync).toHaveBeenCalledWith({ name: 'context7', workspaceId: 'ws-1' }))
+        await waitFor(() => expect(mockAuthorizeAsync).toHaveBeenCalledWith(expect.objectContaining({ name: 'context7', workspaceId: 'ws-1' })))
         openSpy.mockRestore()
     })
 
@@ -399,6 +532,31 @@ describe('McpSection（票 03：行详情展开）', () => {
         fireEvent.click(screen.getByText('files'))
         detail = screen.getByTestId('mcp-server-detail')
         expect(within(detail).getByText('settings.mcp.detail.noTools')).toBeTruthy()
+    })
+
+    it('同轮已连接行可先展开，未知工具不冒充空列表，随后补上工具', () => {
+        mockByScope()
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'pending', statuses: [
+            { name: 'context7', scope: 'user', status: 'connected' },
+            { name: 'files', scope: 'user', status: 'pending' },
+        ] })
+        const view = renderSection()
+        expect(within(rowOf('context7')).getByText('settings.mcp.status.connected')).toBeVisible()
+        expect(within(rowOf('files')).getByText('settings.mcp.status.pending')).toBeVisible()
+        fireEvent.click(rowOf('context7'))
+        let detail = screen.getByTestId('mcp-server-detail')
+        expect(within(detail).getByText('settings.mcp.detail.toolsUnknown')).toBeVisible()
+        expect(within(detail).queryByText('settings.mcp.detail.noTools')).toBeNull()
+
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'pending', statuses: [
+            { name: 'context7', scope: 'user', status: 'connected', tools: [{ name: 'late_tool' }] },
+            { name: 'files', scope: 'user', status: 'pending' },
+        ] })
+        fireEvent.change(screen.getByPlaceholderText('settings.mcp.searchPlaceholder'), { target: { value: 'context7' } })
+        detail = screen.getByTestId('mcp-server-detail')
+        expect(within(detail).getByText('late_tool')).toBeVisible()
+        expect(within(detail).queryByText('settings.mcp.detail.toolsUnknown')).toBeNull()
+        view.unmount()
     })
 
     it('failed 行详情展示失败原因段', () => {
@@ -465,6 +623,23 @@ describe('McpSection（票 03：行详情展开）', () => {
 })
 
 describe('McpSection（票 03：搜索过滤与空态/loading）', () => {
+    it('系统 tab 禁用个人拨测', async () => {
+        mockByScope()
+        renderSection()
+        fireEvent.click(within(screen.getByTestId('mcp-tabs')).getByText('settings.mcp.tabSystem'))
+        await waitFor(() => expect(vi.mocked(useMcpStatus)).toHaveBeenCalledWith('system', { enabled: false }))
+        expect(screen.queryByTestId('mcp-refresh')).toBeNull()
+    })
+
+    it('清单请求失败不冒充空列表，拨测失败有明确提示', () => {
+        mockByScope()
+        vi.mocked(useMcpServers).mockReturnValue({ servers: [], unreadableFiles: undefined, isLoading: false, failed: true })
+        vi.mocked(useMcpStatus).mockReturnValue({ statuses: [], phase: 'error' })
+        renderSection()
+        expect(screen.getByText('settings.mcp.listFailed')).toBeTruthy()
+        expect(screen.getByText('settings.mcp.probeFailed')).toBeTruthy()
+        expect(screen.queryByText('settings.mcp.empty')).toBeNull()
+    })
     it('搜索过滤当前 tab：命中保留、未命中隐藏；无命中显示搜索空态', () => {
         mockByScope()
         renderSection()
@@ -490,8 +665,8 @@ describe('McpSection（票 03：搜索过滤与空态/loading）', () => {
 
     it('空列表显示空态文案', () => {
         vi.mocked(useWorkspaces).mockReturnValue({ data: [] } as never)
-        vi.mocked(useMcpServers).mockReturnValue({ servers: [], isLoading: false })
-        vi.mocked(useMcpStatus).mockReturnValue({ statuses: [], isLoading: false })
+        vi.mocked(useMcpServers).mockReturnValue({ servers: [], unreadableFiles: undefined, failed: false, isLoading: false })
+        vi.mocked(useMcpStatus).mockReturnValue({ statuses: [], phase: 'resolved' })
         renderSection()
 
         expect(screen.getByText('settings.mcp.empty')).toBeTruthy()
@@ -499,8 +674,8 @@ describe('McpSection（票 03：搜索过滤与空态/loading）', () => {
 
     it('加载中显示骨架（role=status 占位）', () => {
         vi.mocked(useWorkspaces).mockReturnValue({ data: [] } as never)
-        vi.mocked(useMcpServers).mockReturnValue({ servers: [], isLoading: true })
-        vi.mocked(useMcpStatus).mockReturnValue({ statuses: [], isLoading: false })
+        vi.mocked(useMcpServers).mockReturnValue({ servers: [], unreadableFiles: undefined, failed: false, isLoading: true })
+        vi.mocked(useMcpStatus).mockReturnValue({ statuses: [], phase: 'resolved' })
         renderSection()
 
         expect(screen.getAllByRole('status').length).toBeGreaterThan(0)
@@ -574,6 +749,36 @@ describe('McpSection（票 05：写面入口与弹窗）', () => {
 
         fireEvent.click(screen.getByTestId('mcp-form-submit'))
         expect(screen.getByText('settings.mcp.editConfirm.warning')).toBeTruthy()
+    })
+
+    it('编辑恢复入口在清单刷新移除原行后仍可恢复打开时的定义', async () => {
+        mockByScope()
+        const removal = Promise.withResolvers<never>()
+        mockEditAsync.mockReturnValueOnce(removal.promise)
+        let list = { servers: GLOBAL_SERVERS, isLoading: false, failed: false }
+        let publish = () => {}
+        const subscribe = (listener: () => void) => {
+            publish = listener
+            return () => { publish = () => {} }
+        }
+        const getSnapshot = () => list
+        vi.mocked(useMcpServers).mockImplementation(function useObservedList() {
+            return useSyncExternalStore(subscribe, getSnapshot)
+        })
+        renderSection()
+        fireEvent.click(screen.getByText('files'))
+        fireEvent.click(within(screen.getByTestId('mcp-server-detail')).getByTestId('mcp-row-edit'))
+        fireEvent.click(screen.getByTestId('mcp-form-submit'))
+        fireEvent.click(screen.getByTestId('mcp-edit-confirm'))
+
+        act(() => { list = { ...list, servers: [] }; publish() })
+        expect(screen.queryByText('files', { selector: '[data-mcp-name] *' })).not.toBeInTheDocument()
+        await act(async () => { removal.reject({ response: { data: { error: 'definition missing', editRecovery: 'missing' } } }) })
+        fireEvent.click(await screen.findByRole('button', { name: 'settings.mcp.editConfirm.restore' }))
+        expect(mockCreateAsync).toHaveBeenCalledWith({
+            request: { mode: 'json', name: 'files', scope: 'user', json: GLOBAL_SERVERS.find(row => row.name === 'files')!.config },
+            viewId: 'global',
+        })
     })
 
     it('新建表单校验拦截：空名提交不发请求，错误就地展示', async () => {

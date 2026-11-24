@@ -42,7 +42,10 @@
 import { Hono, type Context } from 'hono'
 import {
     MCP_SCOPE_GLOBAL,
+    PLUGIN_SCOPE_SYSTEM,
+    PluginListResponseSchema,
     McpAuthenticateRequestSchema,
+    McpOAuthFlowIdSchema,
     McpLoginPastebackRequestSchema,
     McpServerCreateRequestSchema,
     McpServerEditRequestSchema,
@@ -53,10 +56,10 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
 import { configuration } from '../../configuration'
-import { defaultMcpScanRoots, scanInventory, type McpScanRoots } from '../../mcp/mcpScanner'
+import { defaultMcpScanRoots, readPluginsForView, scanInventoryWithWarnings, type McpConfigView, type McpScanRoots } from '../../mcp/mcpScanner'
 import { createMcpStatusService, type McpProbeView } from '../../mcp/mcpProber'
 import { createMcpOAuthService, type McpOAuthService } from '../../mcp/mcpOAuth'
-import { addMcpServer, editMcpServer, removeMcpServer, type McpWriteOutcome } from '../../mcp/mcpWriter'
+import { addMcpServer, editMcpServer, removeMcpServer, type McpServerWriteInput, type McpWriteOutcome } from '../../mcp/mcpWriter'
 import { MCP_OAUTH_CALLBACK_ROUTE, type McpDeps } from '../../mcp/mcpDeps'
 
 /** IdP 回调落页（200 HTML，browser 直读）：成功 / 喂回失败 / 已过期三档文案 */
@@ -64,11 +67,10 @@ const OAUTH_CALLBACK_SUCCESS_HTML = '<!doctype html><html lang="zh-CN"><head><me
 const OAUTH_CALLBACK_FAILED_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权失败</title></head><body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding-top:18vh"><h2>⚠️ 授权失败</h2><p>授权交换未完成，请回 mobi 重新发起授权。</p></body></html>'
 const OAUTH_CALLBACK_EXPIRED_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权请求已过期</title></head><body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding-top:18vh"><h2>⏳ 授权请求已过期</h2><p>请回 mobi 重试。</p></body></html>'
 
-/** 路由工厂装配产物：可挂载的 app + OAuth 流服务生命周期出口（daemon 装配期显式 start） */
+/** 可挂载路由与 MCP 后台工作的生命周期。 */
 export interface McpRoutesAssembly {
     app: Hono<WebAppEnv>
-    /** OAuth 流服务生命周期（start = 孤儿清扫保险层；stop = 测试收尾 / 未来 daemon 关停接线） */
-    oauth: Pick<McpOAuthService, 'start' | 'stop'>
+    lifecycle: Pick<McpOAuthService, 'start' | 'stop'>
 }
 
 export function createMcpRoutes(
@@ -78,9 +80,8 @@ export function createMcpRoutes(
     const app = new Hono<WebAppEnv>()
     const scanRoots = (): McpScanRoots => deps.scanRoots ?? defaultMcpScanRoots()
     const statusService = createMcpStatusService({
+        ...deps.status,
         roots: deps.scanRoots,
-        prober: deps.status?.prober,
-        versionProber: deps.status?.versionProber,
     })
 
     /**
@@ -92,7 +93,8 @@ export function createMcpRoutes(
         ...deps.oauth,
         callbackBaseUrl: deps.oauth?.callbackBaseUrl ?? (() => configuration.publicUrl),
         refreshStatus: deps.oauth?.refreshStatus ?? (view => {
-            void statusService.getStatus(view, { refresh: true }).catch(() => {})
+            statusService.invalidate(view)
+            void statusService.getStatus(view).catch(() => {})
         }),
     })
 
@@ -100,7 +102,7 @@ export function createMcpRoutes(
      * workspaceId → 视角（global 哨兵直通；workspace 取 primary folder 优先回退首个，
      * 404/400 语义同前）。两个 GET 共用同一解析，清单与拨测视角恒一致。
      */
-    function resolveView(c: Context<WebAppEnv>, engine: SyncEngine, workspaceId: string): McpProbeView | Response {
+    function resolveView(c: Context<WebAppEnv>, engine: SyncEngine, workspaceId: string): McpConfigView | Response {
         if (workspaceId === MCP_SCOPE_GLOBAL) return { kind: 'global' }
         const workspace = engine.getWorkspace(workspaceId)
         if (!workspace) return c.json({ error: 'Workspace not found' }, 404)
@@ -120,15 +122,22 @@ export function createMcpRoutes(
     ): Response | Promise<Response> => {
         const engine = requireSyncEngine(c, getSyncEngine)
         if (engine instanceof Response) return engine
-        const view = resolveView(c, engine, workspaceId)
+        const view = workspaceId === PLUGIN_SCOPE_SYSTEM ? { kind: 'system' } as const : resolveView(c, engine, workspaceId)
         if (view instanceof Response) return view
         return run(engine, view)
     }
 
     app.get('/mcp/servers', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, (_engine, view) =>
-        c.json({
-            servers: scanInventory(scanRoots(), view),
-        })))
+        c.json(scanInventoryWithWarnings(scanRoots(), view))))
+
+    app.get('/plugins', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, (_engine, view) => {
+        const { instances, ownedInstanceIds, diagnostics } = readPluginsForView(scanRoots(), view).inventory
+        const owned = new Set(ownedInstanceIds)
+        // 同步、会话注入等非管辖来源不算读取失败；真正的缺口只下发汇总标记。
+        const incomplete = diagnostics.some(issue => issue.reason !== 'unsupported-source')
+        const visible = instances.filter(instance => owned.has(instance.instanceId))
+        return c.json(PluginListResponseSchema.parse({ instances: visible, ...(incomplete && { incomplete: true }) }))
+    }))
 
     app.get('/mcp/status', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, async (_engine, view) => {
         // 越期 pending 流不在此回收（曾有的第三入口已删）：拨测不读 pending 流表，
@@ -163,13 +172,18 @@ export function createMcpRoutes(
     /** CLI 执行 cwd：user scope undefined（落盘与执行目录无关）；local = workspace 主目录 */
     const writeCwd = (target: WriteTarget): string | undefined => (target.scope === 'user' ? undefined : target.wsPath)
 
-    /** 统一写响应：成功 200 带写后重扫清单；失败 400/502 只带 error（状态可见性由客户端失效缓存重拉达成——失败清单此前无消费方，validate 拦截还白扫一次盘） */
+    /** 写面失败仅返回错误与可选的编辑恢复状态，清单由客户端失效后重拉。 */
     const writeResponse = (c: Context<WebAppEnv>, outcome: McpWriteOutcome, target: WriteTarget) => {
-        if (!outcome.ok) return c.json({ error: outcome.message }, outcome.step === 'validate' ? 400 : 502)
-        // 写后重扫视角与清单同一把配对单源（user scope 写目标 = global 视角；local = 该 workspace 视角）
-        const servers = scanInventory(scanRoots(), target.scope === 'user'
+        const view: McpProbeView = target.scope === 'user'
             ? { kind: 'global' }
-            : { kind: 'workspace', path: target.wsPath })
+            : { kind: 'workspace', path: target.wsPath }
+        // 编辑跑过 remove 就可能清掉 OAuth，即使回放旧定义后配置指纹不变，也撤销旧拨测。
+        if (outcome.ok || (outcome.editRecovery && outcome.step !== 'conflict')) statusService.invalidate(view)
+        if (!outcome.ok) {
+            const status = outcome.step === 'validate' ? 400 : outcome.step === 'conflict' ? 409 : 502
+            return c.json({ error: outcome.message, editRecovery: outcome.editRecovery }, status)
+        }
+        const { servers } = scanInventoryWithWarnings(scanRoots(), view)
         return c.json({ servers })
     }
 
@@ -182,10 +196,14 @@ export function createMcpRoutes(
     }
 
     /** 写面依赖（三端点同一组，字面量不再逐处抄） */
-    const writeDeps = { cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath }
+    const writeDeps = { cliRunner: deps.cliRunner, claudeExecutablePath: deps.claudeExecutablePath, scanRoots }
 
     /** req.mode 分派（writer 的 form/json 恰一侧在位）；scope 以定位结果为准（= req.scope） */
-    const writeInputOf = (name: string, req: { mode: 'form' | 'json'; form?: unknown; json?: unknown }, target: WriteTarget) => ({
+    const writeInputOf = (
+        name: string,
+        req: { mode: 'form' | 'json' } & Pick<McpServerWriteInput, 'form' | 'json'>,
+        target: WriteTarget,
+    ): McpServerWriteInput => ({
         name,
         scope: target.scope,
         cwd: writeCwd(target),
@@ -215,13 +233,13 @@ export function createMcpRoutes(
     }
 
     app.post('/mcp/servers', (c) => postWriteAction(c, McpServerCreateRequestSchema, async (target, req) =>
-        addMcpServer(writeDeps, writeInputOf(req.name, req, target) as Parameters<typeof addMcpServer>[1])))
+        addMcpServer(writeDeps, writeInputOf(req.name, req, target))))
 
     app.post('/mcp/servers/:name/remove', (c) => postWriteAction(c, McpServerRemoveRequestSchema, async (target, req) =>
         removeMcpServer(writeDeps, { name: c.req.param('name'), scope: req.scope, cwd: writeCwd(target) })))
 
     app.post('/mcp/servers/:name/edit', (c) => postWriteAction(c, McpServerEditRequestSchema, async (target, req) =>
-        editMcpServer(writeDeps, writeInputOf(c.req.param('name'), req, target) as Parameters<typeof editMcpServer>[1])))
+        editMcpServer(writeDeps, { ...writeInputOf(c.req.param('name'), req, target), expectedConfig: req.expectedConfig })))
 
     // ── OAuth 授权面（票 08）：方案 D 发起 + IdP 回调 + 方案 C 兜底 + 清除授权 ──
 
@@ -234,7 +252,7 @@ export function createMcpRoutes(
     const postAuthAction = async <T extends { workspaceId?: string | undefined }>(
         c: Context<WebAppEnv>,
         schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } },
-        action: (name: string, view: McpProbeView, data: T) => Promise<unknown>,
+        action: (name: string, view: McpConfigView, data: T) => Promise<unknown>,
     ): Promise<Response> => {
         const engine = requireSyncEngine(c, getSyncEngine)
         if (engine instanceof Response) return engine
@@ -249,6 +267,7 @@ export function createMcpRoutes(
         // 四端点均挂 :name 段（运行时恒在位）；泛型 Context 的 param 不窄化，显式收口
         const name = c.req.param('name')
         if (!name) return c.json({ error: 'Missing server name' }, 400)
+        if (name.startsWith('plugin:')) return c.json({ error: 'Plugin MCP authorization is read-only' }, 400)
 
         try {
             return c.json(await action(name, view, parsed.data))
@@ -259,7 +278,21 @@ export function createMcpRoutes(
 
     /** 发起授权：spawn 长驻 probe 会话 + mcpAuthenticate → authUrl（失败 502） */
     app.post('/mcp/servers/:name/authenticate', (c) =>
-        postAuthAction(c, McpAuthenticateRequestSchema, (name, view) => oauthService.startFlow(name, view)))
+        postAuthAction(c, McpAuthenticateRequestSchema, (name, view) => oauthService.startFlow(name, view, c.req.raw.signal)))
+
+    /** 仅鉴权后的管理页可查看或取消流程；状态不包含回调、授权链接或凭据。 */
+    app.get('/mcp/oauth/flows/:flowId', (c) => {
+        const id = McpOAuthFlowIdSchema.safeParse(c.req.param('flowId'))
+        if (!id.success) return c.json({ error: 'Invalid OAuth flow ID' }, 400)
+        c.header('Cache-Control', 'no-store')
+        return c.json(oauthService.getFlowStatus(id.data))
+    })
+    app.delete('/mcp/oauth/flows/:flowId', (c) => {
+        const id = McpOAuthFlowIdSchema.safeParse(c.req.param('flowId'))
+        if (!id.success) return c.json({ error: 'Invalid OAuth flow ID' }, 400)
+        oauthService.cancelFlow(id.data)
+        return c.json({ ok: true })
+    })
 
     /**
      * IdP 回调落点：浏览器重定向不带鉴权头（auth 中间件豁免本路径，安全凭据 = flow
@@ -267,7 +300,9 @@ export function createMcpRoutes(
      * 过期 / 失败也是提示页不是 5xx（用户浏览器直接可读）。
      */
     app.get(MCP_OAUTH_CALLBACK_ROUTE, async (c) => {
-        const outcome = await oauthService.handleCallbackUrl(c.req.url)
+        c.header('Cache-Control', 'no-store')
+        c.header('Referrer-Policy', 'no-referrer')
+        const outcome = await oauthService.handleCallbackUrl(c.req.url, c.req.raw.signal)
         if (outcome === 'success') return c.html(OAUTH_CALLBACK_SUCCESS_HTML)
         if (outcome === 'failed') return c.html(OAUTH_CALLBACK_FAILED_HTML)
         return c.html(OAUTH_CALLBACK_EXPIRED_HTML)
@@ -278,12 +313,12 @@ export function createMcpRoutes(
 
     /** 方案 C 发起：`claude mcp login <name> --no-browser` → stdout 授权 URL */
     app.post('/mcp/servers/:name/login', (c) =>
-        postAuthAction(c, McpAuthenticateRequestSchema, (name, view) => oauthService.startCliLogin(name, view)))
+        postAuthAction(c, McpAuthenticateRequestSchema, (name, view) => oauthService.startCliLogin(name, view, c.req.raw.signal)))
 
     /** 方案 C 回填：粘贴的回调 URL 写 CLI stdin（paste-back 语义），成功即状态重拨 */
     app.post('/mcp/servers/:name/login/pasteback', (c) =>
         postAuthAction(c, McpLoginPastebackRequestSchema, async (name, view, data) => {
-            await oauthService.submitCliLoginPasteback(name, view, data.callbackUrl)
+            await oauthService.submitCliLoginPasteback(name, view, data.flowId, data.callbackUrl, c.req.raw.signal)
             return { ok: true }
         }))
 
@@ -294,5 +329,13 @@ export function createMcpRoutes(
             return { ok: true }
         }))
 
-    return { app, oauth: oauthService }
+    return {
+        app,
+        lifecycle: {
+            start: () => oauthService.start(),
+            stop: async () => {
+                await Promise.all([statusService.stop(), oauthService.stop()])
+            },
+        },
+    }
 }

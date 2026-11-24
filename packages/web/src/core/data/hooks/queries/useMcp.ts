@@ -14,77 +14,82 @@
  * limitations under the License.
  */
 
+import { useCallback } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { McpServerCreateRequest, McpServerEditRequest, McpServerInfo, McpServerRemoveRequest, McpServerWriteResponse, McpStatusRow } from '@mobi/shared'
+import type { McpServerCreateRequest, McpServerEditRequest, McpServerInfo, McpServerListResponse, McpServerRemoveRequest, McpServerWriteResponse, McpStatusRow } from '@mobi/shared'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
 
-/** 冷启动/重拨进行中（phase=pending）的轮询间隔（票 02：daemon 无自动轮询，结果由前端轮询取回） */
+/** 仅在 daemon 还在观测当前轮次时取回结果。 */
 export const MCP_STATUS_POLL_MS = 3000
 
-/** 空 statuses 稳定引用：pending/error 相共享同一实例，呈现层 useMemo 不空转 */
+/** 无行可展示时保持稳定引用。 */
 const NO_STATUS: McpStatusRow[] = []
 
-/**
- * MCP 配置清单（mcp-mgmt 票 01）：workspaceId='global' 为个人视角（user scope +
- * 尾部恒量追加的系统名单），否则为该项目视角（project + local + user 合并、同名按
- * local > project > user 取生效定义）。失败静默为空列表：tab 切走的工作区被删时不弹错
- * （useSkills 同语义）。
- */
-export function useMcpServers(workspaceId: string): { servers: McpServerInfo[]; isLoading: boolean } {
+/** 清单缓存保留整份响应，避免把跳过坏配置的部分结果当成完整结果。 */
+export function useMcpServers(workspaceId: string): Pick<McpServerListResponse, 'servers' | 'unreadableFiles' | 'incompletePlugins'> & {
+    isLoading: boolean
+    failed: boolean
+} {
     const api = useMobiApi()
     const query = useQuery({
         queryKey: queryKeys.mcpServers(workspaceId),
-        queryFn: async () => {
-            const res = await api.mcp.servers(workspaceId)
-            return res.data.servers
-        },
+        queryFn: async () => (await api.mcp.servers(workspaceId)).data,
     })
-    return { servers: query.data ?? [], isLoading: query.isPending }
+    return {
+        servers: query.data?.servers ?? [],
+        unreadableFiles: query.data?.unreadableFiles,
+        incompletePlugins: query.data?.incompletePlugins,
+        isLoading: query.isPending,
+        failed: query.isError,
+    }
 }
 
-/**
- * MCP 拨测状态（mcp-mgmt 票 02，phase 三相协议）：pending → 轮询取结果；resolved →
- * servers 即结果（呈现层按 name+scope 投影，见 mcpView.statusIndex）；error → 清空
- * 并停轮（错误详情属重拨入口的职责，行上徽标留空即「无状态」诚实语义）。
- * 重发 GET（refresh=1 语义经缓存失效达成）即手动刷新触发重拨。
- * opts.enabled=false 时挂零观察零请求（useMcpAuthorizeFlow 空闲期不挂拨测 observer）。
- */
-export function useMcpStatus(workspaceId: string, opts?: { enabled?: boolean }): { statuses: McpStatusRow[]; isLoading: boolean } {
+/** 仅在当前轮次 pending 时轮询；禁用的视角不读取同键旧状态。 */
+export function useMcpStatus(workspaceId: string, opts?: { enabled?: boolean; inventoryRevision?: number }) {
     const api = useMobiApi()
     const query = useQuery({
-        queryKey: queryKeys.mcpStatus(workspaceId),
+        queryKey: queryKeys.mcpStatus(workspaceId, opts?.inventoryRevision),
         queryFn: async () => {
             const res = await api.mcp.status(workspaceId)
             return res.data
         },
         enabled: opts?.enabled ?? true,
         refetchInterval: pollQuery => {
-            const phase = pollQuery.state.data?.phase
-            if (!phase || pollQuery.state.error) return false
-            return phase === 'pending' ? MCP_STATUS_POLL_MS : false
+            const data = pollQuery.state.data
+            if (!data || pollQuery.state.error) return false
+            return data.phase === 'pending' ? MCP_STATUS_POLL_MS : false
         },
     })
+    const phase = opts?.enabled === false ? undefined : query.isError ? 'error' : (query.data?.phase ?? 'pending')
     return {
-        statuses: query.data?.phase === 'resolved' ? query.data.servers : NO_STATUS,
-        isLoading: query.isPending,
+        statuses: phase && query.data && 'servers' in query.data ? query.data.servers : NO_STATUS,
+        phase,
     }
 }
 
-/**
- * 手动刷新（「重新检测」钮）：refresh=1 的 GET 先行——daemon 侧无视缓存强制重拨
- * （error 相按「版本+指纹」缓存且指纹不变时恒返回同一份冻结缓存，不带 refresh 的
- * 失效重拉永远拿不回翻转，按钮形同虚设）；随后失效拨测缓存取回 pending 相启动轮询
- * （顺序保证重拉落在重拨 inflight 上而非旧缓存）。清单缓存无时序耦合，直接失效。
- */
-export function useMcpRefresh(workspaceId: string): () => void {
+/** 刷新负责请求新观测；同一个状态查询负责写快照，避免迟到的刷新回包覆盖轮询结果。 */
+export function useMcpRefresh(workspaceId: string) {
     const api = useMobiApi()
     const queryClient = useQueryClient()
-    return () => {
-        void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers(workspaceId) })
-        void api.mcp.status(workspaceId, { refresh: true }).then(() => {
-            void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus(workspaceId) })
-        })
+    const reloadLists = (viewId: string) => Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers(viewId), exact: true }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.plugins(viewId), exact: true }),
+    ])
+    const refresh = useMutation({
+        mutationFn: async (viewId: string) => { await api.mcp.status(viewId, { refresh: true }) },
+        onSettled: async (_, error, viewId) => {
+            const query = { queryKey: queryKeys.mcpStatus(viewId) }
+            // 先取消较旧的请求，再让新清单与当前视角的观测各自更新。
+            if (!error) await queryClient.cancelQueries(query)
+            await Promise.all([reloadLists(viewId), !error && queryClient.invalidateQueries(query)])
+        },
+    })
+    return {
+        run: () => refresh.mutate(workspaceId),
+        reloadList: () => { void reloadLists(workspaceId) },
+        busy: refresh.variables === workspaceId && refresh.isPending,
+        failed: refresh.variables === workspaceId && refresh.isError,
     }
 }
 
@@ -100,7 +105,13 @@ function applyWriteResult(
     viewId: string,
     data: McpServerWriteResponse,
 ) {
-    queryClient.setQueryData(queryKeys.mcpServers(viewId), data.servers)
+    const servers = data.servers
+    if (servers) queryClient.setQueryData<McpServerListResponse>(queryKeys.mcpServers(viewId), previous => ({
+        ...previous,
+        servers,
+    }))
+    // 写面响应的即时清单不携带读取诊断，仍需取回读面结果。
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers(viewId), exact: true })
     void queryClient.invalidateQueries({
         queryKey: queryKeys.mcpRoot,
         predicate: query => !queryKeys.isMcpServersKey(query.queryKey, viewId),
@@ -166,19 +177,23 @@ export function mcpAuthorizeWorkspaceId(server: Pick<McpServerInfo, 'scope'>, vi
     return server.scope === 'user' ? undefined : viewId
 }
 
-/**
- * OAuth 发起（方案 D）：POST authenticate → { authUrl } 交新窗口打开。失败（SDK 控制
- * 请求 reject → 502）由调用方降级方案 C；成功后原页面轮询拨测状态直至翻转（轮询与
- * 超时归 useMcpAuthorizeFlow hook 编排，视角锚定发起时刻）。
- */
+/** D 发起只获取本次流程与授权链接，不能以拨测快照代替流程结果。 */
 export function useMcpAuthorize() {
     const api = useMobiApi()
     return useMutation({
-        mutationFn: async (vars: { name: string; workspaceId?: string }) => {
-            const res = await api.mcp.authenticate(vars.name, vars.workspaceId)
+        mutationFn: async (vars: { name: string; workspaceId?: string; signal: AbortSignal }) => {
+            const res = await api.mcp.authenticate(vars.name, vars.workspaceId, vars.signal)
             return res.data
         },
     })
+}
+
+export function useMcpOAuthFlow() {
+    const api = useMobiApi()
+    const getStatus = useCallback(async (flowId: string, signal: AbortSignal) =>
+        (await api.mcp.oauthFlowStatus(flowId, signal)).data.status, [api])
+    const cancel = useCallback(async (flowId: string) => { await api.mcp.cancelOAuthFlow(flowId) }, [api])
+    return { getStatus, cancel }
 }
 
 /**
@@ -204,8 +219,8 @@ export function useMcpClearAuth() {
 export function useMcpLoginStart() {
     const api = useMobiApi()
     return useMutation({
-        mutationFn: async (vars: { name: string; workspaceId?: string }) => {
-            const res = await api.mcp.loginStart(vars.name, vars.workspaceId)
+        mutationFn: async (vars: { name: string; workspaceId?: string; signal: AbortSignal }) => {
+            const res = await api.mcp.loginStart(vars.name, vars.workspaceId, vars.signal)
             return res.data
         },
     })
@@ -217,8 +232,8 @@ export function useMcpLoginPasteback() {
     const api = useMobiApi()
     const queryClient = useQueryClient()
     return useMutation({
-        mutationFn: async (vars: { name: string; callbackUrl: string; workspaceId?: string; viewId: string }) => {
-            await api.mcp.loginPasteback(vars.name, vars.callbackUrl, vars.workspaceId)
+        mutationFn: async (vars: { name: string; flowId: string; callbackUrl: string; workspaceId?: string; viewId: string; signal: AbortSignal }) => {
+            await api.mcp.loginPasteback(vars.name, { flowId: vars.flowId, callbackUrl: vars.callbackUrl, workspaceId: vars.workspaceId }, vars.signal)
             return vars
         },
         onSuccess: vars => {

@@ -14,63 +14,51 @@
  * limitations under the License.
  */
 
-/**
- * MCP 拨测器（mcp-mgmt 票 02）：对清单 server 给出新鲜连接状态的单一入口。
- *
- * 形态（spec 决策 3）：daemon spawn 一次性 headless SDK query（进程内直连、不经
- * 会话登记管线，同 skill 内置名单采集形态）→ `mcpServerStatus()` 全表（含
- * tools / error / needs-auth）。
- *
- * - cwd 规则（invariant 单源 = node-core managedProbeDir 原语）：global（user scope）
- *   → `$TMPDIR/mobi-probe-mcp-<pid>` 按进程隔离托管目录，采前重建清孤儿、用完即删
- *   （原语 managed kind，独占形态）；workspace 视角 → 该 workspace 自己的 cwd
- *   （原语 unmanaged kind：接口上没有删除入口，类型钉死用户目录绝不清理）
- * - 缓存键 = claude CLI 版本 + 三档文件内容指纹（claude.json / .mcp.json / settings
- *   批准层；票 04 写面落盘后指纹自然变化触发重拨）。缓存为进程内存态——连接状态
- *   非版本确定量（依赖网络 / 凭据 / 远端健康），不落盘，冷启动恒 pending（前端轮询）
- * - 手动刷新（refresh）触发重拨，无自动轮询；管理页无「重连」按钮（拨测会话即开
- *   即关无持久连接可救，会话内重连归 pending #132）
- * - 清单对齐：SDK 全表按 name 对齐票 01 清单取 scope，清单外行（plugin 携带 /
- *   claude.ai connector / 系统名单）丢弃不猜（spec 决策 2）
- */
+import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { readFileSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { query } from '@anthropic-ai/claude-agent-sdk'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { Writable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { McpServerStatus } from '@anthropic-ai/claude-agent-sdk'
 import type { McpServerInfo, McpStatusResponse, McpStatusRow } from '@mobi/shared'
-import { getClaudeExecutablePath } from '@mobi/node-core/claudeSdk/claudeExecutable'
-import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
 import { openPerProcessProbeArea, openUnmanagedProbeDir, type ProbeArea } from '@mobi/node-core/utils/managedProbeDir'
 import { probeClaudeCliVersionCached } from '@mobi/node-core/claudeSdk/claudeVersion'
+import { getMobiCliCommand } from '@mobi/node-core/utils/spawnMobiCli'
 import { daemonLogger } from '../logger'
-import { defaultMcpScanRoots, scanInventory, type McpProbeView, type McpScanRoots } from './mcpScanner'
+import { claudeProjectConfig, defaultMcpScanRoots, scanConfiguredInventory, scanPluginInventory, type McpProbeView, type McpScanRoots } from './mcpScanner'
+import { openHeadlessMcpQuery } from './headlessMcpQuery'
+import { MCP_PROBE_HANDOFF, MCP_PROBE_HANDOFF_LIMIT, MCP_PROBE_KEEPER_COMMAND, MCP_PROBE_REAP_FAILED, stageProbeFiles } from './mcpProbeKeeper'
+import { prepareProbeExecution, readProbeMachinePolicy, type ProbeExecution } from './mcpProbeLaunch'
+import { waitForMcpOperation } from './mcpOperation'
 
-// 视角类型归 scanner（读面单源），本域 re-export 兼容既有 import 面
 export type { McpProbeView } from './mcpScanner'
 
-/** 可注入的拨测器（测试 fake；生产 = 真 SDK query）。cwd 由服务按视角规则选择 */
-export type McpProber = (cwd: string) => Promise<McpServerStatus[]>
-
-/** 可注入的版本探针（测试 fake；生产 = spawn claude --version + 短 TTL memo） */
+type McpProber = (cwd: string) => Promise<McpServerStatus[]>
 export type ClaudeVersionProber = () => Promise<string>
+type ProbeLaunch = {
+    manageDirectory: boolean
+    execution?: { root: string; plan: ProbeExecution }
+    verifyBeforeSpawn(): void
+}
+type OpenProbe = (cwd: string, signal: AbortSignal, launch: ProbeLaunch) => Promise<{
+    sample(): Promise<McpServerStatus[]>
+    close(): void | Promise<void>
+}>
 
-/** 票 02 拨测可注入依赖（同构先例：SkillsBundledDeps） */
 export interface McpStatusDeps {
-    /** 扫描根 fixture（缺省生产值 = defaultMcpScanRoots） */
     roots?: McpScanRoots
-    /** 拨测器（缺省生产值 = 真 SDK probe） */
+    /** 整轮结果注入（路由测试，不启动子进程）。 */
     prober?: McpProber
-    /** 版本探针（缺省生产值 = spawn claude --version） */
+    /** 单会话控制通道注入（测试采样、超时和收尾）。 */
+    openProbe?: OpenProbe
     versionProber?: ClaudeVersionProber
+    probeTimeoutMs?: number
+    sampleIntervalMs?: number
+    probeArea?: ProbeArea
 }
 
-// ── 配置指纹 ──
-
-/**
- * 三档文件内容指纹（纯函数）：对固定顺序的文件内容列表做 sha256。缺文件 = 长度 -1
- * 占位——存在性变化与内容变化同等翻转指纹（票 04 写面落盘后自然触发重拨）。
- */
+/** 缺文件与空文件分别编码，避免存在性变化丢失。 */
 export function configFingerprint(contents: readonly (string | null)[]): string {
     const hash = createHash('sha256')
     for (const content of contents) {
@@ -81,119 +69,183 @@ export function configFingerprint(contents: readonly (string | null)[]): string 
     return hash.digest('hex')
 }
 
-/** 视角对应的指纹文件族（三档配置源，顺序由构造固定）：claude.json + .mcp.json + settings 批准层 */
 function fingerprintFilePaths(roots: McpScanRoots, view: McpProbeView): string[] {
-    const paths = [
-        roots.claudeJsonPath,
-        join(roots.claudeConfigDir, 'settings.json'),
-    ]
+    const paths = [roots.claudeJsonPath, join(roots.claudeConfigDir, 'settings.json')]
     if (roots.managedSettingsPath) paths.push(roots.managedSettingsPath)
     if (view.kind === 'workspace') {
-        paths.push(
-            join(view.path, '.mcp.json'),
-            join(view.path, '.claude', 'settings.json'),
-            join(view.path, '.claude', 'settings.local.json'),
-        )
+        paths.push(join(view.path, '.mcp.json'), join(view.path, '.claude', 'settings.json'), join(view.path, '.claude', 'settings.local.json'))
     }
     return paths
 }
 
-/**
- * 指纹内容缓存（stat 签名短路）：getStatus 含 pending 相 3s 轮询与授权等待期长轮询，
- * 每拍全量重读（claude.json 可达 MB 级）+ 重哈希是同步阻塞；statSync（µs 级）签名
- * （mtimeMs:size）不变即复用上次内容——写面/CLI 落盘必然翻 mtime，语义等价。
- */
-const fingerprintContentCache = new Map<string, { sig: string; content: string | null }>()
+type ConfigDocument = Record<string, unknown>
+type MachinePolicy = Awaited<ReturnType<typeof readProbeMachinePolicy>>
 
-/** 读视角指纹：容错读（缺文件 = null 占位，不报错）后过纯函数 */
-function readFingerprint(roots: McpScanRoots, view: McpProbeView): string {
-    const contents = fingerprintFilePaths(roots, view).map(path => {
-        let sig: string
-        try {
-            const st = statSync(path)
-            sig = `${st.mtimeMs}:${st.size}`
-        } catch {
-            sig = 'missing'
-        }
-        const cached = fingerprintContentCache.get(path)
-        if (cached && cached.sig === sig) return cached.content
-        let content: string | null = null
-        if (sig !== 'missing') {
-            try {
-                content = readFileSync(path, 'utf-8')
-            } catch {
-                content = null
-            }
-        }
-        fingerprintContentCache.set(path, { sig, content })
-        return content
-    })
-    return configFingerprint(contents)
+const PROBE_CONFIGURATION_KEYS = new Set([
+    'env', 'hasTrustDialogAccepted', 'enabledPlugins', 'pluginConfigs', 'policyHelper',
+    'extraKnownMarketplaces', 'strictKnownMarketplaces', 'blockedMarketplaces',
+    'strictPluginOnlyCustomization', 'disableAllHooks',
+])
+
+/** 保留影响启动与连接的设置；CLI 写 firstStartTime、pluginUsage 等元数据不应换轮。 */
+function mcpConfigFragment(doc: ConfigDocument): ConfigDocument {
+    return Object.fromEntries(Object.entries(doc).filter(([key]) => /mcp/i.test(key) || PROBE_CONFIGURATION_KEYS.has(key)))
 }
 
-// ── 真拨测器 ──
+function fileRevision(path: string): string | null {
+    try {
+        const st = statSync(path, { bigint: true })
+        return st.isFile() ? `${st.dev}:${st.ino}:${st.ctimeNs}:${st.mtimeNs}:${st.size}` : null
+    } catch {
+        return null
+    }
+}
 
-/**
- * 真拨测器：一次性 headless SDK query（cwd 即拨测 cwd——workspace 拨测直接用
- * workspace 路径，托管目录的建删归服务层，本函数不清理任何目录）。
- *
- * mcpServerStatus 是 control request（需活着的 CLI 传输通道），与 supportedCommands
- * 的 SDK 端缓存不同——必须在流关闭前采样。实现：读完整个流（防断流漏子进程），
- * 在首个模型回帧处就地采样——await 卡在 drain 循环内，迭代器未走完 = 流必然未闭，
- * control request 有活进程可答；连接在 CLI 启动期发起，经一次完整 LLM 往返后
- * 快速失败态已收束，慢连接以 pending 呈现（五态词汇本义）。
- */
-export async function probeMcpServers(cwd: string): Promise<McpServerStatus[]> {
-    // 编译态二进制内没有 node_modules，SDK 自动解析 native CLI 必失败——必须显式传
-    // 提取路径（session 侧同款先例；dev 态返回 undefined 交 SDK 自动解析，语义不变）
-    const claudeExecutable = await getClaudeExecutablePath()
-    const q = query({
-        // 一轮极短 turn：只为拿到活着 CLI 进程与其 MCP 连接结果，不消耗结果内容
-        prompt: 'Reply with just: OK',
-        options: {
-            cwd,
-            permissionMode: 'bypassPermissions',
-            maxTurns: 1,
-            pathToClaudeCodeExecutable: claudeExecutable,
-            env: childEnvWithoutDebugger(),
-        },
-    })
-
-    let frames = 0
-    let initVersion: string | null = null
-    let rows: McpServerStatus[] | null = null
-    for await (const message of q) {
-        frames += 1
-        if (message.type === 'system' && message.subtype === 'init') {
-            initVersion = (message as { claude_code_version?: string }).claude_code_version ?? null
-        }
-        if (!rows && (message.type === 'assistant' || message.type === 'result')) {
-            rows = await q.mcpServerStatus()
+/** 信任可能沿目录继承，父目录信任变化不得复用该工作区的旧结果。 */
+function inheritedTrustRevision(doc: ConfigDocument | null, workspace: string): string {
+    const paths = new Set<string>()
+    const addAncestors = (start: string) => {
+        for (let path = start;; path = dirname(path)) {
+            paths.add(path)
+            if (dirname(path) === path) break
         }
     }
-    if (!rows) throw new Error('probe: 流在模型回帧前结束，未取得 MCP 状态（拨测会话本身失败）')
-    daemonLogger.info(`[mcp] 拨测完成（cwd=${cwd}）：CLI v${initVersion ?? '?'}，${frames} 帧，${rows.length} server`)
-    return rows
+    addAncestors(resolve(workspace))
+    try { addAncestors(realpathSync(workspace)) } catch { /* 保留配置中记录的路径 */ }
+    const flags: Array<[string, boolean]> = []
+    for (const path of paths) {
+        const flag = claudeProjectConfig(doc, path).hasTrustDialogAccepted
+        if (typeof flag === 'boolean') flags.push([path, flag])
+    }
+    return JSON.stringify(flags)
 }
 
-// ── 清单对齐 ──
+function createFingerprintReader() {
+    // 热路径轮询不重复同步读取、解析大文件；签名能区分原子替换和保留 mtime 的写入。
+    const cache = new Map<string, { sig: string; doc: ConfigDocument; own: string }>()
+    function read(path: string) {
+        try {
+            const sig = fileRevision(path)
+            if (sig === null) {
+                cache.delete(path)
+                return null
+            }
+            const cached = cache.get(path)
+            if (cached?.sig === sig) return cached
+            const value: unknown = JSON.parse(readFileSync(path, 'utf-8'))
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+            const doc = value as ConfigDocument
+            const entry = { sig, doc, own: JSON.stringify(mcpConfigFragment(doc)) }
+            cache.set(path, entry)
+            return entry
+        } catch {
+            cache.delete(path)
+            return null
+        }
+    }
+    return (roots: McpScanRoots, view: McpProbeView): string => {
+        const files = fingerprintFilePaths(roots, view).map(read)
+        const fragments = files.map(file => file?.own ?? null)
+        // 仅记录文件修订，不读取或缓存凭据内容。系统 Keychain 不走此文件。
+        fragments.push(fileRevision(join(process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR || roots.claudeConfigDir, '.credentials.json')))
+        if (view.kind === 'workspace') {
+            const doc = files[0]?.doc ?? null
+            fragments.push(JSON.stringify(mcpConfigFragment(claudeProjectConfig(doc, view.path))))
+            fragments.push(inheritedTrustRevision(doc, view.path))
+        }
+        return configFingerprint(fragments)
+    }
+}
 
-/**
- * SDK 全表 → 状态行：按 name 对齐票 01 清单取 scope（SDK scope 字段与 mobi 的
- * local>project>user 裁决词汇不同源，不直接采用）；清单外行（plugin 携带 /
- * claude.ai connector / 系统名单）丢弃不猜。行按名排序（与清单同序约定）。
- */
-export function alignStatusRows(probeRows: readonly McpServerStatus[], inventory: readonly McpServerInfo[]): McpStatusRow[] {
-    // 系统名单（mobi-core / mobi-apps）是会话宿主进程内注入的 createSdkMcpServer，
-    // headless 拨测会话里物理不存在，永不参与对齐（防同名误标 scope=system）
-    const byName = new Map(inventory.filter(server => server.scope !== 'system').map(server => [server.name, server]))
+const USE_PROBE_KEEPER = process.platform === 'darwin' || process.platform === 'linux'
+class ProbeReapError extends Error {}
+
+const openProbe: OpenProbe = async (cwd, signal, launch) => {
+    const { manageDirectory, execution, verifyBeforeSpawn } = launch
+    if (!USE_PROBE_KEEPER) {
+        const { q, close } = await openHeadlessMcpQuery(cwd, signal, undefined, undefined, verifyBeforeSpawn, execution?.plan.options)
+        return { sample: () => q.mcpServerStatus(), close }
+    }
+    const handoff = execution ? JSON.stringify(execution.plan.files) : undefined
+    if (handoff && Buffer.byteLength(handoff) > MCP_PROBE_HANDOFF_LIMIT) throw new Error('拨测配置超过大小上限')
+    let release: (() => Promise<void>) | undefined
+    try {
+        const { q, close } = await openHeadlessMcpQuery(cwd, signal, undefined, ({ command, args, env }) => {
+            verifyBeforeSpawn()
+            const extra = execution ? [MCP_PROBE_HANDOFF, execution.root] : []
+            const argv = [manageDirectory ? 'managed' : 'workspace', cwd, ...extra, command, ...args]
+            const keeper = getMobiCliCommand([MCP_PROBE_KEEPER_COMMAND, ...argv])
+            const child = spawn(keeper.command, keeper.args, { detached: true, env, stdio: ['pipe', 'pipe', 'inherit', 'pipe'] })
+            const transfer = child.stdio[3]
+            if (transfer instanceof Writable) {
+                transfer.on('error', () => child.stdin?.destroy())
+                transfer.end(handoff)
+            } else if (handoff) {
+                child.stdin?.destroy()
+            }
+            const exited = Promise.withResolvers<boolean>()
+            child.once('error', () => exited.resolve(!child.pid))
+            child.once('exit', code => exited.resolve(code !== null && code !== MCP_PROBE_REAP_FAILED))
+            const relinquish = () => {
+                child.stdin?.destroy()
+                return true
+            }
+            release = async () => {
+                relinquish()
+                const confirmed = await waitForMcpOperation(exited.promise, AbortSignal.timeout(2_000)).catch(() => false)
+                if (!confirmed) throw new ProbeReapError('未能确认拨测进程组退出')
+            }
+            const { pid, stdin, stdout } = child
+            if (!pid || !stdin || !stdout) throw new Error('无法启动 MCP 拨测守护进程')
+            // SDK 只拥有流，不直接杀 keeper；否则会跳过进程组回收。
+            return Object.assign(child, { pid, stdin, stdout, kill: relinquish })
+        }, verifyBeforeSpawn, execution?.plan.options)
+        return { sample: () => q.mcpServerStatus(), close: async () => {
+            try { close() } finally { await release?.() }
+        } }
+    } catch (error) {
+        await release?.()
+        throw error
+    }
+}
+
+function probeName(name: string, plugin: boolean): string {
+    return JSON.stringify([name, plugin])
+}
+
+function statusRowKey(scope: McpServerInfo['scope'], name: string, pluginInstanceId?: string): string {
+    return JSON.stringify([scope, name, pluginInstanceId])
+}
+
+function targetKey(target: McpServerInfo): string {
+    return statusRowKey(target.scope, target.name, target.plugin?.instanceId)
+}
+
+function statusRow(target: McpServerInfo, status: McpStatusRow['status']): McpStatusRow {
+    return { name: target.name, scope: target.scope, status, ...(target.plugin ? { pluginInstanceId: target.plugin.instanceId } : {}) }
+}
+
+/** 插件只接受明确来源；运行时名无法唯一归因时，不靠遍历顺序猜实例。 */
+export function alignStatusRows(probeRows: readonly McpServerStatus[], inventory: readonly McpServerInfo[], explicitOrdinary?: ReadonlySet<string>): McpStatusRow[] {
+    const byName = new Map<string, McpServerInfo | null>()
+    for (const server of inventory) {
+        if (server.scope === 'system' && !server.plugin) continue
+        const key = probeName(server.name, !!server.plugin)
+        byName.set(key, byName.has(key) ? null : server)
+    }
     const rows: McpStatusRow[] = []
     for (const row of probeRows) {
-        const info = byName.get(row.name)
+        const plugin = row.source === 'plugin'
+        if (!plugin && row.source === undefined && row.name.startsWith('plugin:')) continue
+        const info = byName.get(probeName(row.name, plugin))
         if (!info) continue
-        const out: McpStatusRow = { name: info.name, scope: info.scope, status: row.status }
-        if (row.error) out.error = row.error
-        if (row.tools?.length) {
+        const declaredSource = row.source ?? row.scope
+        const fromExplicit = row.source === 'dynamic' && row.scope === 'dynamic' && explicitOrdinary?.has(row.name)
+        if (!plugin && !fromExplicit && declaredSource !== undefined && declaredSource !== info.scope) continue
+        const out = statusRow(info, row.status)
+        // 插件连接错误可能携带原始请求地址或命令参数，不跨 Web 边界。
+        if (row.error && !plugin) out.error = row.error
+        if (row.tools !== undefined) {
             out.tools = row.tools.map(tool => (tool.description !== undefined ? { name: tool.name, description: tool.description } : { name: tool.name }))
         }
         rows.push(out)
@@ -202,102 +254,260 @@ export function alignStatusRows(probeRows: readonly McpServerStatus[], inventory
     return rows
 }
 
-// ── 服务（缓存 + pending 流转） ──
+const PROBE_DEADLINE = 'mcp-probe-deadline'
 
-/** 缓存条目 = 已落定的响应相（resolved / error）；pending 不入缓存，由 inflight 表达 */
-type McpStatusCacheEntry = Extract<McpStatusResponse, { phase: 'resolved' | 'error' }>
+/** 同进程取样并逐行公布；SDK 快照可能暂时缺行或尚未附上工具。 */
+async function sampleTargets(
+    cwd: string,
+    targets: McpServerInfo[],
+    signal: AbortSignal,
+    deps: McpStatusDeps,
+    publish: (servers: McpStatusRow[]) => void,
+    launch: ProbeLaunch,
+): Promise<McpStatusRow[]> {
+    const latest = new Map<string, McpStatusRow>()
+    const snapshot = (unobserved: 'pending' | 'undetermined') => targets.map(target => {
+        const row = latest.get(targetKey(target))
+        return row && row.status !== 'pending' ? row : statusRow(target, unobserved)
+    })
+    function collect(sample: McpServerStatus[]) {
+        for (const row of alignStatusRows(sample, targets, launch.execution?.plan.explicitOrdinary)) {
+            const key = statusRowKey(row.scope, row.name, row.pluginInstanceId)
+            const previous = latest.get(key)
+            // 缺行不重置确认结果。明确报告连接重新处于 pending 则丢弃此前工具。
+            if (row.status === 'connected' && row.tools === undefined && previous?.status === 'connected') {
+                row.tools = previous.tools
+            }
+            latest.set(key, row)
+        }
+        publish(snapshot('pending'))
+    }
+    let opening: ReturnType<OpenProbe> | undefined
+    try {
+        publish(snapshot('pending'))
+        signal.throwIfAborted()
+        if (deps.prober) {
+            collect(await waitForMcpOperation(deps.prober(cwd), signal))
+        } else {
+            opening = (deps.openProbe ?? openProbe)(cwd, signal, launch)
+            const session = await waitForMcpOperation(opening, signal)
+            for (;;) {
+                signal.throwIfAborted()
+                collect(await waitForMcpOperation(session.sample(), signal))
+                if (targets.every(target => {
+                    const row = latest.get(targetKey(target))
+                    return row && row.status !== 'pending' && (row.status !== 'connected' || row.tools !== undefined)
+                })) break
+                await delay(deps.sampleIntervalMs ?? 1_000, undefined, { signal })
+            }
+        }
+    } catch (error) {
+        if (signal.reason !== PROBE_DEADLINE) throw error
+    } finally {
+        // 取消可先于 SDK 工厂完成；后续轮次仍须等迟到资源的关闭结果。
+        const session = await opening?.catch(error => {
+            if (error instanceof ProbeReapError) throw error
+            return undefined
+        })
+        await session?.close()
+    }
+    return snapshot('undetermined')
+}
 
-/** 拨测状态服务（票 02）：getStatus 是 GET /api/mcp/status 的唯一业务入口 */
 export interface McpStatusService {
     getStatus(view: McpProbeView, opts?: { refresh?: boolean }): Promise<McpStatusResponse>
+    invalidate(view: McpProbeView): void
+    stop(): Promise<void>
 }
 
-/** 视角键（拨测缓存与 OAuth 顶替索引共用同一编码，防两把键漂移） */
 export function viewKey(view: McpProbeView): string {
-    return view.kind === 'global' ? 'global' : `ws:${view.path}`
+    return view.kind === 'workspace' ? `ws:${view.path}` : view.kind
 }
 
-/** global 视角拨测用的共享托管区（按拨测开一次性子目录——并发拨测共存，见构造处注释） */
-function openProbeArea(): ProbeArea {
-    const area = openPerProcessProbeArea('mobi-probe-mcp')
-    // 区根构造期一次性重建（清上一任同 pid 的崩溃残留；此刻本进程无在途拨测，重建
-    // 不拆并发使用者）——「重建会拆掉并行使用者的目录」原语警告由这个单点满足，
-    // 并发期只开子目录不动区根。拨测子目录无 pidfile 类孤儿凭据（probe 即开即关），
-    // 不设运行期回收协议；残留仅限进程崩溃瞬间的空目录
-    rmSync(area.root, { recursive: true, force: true })
-    return area
+type ProbeRound = {
+    key: string
+    abort: AbortController
+    response: McpStatusResponse
 }
 
-/**
- * 缓存键 = 视角 + claude CLI 版本 + 三档文件内容指纹。缓存与拨测在途均按此键控：
- * 同键共享一次拨测（并发去重），键失效（版本 / 任一配置文件变化）自然重拨。
- */
+/** 每个视角只保留当前轮。配置变化或强刷替换轮次，而非复用旧凭据的采样。 */
 export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusService {
     const roots = (): McpScanRoots => deps.roots ?? defaultMcpScanRoots()
-    const prober = deps.prober ?? probeMcpServers
     const versionProber = deps.versionProber ?? probeClaudeCliVersionCached
-    const area = openProbeArea()
+    const area = deps.probeArea ?? openPerProcessProbeArea('mobi-probe-mcp')
+    const readFingerprint = createFingerprintReader()
+    const rounds = new Map<string, ProbeRound>()
+    // 缓存失效不代表进程已退出；执行闩独立于结果表。
+    const running = new Map<string, Promise<void>>()
+    const unconfirmed = new Set<string>()
+    const shutdown = new AbortController()
+    let stopping: Promise<void> | undefined
 
-    const cache = new Map<string, McpStatusCacheEntry>()
-    const inflight = new Map<string, Promise<void>>()
-
-    /** 结果落缓存 + 视角内旧键淘汰：键含版本/指纹，翻新即换键——旧条目永不访问，
-     *  长驻进程下无界累积（写入后清，读路径无空洞窗口） */
-    function cacheSet(vkPrefix: string, key: string, entry: McpStatusCacheEntry): void {
-        cache.set(key, entry)
-        for (const k of [...cache.keys()]) {
-            if (k !== key && k.startsWith(vkPrefix)) cache.delete(k)
+    function invalidate(view?: McpProbeView): void {
+        if (view?.kind === 'workspace') {
+            const key = viewKey(view)
+            const current = rounds.get(key)
+            rounds.delete(key)
+            current?.abort.abort()
+        } else {
+            for (const round of rounds.values()) round.abort.abort()
+            rounds.clear()
         }
     }
 
-    /** 启动一次拨测（后台跑，不阻塞本次响应）：结果写缓存，托管目录用完即删 */
-    function startProbe(key: string, view: McpProbeView): void {
-        const vkPrefix = `${viewKey(view)}|`
-        const task = (async () => {
-            // cwd 视角规则收口在原语形状上：global → 共享托管区按拨测开一次性子目录
-            // （createDir 并发共存——独占重建形态会把在途 probe 的 cwd 整个 rm 掉：
-            // 拨测在途时配置变化 → 新指纹键 → 新拨测重建 = 拆掉前者的目录）；workspace
-            // → 用户目录直用（unmanaged kind，接口上没有删除入口——「用户目录绝不 rm」
-            // 由类型钉死）。tag 用 randomUUID（前置约定：新鲜唯一，见原语文件头）
-            const cwd = view.kind === 'workspace'
-                ? openUnmanagedProbeDir(view.path)
-                : area.createDir(randomUUID())
-            try {
-                const probeRows = await prober(cwd.path)
-                const inventory = scanInventory(roots(), view)
-                cacheSet(vkPrefix, key, { phase: 'resolved', probedAt: Date.now(), servers: alignStatusRows(probeRows, inventory) })
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error)
-                daemonLogger.warn(`[mcp] 拨测失败（cwd=${cwd.path}）：${message}`)
-                // error 相缓存：轮询得到确定失败而非无限 pending，refresh 才重试
-                cacheSet(vkPrefix, key, { phase: 'error', error: message })
-            } finally {
-                if (cwd.kind === 'managed') cwd.dispose()
-                inflight.delete(key)
+    function readInventoryKey(roots: McpScanRoots, view: McpProbeView, plugins: ReturnType<typeof scanPluginInventory>): string {
+        return configFingerprint([readFingerprint(roots, view), plugins.revision])
+    }
+
+    function isCurrent(vk: string, round: ProbeRound, view: McpProbeView, r: McpScanRoots, fingerprint: string): boolean {
+        if (rounds.get(vk) !== round) return false
+        if (readInventoryKey(r, view, scanPluginInventory(r, view)) === fingerprint) return true
+        rounds.delete(vk)
+        round.abort.abort()
+        return false
+    }
+
+    function publish(vk: string, round: ProbeRound, view: McpProbeView, r: McpScanRoots, fingerprint: string, response: McpStatusResponse): void {
+        if (isCurrent(vk, round, view, r, fingerprint)) round.response = response
+    }
+
+    async function run(vk: string, round: ProbeRound, view: McpProbeView, r: McpScanRoots, fingerprint: string, plugins: ReturnType<typeof scanPluginInventory>, remainingMs: number, version: string, machinePolicy?: MachinePolicy): Promise<void> {
+        const timer = setTimeout(() => round.abort.abort(PROBE_DEADLINE), remainingMs)
+        timer.unref?.()
+        let cwd: ReturnType<ProbeArea['createDir']> | ReturnType<typeof openUnmanagedProbeDir> | undefined
+        let staged: ReturnType<ProbeArea['createDir']> | undefined
+        const publishCurrent = (response: McpStatusResponse) => publish(vk, round, view, r, fingerprint, response)
+        try {
+            const targets = scanConfiguredInventory(r, view).filter(server => server.scope !== 'system')
+            const skipped: McpStatusRow[] = []
+            const ambiguous = new Set(plugins.ambiguous)
+            for (const server of plugins.rows) {
+                if (server.plugin?.enabled === false) skipped.push(statusRow(server, 'disabled'))
+                else if (server.plugin?.enabled !== true || ambiguous.has(server.name)) skipped.push(statusRow(server, 'undetermined'))
+                else targets.push(server)
             }
-        })()
-        inflight.set(key, task)
-    }
-
-    async function getStatus(view: McpProbeView, opts?: { refresh?: boolean }): Promise<McpStatusResponse> {
-        const r = roots()
-        const version = await versionProber()
-        const key = `${viewKey(view)}|${version}|${readFingerprint(r, view)}`
-
-        if (opts?.refresh === true) {
-            // 手动刷新 = 无视缓存强制重拨；同键在途则并入（同键即同配置同版本，结果一致）
-            cache.delete(key)
-            if (!inflight.has(key)) startProbe(key, view)
-            return { phase: 'pending' }
+            let servers: McpStatusRow[] = []
+            if (targets.length) {
+                const tag = randomUUID()
+                const privateRoot = join(area.root, tag)
+                const production = !deps.prober && !deps.openProbe
+                let execution: ProbeLaunch['execution']
+                if (production && machinePolicy) {
+                    const candidates = USE_PROBE_KEEPER ? targets : targets.filter(row => !row.plugin)
+                    const plan = prepareProbeExecution({ roots: r, view, snapshot: plugins.snapshot, candidates, privateRoot, version, machinePolicy })
+                    const permitted = new Set(plan.targets.map(targetKey))
+                    for (const row of targets) if (!permitted.has(targetKey(row))) skipped.push(statusRow(row, 'undetermined'))
+                    targets.splice(0, targets.length, ...plan.targets)
+                    execution = { root: privateRoot, plan }
+                    if (!USE_PROBE_KEEPER && targets.length) {
+                        staged = area.createDir(tag)
+                        stageProbeFiles(staged.path, JSON.stringify(plan.files))
+                    }
+                }
+                const manageDirectory = USE_PROBE_KEEPER && view.kind !== 'workspace' && production
+                if (targets.length) {
+                    // 生产路径由 keeper 亲自创建托管目录；测试目录由测试宿主拥有。
+                    cwd = view.kind === 'workspace' ? openUnmanagedProbeDir(view.path)
+                        : manageDirectory ? openUnmanagedProbeDir(privateRoot) : staged ?? area.createDir(tag)
+                    const verifyBeforeSpawn = () => {
+                        round.abort.signal.throwIfAborted()
+                        if (!isCurrent(vk, round, view, r, fingerprint)) throw new Error('拨测配置已失效')
+                    }
+                    servers = await sampleTargets(cwd.path, targets, round.abort.signal, deps, partial => {
+                        publishCurrent({ phase: 'pending', servers: [...partial, ...skipped] })
+                    }, { manageDirectory, execution, verifyBeforeSpawn })
+                }
+            }
+            publishCurrent({ phase: 'resolved', probedAt: Date.now(), servers: [...servers, ...skipped] })
+        } catch (error) {
+            if (error instanceof ProbeReapError) {
+                unconfirmed.add(vk)
+                daemonLogger.warn(`[mcp] 无法确认旧轮退出，停止该视角拨测（view=${vk}）`)
+            }
+            if (rounds.get(vk) !== round) return
+            const message = error instanceof Error ? error.message : String(error)
+            daemonLogger.warn(`[mcp] 拨测失败（view=${vk}）：${message}`)
+            const known = round.response.servers?.filter(row => row.status !== 'pending')
+            publishCurrent({ phase: 'error', error: message, ...(known?.length ? { servers: known } : {}) })
+        } finally {
+            clearTimeout(timer)
+            try {
+                if (cwd?.kind === 'managed') cwd.dispose()
+                if (staged && staged !== cwd) staged.dispose()
+            } catch (error) {
+                daemonLogger.warn(`[mcp] 无法清理拨测目录：${String(error)}`)
+            }
         }
-
-        const cached = cache.get(key)
-        if (cached) return cached
-        if (inflight.has(key)) return { phase: 'pending' }
-
-        startProbe(key, view)
-        return { phase: 'pending' }
     }
 
-    return { getStatus }
+    function stop(): Promise<void> {
+        if (stopping) return stopping
+        shutdown.abort()
+        invalidate()
+        stopping = waitForMcpOperation(Promise.all(running.values()), AbortSignal.timeout(2_500)).then(
+            () => undefined,
+            () => { daemonLogger.warn('[mcp] 关停时未能确认全部拨测进程退出') },
+        )
+        return stopping
+    }
+
+    return {
+        invalidate,
+        stop,
+        async getStatus(view, opts) {
+            shutdown.signal.throwIfAborted()
+            const r = roots()
+            const vk = viewKey(view)
+            const timeoutMs = deps.probeTimeoutMs ?? 60_000
+            const deadline = performance.now() + timeoutMs
+            const versionSignal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(timeoutMs)])
+            const version = await waitForMcpOperation(versionProber(), versionSignal)
+            const machinePolicy = !deps.prober && !deps.openProbe
+                ? await waitForMcpOperation(readProbeMachinePolicy(), versionSignal) : undefined
+            shutdown.signal.throwIfAborted()
+            const plugins = scanPluginInventory(r, view)
+            const fingerprint = readInventoryKey(r, view, plugins)
+            const policyRevision = machinePolicy && configFingerprint([
+                JSON.stringify(machinePolicy.machinePolicy),
+                ...machinePolicy.sources.filter(layer => layer.source === 'managed').map(layer => JSON.stringify(mcpConfigFragment(layer.settings))),
+            ])
+            const key = `${version}|${fingerprint}|${policyRevision ?? ''}`
+            const current = rounds.get(vk)
+            if (current?.key === key && (!opts?.refresh || current.response.phase === 'pending')) return current.response
+            const initial: McpStatusResponse = { phase: 'pending', servers: [] }
+            const round: ProbeRound = { key, abort: new AbortController(), response: initial }
+            rounds.set(vk, round)
+            current?.abort.abort()
+            const previous = running.get(vk)
+            const expireWaiting = () => {
+                publish(vk, round, view, r, fingerprint, { phase: 'error', error: '等待拨测启动超时' })
+                round.abort.abort(PROBE_DEADLINE)
+            }
+            // 等待旧进程退出时也必须按时告知客户端；执行闩仍保留到旧轮真正退出。
+            const waiting = previous ? setTimeout(expireWaiting, Math.max(0, deadline - performance.now())) : undefined
+            waiting?.unref?.()
+            const stopWaiting = () => clearTimeout(waiting)
+            round.abort.signal.addEventListener('abort', stopWaiting, { once: true })
+            const start = () => {
+                stopWaiting()
+                round.abort.signal.removeEventListener('abort', stopWaiting)
+                if (round.abort.signal.aborted) return
+                if (unconfirmed.has(vk)) {
+                    publish(vk, round, view, r, fingerprint, { phase: 'error', error: '上一轮拨测进程退出未确认' })
+                    return
+                }
+                const remaining = deadline - performance.now()
+                if (remaining <= 0) return expireWaiting()
+                return run(vk, round, view, r, fingerprint, plugins, remaining, version, machinePolicy)
+            }
+            const done = (previous ? previous.then(start) : Promise.resolve(start())).finally(() => {
+                stopWaiting()
+                round.abort.signal.removeEventListener('abort', stopWaiting)
+                if (running.get(vk) === done) running.delete(vk)
+            })
+            running.set(vk, done)
+            void done.catch(error => daemonLogger.warn(`[mcp] 拨测轮次收尾异常（view=${vk}）：${String(error)}`))
+            return initial
+        },
+    }
 }

@@ -750,6 +750,10 @@
         "title": "MCP",
         "desc": "MCP 服务器的状态与配置"
       },
+      "plugins": {
+        "title": "插件",
+        "desc": "查看已安装插件及其提供的技能和 MCP 服务器"
+      },
       "memory": {
         "title": "长期记忆",
         "desc": "让 mobi 越聊越了解你"
@@ -1001,7 +1005,9 @@
     "searchEmpty": "没有匹配的设置",
     "skills": {
       "tabGlobal": "个人",
-      "tabsAria": "技能作用域",
+      "tabsAria": "技能归属",
+      "searchPlaceholder": "搜索技能、调用名或插件",
+      "searchEmpty": "没有匹配的技能",
       "empty": "没有技能",
       "source": {
         "personal": "个人",
@@ -1083,11 +1089,50 @@
         "updated": "已更新"
       }
     },
+    "plugins": {
+      "tabGlobal": "个人",
+      "tabSystem": "系统",
+      "tabsAria": "插件归属",
+      "searchPlaceholder": "搜索插件",
+      "searchEmpty": "没有匹配的插件",
+      "empty": "此处没有已安装的插件",
+      "listFailed": "无法读取插件清单，请重试。",
+      "listPartial": "部分插件来源未能读取，清单可能不完整。",
+      "targetMissing": "在当前归属下找不到链接指向的条目。",
+      "clearTarget": "清除定位",
+      "backToList": "返回插件列表",
+      "providedBy": "由 {{name}} 提供",
+      "invocationUnknown": "名称未确认",
+      "partial": "定义未读全",
+      "emptyDefinitions": "没有子项",
+      "emptyPartial": "尚未读到定义，不能确认是否有子项。",
+      "memoryMount": "记忆插件是否加载取决于记忆设置和工作区条件；系统状态只代表默认环境。",
+      "openDefinition": "定位到 {{name}}",
+      "children": { "skills": "技能", "mcp": "MCP 服务器" },
+      "openIn": { "skills": "在技能页查看", "mcp": "在 MCP 页查看" },
+      "source": { "marketplace": "市场安装", "skills-dir": "技能目录", "bundled": "Mobi 自带" },
+      "scope": { "user": "个人", "project": "项目共享", "local": "仅本机", "system": "系统" },
+      "intent": { "enabled": "配置为启用", "disabled": "配置为停用", "unknown": "启用设置未知" },
+      "gapArea": { "root": "插件目录", "manifest": "插件清单", "skills": "技能", "mcp": "MCP" },
+      "gapReason": {
+        "missing": "未找到",
+        "unreadable": "无法读取",
+        "unsafe-path": "路径不在可安全读取的范围",
+        "not-regular": "不是普通文件",
+        "limit": "超出读取限制",
+        "invalid": "格式无效",
+        "unresolved": "无法确认来源",
+        "unsupported-reference": "暂不支持此引用",
+        "unsupported-bundle": "暂不支持此插件包格式",
+        "remote-reference": "未读取远程引用"
+      }
+    },
     "mcp": {
       "tabsAria": "MCP 作用域",
       "tabGlobal": "个人",
       "tabSystem": "系统",
-      "searchPlaceholder": "搜索 server",
+      "searchPlaceholder": "搜索服务器、运行时名称或插件",
+      "systemProbeHint": "连接与工具仅代表系统默认环境，不代表任何工作区。",
       "searchEmpty": "没有匹配的 server",
       "empty": "没有 MCP server",
       "emptySystem": "没有系统 server",
@@ -1096,6 +1141,13 @@
       "actionEdit": "编辑",
       "actionDelete": "删除",
       "refresh": "重新检测",
+      "reloadList": "刷新清单",
+      "listFailed": "无法读取 MCP 清单，请重试。",
+      "listPartial": "清单不完整：以下配置文件未能读取。",
+      "pluginSource": "来自插件 {{id}}",
+      "pluginListPartial": "部分插件的 MCP 声明无法从本机读取。",
+      "pluginReadOnly": "配置由插件提供，请在 Claude Code 中管理插件或授权。",
+      "probeFailed": "无法获取连接状态，可选择「重新检测」重试。",
       "scope": {
         "user": "个人",
         "project": "项目",
@@ -1107,7 +1159,9 @@
         "failed": "失败",
         "needsAuth": "待授权",
         "pending": "拨测中",
-        "disabled": "已停用"
+        "disabled": "已停用",
+        "unobserved": "暂无运行观测",
+        "undetermined": "未测得结果"
       },
       "conflict": "同名冲突",
       "conflictDetail": "同名 server 也定义于 {{others}}，此处展示实际生效的 {{effective}} 定义",
@@ -1115,6 +1169,8 @@
       "authorizeHint": "在新窗口完成 OAuth 登录授权",
       "authorizing": "授权中…",
       "authorizeSuccess": "{{name}} 授权成功",
+      "authorizeFailed": "{{name}} 授权未完成，请重新发起",
+      "authorizeCancelled": "{{name}} 的本次授权已取消",
       "authorizeTimeout": "等待 {{name}} 授权超时，请重试",
       "clearAuth": {
         "action": "清除授权",
@@ -1127,7 +1183,10 @@
       },
       "login": {
         "title": "手动授权",
-        "fallbackHint": "自动发起授权失败或弹窗被拦，已切换为手动授权：打开下方链接完成登录，再把浏览器最终停留的完整回调地址粘贴回来。",
+        "openLinkTitle": "打开授权链接",
+        "openLinkHint": "浏览器拦截了弹窗。请打开下方原授权链接继续，无需回填回调地址。",
+        "fallbackHint": "自动发起授权失败。请打开下方链接登录，再把浏览器最终停留的完整地址粘贴回来。",
+        "retry": "获取新的授权链接",
         "step1": "1. 打开授权链接并完成登录",
         "starting": "正在获取授权链接…",
         "startFailed": "获取授权链接失败",
@@ -1143,6 +1202,8 @@
         "config": "配置",
         "tools": "工具",
         "noTools": "未提供工具",
+        "runtimeName": "运行时名称",
+        "toolsUnknown": "工具尚未取得",
         "security": "安全提示"
       },
       "approval": {
@@ -1194,9 +1255,11 @@
       },
       "editConfirm": {
         "title": "确认编辑",
-        "warning": "编辑 = 移除并重新添加该 server：将清除该 server 已保存的 OAuth 授权（官方语义），需要重新登录。",
+        "warning": "应用编辑会移除并重新添加此服务。即使恢复了原配置，也可能需要重新授权。",
         "back": "返回修改",
-        "confirm": "确认编辑"
+        "confirm": "确认编辑",
+        "restore": "恢复原配置",
+        "restored": "已恢复原配置；如有需要，请重新授权。"
       },
       "delete": {
         "title": "删除 Server",

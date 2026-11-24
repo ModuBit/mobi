@@ -9,7 +9,8 @@
 - `src/daemonEntry.ts` — daemon 唯一入口（cli `commands/daemon.ts` 的 `start-sync` 经 `@mobi/daemon/daemonEntry` 动态 import 启动）：主端口 + 宿主通道双 listener 装配 + 同进程 runner 编排 + 写 `daemon.state.json`
 - `src/server.ts` — 双 listener（主端口 Web + 宿主通道）装配
 - `src/executor/` — 同进程执行器（spawn 管线 / controlServer / worktree / spawnDedup / doctor）
-- `src/mcp/` — MCP 管理域：读面扫描（三档裁决 + 批准态）/ 拨测状态（指纹缓存 + 流开启期采样）/ 写面（包装 `claude mcp` CLI）/ OAuth 授权（方案 D 全链路 + 方案 C 兜底）；API 面见 [docs/architecture/daemon/web/api/mcp.md](../../docs/architecture/daemon/web/api/mcp.md)
+- `src/plugins/` — 插件只读定义清单：市场安装、技能目录和 Mobi 自带注册；插件、技能和 MCP 管理页共用，拨测只读取本轮私有快照
+- `src/mcp/` — MCP 管理域：配置扫描、同轮逐行状态、启动准入与进程回收、CLI 写面、OAuth 方案 D/C；见 [MCP 管理 API](../../docs/architecture/daemon/web/api/mcp.md)
 - `scripts/generate-embedded-web-assets.ts` — web 静态资产嵌入生成（build:exe 调）
 
 ## 测试

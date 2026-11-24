@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+export type { PluginListInstance, PluginListResponse } from './plugins'
+
 export type {
     AgentState,
     AgentStateRequest,

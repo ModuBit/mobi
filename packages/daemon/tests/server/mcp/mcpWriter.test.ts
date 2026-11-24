@@ -196,48 +196,34 @@ describe('removeMcpServer', () => {
     })
 })
 
-describe('editMcpServer（remove + re-add 编排）', () => {
-    test('成功：先 remove 后 add，两步同 exe 同 cwd、同名', async () => {
-        const { runner, calls } = fakeRunner([
-            { exitCode: 0, stdout: 'Removed MCP server' },
-            { exitCode: 0, stdout: 'Added stdio MCP server' },
-        ])
-        const outcome = await editMcpServer(depsWith(runner), stdioLocal())
-        expect(outcome).toEqual({ ok: true })
-        expect(calls).toHaveLength(2)
-        expect(calls[0].args).toEqual(['mcp', 'remove', 'my-srv', '-s', 'local'])
-        expect(calls[1].args[0]).toBe('mcp')
-        expect(calls[1].args[1]).toBe('add')
-        expect(calls[1].args).toContain('my-srv')
-        expect(calls[0].cwd).toBe('/ws/dir')
-        expect(calls[1].cwd).toBe('/ws/dir')
-    })
-
-    test('remove 失败短路：step=remove + stderr 原文，不执行 re-add', async () => {
-        const { runner, calls } = fakeRunner([{ exitCode: 1, stderr: 'No MCP server named "my-srv" in local scope' }])
-        const outcome = await editMcpServer(depsWith(runner), stdioLocal())
-        expect(outcome).toEqual({
-            ok: false,
-            step: 'remove',
-            message: 'No MCP server named "my-srv" in local scope',
-        })
-        expect(calls).toHaveLength(1)
-    })
-
-    test('re-add 失败：step=add，message 如实交代 remove 已生效的部分状态', async () => {
-        const { runner } = fakeRunner([
-            { exitCode: 0, stdout: 'Removed MCP server' },
-            { exitCode: 1, stderr: 'Invalid configuration: : Invalid input' },
-        ])
-        const outcome = await editMcpServer(depsWith(runner), stdioLocal())
-        expect(outcome.ok).toBe(false)
-        if (!outcome.ok) {
-            expect(outcome.step).toBe('add')
-            expect(outcome.message).toContain('removed')
-            expect(outcome.message).toContain('Invalid configuration: : Invalid input')
+describe('写入串行（user/local 共用一份配置）', () => {
+    test('CLI 正在新增时，另一个请求不能同时改写配置', async () => {
+        const addStarted = Promise.withResolvers<void>()
+        const releaseAdd = Promise.withResolvers<void>()
+        const calls: string[] = []
+        const runner: McpCliRunner = async (_exe, args) => {
+            calls.push(args[1])
+            if (args[1] === 'add') {
+                addStarted.resolve()
+                await releaseAdd.promise
+            }
+            return { exitCode: 0, stdout: '', stderr: '' }
         }
+        const adding = addMcpServer(depsWith(runner), stdioLocal())
+        await addStarted.promise
+        const removing = removeMcpServer(depsWith(runner), { name: 'other', scope: 'user' })
+        try {
+            await Bun.sleep(0)
+            expect(calls).toEqual(['add'])
+        } finally {
+            releaseAdd.resolve()
+            await Promise.all([adding, removing])
+        }
+        expect(calls).toEqual(['add', 'remove'])
     })
+})
 
+describe('editMcpServer 输入守卫（写入编排由写路由集成测试覆盖）', () => {
     test('新配置非法（stdio 缺 command）：校验先于 remove（fail-fast，零 spawn——删了装不回去最劣）', async () => {
         const { runner, calls } = fakeRunner([])
         const outcome = await editMcpServer(depsWith(runner), {

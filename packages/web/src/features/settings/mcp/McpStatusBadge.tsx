@@ -44,6 +44,7 @@ const STATUS_META: Record<McpStatusState, StatusMeta> = {
     'needs-auth': { glyph: '!', labelKey: 'settings.mcp.status.needsAuth', tone: 'warning' },
     pending: { glyph: '⏸', labelKey: 'settings.mcp.status.pending', tone: 'neutral' },
     disabled: { glyph: '', labelKey: 'settings.mcp.status.disabled', tone: 'neutral' },
+    undetermined: { glyph: '?', labelKey: 'settings.mcp.status.undetermined', tone: 'neutral' },
 }
 
 const TONE_COLOR: Record<Tone, (t: Token) => { color: string; background: string }> = {

@@ -28,7 +28,7 @@
  * - 响应整体过 shared McpServerWriteResponseSchema（协议守卫）
  */
 import { homedir, tmpdir } from 'node:os'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import type { Server } from 'socket.io'
@@ -61,15 +61,17 @@ function fakeClaudeMcp(
     failScript: Array<{ exitCode: number; stderr: string; stdout?: string }> = [],
 ): { runner: McpCliRunner; calls: Array<{ exe: string; args: string[]; cwd: string | undefined }> } {
     const calls: Array<{ exe: string; args: string[]; cwd: string | undefined }> = []
-    const runner: McpCliRunner = async (exe, args, cwd) => {
-        calls.push({ exe, args, cwd })
-        // 注入脚本：exit≠0 直接返回（不落盘——CLI 失败态）；exit=0 继续按 argv 落盘
-        const scripted = failScript.shift()
+    const runner: McpCliRunner = async (exe, args, cwd, isolatedConfigDir?: string) => {
+        const isolatedPath = isolatedConfigDir && join(isolatedConfigDir, '.claude.json')
+        if (!isolatedPath) calls.push({ exe, args, cwd })
+        const scripted = isolatedPath ? undefined : failScript.shift()
         if (scripted && scripted.exitCode !== 0) {
             return { exitCode: scripted.exitCode, stdout: '', stderr: scripted.stderr } satisfies McpCliSpawnResult
         }
 
-        const doc = readFixture()
+        const doc: FixtureClaudeJson = isolatedPath
+            ? existsSync(isolatedPath) ? JSON.parse(readFileSync(isolatedPath, 'utf-8')) : { mcpServers: {}, projects: {} }
+            : readFixture()
         const sub = args[1]
         const scopeFlag = args.indexOf('-s')
         const scope = scopeFlag >= 0 ? args[scopeFlag + 1] : 'local'
@@ -84,7 +86,14 @@ function fakeClaudeMcp(
             }
             delete target[name]
         } else if (sub === 'add-json') {
-            target[args[2]] = JSON.parse(args[3]) as Record<string, unknown>
+            const config = JSON.parse(args[3]) as Record<string, unknown>
+            if (config.type === 'http' && !config.url) {
+                return { exitCode: 1, stdout: '', stderr: 'Invalid configuration: url required' }
+            }
+            if (Object.hasOwn(target, args[2])) {
+                return { exitCode: 1, stdout: '', stderr: 'already exists' }
+            }
+            target[args[2]] = config
         } else if (sub === 'add') {
             const tIdx = args.indexOf('--transport')
             if (tIdx >= 0) {
@@ -118,7 +127,8 @@ function fakeClaudeMcp(
                 target[name] = entry
             }
         }
-        writeFixture(doc)
+        if (isolatedPath) writeFileSync(isolatedPath, JSON.stringify(doc))
+        else writeFixture(doc)
         return {
             exitCode: scripted?.exitCode ?? 0,
             stdout: scripted?.stdout ?? 'ok',
@@ -379,14 +389,16 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
         }
     })
 
-    test('编辑 re-add 失败：502 如实交代已删除的部分状态（清单里 server 消失——不静默）', async () => {
+    test('编辑 re-add 失败：502 并恢复精确 local 定义，不动同名 user 定义', async () => {
+        const original = { type: 'http', url: 'https://old.example.com/mcp', headers: { Authorization: '${TOKEN}' } }
+        const shadowed = { command: 'shadowed-user' }
         writeFixture({
-            mcpServers: {},
-            projects: { [wsDir]: { mcpServers: { 'doomed': { type: 'stdio', command: 'x' } } } },
+            mcpServers: { doomed: shadowed },
+            projects: { [wsDir]: { mcpServers: { doomed: original } } },
         })
         const { runner } = fakeClaudeMcp(readFixture, writeFixture, wsDir, [
-            { exitCode: 0, stderr: '' }, // remove 成功
-            { exitCode: 1, stderr: 'Invalid configuration: : Invalid input' }, // re-add 失败
+            { exitCode: 0, stderr: '' },
+            { exitCode: 1, stderr: 'disk temporarily unavailable' },
         ])
         await startAppWith(runner)
         try {
@@ -395,12 +407,171 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
                 form: { transport: 'stdio', command: 'echo' },
             })
             expect(status).toBe(502)
-            expect(String(data.error)).toContain('was removed but re-adding the new config failed')
-            expect(String(data.error)).toContain('Invalid configuration: : Invalid input')
-            // 部分状态如实可见：重扫清单里 doomed 已消失
-            const servers = guard(data)
-            expect(byName(servers, 'doomed')).toBeUndefined()
-            expect(readFixture().projects[wsDir].mcpServers['doomed']).toBeUndefined()
+            expect(data.editRecovery).toBe('restored')
+            expect(String(data.error)).toContain('disk temporarily unavailable')
+            expect(String(data.error)).toContain('OAuth')
+            expect(readFixture().projects[wsDir].mcpServers.doomed).toEqual(original)
+            expect(readFixture().mcpServers.doomed).toEqual(shadowed)
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('无效 JSON 候选只打到隔离配置；工作区旧定义不删除', async () => {
+        const original = { type: 'http', url: 'https://old.example.com/mcp' }
+        const fixtures = { mcpServers: {}, projects: { [wsDir]: { mcpServers: { old: original } } } }
+        writeFixture(fixtures)
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(runner)
+        try {
+            const { status, data } = await post('/api/mcp/servers/old/edit', {
+                mode: 'json', scope: 'local', workspaceId, json: { type: 'http' },
+            })
+            expect(status).toBe(400)
+            expect(String(data.error)).toContain('url required')
+            expect(calls).toEqual([])
+            expect(readFixture()).toEqual(fixtures)
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('隔离预校验期间外部改动目标：不删除更新后的定义', async () => {
+        const changed = { type: 'http', url: 'https://external.example.com/mcp' }
+        writeFixture({ mcpServers: { old: { type: 'http', url: 'https://old.example.com/mcp' } }, projects: {} })
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(async (exe, args, cwd, isolatedConfigDir?: string) => {
+            if (isolatedConfigDir) writeFixture({ mcpServers: { old: changed }, projects: {} })
+            return runner(exe, args, cwd, isolatedConfigDir)
+        })
+        try {
+            const result = await post('/api/mcp/servers/old/edit', { mode: 'json', scope: 'user', json: { command: 'new' } })
+            expect(result.status).toBe(409)
+            expect(result.data.editRecovery).toBe('conflict')
+            expect(calls).toEqual([])
+            expect(readFixture().mcpServers.old).toEqual(changed)
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('remove 之后外部建了同名定义：不为恢复覆盖它', async () => {
+        const changed = { type: 'http', url: 'https://external.example.com/mcp' }
+        writeFixture({ mcpServers: { old: { type: 'http', url: 'https://old.example.com/mcp' } }, projects: {} })
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(async (exe, args, cwd, isolatedConfigDir?: string) => {
+            if (!isolatedConfigDir && args[1] === 'add-json') {
+                writeFixture({ mcpServers: { old: changed }, projects: {} })
+            }
+            return runner(exe, args, cwd, isolatedConfigDir)
+        })
+        try {
+            const result = await post('/api/mcp/servers/old/edit', { mode: 'json', scope: 'user', json: { command: 'new' } })
+            expect(result.status).toBe(502)
+            expect(result.data.editRecovery).toBe('conflict')
+            expect(calls.map(c => c.args[1])).toEqual(['remove', 'add-json'])
+            expect(readFixture().mcpServers.old).toEqual(changed)
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('remove 已写盘却返回失败：恢复旧定义，不执行候选写入', async () => {
+        const original = { type: 'http', url: 'https://old.example.com/mcp' }
+        writeFixture({ mcpServers: { old: original }, projects: {} })
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(async (exe, args, cwd, isolatedConfigDir?: string) => {
+            const result = await runner(exe, args, cwd, isolatedConfigDir)
+            return !isolatedConfigDir && args[1] === 'remove'
+                ? { ...result, exitCode: 1, stderr: 'post-remove failure' }
+                : result
+        })
+        try {
+            const result = await post('/api/mcp/servers/old/edit', { mode: 'json', scope: 'user', json: { command: 'new' } })
+            expect(result.status).toBe(502)
+            expect(result.data.editRecovery).toBe('restored')
+            expect(String(result.data.error)).toContain('post-remove failure')
+            expect(calls.map(c => c.args[1])).toEqual(['remove', 'add-json'])
+            expect(readFixture().mcpServers.old).toEqual(original)
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('旧网页提交过时定义：在启动 CLI 前返回 409', async () => {
+        const changed = { type: 'http', url: 'https://external.example.com/mcp' }
+        writeFixture({ mcpServers: { old: changed }, projects: {} })
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(runner)
+        try {
+            const result = await post('/api/mcp/servers/old/edit', {
+                mode: 'json', scope: 'user', json: { command: 'new' }, expectedConfig: { command: 'stale' },
+            })
+            expect(result.status).toBe(409)
+            expect(result.data.editRecovery).toBe('conflict')
+            expect(calls).toEqual([])
+            expect(readFixture().mcpServers.old).toEqual(changed)
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('daemon 内并发新增不能占用编辑过程中暂空的同名定义', async () => {
+        const original = { type: 'http', url: 'https://old.example.com/mcp' }
+        writeFixture({ mcpServers: { old: original }, projects: {} })
+        const { runner, calls } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        const inRemove = Promise.withResolvers<void>()
+        const releaseRemove = Promise.withResolvers<void>()
+        await startAppWith(async (exe, args, cwd, isolatedConfigDir?: string) => {
+            const result = await runner(exe, args, cwd, isolatedConfigDir)
+            if (!isolatedConfigDir && args[1] === 'remove') {
+                inRemove.resolve()
+                await releaseRemove.promise
+            }
+            return result
+        })
+        try {
+            const editing = post('/api/mcp/servers/old/edit', { mode: 'json', scope: 'user', json: { command: 'new' } })
+            await inRemove.promise
+            const adding = post('/api/mcp/servers', { mode: 'json', name: 'old', scope: 'user', json: { command: 'concurrent' } })
+            await Bun.sleep(0)
+            releaseRemove.resolve()
+            const [edited, added] = await Promise.all([editing, adding])
+            expect(edited.status).toBe(200)
+            expect(added.status).toBe(502)
+            expect(calls.map(c => c.args[1])).toEqual(['remove', 'add-json', 'add-json'])
+            expect(readFixture().mcpServers.old).toEqual({ command: 'new' })
+        } finally {
+            releaseRemove.resolve()
+            cleanupApp()
+            resetFixture()
+        }
+    })
+
+    test('候选和自动恢复都写失败：明确进入 missing 恢复状态，可用新增恢复旧定义', async () => {
+        const original = { type: 'http', url: 'https://old.example.com/mcp' }
+        writeFixture({ mcpServers: { old: original }, projects: {} })
+        const { runner } = fakeClaudeMcp(readFixture, writeFixture, wsDir, [
+            { exitCode: 0, stderr: '' },
+            { exitCode: 1, stderr: 'candidate failure' },
+            { exitCode: 1, stderr: 'restore failure' },
+        ])
+        await startAppWith(runner)
+        try {
+            const failed = await post('/api/mcp/servers/old/edit', { mode: 'json', scope: 'user', json: { command: 'new' } })
+            expect(failed.status).toBe(502)
+            expect(failed.data.editRecovery).toBe('missing')
+            expect(String(failed.data.error)).toContain('restore failure')
+            expect(readFixture().mcpServers.old).toBeUndefined()
+            const restored = await post('/api/mcp/servers', { mode: 'json', scope: 'user', name: 'old', json: original })
+            expect(restored.status).toBe(200)
+            expect(readFixture().mcpServers.old).toEqual(original)
         } finally {
             cleanupApp()
             resetFixture()

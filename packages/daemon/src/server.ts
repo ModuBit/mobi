@@ -283,7 +283,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         return warmOnOpenCoordinator
     }
 
-    const webServer: BunServer<WebSocketData> = await startWebServer({
+    const webServer = await startWebServer({
         getSyncEngine: () => syncEngine,
         getSseManager: () => sseManager,
         getVisibilityTracker: () => visibilityTracker,
@@ -378,7 +378,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             syncEngine?.stop()
             sseManager?.stop()
             hostServer?.stop()
-            webServer?.stop()
+            await webServer.stop()
             settingsWatcher.stop()
             store.close()
             daemonLogger.info('Shutdown complete.')
