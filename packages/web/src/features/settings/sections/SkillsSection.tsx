@@ -42,7 +42,7 @@ import { useScopeOptions } from '@/features/settings/blocks/useScopeOptions'
 import { ManageRow, ManageRowTag } from '@/features/settings/blocks/ManageRow'
 import { CapabilityCode, CapabilityHint, CapabilityTarget, PluginProviderLink, PluginScopeTag } from '@/features/settings/blocks/capabilityRows'
 import { useCapabilityFilter, useCapabilityLocation } from '@/features/settings/blocks/capabilityLocation'
-import { matchesCapability, mergeBundledPluginSkills, pluginDefinitionKey, pluginsForView, type PluginSkillRowData } from '@/features/settings/blocks/pluginView'
+import { isPluginVisibleInCapabilityList, matchesCapability, mergeBundledPluginSkills, pluginDefinitionKey, pluginsForView, type PluginSkillRowData } from '@/features/settings/blocks/pluginView'
 import { SkillRow } from '@/features/settings/skills/SkillRow'
 import { BundledSkillRow } from '@/features/settings/skills/BundledSkillRow'
 import { SkillDetailSheet } from '@/features/settings/skills/SkillDetailSheet'
@@ -239,21 +239,29 @@ export function SkillsSection() {
         personalLabel: t('settings.skills.tabGlobal'),
     })
 
-    const pluginSkills = pluginsForView(pluginQuery.data?.instances, tab).flatMap(plugin =>
-        plugin.skills.map(definition => ({ plugin, definition })))
+    const viewPlugins = pluginsForView(pluginQuery.data?.instances, tab)
+    const pluginSkills = viewPlugins.flatMap(plugin => plugin.skills.map(definition => ({ plugin, definition })))
     const { rows: bundledRows, unmerged } = mergeBundledPluginSkills(isBundled ? bundled : [], pluginSkills)
     const isTarget = (row: PluginSkillRowData) => row.plugin.instanceId === instanceId && row.definition.definitionKey === definitionKey
-    const matchesPlugin = (row: PluginSkillRowData) => isTarget(row) || matchesCapability(keyword,
-        row.definition.name, row.definition.description, row.definition.invocationName,
-        row.plugin.displayName, row.plugin.pluginId, row.plugin.manifestName)
+    const matchesPlugin = (row: PluginSkillRowData) => isPluginVisibleInCapabilityList(row.plugin)
+        && (isTarget(row) || matchesCapability(keyword, row.definition.name, row.definition.description, row.definition.invocationName,
+            row.plugin.displayName, row.plugin.pluginId, row.plugin.manifestName))
     const visiblePluginSkills = unmerged.filter(matchesPlugin)
-    const visibleBundled = bundledRows.filter(({ skill, match }) => match ? matchesPlugin(match)
-        : matchesCapability(keyword, skill.name, skill.description, skill.pluginName))
+    const visibleBundled = bundledRows.filter(({ skill, match }) => {
+        if (match) return matchesPlugin(match)
+        // 旧系统清单的 pluginName 是内置目录名，即共享清单的 pluginId。定义有缺口也不能漏过滤。
+        const provider = skill.pluginName ?? skill.skill?.pluginName
+        const plugin = viewPlugins.find(row => row.source === 'bundled' && row.pluginId === provider)
+        return (!plugin || isPluginVisibleInCapabilityList(plugin))
+            && matchesCapability(keyword, skill.name, skill.description, provider)
+    })
     const visibleSkills = isBundled ? [] : skills.filter(skill => skill.source !== 'plugin'
         && matchesCapability(keyword, skill.name, skill.description, skill.installSource))
     const hasRows = visibleBundled.length + visiblePluginSkills.length + visibleSkills.length > 0
     const listPending = pluginQuery.isPending || (isBundled ? bundledLoading : isLoading)
-    const targetMissing = !!definitionKey && !pluginQuery.isPending && !pluginQuery.isError && !pluginSkills.some(isTarget)
+    const linkedSkill = definitionKey ? pluginSkills.find(isTarget) : undefined
+    const targetMissing = !!definitionKey && !pluginQuery.isPending && !pluginQuery.isError && !linkedSkill
+    const targetDisabled = linkedSkill && !isPluginVisibleInCapabilityList(linkedSkill.plugin)
 
     /** 个人视角名单的名字键集合（内置行同名遮蔽判定：用户胜；与 daemon 扫描层同一 nameKey 规则） */
     const listedNames = useMemo(() => new Set(personalSkills.map(s => skillNameKey(s.name))), [personalSkills])
@@ -276,17 +284,45 @@ export function SkillsSection() {
     // 从系统 tab 打开时回落到个人层，而不是把 bundled 哨兵带进弹窗选项（不在 options 里）
     const openInstall = () => installFlow.open(isBundled ? SKILL_SCOPE_GLOBAL : tab)
 
-    // 只保留标识，弹窗内容和写能力从当前清单派生。系统旧行仍用原 global 详情端点读正文。
-    const [detailTarget, setDetailTarget] = useState<{ workspaceId: string; path: string } | null>(null)
+    // 只保存身份；列表与归属变化时不复用旧对象。未并入清单的原内置行仍走既有详情接口。
+    type DetailTarget = { workspaceId: string } & ({ path: string } | { instanceId: string; definitionKey: string })
+    const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null)
     const [detailOpen, setDetailOpen] = useState(false)
     const detailScope = isBundled ? SKILL_SCOPE_GLOBAL : tab
-    const detailSkill = detailTarget?.workspaceId === tab
-        ? (isBundled ? bundled.flatMap(row => row.skill ?? []) : skills).find(skill => skill.path === detailTarget.path) ?? null
+    const currentTarget = detailTarget?.workspaceId === tab ? detailTarget : null
+    const detailSkill = currentTarget && 'path' in currentTarget
+        ? (isBundled ? bundled.flatMap(row => row.skill ?? []) : skills).find(skill => skill.path === currentTarget.path) ?? null
         : null
+    const detailPluginSkill = currentTarget && 'instanceId' in currentTarget
+        ? pluginSkills.find(({ plugin, definition }) => plugin.instanceId === currentTarget.instanceId
+            && definition.definitionKey === currentTarget.definitionKey)
+        : undefined
     const openDetail = (skill: SkillInfo) => {
         setDetailTarget({ workspaceId: tab, path: skill.path })
         setDetailOpen(true)
     }
+    const openPluginSkill = ({ plugin, definition }: PluginSkillRowData) => {
+        setDetailTarget({ workspaceId: tab, instanceId: plugin.instanceId, definitionKey: definition.definitionKey })
+        setDetailOpen(true)
+    }
+    const renderPluginSkill = (row: PluginSkillRowData) => (
+        <CapabilityTarget key={pluginDefinitionKey(row.plugin.instanceId, row.definition.definitionKey)} selected={isTarget(row)}>
+            <ManageRow
+                data-skill-name={row.definition.name}
+                name={row.definition.name}
+                onOpenName={() => openPluginSkill(row)}
+                description={row.definition.description}
+                badges={<>
+                    <PluginScopeTag scope={row.plugin.scope} />
+                    {row.plugin.enabledIntent.state === 'unknown' && <ManageRowTag>{t('settings.plugins.intent.unknown')}</ManageRowTag>}
+                </>}
+                supporting={<>
+                    <CapabilityCode>{row.definition.invocationName ?? t('settings.plugins.invocationUnknown')}</CapabilityCode>
+                    <PluginProviderLink plugin={row.plugin} workspaceId={tab} />
+                </>}
+            />
+        </CapabilityTarget>
+    )
     const onScopeChange = (next: string) => {
         setDetailOpen(false)
         changeScope(next)
@@ -328,20 +364,13 @@ export function SkillsSection() {
                 {pluginQuery.isError && <CapabilityHint role="alert">{t('settings.plugins.listFailed')}</CapabilityHint>}
                 {isBundled && bundledError && emptyCard(t('settings.skills.bundledFailed'))}
                 {targetMissing && <CapabilityHint role="status">{t('settings.plugins.targetMissing')}</CapabilityHint>}
+                {targetDisabled && <CapabilityHint role="status">{t('settings.plugins.targetDisabled')}</CapabilityHint>}
                 <ListArea ref={listAreaRef}>
                     <HoverGlideLayer containerRef={listAreaRef} $background={token.colorBgTextHover} $radius="var(--radius-control-sm)" />
                     {hasRows ? (
                         <SettingGroupCard>
-                            {visibleBundled.map(({ skill, match }) => skill.skill ? (
-                                <CapabilityTarget key={skill.skill.path} selected={!!match && isTarget(match)}>
-                                    <SkillRow skill={skill.skill} onOpen={() => openDetail(skill.skill!)} supporting={match && (
-                                        <>
-                                            {match.definition.invocationName && <CapabilityCode>{match.definition.invocationName}</CapabilityCode>}
-                                            {match.plugin.enabledIntent.state === 'disabled' && <CapabilityHint>{t('settings.plugins.intent.disabled')}</CapabilityHint>}
-                                            <PluginProviderLink plugin={match.plugin} workspaceId={tab} />
-                                        </>
-                                    )} />
-                                </CapabilityTarget>
+                            {visibleBundled.map(({ skill, match }) => match ? renderPluginSkill(match) : skill.skill ? (
+                                <SkillRow key={skill.skill.path} skill={skill.skill} onOpen={() => openDetail(skill.skill!)} />
                             ) : <BundledSkillRow key={skill.name} skill={skill} covered={listedNames.has(skillNameKey(skill.name))} />)}
                             {visibleSkills.map(skill => (
                                 <SkillRow
@@ -352,23 +381,7 @@ export function SkillsSection() {
                                     onOpen={() => openDetail(skill)}
                                 />
                             ))}
-                            {visiblePluginSkills.map(row => (
-                                <CapabilityTarget key={pluginDefinitionKey(row.plugin.instanceId, row.definition.definitionKey)} selected={isTarget(row)}>
-                                    <ManageRow
-                                        data-skill-name={row.definition.name}
-                                        name={row.definition.name}
-                                        description={row.definition.description}
-                                        badges={<>
-                                            <PluginScopeTag scope={row.plugin.scope} />
-                                            {row.plugin.enabledIntent.state === 'disabled' && <ManageRowTag>{t('settings.plugins.intent.disabled')}</ManageRowTag>}
-                                        </>}
-                                        supporting={<>
-                                            <CapabilityCode>{row.definition.invocationName ?? t('settings.plugins.invocationUnknown')}</CapabilityCode>
-                                            <PluginProviderLink plugin={row.plugin} workspaceId={tab} />
-                                        </>}
-                                    />
-                                </CapabilityTarget>
-                            ))}
+                            {visiblePluginSkills.map(renderPluginSkill)}
                         </SettingGroupCard>
                     ) : listPending ? loadingCard
                         : !pluginQuery.isError && !(isBundled && bundledError) && emptyCard(t(keyword.trim() ? 'settings.skills.searchEmpty'
@@ -507,7 +520,12 @@ export function SkillsSection() {
                 )}
             />
             {/* 详情 sheet：动作按行能力字段降级（overrideable/tracked/deletable），卸载走 ConfirmMorph 就地确认 */}
-            <SkillDetailSheet
+            {detailPluginSkill ? <SkillDetailSheet
+                pluginSkill={detailPluginSkill}
+                scope={tab}
+                open={detailOpen && isPluginVisibleInCapabilityList(detailPluginSkill.plugin)}
+                onClose={() => setDetailOpen(false)}
+            /> : <SkillDetailSheet
                 skill={detailSkill}
                 scope={detailScope}
                 open={detailOpen}
@@ -529,7 +547,7 @@ export function SkillsSection() {
                     }
                     : undefined}
                 deleting={detailSkill ? actions.isDeleting(detailSkill.name) : false}
-            />
+            />}
         </Wrap>
     )
 }

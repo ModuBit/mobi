@@ -16,6 +16,7 @@
 
 import { z } from 'zod'
 import { MCP_SERVER_SCOPES, MCP_TRANSPORTS } from './mcp'
+import { SkillDetailResponseSchema } from './skills'
 
 /** 只读设置视角，不是工作区 ID，也不是配置写入目标。 */
 export const PLUGIN_SCOPE_SYSTEM = 'system'
@@ -54,3 +55,7 @@ export const PluginListResponseSchema = z.object({
 })
 export type PluginListResponse = z.infer<typeof PluginListResponseSchema>
 export type PluginListInstance = PluginListResponse['instances'][number]
+
+/** 插件详情无独立 Skill 行数据或写能力，只有按需读取的正文和元数据。 */
+export const PluginSkillDetailResponseSchema = SkillDetailResponseSchema.pick({ body: true, meta: true })
+export type PluginSkillDetailResponse = z.infer<typeof PluginSkillDetailResponseSchema>

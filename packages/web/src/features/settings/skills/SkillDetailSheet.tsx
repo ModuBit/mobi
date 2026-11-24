@@ -36,6 +36,8 @@ import { Switch } from '@/ui/shadcn/switch/switch'
 import { ConfirmMorph } from '@/ui/base/interactive/confirm-morph/ConfirmMorph'
 import { Skeleton } from '@/ui/shadcn/skeleton/skeleton'
 import { useSkillDetail } from '@/core/data/hooks/queries/useSkills'
+import { usePluginSkillDetail } from '@/core/data/hooks/queries/usePlugins'
+import type { PluginSkillRowData } from '../blocks/pluginView'
 
 const { useToken } = antTheme
 type Token = ReturnType<typeof useToken>['token']
@@ -154,13 +156,17 @@ function metaRows(meta: SkillFrontmatterMeta, t: (k: string, opts?: Record<strin
     return rows
 }
 
-export interface SkillDetailSheetProps {
-    /** 行数据（头部即时显示；null = sheet 关闭态） */
-    skill: SkillInfo | null
-    /** 当前 scope（详情请求与启停动作共用） */
+interface SkillDetailSheetCommon {
+    /** 当前视角，与列表/插件详情一致。 */
     scope: string
     open: boolean
     onClose: () => void
+}
+
+interface StandaloneSkillDetailSheetProps extends SkillDetailSheetCommon {
+    /** 行数据（头部即时显示）。 */
+    skill: SkillInfo | null
+    pluginSkill?: never
     /** 启停（overrideable 行传入）；未传 = 只读行头部无开关 */
     onToggle?: (enabled: boolean) => void
     toggling?: boolean
@@ -174,11 +180,24 @@ export interface SkillDetailSheetProps {
     deleting?: boolean
 }
 
-export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, onDelete, deleting }: SkillDetailSheetProps) {
+type PluginSkillDetailSheetProps = SkillDetailSheetCommon & {
+    pluginSkill: PluginSkillRowData
+    skill?: never
+} & Partial<Record<Exclude<keyof StandaloneSkillDetailSheetProps, keyof SkillDetailSheetCommon | 'skill' | 'pluginSkill'>, never>>
+
+type SkillDetailSheetProps = StandaloneSkillDetailSheetProps | PluginSkillDetailSheetProps
+
+export function SkillDetailSheet({ skill, pluginSkill, scope, open, onClose, onToggle, toggling, onUpdate, updating, onCheck, onDelete, deleting }: SkillDetailSheetProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    // scope 恒有值、name 关闭时置 null（请求停发）——hook 无条件调用
-    const { detail, isLoading } = useSkillDetail(skill?.name ?? null, scope)
+    // 两种详情以各自的身份查询；插件关闭时留着最后的正文退场，不启动新请求。
+    const standalone = useSkillDetail(skill?.name ?? null, scope)
+    const plugin = usePluginSkillDetail(scope, pluginSkill ? {
+        instanceId: pluginSkill.plugin.instanceId, definitionKey: pluginSkill.definition.definitionKey,
+    } : null, open)
+    const detail = pluginSkill ? plugin.data : standalone.detail
+    const isLoading = pluginSkill ? plugin.isPending : standalone.isLoading
+    const error = pluginSkill ? plugin.error : standalone.error
 
     // 检查更新的结果态（ConfirmMorph 的 prompt 数据源）：onOpen 取数回来写入，
     // morph 展开（confirming）时 prompt 即最终结果。换 skill 或重开 sheet 重置——
@@ -192,12 +211,12 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
         : checkState === 'unknown' ? t('settings.skills.detail.undetectable')
         : t('settings.skills.detail.checking')
 
-    if (!skill) return null
-
-    // 以 detail 请求返回的行数据为准（与列表同源、键挂 skillsRoot——sheet 内启停后
-    // mutation 失效重拉，头部开关/遮蔽态即时刷新；请求未回来前用行数据兜底渲染）
-    const current = detail?.skill ?? skill
-    const shadowed = isSkillShadowed(current)
+    // 普通行以详情返回的生效态为准；插件行只从已选定义取标题及状态。
+    const current = skill ? standalone.detail?.skill ?? skill : null
+    const definition = pluginSkill?.definition ?? current
+    const inputName = pluginSkill?.definition.name ?? skill?.name
+    if (!definition || inputName === undefined) return null
+    const shadowed = current ? isSkillShadowed(current) : false
     const rows = metaRows(detail?.meta ?? {}, t)
     const hasActions = Boolean(onUpdate && onCheck) || Boolean(onDelete)
 
@@ -208,14 +227,14 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
             open={open}
             onClose={onClose}
             peek={false}
-            title={<span className={sheetClass.srOnly}>{skill.name}</span>}
+            title={<span className={sheetClass.srOnly}>{inputName}</span>}
         >
             <Body>
                 <Head $token={token}>
                     <HeadRow $token={token}>
                         <BookOpen size={18} />
-                        <Name $token={token}>{current.name}</Name>
-                        {onToggle && (
+                        <Name $token={token}>{definition.name}</Name>
+                        {current && onToggle && (
                             <div onClick={e => e.stopPropagation()} role="presentation">
                                 <Switch
                                     checked={current.effectiveState !== 'off'}
@@ -227,7 +246,8 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                             </div>
                         )}
                     </HeadRow>
-                    {current.description && <HeadDesc $token={token}>{current.description}</HeadDesc>}
+                    {definition.description && <HeadDesc $token={token}>{definition.description}</HeadDesc>}
+                    {pluginSkill?.definition.invocationName && <HeadDesc $token={token}>{pluginSkill.definition.invocationName}</HeadDesc>}
                 </Head>
                 {shadowed && <Desc $token={token}>{t('settings.skills.state.shadowed')}</Desc>}
 
@@ -254,8 +274,10 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                     <div {...{ [HEIGHT_PENDING_ATTR]: '' }}>
                         <Skeleton lines={5} label={t('common.loading')} />
                     </div>
+                ) : error ? (
+                    <Desc $token={token} role="alert">{t('settings.skills.detail.loadFailed')}</Desc>
                 ) : (
-                    <Markdown content={detail?.body ?? ''} />
+                    <Markdown passive={!!pluginSkill} content={detail?.body ?? ''} />
                 )}
 
                 {hasActions && (
@@ -268,7 +290,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                             // 回 trigger；取消/外点/Escape 同样收回
                             <ConfirmMorph
                                 // 换 skill 或重开 sheet 强制重挂回 idle（morph 内部态不随外部重置）
-                                key={`${skill.name}-${open}`}
+                                key={`${inputName}-${open}`}
                                 label={t('settings.skills.detail.checkUpdate')}
                                 icon={<SearchCheck size={13} />}
                                 prompt={checkPrompt}
@@ -294,7 +316,7 @@ export function SkillDetailSheet({ skill, scope, open, onClose, onToggle, toggli
                                 }}
                             />
                         )}
-                        {onDelete && (
+                        {skill && onDelete && (
                             <ConfirmMorph
                                 label={t('settings.skills.detail.delete')}
                                 icon={<Trash2 size={13} />}

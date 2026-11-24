@@ -44,6 +44,7 @@ import {
     MCP_SCOPE_GLOBAL,
     PLUGIN_SCOPE_SYSTEM,
     PluginListResponseSchema,
+    PluginSkillDetailResponseSchema,
     McpAuthenticateRequestSchema,
     McpOAuthFlowIdSchema,
     McpLoginPastebackRequestSchema,
@@ -137,6 +138,15 @@ export function createMcpRoutes(
         const incomplete = diagnostics.some(issue => issue.reason !== 'unsupported-source')
         const visible = instances.filter(instance => owned.has(instance.instanceId))
         return c.json(PluginListResponseSchema.parse({ instances: visible, ...(incomplete && { incomplete: true }) }))
+    }))
+
+    app.get('/plugins/skill-detail', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, (_engine, view) => {
+        const { instanceId, definitionKey } = c.req.query()
+        if (!instanceId || !definitionKey) return c.json({ error: 'Missing plugin skill identity' }, 400)
+        const detail = readPluginsForView(scanRoots(), view).readSkillDetail(instanceId, definitionKey)
+        if (!detail) return c.json({ error: 'Plugin skill not found' }, 404)
+        c.header('Cache-Control', 'no-store')
+        return c.json(PluginSkillDetailResponseSchema.parse(detail))
     }))
 
     app.get('/mcp/status', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, async (_engine, view) => {

@@ -133,7 +133,7 @@ export function McpServerRow({ server, status, previousStatus, fallbackStatus, e
                     <>
                         <ManageRowTag>{t(scopeTagKey(server.scope))}</ManageRowTag>
                         <ManageRowTag>{server.transport}</ManageRowTag>
-                        {server.plugin?.enabled === false && <ManageRowTag>{t('settings.plugins.intent.disabled')}</ManageRowTag>}
+                        {server.plugin?.enabled === null && <ManageRowTag>{t('settings.plugins.intent.unknown')}</ManageRowTag>}
                         {historical && <ManageRowTag>{t('settings.mcp.status.previousResult')}</ManageRowTag>}
                         {unobserved && <ManageRowTag>{t('settings.mcp.status.unobserved')}</ManageRowTag>}
                         {server.conflictScopes.length > 0 && (

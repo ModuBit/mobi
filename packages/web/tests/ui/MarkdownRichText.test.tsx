@@ -68,6 +68,17 @@ describe('Markdown 富文本渲染（wire 输出可见）', () => {
         })
     })
 
+    it('被动预览显示文档，但不自动加载资源或激活应用指令', async () => {
+        const { container } = render(<Markdown passive content={[
+            '# Skill guide', '![remote](https://example.invalid/tracker.png)', '[Run](mobi://file/open?path=abc)',
+            '[Reference](https://example.invalid/reference)', '```openui-lang\nroot = Stack([])\n```',
+        ].join('\n\n')} />)
+        await waitFor(() => expect(container.querySelector('h1')?.textContent).toBe('Skill guide'))
+        expect(container.querySelector('img, a[href^="mobi:"]')).toBeNull()
+        expect(container.querySelector('a[href="https://example.invalid/reference"]')?.textContent).toBe('Reference')
+        expect(container.querySelector('code')?.textContent).toContain('root = Stack([])')
+    })
+
     it('链接渲染为 a[href]', async () => {
         const { container } = render(<Markdown content={'[mobi](https://example.com)'} />)
         await waitFor(() => {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { McpLoginPastebackRequest, McpOAuthFlowStatus } from '@mobi/shared'
+import type { McpLoginPastebackRequest, McpOAuthFlowStatus, PluginSkillDetailResponse } from '@mobi/shared'
 import { useMemo } from 'react'
 import axios, { type AxiosInstance, type AxiosError } from 'axios'
 import type { Session, DecryptedMessage, MessagesResponse, DaemonStatus, ListDirectoryResponse, ListFilesResponse, PluginInventoryResponse, Workspace, WorkspaceFolder, WorkspaceSessionsResponse, ArchivedSessionsPage, ArchivedBatchResponse, ArchivedBatchItemResult } from './types'
@@ -519,6 +519,8 @@ export function createMobiApi() {
         plugins: {
             list: (workspaceId: string, signal?: AbortSignal) =>
                 client.get<PluginInventoryResponse>('/api/plugins', { params: { workspaceId }, signal }),
+            skillDetail: (workspaceId: string, instanceId: string, definitionKey: string, signal?: AbortSignal) =>
+                client.get<PluginSkillDetailResponse>('/api/plugins/skill-detail', { params: { workspaceId, instanceId, definitionKey }, signal }),
         },
 
         // MCP 管理页（mcp-mgmt 票 01 读面 / 票 02 拨测状态 / 票 04 写面接线）

@@ -14,16 +14,28 @@
  * limitations under the License.
  */
 
+import { useState } from 'react'
 import { ArrowLeft, ArrowUpRight } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { PluginInstance } from '@/core/data/api/types'
 import { ManageRow, ManageRowTag } from '../blocks/ManageRow'
 import { SettingGroupCard } from '../blocks/SettingGroupCard'
 import { CapabilityCode, CapabilityHint, CapabilityLink, CapabilityStack, PluginScopeTag } from '../blocks/capabilityRows'
+import { isPluginVisibleInCapabilityList } from '../blocks/pluginView'
+import { SkillDetailSheet } from '../skills/SkillDetailSheet'
 
 export function PluginDetail({ plugin, workspaceId }: { plugin: PluginInstance; workspaceId: string }) {
     const { t } = useTranslation()
     const { instanceId } = plugin
+    const [skillTarget, setSkillTarget] = useState<{ instanceId: string; definitionKey: string } | null>(null)
+    const [skillOpen, setSkillOpen] = useState(false)
+    const skill = skillTarget?.instanceId === instanceId
+        ? plugin.skills.find(row => row.definitionKey === skillTarget.definitionKey)
+        : undefined
+    const openSkill = (definitionKey: string) => {
+        setSkillTarget({ instanceId, definitionKey })
+        setSkillOpen(true)
+    }
     const definitions = [
         { page: 'skills', rows: plugin.skills.map(definition => ({ ...definition, fullName: definition.invocationName })) },
         { page: 'mcp', rows: plugin.mcpServers.map(definition => ({ ...definition, fullName: definition.runtimeName, description: undefined })) },
@@ -68,24 +80,31 @@ export function PluginDetail({ plugin, workspaceId }: { plugin: PluginInstance; 
                     ) : (
                         <SettingGroupCard>
                             {rows.map(row => (
-                                <ManageRow key={row.definitionKey} name={row.name} description={row.description} supporting={(
-                                    <>
+                                <ManageRow
+                                    key={row.definitionKey}
+                                    name={row.name}
+                                    onOpenName={page === 'skills' ? () => openSkill(row.definitionKey) : undefined}
+                                    description={row.description}
+                                    supporting={<>
                                         {row.fullName && <CapabilityCode>{row.fullName}</CapabilityCode>}
-                                        <CapabilityLink
-                                            to={page === 'skills' ? '/settings/skills' : '/settings/mcp'}
-                                            search={{ workspaceId, instanceId, definitionKey: row.definitionKey }}
-                                            aria-label={t('settings.plugins.openDefinition', { name: row.name })}
-                                        >
-                                            {t(`settings.plugins.openIn.${page}`)}
-                                            <ArrowUpRight size={12} aria-hidden="true" />
-                                        </CapabilityLink>
-                                    </>
-                                )} />
+                                        {page === 'mcp' && isPluginVisibleInCapabilityList(plugin) && (
+                                            <CapabilityLink
+                                                to="/settings/mcp"
+                                                search={{ workspaceId, instanceId, definitionKey: row.definitionKey }}
+                                                aria-label={t('settings.plugins.openDefinition', { name: row.name })}
+                                            >
+                                                {t('settings.plugins.openIn.mcp')}
+                                                <ArrowUpRight size={12} aria-hidden="true" />
+                                            </CapabilityLink>
+                                        )}
+                                    </>}
+                                />
                             ))}
                         </SettingGroupCard>
                     )}
                 </section>
             ))}
+            {skill && <SkillDetailSheet pluginSkill={{ plugin, definition: skill }} scope={workspaceId} open={skillOpen} onClose={() => setSkillOpen(false)} />}
         </CapabilityStack>
     )
 }

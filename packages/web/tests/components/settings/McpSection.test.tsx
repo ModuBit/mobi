@@ -44,6 +44,11 @@ vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
 }))
 vi.mock('@/core/data/hooks/queries/usePlugins', () => ({
     usePlugins: vi.fn(() => ({ data: { instances: [] }, isPending: false, isError: false })),
+    usePluginSkillDetail: (view: string, target: { instanceId: string; definitionKey: string } | null) => ({
+        data: view === 'global' && target?.instanceId === 'install-a' && target.definitionKey === 'guide'
+            ? { body: 'PLUGIN SKILL BODY', meta: {} } : undefined,
+        isPending: false, error: null,
+    }),
 }))
 vi.mock('@/core/data/hooks/queries/useMcp', async () => {
     const { useMutation } = await import('@tanstack/react-query')
@@ -323,12 +328,28 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
         expect(screen.queryByText('shared-only-tool')).toBeNull()
     })
 
-    it('系统插件只读取系统默认环境，停用定义不继承任何旧观测', async () => {
+    it('停用插件详情仍列出 Skill 和 MCP，但只有 Skill 可在原页查看正文', async () => {
+        mockByScope()
+        mockPlugins(() => [{ ...DOCS_PLUGIN, enabledIntent: { state: 'disabled' },
+            skills: [{ definitionKey: 'guide', name: 'Guide', invocationName: '/docs:guide' }] }])
+        await router.navigate({ to: '/settings/plugins', search: { instanceId: 'install-a' } })
+        renderSection()
+        expect(screen.getByText('settings.plugins.intent.disabled')).toBeVisible()
+        expect(screen.getByText('finder')).toBeVisible()
+        expect(screen.queryByText('settings.plugins.openIn.mcp')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'Guide' }))
+        expect(await screen.findByText('PLUGIN SKILL BODY')).toBeVisible()
+        expect(router.state.location.pathname).toBe('/settings/plugins')
+    })
+
+    it('系统插件只读取系统默认环境，停用定义不出现在 MCP 管理页', async () => {
         mockByScope()
         const active = { ...DOCS_PLUGIN, scope: 'system' as const, source: 'bundled' as const }
         const disabled = { ...active, instanceId: 'disabled-bundled', enabledIntent: { state: 'disabled' as const },
             mcpServers: [{ definitionKey: 'mcp-sleep', name: 'sleep', runtimeName: 'plugin:docs:sleep', transport: 'stdio' as const }] }
-        mockPlugins(view => view === 'system' ? [active, disabled] : [])
+        const unknown = { ...active, instanceId: 'unknown-bundled', enabledIntent: { state: 'unknown' as const },
+            mcpServers: [{ definitionKey: 'mcp-maybe', name: 'maybe', runtimeName: 'plugin:docs:maybe', transport: 'http' as const }] }
+        mockPlugins(view => view === 'system' ? [active, disabled, unknown] : [])
         vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
             name: 'plugin:docs:finder', scope: 'system', pluginInstanceId: 'install-a', status: 'connected', tools: [],
         }, {
@@ -340,8 +361,10 @@ describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
         expect(screen.getByText('settings.mcp.systemProbeHint')).toBeVisible()
         expect(screen.getByText('settings.mcp.detail.noTools')).toBeVisible()
         expect(rowOf('mobi-apps')).toHaveAttribute('data-mcp-system', 'true')
-        expect(within(rowOf('sleep')).getByText('settings.plugins.intent.disabled')).toBeVisible()
-        fireEvent.click(rowOf('sleep'))
+        expect(screen.queryByText('sleep')).toBeNull()
+        expect(within(rowOf('maybe')).getByText('settings.plugins.intent.unknown')).toBeVisible()
+        await act(async () => { await router.navigate({ to: '/settings/mcp', search: { workspaceId: 'system', instanceId: 'disabled-bundled', definitionKey: 'mcp-sleep' } }) })
+        expect(screen.queryByText('sleep')).toBeNull()
         expect(screen.queryByText('stale-tool')).toBeNull()
     })
 

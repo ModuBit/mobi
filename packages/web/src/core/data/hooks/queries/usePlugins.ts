@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
 
@@ -23,5 +23,16 @@ export function usePlugins(workspaceId: string) {
     return useQuery({
         queryKey: queryKeys.plugins(workspaceId),
         queryFn: async ({ signal }) => (await api.plugins.list(workspaceId, signal)).data,
+    })
+}
+
+export function usePluginSkillDetail(workspaceId: string, target: { instanceId: string; definitionKey: string } | null, enabled: boolean) {
+    const api = useMobiApi()
+    return useQuery({
+        queryKey: queryKeys.pluginSkillDetail(workspaceId, target?.instanceId, target?.definitionKey),
+        enabled,
+        queryFn: target ? async ({ signal }) => (await api.plugins.skillDetail(workspaceId, target.instanceId, target.definitionKey, signal)).data : skipToken,
+        staleTime: 0,
+        retry: false,
     })
 }

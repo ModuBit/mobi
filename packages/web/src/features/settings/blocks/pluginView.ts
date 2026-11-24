@@ -27,6 +27,11 @@ export function pluginsForView(instances: PluginInstance[] | undefined, workspac
         : workspaceId === 'global' ? scope === 'user' : scope === 'local' || scope === 'project')
 }
 
+// 管理页只隐藏明确停用的插件；插件详情仍保留整份定义。
+export function isPluginVisibleInCapabilityList(plugin: PluginInstance) {
+    return plugin.enabledIntent.state !== 'disabled'
+}
+
 export function matchesCapability(keyword: string, ...fields: (string | null | undefined)[]) {
     const needle = normalizeNeedle(keyword)
     return !needle || fields.some(field => field?.toLocaleLowerCase().includes(needle))

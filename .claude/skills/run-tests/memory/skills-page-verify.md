@@ -1,12 +1,18 @@
 ---
-last_verified: 2026-11-17
+last_verified: 2026-11-24
 ---
 
 # Skills 管理页验证（skill-mgmt 票 08 + 详情 sheet 迭代）
 
 设置页 /settings/skills 全链路：列表/开关/详情 sheet/删除/安装/更新/内置名单。
 
-**2026-11-17 改版**：顶部工具条的搜索框与「新建」按钮已移除（列表不再过滤、对话式新建入口下线）；「安装」按钮移到页题行右侧（与「技能」标题同一行，`[data-testid="skills-install"]` 不变）。
+顶部支持搜索技能、调用名或插件；无对话式「新建」入口。「安装」位于页题行右侧（`[data-testid="skills-install"]`）。
+
+## 插件 Skill 只读正文与停用过滤
+
+- 用隔离的 `HOME`、`CLAUDE_CONFIG_DIR`、Mobi 数据目录和空闲端口启动官方 `scripts/e2e-bootstrap.sh`，不要动实际插件配置。合成三个个人市场安装：`installed_plugins.json` v2，每个安装缓存目录写 `.claude-plugin/plugin.json` 和带不同标题的 `skills/guide/SKILL.md`；`settings.json` 的 `enabledPlugins` 分别写 `true`、`false` 和不设键。给后两者各加一个本地无副作用的 MCP 定义，可同时验 MCP 页。当前夹具脚本位于 `.scratch/plugin-capabilities/e2e-progress/plugin-skill-preview.mjs`。
+- 个人技能页只显示启用和未知两项，未知显示「启用设置未知」。点名称后 URL 不变、显示对应正文、抽屉无编辑/启用/卸载控件；点「由 … 提供」才导航到对应插件。插件页进入明确停用的安装，Skill 名仍可就地开正文，MCP 定义仍在但没有状态与工具跳转。MCP 个人页只有未知服务，停用服务不成行。
+- 在应用菜单切到浅色/深色，截图确认实际主题；CDP `colorScheme` 不能覆盖应用显式选择。手机用 `390x844x2,mobile,touch`，用真实点击开正文，并用 `elementFromPoint` 确认命中名称按钮（高度 44 CSS px）、面板遮罩阻止点到背后的行。通知提示遮挡页面时用「关闭」，不要给隔离环境授予通知权限。
 
 ## 素材准备（expendable）
 

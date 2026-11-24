@@ -86,6 +86,18 @@ const DOMPURIFY_CONFIG: DOMPurifyConfig = {
     ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|mobi):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
 }
 
+/** 本机插件文档是外部内容，不装配应用动作或自动加载其资源。 */
+const PASSIVE_DOMPURIFY_CONFIG: DOMPurifyConfig = {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ['img', 'video', 'audio', 'source', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'mobi-directive'],
+    FORBID_ATTR: ['style', 'src', 'srcset', 'poster', 'background'],
+}
+const PassiveLink: FC<ComponentProps<{ href?: string }>> = ({ href, children }) =>
+    href && /^https?:\/\//i.test(href)
+        ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+        : <>{children}</>
+const PassiveCode: FC<ComponentProps> = ({ children, className }) => <code className={className}>{children}</code>
+
 /**
  * slash command 徽章（slashCommandPlugin 的自定义标签映射）：
  * 渲染与 composer 原子节点共用的 SlashCommandTag——图标与配色单源，两处天然同步。
@@ -170,6 +182,8 @@ const DefaultCode: FC<ComponentProps> = ({ block, lang, className, children, str
 export interface MarkdownProps extends Omit<XMarkdownProps, 'streaming' | 'content' | 'children'> {
     /** Markdown 文本内容 */
     content?: string
+    /** 仅呈现文档；不装配 Mobi 动作、交互围栏或自动加载外部资源。 */
+    passive?: boolean
     /**
      * 流式渲染配置：
      * - `true`：使用默认 {@link MARKDOWN_STREAMING_CONFIG}
@@ -209,6 +223,7 @@ export interface MarkdownProps extends Omit<XMarkdownProps, 'streaming' | 'conte
  */
 export const Markdown = memo(function Markdown({
     content,
+    passive = false,
     streaming,
     typing = true,
     components,
@@ -254,18 +269,19 @@ export const Markdown = memo(function Markdown({
 
     const mergedComponents = useMemo(
         () => ({
-            code: DefaultCode,
-            a: ExternalLink,
-            'footnote-ref': FootnoteRef,
-            'mobi-directive': MobiDirective,
-            'slash-command': SlashCommandBadge,
-            'mention-directory': MentionDirectoryBadge,
-            // 流式未完成语法占位（渐进可见，见 MarkdownIncomplete 注释）：
-            // 注册用默认名，仅在 hasNextChunk 缓存扣住 pending 时被触发，常驻注册无害
-            ...INCOMPLETE_COMPONENTS,
+            code: passive ? PassiveCode : DefaultCode,
+            a: passive ? PassiveLink : ExternalLink,
+            ...(!passive && {
+                'footnote-ref': FootnoteRef,
+                'mobi-directive': MobiDirective,
+                'slash-command': SlashCommandBadge,
+                'mention-directory': MentionDirectoryBadge,
+                // 流式占位由 hasNextChunk 缓存扣住 pending 时触发。
+                ...INCOMPLETE_COMPONENTS,
+            }),
             ...(components ?? {}),
         }),
-        [components],
+        [components, passive],
     )
 
     const mergedClassName = useMemo(
@@ -278,8 +294,8 @@ export const Markdown = memo(function Markdown({
 
     // 提取脚注定义，清洗正文（脚注定义从正文移除、集中到尾部 FootnoteSources 渲染）
     const { cleanContent, footnotes } = useMemo(
-        () => extractFootnotes(finalContent),
-        [finalContent],
+        () => passive ? { cleanContent: finalContent, footnotes: [] } : extractFootnotes(finalContent),
+        [finalContent, passive],
     )
 
     // 仅在脚注数据实质变化时重建 Map，流式渲染期间保持稳定引用
@@ -301,7 +317,7 @@ export const Markdown = memo(function Markdown({
         const mentionExts = enableMention ? MENTION_EXTENSIONS : []
         // Latex 扩展仅在 katex 就绪后加入（未就绪时公式暂以原文展示，加载完成即渲染）
         const latexExts = katexReady ? LATEX_EXTENSIONS : []
-        const baseExts = [...FOOTNOTE_REF_EXTENSIONS, ...DIRECTIVE_EXTENSIONS, ...slashExts, ...mentionExts, ...latexExts]
+        const baseExts = passive ? latexExts : [...FOOTNOTE_REF_EXTENSIONS, ...DIRECTIVE_EXTENSIONS, ...slashExts, ...mentionExts, ...latexExts]
         if (!config) return { breaks: true, extensions: baseExts }
         return {
             breaks: true,
@@ -311,7 +327,7 @@ export const Markdown = memo(function Markdown({
                 ...baseExts,
             ],
         }
-    }, [config, enableSlashCommand, enableMention, katexReady])
+    }, [config, enableSlashCommand, enableMention, katexReady, passive])
 
     return (
         <FootnoteContext.Provider value={footnotesMapRef.current}>
@@ -328,10 +344,10 @@ export const Markdown = memo(function Markdown({
                     components={mergedComponents}
                     paragraphTag={paragraphTag}
                     config={mergedConfig}
-                    dompurifyConfig={DOMPURIFY_CONFIG}
+                    dompurifyConfig={passive ? PASSIVE_DOMPURIFY_CONFIG : DOMPURIFY_CONFIG}
                     debug={isXMarkdownDebugEnabled()}
                 />
-                {footnotes.length > 0 && <FootnoteSources footnotes={footnotes} />}
+                {!passive && footnotes.length > 0 && <FootnoteSources footnotes={footnotes} />}
             </div>
         </FootnoteContext.Provider>
     )

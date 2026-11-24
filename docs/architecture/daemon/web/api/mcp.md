@@ -1,6 +1,6 @@
 # MCP 管理 API
 
-路由入口：[`packages/daemon/src/web/routes/mcp.ts`](/packages/daemon/src/web/routes/mcp.ts)。协议由 `@mobi/shared` 的 `mcp.ts`、`mcpStatus.ts`、`mcpOAuth.ts` 定义。
+路由入口：[`packages/daemon/src/web/routes/mcp.ts`](/packages/daemon/src/web/routes/mcp.ts)。协议由 `@mobi/shared` 的 `mcp.ts`、`mcpStatus.ts`、`mcpOAuth.ts`、`plugins.ts` 定义。
 
 | 模块 | 职责 |
 |---|---|
@@ -19,6 +19,7 @@
 ## 清单与拨测
 
 - `GET /api/plugins?workspaceId=global|system|<id>` 返回当前归属的 `instances`（市场安装、目录插件或 Mobi 自带插件），供 Plugin、Skills、MCP 三页查询。实例 ID 与子项 `definitionKey` 联合定位；响应仅给定义、启用意图和读取缺口，不运行 CLI 或探测连接。清单级读取缺口只返回 `incomplete: true`，不下发路径或原始诊断。
+- `GET /api/plugins/skill-detail?workspaceId=global|system|<id>&instanceId=...&definitionKey=...` 按需读取当前归属下已识别的 `SKILL.md`，返回 `{ body, meta }`，成功响应为 `Cache-Control: no-store`。不接受文件路径、不回退同名项、不启动 CLI 或 MCP；明确停用的插件仍可从插件详情查正文。缺安装 ID 或定义键返回 400；指定归属下无该 Skill 或正文不可读返回 404。
 - `GET /api/mcp/servers?workspaceId=global|system|<id>` 返回 `{ servers, unreadableFiles?, incompletePlugins? }`。配置损坏或不可读取时保留其他层、报告跳过的文件；文件不存在不报错。
 - 个人视角读 user 定义。项目视角用工作区主目录，按 `local > project > user` 裁决，只展示 local/project 行；user 定义只参与冲突判定。系统视角显示自带插件的能力及静态宿主 MCP（`mobi-core`、`mobi-apps`）；仅前者按系统默认环境自动拨测，不读取工作区或把结果写到项目视角。
 - `GET /api/mcp/status?workspaceId=...[&refresh=1]`：`pending` 的 `servers` 只含本轮，可附 `previousServers` 表示同配置的上次已确认结果。新观测逐行淘汰历史；终态从不携带历史。`resolved` 另含 `probedAt`，`error` 可保留异常前已确认的行。启动前版本探针失败返回 HTTP 502。Web 在打开、切视角和回前台时读取，由 daemon 判定是否复用，仅在 `pending` 期间轮询。

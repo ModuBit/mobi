@@ -120,6 +120,11 @@ vi.mock('@/core/data/hooks/queries/useSkills', () => ({
 }))
 vi.mock('@/core/data/hooks/queries/usePlugins', () => ({
     usePlugins: vi.fn(() => ({ data: { instances: [] }, isPending: false, isError: false })),
+    usePluginSkillDetail: (_view: string, target: { instanceId: string; definitionKey: string } | null) => ({
+        data: target?.instanceId === 'unknown' && target.definitionKey === 'same-key'
+            ? { body: 'PLUGIN SKILL BODY', meta: {} } : undefined,
+        isPending: false, error: null,
+    }),
 }))
 vi.mock('@tanstack/react-router', () => ({
     Link: () => null,
@@ -264,6 +269,26 @@ describe('SkillsSection（票 02：tabs + 列表 + 搜索）', () => {
         expect(screen.getByText('Directory skill')).toBeTruthy()
         expect(screen.getByText('alpha')).toBeTruthy()
         expect(screen.queryByText('beta')).toBeNull()
+    })
+
+    it('隐藏明确停用的插件 Skill，未知态可就地打开只读正文', async () => {
+        vi.mocked(useWorkspaces).mockReturnValue({ data: [] } as never)
+        vi.mocked(useSkills).mockImplementation(mockSkillsByScope)
+        const fixtures = (['disabled', 'unknown'] as const).map(state => ({
+            instanceId: state, pluginId: `${state}@test`, manifestName: state, displayName: state,
+            source: 'marketplace' as const, scope: 'user' as const, version: null,
+            enabledIntent: { state }, gaps: [], mcpServers: [],
+            skills: [{ definitionKey: 'same-key', name: `${state}-skill`, invocationName: `/${state}:skill` }],
+        }))
+        vi.mocked(usePlugins).mockReturnValue({ data: { instances: fixtures }, isPending: false, isError: false } as ReturnType<typeof usePlugins>)
+        render(<SkillsSection initialSearch={{ workspaceId: 'global', instanceId: 'disabled', definitionKey: 'same-key' }} />)
+
+        expect(screen.queryByText('disabled-skill')).toBeNull()
+        expect(screen.getByText('settings.plugins.intent.unknown')).toBeTruthy()
+        fireEvent.click(screen.getByRole('button', { name: 'unknown-skill' }))
+        const detail = await screen.findByRole('dialog', { name: 'unknown-skill' })
+        expect(await within(detail).findByText('PLUGIN SKILL BODY')).toBeTruthy()
+        expect(within(detail).queryByRole('switch')).toBeNull()
     })
 
     it('只有插件技能的工作区仍可进入，也仍是安装目标', async () => {

@@ -26,7 +26,7 @@ import { useMcpRefresh, useMcpServers, useMcpStatus } from '@/core/data/hooks/qu
 import { usePlugins } from '@/core/data/hooks/queries/usePlugins'
 import { CapabilityHint, CapabilityTarget, PluginProviderLink } from '@/features/settings/blocks/capabilityRows'
 import { useCapabilityFilter, useCapabilityLocation } from '@/features/settings/blocks/capabilityLocation'
-import { matchesCapability, pluginsForView } from '@/features/settings/blocks/pluginView'
+import { isPluginVisibleInCapabilityList, matchesCapability, pluginsForView } from '@/features/settings/blocks/pluginView'
 import { useScopeOptions } from '@/features/settings/blocks/useScopeOptions'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
@@ -118,8 +118,9 @@ export function McpSection() {
     const isPersonal = tab === MCP_SCOPE_GLOBAL
     const { servers, isLoading, failed: listFailed, unreadableFiles, incompletePlugins } = useMcpServers(tab)
     const pluginQuery = usePlugins(tab)
-    const pluginRows = projectPluginMcpRows(pluginsForView(pluginQuery.data?.instances, tab), servers)
-    const canProbe = !isSystem || pluginRows.some(row => !!row.observationKey && row.server.plugin?.enabled !== false)
+    const viewPlugins = pluginsForView(pluginQuery.data?.instances, tab)
+    const pluginRows = projectPluginMcpRows(viewPlugins.filter(isPluginVisibleInCapabilityList), servers)
+    const canProbe = !isSystem || pluginRows.some(row => !!row.observationKey)
     // 每份成功取得的插件清单使用独立状态快照；换清单后不能先读上一份的同名观测。
     const inventoryRevision = pluginRows.length ? pluginQuery.dataUpdatedAt : undefined
     const { statuses, previousServers, phase } = useMcpStatus(tab, { enabled: canProbe, ...(inventoryRevision && { inventoryRevision }) })
@@ -134,7 +135,9 @@ export function McpSection() {
     const target = definitionKey ? pluginRows.find(row => row.instance.instanceId === instanceId && row.definition.definitionKey === definitionKey) : undefined
     const visiblePlugins = pluginRows.filter(row => row === target || serverMatchesNeedle(row.server, keyword)
         || matchesCapability(keyword, row.instance.manifestName))
-    const targetMissing = !!definitionKey && !pluginQuery.isPending && !pluginQuery.isError && !target
+    const targetDisabled = !!definitionKey && viewPlugins.some(plugin => plugin.instanceId === instanceId
+        && !isPluginVisibleInCapabilityList(plugin) && plugin.mcpServers.some(def => def.definitionKey === definitionKey))
+    const targetMissing = !!definitionKey && !pluginQuery.isPending && !pluginQuery.isError && !target && !targetDisabled
     const searching = keyword.trim().length > 0
     const unreadable = unreadableFiles ?? []
     const editingServer = formTarget === NEW_SERVER ? null : formTarget
@@ -229,9 +232,9 @@ export function McpSection() {
                         </Notice>
                     )}
                     {pluginQuery.isError && <CapabilityHint role="alert">{t('settings.plugins.listFailed')}</CapabilityHint>}
-                    {targetMissing && (
+                    {(targetMissing || targetDisabled) && (
                         <CapabilityHint role="status">
-                            {t('settings.plugins.targetMissing')}
+                            {t(targetDisabled ? 'settings.plugins.targetDisabled' : 'settings.plugins.targetMissing')}
                             <Button variant="ghost" size="sm" onClick={clearTarget}>{t('settings.plugins.clearTarget')}</Button>
                         </CapabilityHint>
                     )}
@@ -272,16 +275,15 @@ export function McpSection() {
                                         const { instance, definition, server, observationKey } = row
                                         const rowKey = JSON.stringify([tab, 'plugin', row.key])
                                         const selected = row === target
-                                        const canObserve = !!observationKey && instance.enabledIntent.state !== 'disabled'
                                         return (
                                             <CapabilityTarget key={rowKey} selected={selected}>
                                                 <McpServerRow
                                                     server={server}
-                                                    status={canObserve ? statusMap[observationKey] : undefined}
-                                                    previousStatus={canObserve ? previousStatusMap[observationKey] : undefined}
-                                                    fallbackStatus={canObserve ? fallbackStatus : undefined}
+                                                    status={observationKey ? statusMap[observationKey] : undefined}
+                                                    previousStatus={observationKey ? previousStatusMap[observationKey] : undefined}
+                                                    fallbackStatus={observationKey ? fallbackStatus : undefined}
                                                     runtimeName={definition.runtimeName}
-                                                    unobserved={!canObserve && instance.enabledIntent.state !== 'disabled'}
+                                                    unobserved={!observationKey}
                                                     provider={<PluginProviderLink plugin={instance} workspaceId={tab} />}
                                                     expanded={selected || expandedKeys.has(rowKey)}
                                                     onToggleExpand={() => selected ? clearTarget() : toggleExpand(rowKey)}

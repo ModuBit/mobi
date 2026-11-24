@@ -129,7 +129,11 @@ function readSkills(files: PluginFiles, root: string, manifestName: string | nul
             if (!revisions.has(skillPath)) scanChildren(path, true)
         }
     }
-    return { skills: [...skills.values()], skillRevisions: Object.fromEntries(revisions) }
+    return {
+        skills: [...skills.values()],
+        skillRevisions: Object.fromEntries(revisions),
+        skillFiles: new Map([...skills].map(([path, skill]) => [skill.definitionKey, { path, revision: revisions.get(path) }])),
+    }
 }
 
 function readMcp(files: PluginFiles, root: string, manifestName: string | null, extra: unknown, projectSkillsDir: boolean,
@@ -205,11 +209,11 @@ export function readPluginDefinitions(files: PluginFiles, root: string, options:
     const manifestName = pluginName(manifest?.name) ?? null
     if (!read.ok) gap('manifest', read.reason)
     else if (!manifestName) gap('manifest', 'invalid')
-    const { skills, skillRevisions } = readSkills(files, root, manifestName, manifest?.skills, options.marketRoot === true, reason => gap('skills', reason))
+    const { skills, skillRevisions, skillFiles } = readSkills(files, root, manifestName, manifest?.skills, options.marketRoot === true, reason => gap('skills', reason))
     const { mcpServers, mcpDefinitions, mcpRevisions } = readMcp(files, root, manifestName, manifest?.mcpServers,
         options.projectSkillsDir === true, reason => gap('mcp', reason))
     const fields = { manifestName, displayName: label(manifest?.displayName, 128), version: label(manifest?.version, 128) ?? null,
         skills, mcpServers, gaps }
-    return { fields, mcpDefinitions, userConfig: manifestName ? object(manifest?.userConfig) : undefined,
+    return { fields, skillFiles, mcpDefinitions, userConfig: manifestName ? object(manifest?.userConfig) : undefined,
         content: { manifest, skillRevisions, mcpRevisions } }
 }

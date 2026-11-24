@@ -18,6 +18,7 @@ import { basename, dirname, join, parse, resolve, sep } from 'node:path'
 import { ALL_BUNDLED_PLUGIN_NAMES, BUNDLED_PLUGINS, bundledPluginPath } from '@mobi/node-core/runtime/bundledPlugins'
 import type { MemorySettings } from '@mobi/shared'
 import { buildMemoryManagedConfig, resolveSessionMemory } from '../config/memorySettings'
+import { parseSkillDetailText, type ParsedSkillDetail } from '../skills/skillDetail'
 import { type PluginDefinitionGap, type PluginMcpDefinition, type PluginSkillDefinition, pluginName, readPluginDefinitions } from './pluginDefinitions'
 import { absolutePath, canonical, digest, hostPath, type JsonObject, object, PluginFiles, type PluginRead, type PluginReadIssue, under } from './pluginFiles'
 
@@ -99,6 +100,8 @@ export interface PluginSnapshot<T extends PluginInstance = PluginInstance> {
     inventory: PluginInventory<T>
     /** 内容修订只是轮次输入之一，仍须由调用方组合 CLI、信任、环境、凭据等修订。 */
     roundRevision(): string
+    /** 仅当前归属的已识别定义可读；已停用仍可从插件详情查看。 */
+    readSkillDetail(instanceId: string, definitionKey: string): ParsedSkillDetail | undefined
     /** 原始声明留在 daemon 内；不展开变量、不构成可启动配置或启动许可。 */
     getMcpConfig(instanceId: string, definitionKey: string): JsonObject | undefined
     /** 本轮检查通过的定义根，不能写入 HTTP，不能代替启动前检查。 */
@@ -414,9 +417,19 @@ function createInventoryScan() {
             instances.sort((a, b) => a.instanceId < b.instanceId ? -1 : a.instanceId > b.instanceId ? 1 : 0)
             diagnostics.sort((a, b) => `${a.source}:${a.reason}`.localeCompare(`${b.source}:${b.reason}`))
             const revision = digest(canonical([environmentRevision, diagnostics, revisions.sort()]))
+            const ownedInstanceIds = instances.filter(owned).map(i => i.instanceId)
             return {
-                inventory: { instances, ownedInstanceIds: instances.filter(owned).map(i => i.instanceId), diagnostics },
+                inventory: { instances, ownedInstanceIds, diagnostics },
                 roundRevision: () => revision,
+                readSkillDetail(instanceId, definitionKey) {
+                    if (!ownedInstanceIds.includes(instanceId)) return undefined
+                    const root = roots.get(instanceId)
+                    const file = definitions.get(instanceId)?.skillFiles.get(definitionKey)
+                    if (!root || !file) return undefined
+                    const read = new PluginFiles().text(root, file.path)
+                    if (!read.ok || digest(read.value) !== file.revision) return undefined
+                    return parseSkillDetailText(read.value) ?? undefined
+                },
                 getMcpConfig(instanceId, definitionKey) {
                     const raw = definitions.get(instanceId)?.mcpDefinitions.get(definitionKey)?.config
                     return raw ? structuredClone(raw) : undefined

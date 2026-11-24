@@ -66,6 +66,20 @@ const Name = styled.span<{ $token: Token }>`
     max-width: 100%;
 `
 
+const NameButton = styled(Name.withComponent('button'))`
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    text-align: start;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    min-height: 32px;
+
+    @media (pointer: coarse) { min-height: 44px; }
+`
+
 const Desc = styled.div<{ $token: Token }>`
     font-size: 12px;
     color: ${p => p.$token.colorTextTertiary};
@@ -100,6 +114,8 @@ const Right = styled.div`
 export interface ManageRowProps extends HTMLAttributes<HTMLDivElement> {
     /** 调用名（展示 + 行内 data 锚点由调用方经 ...attrs 透传） */
     name: string
+    /** 名称上的独立动作，不把来源链接嵌套进按钮。 */
+    onOpenName?: () => void
     /** 描述（缺省不渲染描述行） */
     description?: string
     /** 名字行徽标组（ManageRowTag 集合） */
@@ -114,14 +130,16 @@ export interface ManageRowProps extends HTMLAttributes<HTMLDivElement> {
     interactive?: boolean
 }
 
-export function ManageRow({ name, description, badges, right, supporting, opacity = 1, interactive = false, ...attrs }: ManageRowProps) {
+export function ManageRow({ name, onOpenName, description, badges, right, supporting, opacity = 1, interactive = false, ...attrs }: ManageRowProps) {
     const { token } = useToken()
 
     return (
         <Row $opacity={opacity} $interactive={interactive} {...attrs}>
             <Main>
                 <NameRow>
-                    <Name $token={token}>{name}</Name>
+                    {onOpenName
+                        ? <NameButton type="button" $token={token} onClick={onOpenName}>{name}</NameButton>
+                        : <Name $token={token}>{name}</Name>}
                     {badges}
                 </NameRow>
                 {description && <Desc $token={token}>{description}</Desc>}

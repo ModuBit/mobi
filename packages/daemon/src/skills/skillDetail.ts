@@ -66,6 +66,11 @@ export function parseSkillDetail(path: string): ParsedSkillDetail | null {
         return null
     }
 
+    return parseSkillDetailText(content)
+}
+
+/** 插件详情复用正文解析，但文件必须先由插件清单按认可根有界读取。 */
+export function parseSkillDetailText(content: string): ParsedSkillDetail | null {
     const split = splitSkillFrontmatter(content)
     // 与列表扫描的差异只有一处策略：未闭合围栏在详情里按「裸 markdown」处理（正文=全文），
     // YAML 坏才是真正的损坏（410）——格式切分本身归 scanner 单源

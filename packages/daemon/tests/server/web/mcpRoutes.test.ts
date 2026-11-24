@@ -201,6 +201,13 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             type: 'http', url: 'https://fixture.invalid/mcp?token=synthetic-fixture',
             headers: { Authorization: 'Bearer synthetic-fixture' },
         } })
+        const installGuide = (dir: string, label: string) => {
+            const guide = join(dir, 'skills', 'guide')
+            mkdirSync(guide, { recursive: true })
+            writeFileSync(join(guide, 'SKILL.md'), `---\nname: guide\ndescription: Fixture guide\n---\n${label}\n`)
+        }
+        installGuide(root, 'personal-skill-body')
+        installGuide(repoRoot, 'project-skill-body')
         const manifest = { name: 'manifest-name', mcpServers: ['./extra.json', { extra: { command: 'not-executed' } }] }
         put(join(root, '.claude-plugin', 'plugin.json'), manifest)
         put(join(repoRoot, '.claude-plugin', 'plugin.json'), manifest)
@@ -241,12 +248,26 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
                 })]),
             })
             expect(typeof only.definitionKey).toBe('string')
+            const [instance] = pluginList.instances
+            const [{ definitionKey }] = instance.skills
+            expect(pluginBody).not.toContain('personal-skill-body')
+            const detailPath = (view: string, id = instance.instanceId, key = definitionKey) =>
+                `/api/plugins/skill-detail?${new URLSearchParams({ workspaceId: view, instanceId: id, definitionKey: key })}`
+            expect((await app.request(detailPath('global'))).status).toBe(401)
+            const detail = await app.request(detailPath('global'), { headers: authHeaders })
+            expect(detail.status).toBe(200)
+            expect(await detail.json()).toMatchObject({ body: expect.stringMatching(/^\s*personal-skill-body\s*$/), meta: {} })
+            expect((await app.request(detailPath(workspaceId), { headers: authHeaders })).status).toBe(404)
+            expect((await app.request(detailPath('global', instance.instanceId, '../settings.json'), { headers: authHeaders })).status).toBe(404)
             const project = (await listServers(`?workspaceId=${workspaceId}`)).servers.filter(s => s.name.startsWith('plugin:'))
             expect(project).toHaveLength(4)
             const definitions = project.filter(row => row.name === 'plugin:manifest-name:extra')
             expect(definitions.map(row => row.scope).sort()).toEqual(['local', 'project'])
             expect(definitions.every(row => row.approval === null && row.plugin?.id === 'repo-name@fixture' && row.plugin.enabled)).toBe(true)
             expect(new Set(definitions.map(row => row.plugin?.instanceId)).size).toBe(2)
+            const projectGuide = await app.request(detailPath(workspaceId, definitions[0]!.plugin!.instanceId), { headers: authHeaders })
+            expect(projectGuide.status).toBe(200)
+            expect(await projectGuide.json()).toMatchObject({ body: expect.stringMatching(/^\s*project-skill-body\s*$/) })
         } finally {
             rmSync(registry, { force: true })
             rmSync(projectSettings, { force: true })
