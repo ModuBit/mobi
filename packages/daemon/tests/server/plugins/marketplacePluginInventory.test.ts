@@ -71,7 +71,7 @@ beforeEach(() => {
 afterEach(() => rmSync(temp, { recursive: true, force: true }))
 
 describe('市场插件只读清单', () => {
-    test('只按安装事实建实例；停用仍可读，缺省不猜停用', () => {
+    test('只按安装事实建实例；市场安装缺启用键时未启用，仍可读定义', () => {
         registry({ [ID]: [install()] })
         manifest({ name: 'runtime-ns' })
         manifest({ name: 'unregistered' }, join(configDir, 'plugins/cache/fixture/ghost/1'))
@@ -84,12 +84,23 @@ describe('市场插件只读清单', () => {
         const entry = before.instances[0]!
         expect(before.ownedInstanceIds).toEqual([entry.instanceId])
         expect(entry).toMatchObject({ pluginId: ID, source: 'marketplace', scope: 'user', manifestName: 'runtime-ns',
-            enabledIntent: { state: 'unknown' }, skills: [{ name: 'actual-name', invocationName: '/runtime-ns:actual-name' }],
+            enabledIntent: { state: 'disabled', layer: 'default' }, skills: [{ name: 'actual-name', invocationName: '/runtime-ns:actual-name' }],
             mcpServers: [{ name: 'observed', runtimeName: 'plugin:runtime-ns:observed' }], gaps: [] })
 
         json(join(configDir, 'settings.json'), { enabledPlugins: { [ID]: false, 'ghost@fixture': true } })
         expect(readMarketplacePluginInventory({ configDir }).inventory.instances[0]).toMatchObject({ ...entry,
             enabledIntent: { state: 'disabled', layer: 'user' } })
+    })
+
+    test('高优先级设置损坏时不把市场插件误判为默认停用', () => {
+        registry({ [ID]: [install()] })
+        manifest({ name: 'runtime-ns' })
+        const managedSettingsPath = join(temp, 'managed-settings.json')
+        text(managedSettingsPath, '{')
+        json(join(configDir, 'settings.json'), { enabledPlugins: {} })
+        const { instances, diagnostics } = readMarketplacePluginInventory({ configDir, managedSettingsPath }).inventory
+        expect(instances[0]?.enabledIntent).toEqual({ state: 'unknown' })
+        expect(diagnostics).toContainEqual({ source: 'managed', reason: 'invalid' })
     })
 
     test('同 ID 保留 user、当前 project/local；适用范围不改归属，不纳入其他 cwd', () => {

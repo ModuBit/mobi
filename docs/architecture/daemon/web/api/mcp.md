@@ -19,6 +19,7 @@
 ## 清单与拨测
 
 - `GET /api/plugins?workspaceId=global|system|<id>` 返回当前归属的 `instances`（市场安装、目录插件或 Mobi 自带插件），供 Plugin、Skills、MCP 三页查询。实例 ID 与子项 `definitionKey` 联合定位；响应仅给定义、启用意图和读取缺口，不运行 CLI 或探测连接。清单级读取缺口只返回 `incomplete: true`，不下发路径或原始诊断。
+- 市场插件的安装登记不代表启用。适用设置层可确定、但完整插件 ID 在 `enabledPlugins` 中没有条目时，按已验证的 Claude Code 2.1.289 / 2.1.328 默认判为 `disabled`；上层设置不可读、冲突或值无效时仍可返回 `unknown`。该判定不改变安装归属，也不应用于目录或系统插件。
 - `GET /api/plugins/skill-detail?workspaceId=global|system|<id>&instanceId=...&definitionKey=...` 按需读取当前归属下已识别的 `SKILL.md`，返回 `{ body, meta }`，成功响应为 `Cache-Control: no-store`。不接受文件路径、不回退同名项、不启动 CLI 或 MCP；明确停用的插件仍可从插件详情查正文。缺安装 ID 或定义键返回 400；指定归属下无该 Skill 或正文不可读返回 404。
 - `GET /api/mcp/servers?workspaceId=global|system|<id>` 返回 `{ servers, unreadableFiles?, incompletePlugins? }`。配置损坏或不可读取时保留其他层、报告跳过的文件；文件不存在不报错。
 - 个人视角读 user 定义。项目视角用工作区主目录，按 `local > project > user` 裁决，只展示 local/project 行；user 定义只参与冲突判定。系统视角显示自带插件的能力及静态宿主 MCP（`mobi-core`、`mobi-apps`）；仅前者按系统默认环境自动拨测，不读取工作区或把结果写到项目视角。

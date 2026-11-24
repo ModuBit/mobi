@@ -220,7 +220,8 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
             ],
             'foreign@fixture': [{ scope: 'project', projectPath: fixtureRoot, installPath: root }],
         } })
-        put(userSettings, { enabledPlugins: { 'market-name@fixture': false } })
+        // 安装登记存在、适用设置没有启用键：两个清单仍保留定义，但应标为未启用。
+        put(userSettings, { enabledPlugins: {} })
         put(projectSettings, { enabledPlugins: { 'repo-name@fixture': true, 'foreign@fixture': true } })
         try {
             const personal = (await listServers('?workspaceId=global')).servers.filter(s => s.name.startsWith('plugin:'))

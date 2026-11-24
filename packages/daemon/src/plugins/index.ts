@@ -214,7 +214,7 @@ function applicableSettings(files: PluginFiles, input: MarketplacePluginInventor
 
 type Settings = ReturnType<typeof applicableSettings>
 
-function enabledIntent(pluginId: string, settings: Settings, note: (diagnostic: PluginDiagnostic) => void, defaultEnabled?: boolean): EnabledIntent {
+function enabledIntent(pluginId: string, settings: Settings, note: (diagnostic: PluginDiagnostic) => void, defaultEnabled: boolean | undefined): EnabledIntent {
     for (const { layer, read, switches, byFoldedId } of settings) {
         // 更高优先级的设置不可读时，不宣称低层设置生效。
         if (!read.ok) { if (read.reason === 'missing') continue; return { state: 'unknown' } }
@@ -230,7 +230,7 @@ function enabledIntent(pluginId: string, settings: Settings, note: (diagnostic: 
         if (typeof value !== 'boolean') { note({ source: layer, reason: 'invalid' }); return { state: 'unknown' } }
         return { state: value ? 'enabled' : 'disabled', layer }
     }
-    // 只有目录插件的原生默认规则可确认；市场安装登记本身不是开关。
+    // 只有适用层均可确定且无该插件的配置项，才采用来源的默认规则。
     return defaultEnabled === undefined ? { state: 'unknown' } : { state: defaultEnabled ? 'enabled' : 'disabled', layer: 'default' }
 }
 
@@ -368,7 +368,9 @@ function readUserPluginInventory(input: MarketplacePluginInventoryInput, include
             const instance: MarketplacePluginInstance = {
                 instanceId, pluginId, source: 'marketplace', scope: install.scope, version: install.version,
                 displayName: fields?.displayName ?? name, manifestName: fields?.manifestName ?? null,
-                definitionSource: root.ok ? root.value.source : null, enabledIntent: enabledIntent(pluginId, settings, note),
+                definitionSource: root.ok ? root.value.source : null,
+                // 市场安装登记不是启用开关。原生 CLI 2.1.289/2.1.328 均将适用层缺键的安装列为未启用。
+                enabledIntent: enabledIntent(pluginId, settings, note, false),
                 skills: fields?.skills ?? [], mcpServers: fields?.mcpServers ?? [], gaps,
             }
             add(instance, root.ok ? root.value.path : undefined, parsed, [install, root])
