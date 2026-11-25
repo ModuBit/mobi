@@ -257,7 +257,12 @@ type PendingInvalidations = {
  * SSE Provider：全局管理唯一的 SSE 连接
  * 负责连接生命周期、事件处理和缓存更新
  */
-export function SSEProvider({ children }: { children: ReactNode }) {
+export function SSEProvider({ children, navigateAfterMenu }: {
+    children: ReactNode
+    navigateAfterMenu?: (go: () => void) => void
+}) {
+    const navigateAfterMenuRef = useRef(navigateAfterMenu)
+    navigateAfterMenuRef.current = navigateAfterMenu
     const { authenticated, logout } = useAuthStore()
     const queryClient = useQueryClient()
     const clientRef = useRef<SSEClient | null>(null)
@@ -561,16 +566,23 @@ export function SSEProvider({ children }: { children: ReactNode }) {
                 // 后台系统通知用固定 tag 聚合(见 system-notification 分支),避免堆积触发 Chrome 反垃圾
                 const notifyKey = `${kind}-${sessionId}-${++toastSeq}`
 
-                // 纯文本 toast（ready，以及审批卡片不可用时的降级）：
-                // 点击即完成使命——先收回 toast 再跳转，否则它会压在目标会话上继续倒计时
-                const showPlainToast = () => notificationRef.current.info({
+                // 普通完成提醒不抢读屏播报；独立成组，避开头部导航和审批通知。
+                const showReadyToast = () => notificationRef.current.info({
                     key: notifyKey,
                     title,
                     description: body,
                     duration: 6,
+                    role: 'status',
+                    className: 'mobi-ready-notice',
+                    placement: 'top',
                     onClick: () => {
-                        notificationRef.current.destroy(notifyKey)
-                        navigateRef.current({ to: url })
+                        const openSession = () => {
+                            notificationRef.current.destroy(notifyKey)
+                            void navigateRef.current({ to: url })
+                        }
+                        // 与审批共用「菜单离场 → 路由」交接；重开菜单取消时保留提醒。
+                        if (navigateAfterMenuRef.current) navigateAfterMenuRef.current(openSession)
+                        else openSession()
                     },
                 })
                 // 审批类通知交给 ApprovalNotificationHost：卡片里就地渲染审批 UI，
@@ -587,7 +599,7 @@ export function SSEProvider({ children }: { children: ReactNode }) {
                 /** 前台展示形态的唯一分派点：审批类弹可操作卡片，其余纯文本 toast */
                 const presentToast = () => {
                     if (kind === 'permission') enqueueApprovalNotification()
-                    else showPlainToast()
+                    else showReadyToast()
                 }
 
                 if (action === 'system-notification') {

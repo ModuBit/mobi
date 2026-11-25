@@ -32,36 +32,13 @@ import { Menu, Sun, Moon, Languages, RefreshCw, RotateCw } from 'lucide-react'
 import { InstallButton } from '@/ui/shared/InstallButton'
 import { useForceUpdate } from './useForceUpdate'
 import { usePwaMode } from '@/ui/shared/usePwaMode'
+import { IconButton } from '@/ui/base/interactive/IconButton'
 import styled from '@emotion/styled'
 
 const { useToken } = antTheme
 
-const MenuButton = styled.button<{ $token: ReturnType<typeof useToken>['token'] }>`
-    width: 44px;
-    height: 44px;
+const MenuButton = styled(IconButton)`
     flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: none;
-    background: transparent;
-    color: ${props => props.$token.colorText};
-    border-radius: var(--radius-icon);
-    cursor: pointer;
-    transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
-
-    @media (hover: hover) {
-        &:hover {
-            // hover 淡档，与全站悬浮高亮统一（DESIGN.md Hover 高亮章）
-            background: ${props => props.$token.colorBgTextHover};
-            color: ${props => props.$token.colorPrimary};
-        }
-    }
-
-    &:active {
-        background: ${props => props.$token.colorPrimaryBg};
-        color: ${props => props.$token.colorPrimary};
-    }
 `
 
 const MenuContent = styled.div<{ $token: ReturnType<typeof useToken>['token'] }>`
@@ -70,21 +47,21 @@ const MenuContent = styled.div<{ $token: ReturnType<typeof useToken>['token'] }>
 
 // 汉堡菜单按钮
 export function MobileMenuButton() {
-    const { token } = useToken()
     const { t } = useTranslation()
-    const { setMobileMenuOpen } = useUiStore()
+    const { mobileMenuOpen, setMobileMenuOpen } = useUiStore()
     const isMobile = useIsMobile()
 
     if (!isMobile) return null
 
     return (
         <MenuButton
-            $token={token}
+            icon={<Menu size={20} />}
+            size={44}
             onClick={() => setMobileMenuOpen(true)}
             aria-label={t('nav.menu')}
-        >
-            <Menu size={20} />
-        </MenuButton>
+            aria-haspopup="dialog"
+            aria-expanded={mobileMenuOpen}
+        />
     )
 }
 

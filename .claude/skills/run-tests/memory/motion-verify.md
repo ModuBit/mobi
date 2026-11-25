@@ -3,7 +3,7 @@ name: motion-verify
 description: CDP 逐帧采样验证动效 + prefers-reduced-motion 门控验证——rAF 探针记录 computed style 时间序列，暴露 jsdom 测不出的 CSS transition 问题
 metadata:
   type: recipe
-  last_verified: 2026-10-13
+  last_verified: 2026-11-25
 ---
 
 # CDP 逐帧采样验证动效
@@ -78,6 +78,11 @@ Emulation.setEmulatedMedia { features: [{ name: 'prefers-reduced-motion', value:
 - no-preference 档（同一页面切档，其它条件不变）：过渡**回来**（如 `background-color, color 0.1s, 0.1s`）
 - 只测 reduce 档「没抛错/看着不动」不算验证——必须证明差异来自这个媒体特性
 
-不推荐改 macOS 系统「减弱动态效果」（`defaults write com.apple.universalaccess reduceMotion`）：
-改的是用户机器的真实设置，噪声大且要还原，A/B 两档都做还得多改一次。
+不推荐改 macOS 系统「减弱动态效果」（`defaults write com.apple.universalaccess reduceMotion`）：会改用户机器的真实设置；用 CDP 做同页 A/B 即可。
+
+## 按压与通知交接（2026-11-25）
+
+- 图标钮用 `drag(uid, uid)` 取受信按下帧。记录 `pointerdown.isTrusted`、`:active`、`backgroundColor` 和按钮盒宽；第一帧应已显按下色且不缩放。用同一页面切 `reduce`，颜色反馈仍存在，待机过渡与文件面板位移关闭。
+- 完成提醒用两个真实会话：A 发一轮无需工具的短回复，前台 B 接提醒。同一 A 的普通提醒受 60 秒冷却限制，过快重试时「未弹」不能用于判回归。B 逐帧采 `.mobi-ready-notice` 顶边与头部按钮的中心、四边命中。**要包含 opacity=0 的准备帧**，因为不可见 DOM 也会截获触控。PC 右上、Mobile 居中，均不挡页头；过期后节点应清除。
+- Mobile 菜单打开时点完成提醒：先确认提醒中心能命中，再看路由变更首帧必须已经没有菜单 dialog。短时序可用 `.click()` 触发可见提醒，同一份证据不用于证明触感。等待中如需看返回哨兵，使用隔离生产 bundle，不用 dev StrictMode 的历史长度判定。
 

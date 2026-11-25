@@ -53,14 +53,26 @@ const StyledButton = styled.button<{
     border-radius: ${props => props.$circle ? '50%' : 'var(--radius-icon)'};
     cursor: ${props => props.disabled ? 'not-allowed' : props.$loading ? 'progress' : 'pointer'};
     opacity: ${props => props.disabled ? 0.4 : 1};
-    // hover 变 background/color、disabled 变 opacity——只列实际属性（transition:all 会连带
-    // 触发 width/height 等无关属性的过渡监听）
-    transition: background-color 0.2s, color 0.2s, opacity 0.2s;
+    /* 反馈只动颜色，锚定在按钮上的浮层与触区不跟着缩放。 */
+    transition: background-color var(--mobi-duration-fast) var(--mobi-ease-out),
+        color var(--mobi-duration-fast) var(--mobi-ease-out),
+        opacity var(--mobi-duration-fast) var(--mobi-ease-out);
 
-    &:hover:not(:disabled) {
-        // hover 用悬浮高亮淡档，active（$active）保留 colorPrimaryBg——hover ≠ 选中（DESIGN.md Hover 高亮章）
-        background: ${props => props.$token.colorBgTextHover};
-        color: ${props => props.$danger ? props.$token.colorError : props.$token.colorPrimary};
+    @media (hover: hover) {
+        &:hover:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
+            // hover 用悬浮高亮淡档，active（$active）保留 colorPrimaryBg——hover ≠ 选中。
+            background-color: ${props => props.$token.colorBgTextHover};
+            color: ${props => props.$danger ? props.$token.colorError : props.$token.colorPrimary};
+        }
+    }
+
+    &:active:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
+        background-color: ${props => props.$token.colorBgTextActive};
+        transition: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        transition: none;
     }
 `
 

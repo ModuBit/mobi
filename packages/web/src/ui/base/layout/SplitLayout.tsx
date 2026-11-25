@@ -152,7 +152,10 @@ const MobilePane = styled.div<{ $tx: string }>`
     inset: 0;
     transform: translateX(${p => p.$tx});
     transition: transform ${CLIP_DURATION} ${CLIP_EASING};
-    will-change: transform;
+
+    @media (prefers-reduced-motion: reduce) {
+        transition: none;
+    }
 `
 
 export function SplitLayout({

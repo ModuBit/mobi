@@ -1,5 +1,36 @@
 /* ==================== Ant Design 组件覆盖 ==================== */
 
+/* 完成提醒用独立的 top 组，双端都避开页头按键；不挪动审批或连接状态所在的 topRight 组。 */
+.ant-notification-top:has(.mobi-ready-notice) {
+    --notification-top: calc(env(safe-area-inset-top, 0px) + 64px) !important;
+}
+
+@media (min-width: 768px) {
+    .ant-notification-list.ant-notification-top:has(.mobi-ready-notice) {
+        left: auto;
+        right: 0;
+        transform: none;
+    }
+}
+
+/* 普通完成只在落点淡入淡出。覆盖 antd 的 prepare/start/active 位移，
+   包括 opacity=0 但仍然能截获输入的准备帧；保留多条通知的堆叠缩放。 */
+.ant-notification-list .mobi-ready-notice.ant-notification-fade {
+    transition-duration: var(--mobi-duration-fast) !important;
+    transition-property: opacity !important;
+}
+
+.ant-notification-top .mobi-ready-notice.ant-notification-fade {
+    transform: translateX(-50%) scale(var(--notification-scale, 1)) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ant-notification-list .mobi-ready-notice.ant-notification-fade {
+        /* rc-motion 依赖 transitionend 清理：只留 1ms 给生命周期，不做可感知动画。 */
+        transition-duration: 1ms !important;
+    }
+}
+
 /* 隐藏滚动条 */
 .ant-bubble-list-scroll-box,
 .ant-bubble-list-scroll-box *,

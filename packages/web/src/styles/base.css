@@ -271,15 +271,8 @@ pre, code {
     );
 }
 
-/* ToolCard pending 焦点色带脉动（权限等待时的左侧高亮条） */
-@keyframes tool-card-pulse {
-    0%, 100% { opacity: 0.55; }
-    50% { opacity: 1; }
-}
-
-/* 无障碍：尊重用户的减少动画偏好（焦点色带脉动 + 状态点弧/扩散环 + 像素网格 + 微光扫过） */
+/* 无障碍：尊重用户的减少动画偏好（状态点弧/扩散环 + 像素网格 + 微光扫过） */
 @media (prefers-reduced-motion: reduce) {
-    [data-slot="focus-bar"],
     .status-dot-arc,
     .status-dot-sonar::after,
     .pixel-loader-cell,

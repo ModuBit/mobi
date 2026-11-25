@@ -459,10 +459,9 @@ function ToolCardInner(props: ToolCardProps) {
             }}
         >
             {isPermissionPending ? (
-                <span data-slot="focus-bar" style={{
+                <span aria-hidden="true" data-slot="focus-bar" style={{
                     position: 'absolute', left: 0, top: 0, bottom: 0, width: 3,
                     background: token.colorPrimary, zIndex: 2,
-                    animation: 'tool-card-pulse 2.4s ease-in-out infinite',
                 }} />
             ) : null}
             <div

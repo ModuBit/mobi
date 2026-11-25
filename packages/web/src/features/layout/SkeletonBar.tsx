@@ -42,4 +42,9 @@ export const SkeletonBar = styled.span<{ $token: Token }>`
     );
     background-size: 400% 100%;
     animation: ${shimmer} 1.4s ease infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+        animation: none;
+        background: ${p => p.$token.colorFillSecondary};
+    }
 `

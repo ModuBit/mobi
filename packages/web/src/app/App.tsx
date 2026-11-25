@@ -24,12 +24,14 @@ import { ErrorBoundary } from '@/ui/base/layout/ErrorBoundary'
 import { prefetchRouteChunks } from '@/app/routeChunks'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
 import { ensureKeyboardViewportWatchers } from '@/features/chat/useKeyboardViewport'
+import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
 
 export function App() {
     const { authenticated, logout } = useAuthStore()
     // 启动态：cookie 是登录态真源，authenticated 不持久化，启动时调 /api/auth/status 判定
     const [bootstrapped, setBootstrapped] = useState(false)
     const navigate = useNavigate()
+    const navigateAfterMenu = useMenuNavigate()
     const location = useLocation()
     const api = useMobiApi()
 
@@ -101,7 +103,7 @@ export function App() {
 
     return (
         <ErrorBoundary>
-            <SSEProvider>
+            <SSEProvider navigateAfterMenu={navigateAfterMenu}>
                 {/* root 级懒加载兜底：只接 MainLayout/LoginPage 自身 chunk 的 suspend。
                     页面级 chunk 由 MainLayout 内容区的内层 Suspense 兜——跳转时布局不动 */}
                 <Suspense fallback={<RouteLoadingFallback />}>

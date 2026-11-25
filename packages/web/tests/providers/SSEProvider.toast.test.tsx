@@ -67,7 +67,8 @@ vi.mock('@/core/data/api/client', () => ({
 vi.mock('@/core/notifications/permissionPrompt', () => ({
     resetPermissionPrompt: gateResetSpy,
 }))
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (orig) => ({
+    ...await orig<typeof import('react-i18next')>(),
     useTranslation: () => ({ t: (k: string) => k }),
 }))
 vi.mock('antd', async (orig) => {
@@ -87,15 +88,22 @@ vi.mock('antd', async (orig) => {
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
 import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
+import { useUiStore } from '@/core/data/stores/uiStore'
+import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
+import { SSEProvider } from '@/core/providers/SSEProvider'
+
+function ProviderWithMenuNavigation({ children }: { children: React.ReactNode }) {
+    const navigateAfterMenu = useMenuNavigate()
+    return <SSEProvider navigateAfterMenu={navigateAfterMenu}>{children}</SSEProvider>
+}
 
 async function renderProvider() {
-    const { SSEProvider } = await import('@/core/providers/SSEProvider')
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const makeTree = () => (
         <QueryClientProvider client={qc}>
             <ConfigProvider>
                 <AntdApp>
-                    <SSEProvider><div /></SSEProvider>
+                    <ProviderWithMenuNavigation><div /></ProviderWithMenuNavigation>
                 </AntdApp>
             </ConfigProvider>
         </QueryClientProvider>
@@ -143,6 +151,37 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
 
         expect(notifyDestroySpy).toHaveBeenCalledWith(call.key)
         expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
+    })
+
+    it('普通完成提醒独立成组，以非打断式状态播报', async () => {
+        await renderProvider()
+        sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
+        expect(notifyInfoSpy).toHaveBeenCalledWith(expect.objectContaining({ role: 'status', placement: 'top' }))
+    })
+
+    it('移动菜单仍在场时，点击完成提醒先离场，再移除提醒并进入目标会话', async () => {
+        await renderProvider()
+        const ui = useUiStore.getState()
+        ui.setMobileMenuOpen(true)
+        ui.setMenuSheetPresent(true)
+        try {
+            sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
+            const [call] = notifyInfoSpy.mock.calls[0]!
+            call.onClick()
+            expect(useUiStore.getState().mobileMenuOpen).toBe(false)
+            expect(navigateSpy).not.toHaveBeenCalled()
+            expect(notifyDestroySpy).not.toHaveBeenCalled()
+
+            // 模拟菜单完成离场，取走待执行的导航。
+            ui.setMenuSheetPresent(false)
+            ui.takeMenuNavigation()?.()
+            expect(notifyDestroySpy).toHaveBeenCalledWith(call.key)
+            expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
+        } finally {
+            ui.setMenuSheetPresent(false)
+            ui.setMobileMenuOpen(true)
+            ui.setMobileMenuOpen(false)
+        }
     })
 
     it('系统通知不可用的降级 toast 同样点击即收回', async () => {
