@@ -44,6 +44,7 @@ import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import {
     useWorkspaceStore,
     type InspectorTabEntry,
+    type ReviewExpansion,
     MAX_TERMINALS_PER_SESSION,
 } from '@/core/data/stores/workspaceStore'
 
@@ -93,6 +94,9 @@ function ReviewTab({ sessionId, tabId }: { sessionId: string; tabId: string }) {
     })()
     const layout = tab?.viewState?.reviewLayout === 'split' ? 'split' : 'unified'
     const setTabViewState = useWorkspaceStore((s) => s.setTabViewState)
+    const rememberExpansion = useCallback((reviewExpansion: ReviewExpansion | null) => {
+        setTabViewState(sessionId, tabId, { reviewExpansion })
+    }, [sessionId, tabId, setTabViewState])
     return (
         <GitReviewView
             sessionId={sessionId}
@@ -100,6 +104,8 @@ function ReviewTab({ sessionId, tabId }: { sessionId: string; tabId: string }) {
             onTargetChange={(t) => setTabViewState(sessionId, tabId, { reviewTarget: JSON.stringify(t) })}
             layout={layout}
             onLayoutChange={(l) => setTabViewState(sessionId, tabId, { reviewLayout: l })}
+            expansion={tab?.viewState?.reviewExpansion ?? null}
+            onExpansionChange={rememberExpansion}
         />
     )
 }

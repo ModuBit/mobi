@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { act, render } from '@testing-library/react'
 import { BubbleListChat, type ChatBubbleItem } from '@/features/chat/BubbleListChat'
 
 // jsdom 无 ResizeObserver / IntersectionObserver，Bubble.List 与 useStickToBottom 依赖它们
@@ -156,6 +156,64 @@ function mockLayout({ scrollHeight, clientHeight }: { scrollHeight: number; clie
         else delete (proto as unknown as Record<string, unknown>).clientHeight
     }
 }
+
+describe('BubbleListChat 返回会话', () => {
+    it('恢复同一条消息与视口顶边的偏移，不复用另一种布局的 scrollTop', () => {
+        const restore = mockLayout({ scrollHeight: 2500, clientHeight: 400 })
+        const rect = Element.prototype.getBoundingClientRect
+        let rowHeight = 100
+        Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            const box = this.closest('.ant-bubble-list-scroll-box')
+            const key = this.dataset?.bubbleKey
+            if (!box) return rect.call(this)
+            const y = key ? Number(key.slice(1)) * rowHeight - box.scrollTop : 0
+            return new DOMRect(0, y, 300, key ? rowHeight : 400)
+        }
+        try {
+            const onLeavePosition = vi.fn()
+            const onReadingChange = vi.fn()
+            const props = { items: Array.from({ length: 20 }, (_, i) => item(`k${i}`)), hasNextPage: false,
+                isFetchingNextPage: false, onLoadMore: () => {}, onLeavePosition, onReadingChange }
+            const first = render(<BubbleListChat {...props} />)
+            const box = first.container.querySelector<HTMLElement>('.ant-bubble-list-scroll-box')!
+            act(() => {
+                box.dispatchEvent(new WheelEvent('wheel', { deltaY: -1 }))
+                box.scrollTop = 560
+            })
+            first.unmount()
+            expect(onLeavePosition).toHaveBeenCalledWith(expect.arrayContaining([{ key: 'k5', offset: -60 }]))
+
+            rowHeight = 125
+            const second = render(<BubbleListChat {...props} initialPosition={onLeavePosition.mock.lastCall?.[0]} />)
+            expect(second.container.querySelector<HTMLElement>('.ant-bubble-list-scroll-box')?.scrollTop).toBe(685)
+            const anchor = second.container.querySelector('[data-bubble-key="k5"]')!
+            expect(anchor.getBoundingClientRect().top).toBe(-60)
+            expect(onReadingChange).toHaveBeenLastCalledWith(true)
+            second.unmount()
+        } finally {
+            restore()
+            Element.prototype.getBoundingClientRect = rect
+        }
+    })
+
+    it('已缓存的旧消息不在末尾窗口时，恢复仍将它纳入有限渲染窗口', () => {
+        const restore = mockLayout({ scrollHeight: 50000, clientHeight: 400 })
+        try {
+            const { container, unmount } = render(<BubbleListChat
+                items={Array.from({ length: 1000 }, (_, i) => item(`k${i}`))}
+                initialPosition={[{ key: 'k139', offset: 0 }]}
+                hasNextPage={false}
+                isFetchingNextPage={false}
+                onLoadMore={() => {}}
+            />)
+            expect(container.querySelector('[data-bubble-key="k139"]')).not.toBeNull()
+            expect(container.querySelectorAll('[data-bubble-key]').length).toBeLessThanOrEqual(800)
+            unmount()
+        } finally {
+            restore()
+        }
+    })
+})
 
 describe('BubbleListChat fill 级联', () => {
     it('内容已溢出视口时挂载不触发 onLoadMore（不得按 bubble 数量补拉）', () => {

@@ -19,7 +19,7 @@ import { Bubble } from '@ant-design/x'
 import { BUBBLE_ROLES } from '@/ui/base/display/bubbleRoles'
 import type { BubbleItemBase } from './buildBubbleItems'
 import { HistoryLoadingRow } from './ChatMessagesSkeleton'
-import { useChatViewport } from './useChatViewport'
+import { useChatViewport, type ChatReadingPosition } from './useChatViewport'
 import { VISIBLE_WINDOW, EXPAND_WINDOW } from '@/core/data/stores/messageWindowStore'
 
 /** 装饰后的 bubble item 类型（buildBubbleItems 产出 + header/footer/装饰字段） */
@@ -48,6 +48,9 @@ interface BubbleListChatProps {
     onLoadMore: () => void
     /** 阅读状态变化：true 表示用户在上滚看历史（驱动「滚到底」按钮 + 窗口裁剪暂停） */
     onReadingChange?: (reading: boolean) => void
+    /** 上一次离开时的阅读位置，仅在列表首挂载时使用。 */
+    initialPosition?: ChatReadingPosition
+    onLeavePosition?: (position: ChatReadingPosition | null) => void
 }
 
 /** 滚到顶部多少像素内触发历史加载 */
@@ -94,7 +97,7 @@ function isViewportUnfilled(scrollBox: HTMLElement): boolean {
  * 独立管理视口，与手动 restore 时序冲突），改由 useChatViewport + 本组件自管。
  */
 export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatProps>(function BubbleListChat(
-    { items, hasNextPage, isFetchingNextPage, historyLoading = false, onLoadMore, onReadingChange },
+    { items, hasNextPage, isFetchingNextPage, historyLoading = false, onLoadMore, onReadingChange, initialPosition, onLeavePosition },
     ref,
 ) {
     // 外层容器 ref：用 querySelector 找 Bubble.List 内部 scrollBox，不依赖 BubbleListRef.scrollBoxNativeElement
@@ -127,8 +130,14 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
     // 结算窗口结束经 onSettled 回调本组件的 handleScroll（见下方 ref 接线，
     // 避免模块与 handleScroll 的循环定义）。
     const handleScrollRef = useRef<() => void>(() => {})
-    const viewport = useChatViewport(items.length > 0, { onSettled: () => handleScrollRef.current() })
-    const { attach, reading, stopFollow, scrollToBottom, notifyLayoutChanged, captureViewportNow, isSettling } = viewport
+    // undefined = 已落位，null = 首次按贴底打开，数组 = 恢复阅读锚点。
+    const pendingPosition = useRef<ChatReadingPosition | null | undefined>(initialPosition ?? null)
+    const viewport = useChatViewport(items.length > 0, {
+        onSettled: () => handleScrollRef.current(),
+        initiallyReading: !!initialPosition,
+    })
+    const { attach, reading, stopFollow, scrollToBottom, notifyLayoutChanged, captureViewportNow,
+        isSettling, readPosition, restorePosition } = viewport
     // reading 同步到 ref：fill 块/effect 闭包读最新值（防 fill 级联钉底瞬移上滚看历史的用户）
     const readingRef = useRef(reading)
     readingRef.current = reading
@@ -152,20 +161,28 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
         onReadingChange?.(reading)
     }, [reading, onReadingChange])
 
-    // 首次有消息时滚到底部（最新消息）
-    const initialScrollRef = useRef(true)
+    // 列表首帧恢复阅读现场；首拉未回时不把「锚点未到」误当成「锚点已删」。
     useLayoutEffect(() => {
-        if (initialScrollRef.current && items.length > 0 && scrollBoxRef.current) {
-            initialScrollRef.current = false
-            scrollBoxRef.current.scrollTop = scrollBoxRef.current.scrollHeight
-        }
-    }, [items.length])
+        const saved = pendingPosition.current
+        if (saved === undefined || items.length === 0 || !scrollBoxRef.current) return
+        const restored = saved ? restorePosition(saved) : false
+        if (saved && !restored && historyLoading) return
+        pendingPosition.current = undefined
+        if (!restored) scrollToBottom('auto')
+    }, [items, historyLoading, restorePosition, scrollToBottom])
+
+    // layout cleanup 时节点仍在，可同步取得最后一帧；不用每个滚动事件写状态。
+    useLayoutEffect(() => () => {
+        if (!onLeavePosition || pendingPosition.current !== undefined) return
+        const position = readPosition()
+        if (position !== undefined) onLeavePosition(position)
+    }, [onLeavePosition, readPosition])
 
     // scroll listener：滚到顶 prefetch 历史 + 视口变化 fill 检测。
     // 贴底跟随与锚点快照归 chatViewport 模块（自己的 scroll 监听 + RO），此处只管
     // 「向上加载」相关，不写 scrollTop。
     const handleScroll = useCallback(() => {
-        if (isSettling()) return
+        if (isSettling() || pendingPosition.current) return
         const scrollBox = scrollBoxRef.current
         if (!scrollBox) return
         const { scrollTop } = scrollBox
@@ -257,10 +274,20 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
         }
     }, [items.length, isFetchingNextPage])
 
+    const cancelInitialPosition = useCallback(() => {
+        pendingPosition.current = undefined
+    }, [])
+
     useImperativeHandle(ref, (): BubbleListChatHandle => ({
-        scrollToBottom,
-        stopFollow,
-    }), [scrollToBottom, stopFollow])
+        scrollToBottom: (behavior) => {
+            cancelInitialPosition()
+            scrollToBottom(behavior)
+        },
+        stopFollow: () => {
+            cancelInitialPosition()
+            stopFollow()
+        },
+    }), [cancelInitialPosition, scrollToBottom, stopFollow])
 
     // renderItems：window slice + 顶部 loading。
     //
@@ -273,6 +300,15 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
     // 以免给 400-800 个 windowed item 造新对象击穿 reconcileBubbleItems 的结构化共享）。
     const renderItems = useMemo<ChatBubbleItem[]>(() => {
         let windowed: ChatBubbleItem[]
+        const saved = pendingPosition.current
+        if (saved) {
+            // 先把锚点装进 DOM 再测量；旧锚点也服从原窗口上限，不渲染整段历史。
+            const indexes = new Map(items.map(({ key }, index) => [key, index]))
+            const anchorIndex = saved.map(({ key }) => indexes.get(key)).find((index) => index !== undefined)
+            windowStartRef.current = anchorIndex !== undefined && anchorIndex < items.length - VISIBLE_WINDOW
+                ? Math.max(0, Math.min(anchorIndex - Math.floor(EXPAND_WINDOW / 2), items.length - EXPAND_WINDOW))
+                : null
+        }
         if (!reading) {
             // 贴末尾：最新 VISIBLE_WINDOW
             windowStartRef.current = null

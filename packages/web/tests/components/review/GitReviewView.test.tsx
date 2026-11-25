@@ -229,6 +229,22 @@ describe('GitReviewView（hook 注入 v2）', () => {
         expect(expandedOf(rows[0]!)).toBe('true')
     })
 
+    it('返回审查后重新打开当前目标里的文件，不把展开状态带到别的目标', () => {
+        const deps = makeDeps({ overview: OVERVIEW, contents: { before: '', after: 'new' } })
+        const onExpansionChange = vi.fn()
+        const first = render(<GitReviewView sessionId="s1" target={TARGET_TURN} deps={deps}
+            expansion={null} onExpansionChange={onExpansionChange} />)
+        fireEvent.click(screen.getAllByTestId('review-file-row')[1]!)
+        const saved = onExpansionChange.mock.lastCall?.[0]
+        expect(saved?.paths).toEqual(['src/deep/a.ts'])
+        first.unmount()
+
+        const second = render(<GitReviewView sessionId="s1" target={TARGET_TURN} deps={deps} expansion={saved} />)
+        expect(expandedOf(screen.getAllByTestId('review-file-row')[1]!)).toBe('true')
+        second.rerender(<GitReviewView sessionId="s1" target={TARGET_STAGED} deps={deps} expansion={saved} />)
+        expect(screen.getAllByTestId('review-file-row').every((row) => expandedOf(row) === 'false')).toBe(true)
+    })
+
     it('展开行 patch 请求中：行头出 loading 指示（chevron 位置），就绪后还原', () => {
         const { rerender } = render(
             <GitReviewView

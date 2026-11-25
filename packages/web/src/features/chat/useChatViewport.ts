@@ -146,7 +146,19 @@ function supportsScrollAnchoring(): boolean {
     return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto')
 }
 
+export interface ReadingAnchor {
+    key: string
+    /** 消息顶边相对滚动容器顶边的偏移；不跨布局复用整个列表的 scrollTop。 */
+    offset: number
+}
+
+export type ChatReadingPosition = readonly ReadingAnchor[]
+
 export interface ChatViewport {
+    /** 离开时取锚点；null 表示跟随最新，undefined 表示视口暂时不可测、不应覆盖旧记录。 */
+    readPosition: () => ChatReadingPosition | null | undefined
+    /** 重进会话时优先恢复仍在的可见锚点；成功后仍保持在阅读模式。 */
+    restorePosition: (position: ChatReadingPosition) => boolean
     /** 挂载/卸载 scroller（Bubble.List 的 scrollBox） */
     attach: (el: HTMLElement | null) => void
     /**
@@ -176,10 +188,11 @@ export interface ChatViewport {
 export interface ChatViewportOptions {
     /** 结算窗口结束：消费方可重新判定是否继续加载（模块不承载加载策略） */
     onSettled?: () => void
+    initiallyReading?: boolean
 }
 
 export function useChatViewport(enabled: boolean, options: ChatViewportOptions = {}): ChatViewport {
-    const { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing } = useStickToBottom(enabled)
+    const { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing } = useStickToBottom(enabled, !options.initiallyReading)
     // following 同步到 ref：RO 分派回调读最新值，不重建 observer
     const followingRef = useRef(following)
     followingRef.current = following
@@ -205,6 +218,34 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         const scroller = scrollerElRef.current
         if (!scroller) return
         anchorSnapshotRef.current = captureAnchors(scroller)
+    }, [])
+
+    const readPosition = useCallback((): ChatReadingPosition | null | undefined => {
+        const scroller = scrollerElRef.current
+        if (!scroller || scroller.clientHeight === 0) return undefined
+        if (followingRef.current || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1) return null
+        const boxTop = scroller.getBoundingClientRect().top
+        const anchors = captureAnchors(scroller).anchors
+            .filter(({ key }) => !key.startsWith('__'))
+            .map(({ key, top }) => ({ key, offset: top - boxTop }))
+        return anchors.length > 0 ? anchors : undefined
+    }, [])
+
+    const restorePosition = useCallback((position: ChatReadingPosition): boolean => {
+        const scroller = scrollerElRef.current
+        if (!scroller) return false
+        const els = indexBubbleEls(scroller)
+        for (const { key, offset } of position) {
+            const el = els.get(key)
+            if (!el) continue
+            const rect = el.getBoundingClientRect()
+            // 换宽度后气泡可能变矮；至少让该气泡仍在视口可见。
+            const target = Math.max(offset, 1 - rect.height)
+            scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - target
+            anchorSnapshotRef.current = captureAnchors(scroller)
+            return true
+        }
+        return false
     }, [])
 
     const isSettling = useCallback(() => isRestoringScrollRef.current, [])
@@ -385,6 +426,8 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         scrollToBottom: stickToBottom,
         notifyLayoutChanged,
         captureViewportNow,
+        readPosition,
+        restorePosition,
         isSettling,
-    }), [attach, following, stopFollow, stickToBottom, notifyLayoutChanged, captureViewportNow, isSettling])
+    }), [attach, following, stopFollow, stickToBottom, notifyLayoutChanged, captureViewportNow, readPosition, restorePosition, isSettling])
 }

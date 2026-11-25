@@ -43,6 +43,12 @@ export interface InspectorTabEntry {
     viewState?: TabViewState
 }
 
+export interface ReviewExpansion {
+    /** 展开的文件只属于这个审查目标，不能套用到另一个分支、轮次或暂存区。 */
+    targetKey: string
+    paths: string[]
+}
+
 /**
  * tab 视图状态：跨 session 切换恢复用。各类型按需扩展（PDF 加 scale；未来 markdown/代码复用 scrollRatio）。
  * 用比例（scrollRatio）而非绝对 scrollTop：scrollHeight 含缩放/换行变化，绝对像素会偏；比例稳定。
@@ -56,6 +62,8 @@ export interface TabViewState {
     reviewTarget?: string
     /** 审查 diff 布局（unified/split，审查重写票06） */
     reviewLayout?: 'unified' | 'split'
+    /** 返回同一个审查 tab 时保留仍有效的 diff 展开状态。 */
+    reviewExpansion?: ReviewExpansion | null
 }
 
 /** 单个 session 的检视面板状态 */

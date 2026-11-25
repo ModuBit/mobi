@@ -34,7 +34,7 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { useTranslation } from 'react-i18next'
 import { CheckCheck, ChevronsDownUp, ChevronDown, Columns2, Copy, ExternalLink, FileQuestion, FolderTree, MoreHorizontal, RefreshCw, WrapText } from 'lucide-react'
 import { type DiffTarget, type ReviewFileEntry } from '@mobi/shared'
-import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
+import { useWorkspaceStore, type ReviewExpansion } from '@/core/data/stores/workspaceStore'
 import { useUiStore, resolveTheme } from '@/core/data/stores/uiStore'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { Popover } from '@/ui/base/interactive/popover/Popover'
@@ -205,7 +205,12 @@ const FileRowHeader = memo(function FileRowHeader({ sessionId, file, expanded, p
     )
 })
 
-export const GitReviewView = memo(function GitReviewView({ sessionId, target: targetProp, onTargetChange, layout: layoutProp, onLayoutChange, deps = defaultDeps }: {
+const NO_EXPANDED_PATHS: string[] = []
+
+export const GitReviewView = memo(function GitReviewView({
+    sessionId, target: targetProp, onTargetChange, layout: layoutProp, onLayoutChange,
+    expansion: expansionProp, onExpansionChange, deps = defaultDeps,
+}: {
     sessionId: string
     /** 受控审查目标（inspector 经 tab viewState 持久化）；缺省「上一轮」 */
     target?: DiffTarget
@@ -213,6 +218,8 @@ export const GitReviewView = memo(function GitReviewView({ sessionId, target: ta
     /** 受控 diff 布局（票06，inspector 经 tab viewState 持久化）；缺省 unified */
     layout?: 'unified' | 'split'
     onLayoutChange?: (l: 'unified' | 'split') => void
+    expansion?: ReviewExpansion | null
+    onExpansionChange?: (expansion: ReviewExpansion | null) => void
     deps?: GitReviewDeps
 }) {
     const { t } = useTranslation()
@@ -228,8 +235,15 @@ export const GitReviewView = memo(function GitReviewView({ sessionId, target: ta
     const running = deps.useSessionRunning(sessionId)
     const commits = deps.useReviewCommits(sessionId)
     const initGit = deps.useReviewInit(sessionId)
-    /** 多开：当前展开 diff 的文件路径集合（默认全收起，交给用户点开） */
-    const [expandedPaths, setExpandedPaths] = useState<string[]>([])
+    // 多开的文件与目标一起保存；同路径出现在其它档位时不自动展开。
+    const targetKey = serializeTargetKey(target)
+    const [expansionState, setExpansionState] = useState<ReviewExpansion | null>(null)
+    const expansion = expansionProp === undefined ? expansionState : expansionProp
+    const changeExpansion = onExpansionChange ?? setExpansionState
+    const expandedPaths = expansion?.targetKey === targetKey ? expansion.paths : NO_EXPANDED_PATHS
+    const setExpandedPaths = useCallback((paths: string[]) => {
+        changeExpansion(paths.length ? { targetKey, paths } : null)
+    }, [changeExpansion, targetKey])
     /** 展开行 patch 查询 pending 集合（RowDiff 上报；行头 loading 指示的来源） */
     const [pendingPaths, setPendingPaths] = useState<ReadonlySet<string>>(() => new Set())
     const reportPending = useCallback((path: string, pending: boolean) => {
@@ -289,20 +303,17 @@ export const GitReviewView = memo(function GitReviewView({ sessionId, target: ta
     const filesResult = deps.useReviewFiles(sessionId, isTargetUnavailable(overview.data, target) ? null : target, overview.data?.targetGeneration ?? '')
     const scopeData = filesResult.data ?? null
     const files = scopeData?.files ?? []
-    // 切档位清空展开（各档文件集不同，跨档残留无意义）
+    // 换档、文件消失或不再可展开时清理；切回旧清单不会让已失效的展开状态复活。
     useEffect(() => {
-        setExpandedPaths([])
-    }, [serializeTargetKey(target)])
-
-    // 幽灵清理：清单刷新后已消失的 path 从展开态剔除——否则换回原清单时该行无声复活
-    // （ZCode GitPane 同款语义；scopeData null 是加载中，跳过防误清）
-    useEffect(() => {
+        if (!expansion) return
+        if (expansion.targetKey !== targetKey) {
+            changeExpansion(null)
+            return
+        }
         if (!scopeData) return
-        setExpandedPaths((prev) => {
-            const next = prev.filter((p) => files.some((f) => f.path === p))
-            return next.length === prev.length ? prev : next
-        })
-    }, [scopeData, files])
+        const visible = expandedPaths.filter((p) => files.some((f) => f.path === p && isDiffable(f)))
+        if (visible.length !== expandedPaths.length) setExpandedPaths(visible)
+    }, [changeExpansion, expandedPaths, expansion, files, scopeData, setExpandedPaths, targetKey])
 
     // 「上一轮」无快照链（会话无轮次变更消息）→ 禁用该档（空态文案诚实，不装死数据）
     const lastTurnMissing = overview.data?.scopes.turn === null
@@ -314,10 +325,10 @@ export const GitReviewView = memo(function GitReviewView({ sessionId, target: ta
         if (!entry || !isDiffable(entry)) return false
         // 已展开无动画立即定位；新展开等 Collapse 动画结束再滚
         const already = expandedPaths.includes(path)
-        setExpandedPaths((prev) => (prev.includes(path) ? prev : [...prev, path]))
+        if (!already) setExpandedPaths([...expandedPaths, path])
         revealRow(path, already ? 0 : COLLAPSE_SETTLE_DELAY_MS)
         return true
-    }, [files, expandedPaths, revealRow])
+    }, [files, expandedPaths, revealRow, setExpandedPaths])
     // 非 git 目录：git 系档禁用/隐藏，commit 选择器一并隐藏（仅 turn 可用）
     const isGitRepo = overview.data?.isGitRepository !== false
 
@@ -436,8 +447,6 @@ export const GitReviewView = memo(function GitReviewView({ sessionId, target: ta
     // （语义就是「不可选的一行」），滚动哨兵用 content 渲染为非菜单项。
     // 桌面 hover 展开、触屏与键盘 click 展开都是 Radix Sub 内建，无需再分类判决；
     // 子菜单关闭即卸载，antd 时代 destroyOnHidden 兜的 popup 残留不存在。
-    // 档位序列化键算一次：commit 项的 selected 与触发器 label 都要按它比对
-    const targetKey = serializeTargetKey(target)
 
     const commitItems: DropdownItem[] = [
         ...(commits.isLoading

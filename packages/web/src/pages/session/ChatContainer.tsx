@@ -40,6 +40,7 @@ import { copyTextToClipboard } from '@/core/utils/clipboard'
 import { reduceChatBlocks, normalizeDecryptedMessage, reconcileChatBlocks, type ChatBlock, type ChatBlocksById } from '@/domain/chat'
 import { buildChatBubbleItems } from '@/features/chat/buildBubbleItems'
 import { BubbleListChat, type BubbleListChatHandle, type ChatBubbleItem } from '@/features/chat/BubbleListChat'
+import type { ChatReadingPosition } from '@/features/chat/useChatViewport'
 import { reconcileBubbleItems, type BubbleItemsCache } from '@/features/chat/reconcileBubbleItems'
 import { filterBlocksForPagination } from '@/features/chat/filterBlocksForPagination'
 import { ChatComposer, type ChatComposerHandle } from '@/pages/session/ChatComposer'
@@ -233,6 +234,20 @@ const chatScrollStyles = css`
 /** 聊天内容区最大宽度：超宽屏时限宽居中，避免用户/AI 气泡分列两端过于割裂；小屏自动 100% */
 export const CHAT_MAX_WIDTH = 1200
 
+/** 页面内切换保留最近的阅读现场；只记消息锚点，不跨设备或浏览器标签同步。 */
+const MAX_SAVED_READING_POSITIONS = 32
+const sessionReadingPositions = new Map<string, ChatReadingPosition>()
+
+function saveSessionReadingPosition(sessionId: string, position: ChatReadingPosition | null): void {
+    sessionReadingPositions.delete(sessionId)
+    if (!position) return
+    sessionReadingPositions.set(sessionId, position)
+    if (sessionReadingPositions.size > MAX_SAVED_READING_POSITIONS) {
+        const oldest = sessionReadingPositions.keys().next().value
+        if (oldest !== undefined) sessionReadingPositions.delete(oldest)
+    }
+}
+
 /** 用户滚动手势窗口（ms）：手势后此窗口内的 scroll 才视为用户滚动（关引用浮层）；
  *  流式 stick-to-bottom 的程序滚动无手势先行，不关 */
 const USER_SCROLL_GESTURE_WINDOW_MS = 250
@@ -293,6 +308,9 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // 错误卡片的「切换模型」需要备选清单（与 composer 同源：SDK init 上报，缺省用内置回退表）
     const { data: errorSdkMetadata } = useSDKMetadata(sessionId)
     const chatListRef = useRef<BubbleListChatHandle>(null)
+    const rememberReadingPosition = useCallback((position: ChatReadingPosition | null) => {
+        saveSessionReadingPosition(sessionId, position)
+    }, [sessionId])
     const [showScrollBottom, setShowScrollBottom] = useState(false)
     // ── 画板（气泡 sketch 图重编辑入口，spec D3/D4）──
     // composer 手柄：重编辑完成后产物落回 composer 附件（历史不可变）
@@ -1669,6 +1687,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                             if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
                         }}
                         onReadingChange={handleReadingChange}
+                        initialPosition={sessionReadingPositions.get(sessionId)}
+                        onLeavePosition={rememberReadingPosition}
                     />
                 )}
                 <AnimatePresence>
