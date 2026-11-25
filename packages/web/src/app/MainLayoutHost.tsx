@@ -27,6 +27,7 @@
  */
 
 import { MainLayout } from '@/features/layout/MainLayout'
+import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
 import { BubbleRenderProvider, type BubbleRenderers } from '@/features/chat/blocks/renderContext'
 import { renderChatBlock } from '@/features/chat/blocks'
 import { ToolCallGroupRenderer } from '@/features/chat/blocks/toolCallGroupBlock'
@@ -40,11 +41,13 @@ const RENDERERS: BubbleRenderers = {
 }
 
 export function MainLayoutHost() {
+    const navigateAfterMenu = useMenuNavigate()
+
     return (
         <BubbleRenderProvider value={RENDERERS}>
             <MainLayout />
-            {/* 审批通知卡片：SSE 信箱 → 通知里就地审批（复用 chat 域审批面板，故挂在这一层） */}
-            <ApprovalNotificationHost />
+            {/* 审批通知与移动菜单共享导航交接；不在两个业务域之间建立依赖。 */}
+            <ApprovalNotificationHost navigateAfterMenu={navigateAfterMenu} />
         </BubbleRenderProvider>
     )
 }

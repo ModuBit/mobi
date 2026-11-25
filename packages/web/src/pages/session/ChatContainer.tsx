@@ -1473,7 +1473,6 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                 role: 'assistant',
                 content: (
                     <AgentLoadingBubble
-                        agentId={sessionId}
                         status={getAgentStatus({
                             active: session?.active ?? false,
                             running: true,

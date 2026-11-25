@@ -40,6 +40,8 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
 import { ApprovalNotificationHost } from '@/features/chat/notificationApproval/ApprovalNotificationHost'
+import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
+import { useUiStore } from '@/core/data/stores/uiStore'
 
 const ITEM = {
     key: 'permission-s1-1',
@@ -50,12 +52,16 @@ const ITEM = {
     url: '/sessions/s1',
 }
 
+function HostWithLayoutNavigation() {
+    return <ApprovalNotificationHost navigateAfterMenu={useMenuNavigate()} />
+}
+
 /** 宿主用 useQueryClient 给通知内容补 provider（通知内容渲染在独立 React 根，不继承 context） */
 function renderHost() {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
         <QueryClientProvider client={qc}>
-            <ApprovalNotificationHost />
+            <HostWithLayoutNavigation />
         </QueryClientProvider>,
     )
 }
@@ -65,7 +71,10 @@ describe('ApprovalNotificationHost', () => {
         vi.clearAllMocks()
         useApprovalNotificationStore.getState().clearAll()
     })
-    afterEach(() => cleanup())
+    afterEach(() => {
+        useUiStore.setState({ mobileMenuOpen: false, menuSheetPresent: false, pendingMenuNavigation: null })
+        cleanup()
+    })
 
     it('信箱新增审批条目 → 弹出常驻通知（duration 0，跳转按钮在标题行）', async () => {
         renderHost()
@@ -88,6 +97,36 @@ describe('ApprovalNotificationHost', () => {
         act(() => useApprovalNotificationStore.getState().remove(ITEM.key))
 
         expect(notifyDestroySpy).toHaveBeenCalledWith(ITEM.key)
+    })
+
+    it('移动菜单在场时先让它离场，导航真正提交时才收起通知', () => {
+        useUiStore.setState({ mobileMenuOpen: true, menuSheetPresent: true })
+        renderHost()
+        act(() => useApprovalNotificationStore.getState().push(ITEM))
+
+        act(() => notifyOpenSpy.mock.calls[0][0].onClick())
+        expect(useUiStore.getState().mobileMenuOpen).toBe(false)
+        expect(navigateSpy).not.toHaveBeenCalled()
+        expect(notifyDestroySpy).not.toHaveBeenCalled()
+
+        act(() => {
+            const menu = useUiStore.getState()
+            menu.setMenuSheetPresent(false)
+            menu.takeMenuNavigation()?.()
+        })
+        expect(navigateSpy).toHaveBeenCalledExactlyOnceWith({ to: ITEM.url })
+        expect(notifyDestroySpy).toHaveBeenCalledWith(ITEM.key)
+    })
+
+    it('离场途中重新打开菜单，仍可从原通知重试', () => {
+        useUiStore.setState({ mobileMenuOpen: true, menuSheetPresent: true })
+        renderHost()
+        act(() => useApprovalNotificationStore.getState().push(ITEM))
+        act(() => notifyOpenSpy.mock.calls[0][0].onClick())
+        act(() => useUiStore.getState().setMobileMenuOpen(true))
+        expect(useUiStore.getState().takeMenuNavigation()).toBeNull()
+        expect(navigateSpy).not.toHaveBeenCalled()
+        expect(useApprovalNotificationStore.getState().items).toEqual([ITEM])
     })
 
     it('点通知 → 收起并跳转该会话', async () => {

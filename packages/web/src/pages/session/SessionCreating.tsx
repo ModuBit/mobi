@@ -192,9 +192,9 @@ export function SessionCreating({ hostLabel, directory }: SessionCreatingProps) 
 
             <MobiLogo size={64} style={{ marginTop: 4, marginBottom: -6 }} />
 
-            {/* role=status：mount 时由屏幕阅读器播报一次"正在创建会话…"；装饰元素 aria-hidden */}
+            {/* role=status：播报与会话内一致的启动状态；光标不参与播报。 */}
             <Stage role="status" aria-live="polite">
-                {t('newSession.spawnStage.creating')}
+                {t('chat.runStatus.starting')}
                 <span className="cursor" aria-hidden="true">▍</span>
             </Stage>
             <Sub>{t('newSession.spawnStage.creatingSub')}</Sub>

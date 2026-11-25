@@ -126,7 +126,6 @@
     "createFailed": "创建会话失败",
     "create": "创建会话",
     "spawnStage": {
-      "creating": "正在创建会话…",
       "creatingSub": "已发送请求，等待响应…"
     },
     "workspace": "归属工作区",
@@ -480,6 +479,12 @@
     },
     "expand": "展开",
     "collapse": "收起",
+    "runStatus": {
+      "starting": "正在启动会话…",
+      "responding": "正在回复…",
+      "usingTool": "正在执行工具…",
+      "stillWaiting": "仍在等待响应…"
+    },
     "tool": {
       "input": "输入:",
       "output": "输出:",
@@ -488,15 +493,17 @@
       "statusDone": "完成",
       "statusError": "出错",
       "statusRunning": "运行中",
-      "waitingForApproval": "等待确认...",
+      "waitingForApproval": "需要你确认",
       "canceled": "已取消",
       "approved": "已批准",
-      "approvedAllowAllEdits": "已批准所有编辑",
+      "approvedAllowAllEdits": "已批准并开启自动接受编辑",
       "approvedForSession": "本次会话已批准",
       "deny": "拒绝",
-      "allow": "允许",
+      "allow": "仅允许本次",
       "allowForSession": "本次会话允许",
-      "allowAll": "允许所有",
+      "morePermissionOptions": "更多授权选项",
+      "acceptEditsInSession": "自动接受文件编辑",
+      "acceptEditsInSessionHint": "本次会话后续文件编辑不再逐次询问。",
       "requestFailed": "请求失败",
       "approveAutoAccept": "批准（自动接受编辑）",
       "approveAuto": "批准（自动审批）",

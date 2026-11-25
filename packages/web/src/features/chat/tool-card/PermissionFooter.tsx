@@ -177,6 +177,7 @@ function PermissionFooterInner(props: PermissionFooterProps) {
     const [pendingAction, setPendingAction] = useState<'allow' | 'deny' | 'allowAllEdits' | PermissionUpdate[] | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [showFeedback, setShowFeedback] = useState(false)
+    const [showEditMode, setShowEditMode] = useState(false)
     const [feedback, setFeedback] = useState('')
     // 移动端触摸目标 ≥44px；PC 紧凑 32px（避免大按钮突兀）
     const actionMinHeight = isMobile ? 44 : 32
@@ -220,7 +221,7 @@ function PermissionFooterInner(props: PermissionFooterProps) {
     /** 档位按钮文案：fallback 档（命令字面）用诚实文案，SDK 档按 destination */
     const suggestionLabel = (g: { destination: PermissionUpdateDestination; isFallback?: boolean }) =>
         g.isFallback ? t(FALLBACK_LABEL_KEY) : t(DESTINATION_LABEL_KEY[g.destination])
-    // 「全部允许」本质是 session 级持久放宽（切 acceptEdits），suppress hint 下从严一并隐藏
+    // 自动接受编辑是会话级权限变更；SDK 要求不持久放宽时，一并隐藏入口。
     const canAllowAllEdits = isPending && isEditTool && !suppressAlwaysAllow
 
     if (!permission) return null
@@ -328,7 +329,7 @@ function PermissionFooterInner(props: PermissionFooterProps) {
         }
         : { label: t('chat.tool.allow'), onClick: approveOnce, loading: pendingAction === 'allow', disabled: disabledAll }
 
-    // 次操作行：其余 suggestion 档（更宽）+ 「允许本次」（仅当有 suggestion 档时降级）+ Edit 的「全部允许」
+    // 次操作行：其余 suggestion 档（更宽）+ 仅允许本次（仅当有 suggestion 档时降级）。
     const secondaryActions: ActionConfig[] = [
         ...suggestionGroups.slice(1).map((g) => ({
             label: suggestionLabel(g),
@@ -340,12 +341,6 @@ function PermissionFooterInner(props: PermissionFooterProps) {
             label: t('chat.tool.allow'),
             onClick: approveOnce,
             loading: pendingAction === 'allow',
-            disabled: disabledAll,
-        }] : []),
-        ...(canAllowAllEdits ? [{
-            label: t('chat.tool.allowAll'),
-            onClick: approveAllEdits,
-            loading: pendingAction === 'allowAllEdits',
             disabled: disabledAll,
         }] : []),
     ]
@@ -679,6 +674,39 @@ function PermissionFooterInner(props: PermissionFooterProps) {
                             </>
                         )}
                     </div>
+
+                    {/* 扩大会话权限单独披露；展开本身不是授权，也可以不做任何决定就收回。 */}
+                    {canAllowAllEdits && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                aria-expanded={showEditMode}
+                                disabled={disabledAll}
+                                onClick={() => setShowEditMode((open) => !open)}
+                                style={{ minHeight: actionMinHeight, color: token.colorTextSecondary }}
+                            >
+                                {t('chat.tool.morePermissionOptions')}
+                            </Button>
+                            {showEditMode && (
+                                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                                    <span style={{ fontSize: 12, color: token.colorTextSecondary }}>
+                                        {t('chat.tool.acceptEditsInSessionHint')}
+                                    </span>
+                                    <Button
+                                        variant="secondary"
+                                        size="sm"
+                                        disabled={disabledAll}
+                                        loading={pendingAction === 'allowAllEdits'}
+                                        onClick={approveAllEdits}
+                                        style={{ minHeight: actionMinHeight }}
+                                    >
+                                        {t('chat.tool.acceptEditsInSession')}
+                                    </Button>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* 拒绝反馈输入区（普通工具 + ExitPlanMode 共用） */}
                     {showFeedback ? (

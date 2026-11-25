@@ -29,7 +29,7 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({
         t: (key: string) => {
             const map: Record<string, string> = {
-                'newSession.spawnStage.creating': '正在创建会话…',
+                'chat.runStatus.starting': '正在启动会话…',
                 'newSession.spawnStage.creatingSub': '已发送请求，等待响应…',
             }
             return map[key] ?? key
@@ -59,14 +59,14 @@ describe('SessionCreating', () => {
 
     it('显示固定创建文案（不切换、不计时）', () => {
         render(<SessionCreating hostLabel="mbp" directory="~/mobi" />, { wrapper })
-        expect(screen.getByText('正在创建会话…')).toBeInTheDocument()
+        expect(screen.getByText('正在启动会话…')).toBeInTheDocument()
         expect(screen.getByText('已发送请求，等待响应…')).toBeInTheDocument()
     })
 
     it('文案容器具备 role=status 可访问性', () => {
         render(<SessionCreating hostLabel="mbp" directory="~/mobi" />, { wrapper })
         const status = screen.getByRole('status')
-        expect(status).toHaveTextContent('正在创建会话')
+        expect(status).toHaveTextContent('正在启动会话')
         expect(status).toHaveAttribute('aria-live', 'polite')
     })
 })

@@ -21,7 +21,7 @@ import { DownOutlined } from '@ant-design/icons'
 import { Bubble } from '@ant-design/x'
 import { Global, css } from '@emotion/react'
 import { useTranslation } from 'react-i18next'
-import { isObject, safeStringify } from '@mobi/shared'
+import { safeStringify } from '@mobi/shared'
 import type { SessionMetadataSummary } from '@/core/data/api/types'
 import type { ChatBlock } from '@/domain/chat'
 import { Markdown } from '@/ui/base/markdown/Markdown'
@@ -32,7 +32,6 @@ import { useAgentSidechain } from './useAgentSidechain'
 import { extractTextFromResult } from '@/domain/tool/resultText'
 import { AgentLoadingBubble } from '@/ui/shared/AgentLoadingBubble'
 import { Skeleton } from '@/ui/shadcn/skeleton/skeleton'
-import { isTeamAgentTool } from './knownTools'
 
 /** Drawer 场景下覆盖全局 CSS 对 Bubble.List 的副作用 */
 const drawerBubbleStyles = css`
@@ -99,12 +98,8 @@ export function AgentDrawerContent({ block, metadata, sessionId }: {
 
     const isRunning = tool.state === 'running' || tool.state === 'pending'
 
-    // team agent 使用 input.name 作为 agent 标识，与 TeamAgentCard 保持一致
     // 渲染器经 Context 注入（app/MainLayoutHost 挂载）——直接 import blocks 会与 ToolCallBlock 成环
     const { renderBlock, renderToolGroup } = useBubbleRenderers()
-
-    const agentAvatarName = isTeamAgentTool(tool.name, tool.input) && isObject(tool.input) && typeof tool.input.name === 'string'
-        ? tool.input.name : tool.id
 
     const bubbleItems = useMemo(() => {
         // rewind-completed 是主列表本地合成块（不落库、不入 sidechain），此处 options 仅为
@@ -118,12 +113,12 @@ export function AgentDrawerContent({ block, metadata, sessionId }: {
 
         const items = [...baseItems]
 
-        // agent 运行期间追加 loading 消息，使用子 agent 的 pixelavatar
+        // 子 agent 运行期间在消息末尾展示状态
         if (isRunning) {
             items.push({
                 key: '__loading__',
                 role: 'assistant',
-                content: <AgentLoadingBubble agentId={agentAvatarName} status="outputting" startedAt={tool.startedAt ?? tool.createdAt} />,
+                content: <AgentLoadingBubble status="outputting" startedAt={tool.startedAt ?? tool.createdAt} />,
                 variant: 'borderless',
             })
         }
@@ -148,7 +143,7 @@ export function AgentDrawerContent({ block, metadata, sessionId }: {
         }
 
         return items
-    }, [childrenBlocks, tool.result, tool.state, metadata, token.colorTextTertiary, agentAvatarName, tool.startedAt, tool.createdAt, t])
+    }, [childrenBlocks, tool.result, isRunning, metadata, token.colorTextTertiary, tool.startedAt, tool.createdAt, t, renderBlock, renderToolGroup])
 
     // 新消息到来时滚动到最新位置
     useEffect(() => {

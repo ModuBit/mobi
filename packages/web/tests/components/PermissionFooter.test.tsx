@@ -34,7 +34,7 @@ vi.mock('react-i18next', async (importOriginal) => {
         useTranslation: () => ({
             t: (key: string) => {
                 const map: Record<string, string> = {
-                    'chat.tool.allow': '允许',
+                    'chat.tool.allow': '仅允许本次',
                     'chat.tool.deny': '拒绝',
                     'chat.tool.allowSession': '本次会话允许',
                     'chat.tool.allowExactCommand': '允许此命令',
@@ -42,7 +42,9 @@ vi.mock('react-i18next', async (importOriginal) => {
                     'chat.tool.allowProject': '当前项目允许',
                     'chat.tool.allowUser': '当前用户允许',
                     'chat.tool.allowForSession': '本次会话允许',
-                    'chat.tool.allowAll': '全部允许',
+                    'chat.tool.morePermissionOptions': '更多授权选项',
+                    'chat.tool.acceptEditsInSession': '自动接受文件编辑',
+                    'chat.tool.acceptEditsInSessionHint': '本次会话后续文件编辑不再逐次询问。',
                     'chat.tool.waitingForApproval': '等待审批',
                     'chat.tool.requestFailed': '请求失败',
                     'chat.error.title.network': '网络连接中断',
@@ -151,7 +153,7 @@ describe('PermissionFooter', () => {
 
     it('允许与拒绝同属 actions 组（PC 提级对等，不再物理隔离）', () => {
         renderFooter(makeTool())
-        const allowBtn = screen.getByText('允许').closest('button')!
+        const allowBtn = screen.getByText('仅允许本次').closest('button')!
         const denyBtn = screen.getByText('拒绝').closest('button')!
         expect(allowBtn.closest('[data-group="actions"]')).not.toBeNull()
         expect(denyBtn.closest('[data-group="actions"]')).not.toBeNull()
@@ -159,7 +161,7 @@ describe('PermissionFooter', () => {
 
     it('点击允许调用 approve（无 updatedPermissions，仅本次）', async () => {
         renderFooter(makeTool())
-        fireEvent.click(screen.getByText('允许'))
+        fireEvent.click(screen.getByText('仅允许本次'))
         await waitFor(() => expect(mockApprove).toHaveBeenCalledWith('s1', 'p1'))
     })
 
@@ -169,20 +171,26 @@ describe('PermissionFooter', () => {
         await waitFor(() => expect(mockDeny).toHaveBeenCalledWith('s1', 'p1'))
     })
 
-    it('Edit 工具显示全部允许次级按钮', () => {
-        renderFooter(
-            makeTool({
-                name: 'Edit',
-                input: { file_path: 'a.ts', old_string: 'x', new_string: 'y' },
-            }),
-        )
-        expect(screen.getByText('全部允许')).toBeInTheDocument()
+    it('扩大编辑授权可展开和收回，只有明确提交才切换会话权限', async () => {
+        renderFooter(makeTool({ name: 'Write', input: { file_path: 'demo.txt', content: 'demo' } }))
+        const options = screen.getByRole('button', { name: '更多授权选项' })
+        expect(screen.queryByRole('button', { name: '自动接受文件编辑' })).not.toBeInTheDocument()
+        fireEvent.click(options)
+        expect(options).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByText('本次会话后续文件编辑不再逐次询问。')).toBeInTheDocument()
+        expect(mockApprove).not.toHaveBeenCalled()
+        fireEvent.click(options)
+        expect(options).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByRole('button', { name: '自动接受文件编辑' })).not.toBeInTheDocument()
+        fireEvent.click(options)
+        fireEvent.click(screen.getByRole('button', { name: '自动接受文件编辑' }))
+        await waitFor(() => expect(mockApprove).toHaveBeenCalledExactlyOnceWith('s1', 'p1', { mode: 'acceptEdits' }))
     })
 
     it('error 以 Alert 形式渲染（role=alert）', async () => {
         mockApprove.mockRejectedValueOnce(new Error('boom'))
         renderFooter(makeTool())
-        fireEvent.click(screen.getByText('允许'))
+        fireEvent.click(screen.getByText('仅允许本次'))
         await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument())
     })
 
@@ -191,7 +199,7 @@ describe('PermissionFooter', () => {
         const networkDown = new AxiosError('Network Error')
         mockApprove.mockRejectedValueOnce(networkDown)
         renderFooter(makeTool())
-        fireEvent.click(screen.getByText('允许'))
+        fireEvent.click(screen.getByText('仅允许本次'))
         await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('网络连接中断'))
         expect(screen.queryByText('Network Error')).not.toBeInTheDocument()
     })
@@ -200,7 +208,7 @@ describe('PermissionFooter', () => {
         // 对齐 AskUserQuestion/RequestUserInput：approve 成功后主动失效 session 强制重拉 agentState，
         // 而非完全依赖 SSE session-updated 到达（SSE 丢失/迟到会导致 permission 卡住不消失）
         renderFooter(makeTool())
-        fireEvent.click(screen.getByText('允许'))
+        fireEvent.click(screen.getByText('仅允许本次'))
         await waitFor(() => expect(mockApprove).toHaveBeenCalledWith('s1', 'p1'))
         await waitFor(() => {
             expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.session('s1') })
@@ -217,7 +225,7 @@ describe('PermissionFooter', () => {
         }
         mockApprove.mockRejectedValueOnce(notFound)
         renderFooter(makeTool())
-        fireEvent.click(screen.getByText('允许'))
+        fireEvent.click(screen.getByText('仅允许本次'))
         await waitFor(() => {
             expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: queryKeys.session('s1') })
         })
@@ -234,7 +242,7 @@ describe('PermissionFooter', () => {
         }
         mockApprove.mockRejectedValueOnce(sessionGone)
         renderFooter(makeTool())
-        fireEvent.click(screen.getByText('允许'))
+        fireEvent.click(screen.getByText('仅允许本次'))
         await waitFor(() => {
             expect(screen.queryByRole('alert')).toBeInTheDocument()
         })
@@ -257,7 +265,7 @@ describe('PermissionFooter', () => {
         renderFooter(makeTool()) // makeTool 默认无 suggestion
         expect(screen.getByText('允许此命令')).toBeInTheDocument() // fallback 档（诚实文案）
         expect(screen.queryByText('本次会话允许')).not.toBeInTheDocument()
-        expect(screen.getByText('允许')).toBeInTheDocument() // 允许本次（临时）
+        expect(screen.getByText('仅允许本次')).toBeInTheDocument() // 允许本次（临时）
         expect(screen.getByText('拒绝')).toBeInTheDocument()
     })
 
@@ -281,7 +289,7 @@ describe('PermissionFooter', () => {
     it('有 session suggestion：渲染「本次会话允许」primary + 「允许」次 + 「拒绝」', () => {
         renderFooter(makeTool({ permission: withSuggestions(sessionSuggestion) }))
         const forSessionBtn = screen.getByText('本次会话允许').closest('button')!
-        const allowBtn = screen.getByText('允许').closest('button')!
+        const allowBtn = screen.getByText('仅允许本次').closest('button')!
         // 最窄档（session）提为 primary
         expect(forSessionBtn.className).toContain('primary')
         // 「允许」降为次级 default
@@ -322,7 +330,7 @@ describe('PermissionFooter', () => {
         renderFooter(makeTool({ permission: withSuggestions(sessionSuggestion, projectSuggestion) }))
         const sessionBtn = screen.getByText('本次会话允许').closest('button')!
         const projectBtn = screen.getByText('当前项目允许').closest('button')!
-        const allowBtn = screen.getByText('允许').closest('button')!
+        const allowBtn = screen.getByText('仅允许本次').closest('button')!
         const denyBtn = screen.getByText('拒绝').closest('button')!
         // 主操作满宽独占（block prop → block class）
         expect(sessionBtn.className).toContain('block')
@@ -338,20 +346,10 @@ describe('PermissionFooter', () => {
         expect(sessionBtn.closest('[data-sub-row="secondary"]')).toBeNull()
     })
 
-    it('Edit 工具：允许仍为 primary，全部允许为次级 default（避免误开 acceptEdits）', () => {
-        // Edit 无 suggestion 档；「全部允许」=切 acceptEdits 模式（更激进），不提 primary
-        renderFooter(
-            makeTool({
-                name: 'Edit',
-                input: { file_path: 'a.ts', old_string: 'x', new_string: 'y' },
-            }),
-        )
-        const allowBtn = screen.getByText('允许').closest('button')!
-        const allEditsBtn = screen.getByText('全部允许').closest('button')!
-        expect(allowBtn.className).toContain('primary')
-        expect(allEditsBtn.className).not.toContain('primary')
-        // 全部允许与拒绝并排在次要行
-        expect(allEditsBtn.closest('[data-sub-row="secondary"]')).not.toBeNull()
+    it('Edit 工具：仅允许本次不切换会话模式', async () => {
+        renderFooter(makeTool({ name: 'Edit', input: { file_path: 'a.ts', old_string: 'x', new_string: 'y' } }))
+        fireEvent.click(screen.getByRole('button', { name: /仅允许本次/ }))
+        await waitFor(() => expect(mockApprove).toHaveBeenCalledExactlyOnceWith('s1', 'p1'))
     })
 
     it('Edit 工具即使 SDK 给 suggestion 也不渲染持久化档（走 acceptEdits 路径）', () => {
@@ -363,7 +361,7 @@ describe('PermissionFooter', () => {
             }),
         )
         expect(screen.queryByText('本次会话允许')).not.toBeInTheDocument()
-        expect(screen.getByText('全部允许')).toBeInTheDocument()
+        expect(screen.getByText('更多授权选项')).toBeInTheDocument()
     })
 
     it('ExitPlanMode 渲染四按钮，auto 为 primary 且自动审批调用 approve', async () => {
@@ -444,7 +442,7 @@ describe('PermissionFooter', () => {
         // fallback 档被隐藏（含诚实文案），approve 退化为「允许本次」
         expect(screen.queryByText('允许此命令')).not.toBeInTheDocument()
         expect(screen.queryByText('本次会话允许')).not.toBeInTheDocument()
-        expect(screen.getByText('允许')).toBeInTheDocument()
+        expect(screen.getByText('仅允许本次')).toBeInTheDocument()
         expect(screen.getByText('拒绝')).toBeInTheDocument()
     })
 
@@ -455,14 +453,14 @@ describe('PermissionFooter', () => {
             sdkHints: { suppressAlwaysAllowRule: true },
         })
         renderFooter(tool)
-        expect(screen.queryByText('全部允许')).not.toBeInTheDocument()
-        expect(screen.getByText('允许')).toBeInTheDocument()
+        expect(screen.queryByText('更多授权选项')).not.toBeInTheDocument()
+        expect(screen.getByText('仅允许本次')).toBeInTheDocument()
     })
 
     it('无 suppressAlwaysAllowRule 的 Edit 工具仍提供「全部允许」', () => {
         const tool = makeTool({ name: 'Write', input: { file_path: '/tmp/x.txt', content: 'hi' } })
         renderFooter(tool)
-        expect(screen.getByText('全部允许')).toBeInTheDocument()
+        expect(screen.getByText('更多授权选项')).toBeInTheDocument()
     })
 
     it('defaultToNo：拒绝升主位（DOM 顺序在 approve 之前），approve 降级次要行', () => {
@@ -473,7 +471,7 @@ describe('PermissionFooter', () => {
         })
         renderFooter(tool)
         const deny = screen.getByText('拒绝').closest('button')!
-        const approve = screen.getByText('允许').closest('button')!
+        const approve = screen.getByText('仅允许本次').closest('button')!
         expect(deny.compareDocumentPosition(approve)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
         // danger 实心主位
         expect(deny.className).toContain('danger')
@@ -483,7 +481,7 @@ describe('PermissionFooter', () => {
         const tool = makeTool({ name: 'Bash', input: { command: 'ls' } })
         renderFooter(tool)
         const deny = screen.getByText('拒绝').closest('button')!
-        const approve = screen.getByText('允许').closest('button')!
+        const approve = screen.getByText('仅允许本次').closest('button')!
         expect(approve.compareDocumentPosition(deny)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     })
 })

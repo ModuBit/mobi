@@ -126,7 +126,6 @@
     "createFailed": "Failed to create session",
     "create": "Create Session",
     "spawnStage": {
-      "creating": "Creating session…",
       "creatingSub": "Request sent, waiting for a response…"
     },
     "workspace": "Workspace",
@@ -489,6 +488,12 @@
     },
     "expand": "Expand",
     "collapse": "Collapse",
+    "runStatus": {
+      "starting": "Starting session…",
+      "responding": "Responding…",
+      "usingTool": "Running a tool…",
+      "stillWaiting": "Still waiting for a response…"
+    },
     "tool": {
       "input": "Input:",
       "output": "Output:",
@@ -497,15 +502,17 @@
       "statusDone": "Done",
       "statusError": "Error",
       "statusRunning": "Running",
-      "waitingForApproval": "Waiting for confirmation...",
+      "waitingForApproval": "Needs your confirmation",
       "canceled": "Canceled",
       "approved": "Approved",
-      "approvedAllowAllEdits": "Approved all edits",
+      "approvedAllowAllEdits": "Approved and enabled auto-accept edits",
       "approvedForSession": "Approved for session",
       "deny": "Deny",
-      "allow": "Allow",
+      "allow": "Allow this time only",
       "allowForSession": "Allow for session",
-      "allowAll": "Allow all",
+      "morePermissionOptions": "More permission options",
+      "acceptEditsInSession": "Auto-accept file edits",
+      "acceptEditsInSessionHint": "Future file edits in this session won’t ask for approval.",
       "requestFailed": "Request failed",
       "approveAutoAccept": "Approve (Auto Accept Edits)",
       "approveAuto": "Approve (Auto)",

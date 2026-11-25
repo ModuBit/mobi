@@ -31,6 +31,11 @@ const CLOSE_BUTTON_RATIO = 0.55
 /** 关闭钮与标题行内按钮之间的间隙 */
 const CLOSE_BUTTON_GAP = 8
 
+type ApprovalNotificationHostProps = {
+    /** 组装层注入布局的导航协调；菜单不在场就立即执行。 */
+    navigateAfterMenu: (go: () => void) => void
+}
+
 /**
  * 审批通知宿主：把 SSE 投递到信箱的审批请求渲染成**可操作的通知卡片**。
  *
@@ -42,7 +47,7 @@ const CLOSE_BUTTON_GAP = 8
  * - 卡片里操作成功 / 请求在别处被处理 → 卡片回调 onResolved → 移除条目 → 收起通知
  * - 点通知空白处 → 收起通知并跳转对应会话（跳转能力保留）
  */
-export function ApprovalNotificationHost() {
+export function ApprovalNotificationHost({ navigateAfterMenu }: ApprovalNotificationHostProps) {
     const { notification } = App.useApp()
     const { token } = antTheme.useToken()
     const { t } = useTranslation()
@@ -71,11 +76,12 @@ export function ApprovalNotificationHost() {
             if (openedRef.current.has(item.key)) continue
             openedRef.current.add(item.key)
 
-            const openSession = () => {
+            const openSession = () => navigateAfterMenu(() => {
+                // 菜单滑出过程中若被重新打开，导航会取消；此时仍留通知给用户重试。
                 remove(item.key)
-                // 落地地址由 daemon 随通知下发（与普通 toast 同源），避免路由两处拼
-                navigate({ to: item.url })
-            }
+                // 落地地址由 daemon 随通知下发（与普通 toast 同源），避免路由两处拼。
+                void navigate({ to: item.url })
+            })
 
             // 移动端卡片只有 342px 宽，antd 默认左右各 24px 内衬太吃宽度；桌面保留默认值。
             // 关闭钮绝对定位，内衬改了要把它的 insetInlineEnd 一起对齐，否则会错位。
@@ -90,7 +96,7 @@ export function ApprovalNotificationHost() {
                 title: (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                         <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {item.title}
+                            {t('chat.tool.waitingForApproval')}
                         </span>
                         <Button
                             variant="ghost"
@@ -139,7 +145,7 @@ export function ApprovalNotificationHost() {
                 onClick: openSession,
             })
         }
-    }, [items, notification, navigate, remove, isMobile, token, closeButtonSize])
+    }, [items, notification, navigate, navigateAfterMenu, remove, isMobile, t, token, closeButtonSize])
 
     return null
 }
