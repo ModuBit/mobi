@@ -14,28 +14,21 @@
  * limitations under the License.
  */
 
-/**
- * 通知权限引导 flag（src 分层治理票 01 自 NotificationPermissionGate 下沉）。
- * 纯模块级状态，归 core/notifications 后 SSEProvider 不再反向依赖 UI 组件。
- *
- * 模块级守卫：同一页面生命周期内只引导一次（刷新后重置）。
- * claim 置位放在 setTimeout 回调内（由 Gate 消费），避免 React StrictMode 双调
- * effect 时被 cleanup 清掉后不再补设。
- */
+/** 通知授权是浏览器站点级选择；跳过后，刷新或换会话不应再打扰。 */
+const DISMISS_KEY = 'mobi:notification-onboarding-dismissed'
+let dismissedInPage = false
 
-let permissionPromptShown = false
-
-/** 重置引导 flag（换号 logout 时调用，让新用户重新获得首次引导）。SPA 内 logout→login 不刷新页面，不重置则新用户不再引导 */
 export function resetPermissionPrompt() {
-    permissionPromptShown = false
+    // 登出只重置内存兜底，不能替用户撤销已经保存的浏览器选择。
+    dismissedInPage = false
 }
 
-/**
- * 原子「查并置位」：未引导过则占位并返回 true（本次应引导），已引导过返回 false（跳过）。
- * 替代 Gate 内直接读写 flag——查与置位在同一步完成，不留给中间态。
- */
-export function claimPermissionPrompt(): boolean {
-    if (permissionPromptShown) return false
-    permissionPromptShown = true
-    return true
+export function isPermissionPromptDismissed(): boolean {
+    if (dismissedInPage) return true
+    try { return localStorage.getItem(DISMISS_KEY) === '1' } catch { return false }
+}
+
+export function dismissPermissionPrompt() {
+    dismissedInPage = true
+    try { localStorage.setItem(DISMISS_KEY, '1') } catch { /* 浏览器禁用存储时仅记本页。 */ }
 }

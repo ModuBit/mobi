@@ -45,6 +45,8 @@ interface EnvironmentBarProps {
     hostLabel?: string
     /** 选中工作区的主目录（只读回显，仅展示用） */
     directoryLabel?: string
+    /** 确认没有工作区时，直接呈现首次选择目录入口。 */
+    firstWorkspace?: boolean
     /** 是否禁用 */
     disabled?: boolean
 }
@@ -81,10 +83,12 @@ export function EnvironmentBar(props: EnvironmentBarProps) {
         onCreateWorkspace,
         hostLabel,
         directoryLabel,
+        firstWorkspace = false,
         disabled = false,
     } = props
     // options 引用稳定：否则 Combobox 内 filteredOptions 的 useMemo 每渲染失效
     const workspaceOptions = useMemo(() => workspaces.map(p => ({ value: p.id, label: p.name })), [workspaces])
+    const chooseFirstFolder = firstWorkspace && onCreateWorkspace
 
     return (
         <div style={{
@@ -98,7 +102,12 @@ export function EnvironmentBar(props: EnvironmentBarProps) {
             marginInline: 'calc(var(--composer-rail, 20px) - 20px)',
             padding: '4px 4px 6px',
         }}>
-            {/* 工作区选择（必选）：机器 + 工作目录由工作区派生 */}
+            {chooseFirstFolder ? (
+                <CreateButton type="button" disabled={disabled} onClick={chooseFirstFolder} style={{ minHeight: 44 }}>
+                    <FolderOpen size={16} aria-hidden="true" />
+                    {t('newSession.chooseFirstFolder')}
+                </CreateButton>
+            ) : (
             <div style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -137,6 +146,7 @@ export function EnvironmentBar(props: EnvironmentBarProps) {
                     )}
                 />
             </div>
+            )}
 
             {/* 派生环境只读回显：机器 + 主目录（选中工作区后展示） */}
             {selectedWorkspaceId && (hostLabel || directoryLabel) && (

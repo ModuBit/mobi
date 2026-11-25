@@ -156,6 +156,16 @@ describe('SessionRow fork 行', () => {
         pinLoading: false,
     }
 
+    it('会话名称是可原生聚焦的链接，更多操作不嵌套在链接里', () => {
+        renderRow(<SessionRow {...baseProps} session={makeSession()} active onDormant={vi.fn()} onDelete={vi.fn()} />)
+        const link = screen.getByRole('link', { name: '父会话 · 分叉' })
+        expect(link).toHaveAttribute('href', '/sessions/fork-1')
+        expect(link).toHaveAttribute('aria-current', 'page')
+        link.focus()
+        expect(link).toHaveFocus()
+        expect(link.contains(screen.getByRole('button', { name: 'common.more' }))).toBe(false)
+    })
+
     it('重命名态 ↔ 正常态切换不因 hooks 数量变化崩溃（hooks 必须全部位于早退之前）', () => {
         const { rerender } = renderRow(
             <SessionRow {...baseProps} isRenaming session={makeSession()} onDelete={vi.fn()} />,

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { useEffect, useRef, type MouseEvent } from 'react'
 import { theme as antTheme } from 'antd'
 import styled from '@emotion/styled'
 import { useUiStore } from '@/core/data/stores/uiStore'
@@ -65,6 +66,41 @@ export function AppSidebar() {
     const sidebarExpanded = useUiStore((s) => s.sidebarExpanded)
     // WCO 模式下 Logo + 收起按钮已上移到 WcoTitleBar，SidebarHeader 不再渲染
     const isWco = useWco()
+    const keyboardOrigins = useRef(new Map<string, HTMLAnchorElement>())
+
+    // 只记从键盘打开会话的历史条目；鼠标切页和普通前进不抢焦点。
+    const rememberKeyboardOrigin = (event: MouseEvent<HTMLElement>) => {
+        if (event.detail !== 0 || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+        const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-session-link]') : null
+        const key = window.history.state?.__TSR_key
+        if (!target || typeof key !== 'string' || target.pathname === window.location.pathname) return
+        const origins = keyboardOrigins.current
+        origins.delete(key)
+        origins.set(key, target)
+        if (origins.size > 32) {
+            const oldest = origins.keys().next().value
+            if (oldest) origins.delete(oldest)
+        }
+    }
+
+    useEffect(() => {
+        if (isMobile || !sidebarExpanded) return
+        let frame = 0
+        const restore = (event: PopStateEvent) => {
+            cancelAnimationFrame(frame)
+            const target = keyboardOrigins.current.get(event.state?.__TSR_key)
+            if (!target) return
+            keyboardOrigins.current.delete(event.state.__TSR_key)
+            frame = requestAnimationFrame(() => {
+                if (target.isConnected && target.getClientRects().length > 0) target.focus({ preventScroll: true })
+            })
+        }
+        window.addEventListener('popstate', restore)
+        return () => {
+            window.removeEventListener('popstate', restore)
+            cancelAnimationFrame(frame)
+        }
+    }, [isMobile, sidebarExpanded])
 
     // 移动端不渲染（使用 Drawer）
     if (isMobile) {
@@ -74,7 +110,8 @@ export function AppSidebar() {
     return (
         // 区域标注：dev-only layout-shift 归因观测器（core/lib/layoutShiftObserver）消费
         <SidebarContainer $token={token} $expanded={sidebarExpanded} data-perf-region="sidebar">
-            <SidebarInner $token={token} $expanded={sidebarExpanded}>
+            <SidebarInner $token={token} $expanded={sidebarExpanded} inert={!sidebarExpanded}
+                onClickCapture={rememberKeyboardOrigin}>
                 {!isWco && <SidebarHeader />}
                 <SidebarNav />
                 <SidebarWorkspaces />

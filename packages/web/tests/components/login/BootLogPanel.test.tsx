@@ -72,11 +72,13 @@ describe('BootLogPanel', () => {
         expect(text).toMatch(/©.*mobi/)
     })
 
-    it('渲染 boot log 启动序列 + 能力树 + online 指示', () => {
+    it('提供明确标识的终端演示，不冒充已连接或展示虚构计数', () => {
         const { container } = render(<BootLogPanel />)
         const text = container.textContent ?? ''
-        // titlebar 在线指示
-        expect(text).toContain('online')
+        expect(text).toContain('login.terminalPreview')
+        expect(text).not.toContain('online')
+        expect(text).not.toMatch(/\d+ (active|paired|loaded)/)
+        expect(text).not.toContain('connection')
         // boot log 启动序列（含 ok 标记）
         expect(text).toContain('initializing mobi daemon')
         expect(text).toContain('loading plugin registry')
@@ -90,8 +92,7 @@ describe('BootLogPanel', () => {
         expect(text).toContain('terminal')
         expect(text).toContain('plugins')
         expect(text).toContain('files')
-        expect(text).toContain('paired')
-        expect(text).toContain('synced')
+        // 只列能力，不称已配对或同步。
         // 历史命令行
         expect(text).toContain('mobi service start')
     })

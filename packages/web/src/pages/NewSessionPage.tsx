@@ -221,7 +221,8 @@ export function NewSessionPage() {
     const { status: daemonStatus, isLoading: isLoadingDaemonStatus } = useDaemonStatus()
     const { spawnSession } = useSpawnSession()
     // 全量工作区（跨机器）：机器由所选工作区派生，不再单独选择
-    const { data: allWorkspaces = [] } = useWorkspaces()
+    const { data: allWorkspaces = [], isPending: isLoadingWorkspaces, isSuccess: workspacesReady } = useWorkspaces()
+    const needsFirstWorkspace = workspacesReady && allWorkspaces.length === 0 && !selectedWorkspaceId
     const initialWorkspace = useMemo(
         () => (initialWorkspaceId ? allWorkspaces.find(p => p.id === initialWorkspaceId) : undefined),
         [allWorkspaces, initialWorkspaceId],
@@ -710,10 +711,11 @@ export function NewSessionPage() {
                         onCreateWorkspace={() => setWorkspaceModalOpen(true)}
                         hostLabel={hostLabel}
                         directoryLabel={directoryLabel}
-                        disabled={false}
+                        firstWorkspace={needsFirstWorkspace}
+                        disabled={isLoadingWorkspaces}
                     />
-                    {/* ChatInput + Dropdowns：position: relative 使下拉定位于输入卡上方 */}
-                    <div style={{ position: 'relative' }}>
+                    {/* 初次只给下一步；编辑器保持挂载以保留已经恢复的草稿。 */}
+                    <div hidden={needsFirstWorkspace} style={{ position: 'relative' }}>
                     {/* 白卡容器：header 内容行 + 输入区 + 参数条共居同一白底圆角卡
                         （原 antd Sender 的 header/content/footer 白卡结构的平移） */}
                     <div className="composer-card" style={{ position: 'relative', zIndex: 1 }}>

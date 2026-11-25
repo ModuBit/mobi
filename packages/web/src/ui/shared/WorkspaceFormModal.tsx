@@ -30,7 +30,15 @@ import { useCreateWorkspace, useUpdateWorkspace } from '@/core/data/hooks/mutati
 import { useDirectoryListing } from '@/core/data/hooks/useDirectoryListing'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import type { Workspace } from '@/core/data/api/types'
-import { isPathWithinHomeDir } from '@/core/utils/path'
+import { basename, isPathWithinHomeDir, normalizeDirectoryPath } from '@/core/utils/path'
+
+/** 只展开宿主主目录缩写，保留输入末尾的 / 供目录补全；服务端仍负责权威校验。 */
+function resolveFolderInput(input: string, homeDir?: string): string {
+    const path = input.trim()
+    if (!homeDir || !/^~(?:\/|$)/.test(path)) return path
+    const home = normalizeDirectoryPath(homeDir)
+    return path === '~' ? home : `${home === '/' ? '' : home}${path.slice(1)}`
+}
 
 /**
  * folders 结构错误码 → i18n key（shared 只出码不出文案，见 WorkspaceFoldersError 注释）；
@@ -66,7 +74,7 @@ function FolderRow({
 }: FolderRowProps) {
     const { t } = useTranslation()
     const isMobile = useIsMobile()
-    const { options, isLoading } = useDirectoryListing(folder.path, homeDir)
+    const { options, isLoading } = useDirectoryListing(resolveFolderInput(folder.path, homeDir), homeDir)
 
     const suggestions = useMemo(() => {
         if (!folder.path.trim() && homeDir) {
@@ -90,6 +98,8 @@ function FolderRow({
                 options={suggestions}
                 onValueChange={onPathChange}
                 placeholder={t('workspace.folderPathPlaceholder')}
+                emptyMessage={t('workspace.noFolderSuggestions')}
+                spellCheck={false}
                 disabled={disabled}
                 loading={isLoading}
                 allowClear={false}
@@ -157,7 +167,8 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
     const nextFolderKey = useCallback(() => ++folderKeyRef.current, [])
 
     // 表单状态
-    const [name, setName] = useState('')
+    // 新建时默认随主目录派生；只有用户改名后才保存显式值。
+    const [nameOverride, setNameOverride] = useState<string | null>(null)
     const [folders, setFolders] = useState<EditableFolder[]>([{ key: 0, path: '', primary: true }])
 
     // 打开时按模式初始化（编辑回填 / 新建重置）——仅在打开/切换编辑对象时执行，
@@ -170,18 +181,23 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
     useEffect(() => {
         if (!open) return
         if (workspace) {
-            setName(workspace.name)
+            setNameOverride(workspace.name)
             setFolders(workspace.folders.map(f => ({ ...f, key: nextFolderKey() })))
             initialFolderKeysRef.current = new Set(workspace.folders.map(folderKey))
         } else {
-            setName('')
+            setNameOverride(null)
             setFolders([{ key: nextFolderKey(), path: '', primary: true }])
             initialFolderKeysRef.current = new Set()
         }
     }, [open, workspace?.id, nextFolderKey])
 
-
-    // 校验：名称 + folders 结构（shared 出错误码）+ home 范围（与创建会话 cwd 同一约束）
+    // 补全、校验及提交都解析同一份输入；保留用户正在键入的原文本。
+    const resolvedFolders = useMemo(() => folders.map(({ path, primary }) => ({
+        path: resolveFolderInput(path, hostHomeDir), primary,
+    })), [folders, hostHomeDir])
+    const primaryPath = resolvedFolders.find(f => f.primary)?.path ?? ''
+    const name = nameOverride ?? (primaryPath ? basename(primaryPath) : '')
+    const isPristine = !isEdit && nameOverride === null && folders.length === 1 && !primaryPath
     const nameError = name.trim() ? null : t('workspace.nameRequired')
     // folders 是否被改动（行级：path 或 primary 任一变化即算——path+primary 联合键）。
     // 存量工作区可能含 home 外 path（早于 daemon 前置校验创建），只拦新改动、放行未动的
@@ -190,21 +206,20 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
         () => {
             const initial = initialFolderKeysRef.current
             return initial.size !== folders.length
-                || folders.some(f => !initial.has(folderKey(f)))
+                || resolvedFolders.some(f => !initial.has(folderKey(f)))
         },
-        [folders],
+        [resolvedFolders],
     )
     const foldersError = useMemo(() => {
-        const code = validateWorkspaceFolders(folders)
+        const code = validateWorkspaceFolders(resolvedFolders)
         if (code) return t(FOLDERS_ERROR_I18N[code])
-        // 机器 homeDir 已知时，改动过的 folder 路径必须在其内（daemon 侧 validateFoldersWithinHomeDir
-        // 是提交后的服务端兜底，这里前置到表单即时反馈；homeDir 缺失时放行，与其语义一致）
+        // 仅提交新路径时才校验主目录边界；未动的存量工作区仍可改名。
         if (hostHomeDir && foldersChanged
-            && folders.some(f => !isPathWithinHomeDir(f.path.trim(), hostHomeDir))) {
+            && resolvedFolders.some(f => !isPathWithinHomeDir(f.path, hostHomeDir))) {
             return t('workspace.folderOutsideHome', { homeDir: hostHomeDir })
         }
         return null
-    }, [folders, hostHomeDir, foldersChanged, t])
+    }, [resolvedFolders, hostHomeDir, foldersChanged, t])
     const isValid = !nameError && !foldersError
 
     const handleAddFolder = useCallback(() => {
@@ -213,22 +228,19 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
 
     const handleOk = async () => {
         if (!isValid || isPending) return
-        // 提交前剥掉行 key（仅前端渲染用，不属于协议字段）
-        const trimmedFolders = folders.map(f => ({ path: f.path.trim(), primary: f.primary }))
         try {
             if (isEdit && workspace) {
                 await updateMutation.mutateAsync({
                     workspaceId: workspace.id,
-                    // folders 未动就不传：daemon 对显式传入的 folders 做全量 home 校验，
-                    // 纯改名不应因存量 path 被拒（与上面行级校验的语义一致）
+                    // 未修改目录时不传，保留只改名称的能力。
                     patch: foldersChanged
-                        ? { name: name.trim(), folders: trimmedFolders }
+                        ? { name: name.trim(), folders: resolvedFolders }
                         : { name: name.trim() },
                 })
             } else {
                 const created = await createMutation.mutateAsync({
                     name: name.trim(),
-                    folders: trimmedFolders,
+                    folders: resolvedFolders,
                 })
                 onCreated?.(created)
             }
@@ -239,18 +251,22 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
         }
     }
 
-    // 表单体两端共享，仅外壳随端别切换
+    const nameField = (
+        <Form.Item label={t('workspace.name')}>
+            <Input
+                aria-label={t('workspace.name')}
+                value={name}
+                onChange={(e) => setNameOverride(e.target.value)}
+                placeholder={t('workspace.namePlaceholder')}
+                disabled={isPending}
+                autoFocus={isEdit}
+            />
+        </Form.Item>
+    )
+    // 从主目录开始；编辑已有工作区时保持原次序。
     const formBody = (
         <Form layout="vertical" requiredMark={false} style={{ marginTop: 16 }}>
-            <Form.Item label={t('workspace.name')}>
-                <Input
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder={t('workspace.namePlaceholder')}
-                    disabled={isPending}
-                    autoFocus
-                />
-            </Form.Item>
+            {isEdit && nameField}
 
             <Form.Item label={<><FolderOutlined style={{ marginRight: 4 }} />{t('workspace.folders')}</>}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -284,12 +300,13 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
                 </div>
             </Form.Item>
 
-            {(nameError || foldersError) && (
+            {!isEdit && nameField}
+            {!isPristine && (foldersError || nameError) && (
                 <Alert
                     type="warning"
                     showIcon
                     icon={<HomeOutlined />}
-                    message={nameError ?? foldersError}
+                    title={foldersError ?? nameError}
                     style={{ marginBottom: 8 }}
                 />
             )}

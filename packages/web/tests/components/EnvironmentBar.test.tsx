@@ -52,6 +52,16 @@ const WORKSPACES = [
 const openMenu = (el: HTMLElement) => fireEvent.focus(el)
 
 describe('EnvironmentBar 工作区即环境', () => {
+    it('工作区确认归空时，不用打开下拉就能选择目录', () => {
+        const onCreateWorkspace = vi.fn()
+        render(
+            <EnvironmentBar workspaces={[]} firstWorkspace selectedWorkspaceId={null} onWorkspaceChange={vi.fn()} onCreateWorkspace={onCreateWorkspace} />,
+        )
+        expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'newSession.chooseFirstFolder' }))
+        expect(onCreateWorkspace).toHaveBeenCalledOnce()
+    })
+
     it('聚焦展开全量工作区；输入按 label 过滤（搜索是明确需求）', () => {
         const onWorkspaceChange = vi.fn()
         render(

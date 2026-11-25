@@ -29,7 +29,7 @@ import { ForkStateBadge } from './ForkStateBadge'
 import { SessionStatusDot } from './SessionStatusDot'
 import type { Session } from '@/core/data/api/types'
 import {
-    SessionItem, SessionName, TimeLabel, SessionActions, ActionButton, RenameRow,
+    SessionItem, SessionLink, SessionName, TimeLabel, SessionActions, ActionButton, RenameRow,
 } from './sidebarWorkspaces.styles'
 
 const { useToken } = antTheme
@@ -132,17 +132,31 @@ export function SessionRow({
             data-glide-active={active || undefined}
             onClick={onClick}
         >
-            <SessionStatusDot session={session} />
-            <AppTooltip title={displayName} mouseEnterDelay={0.5} placement="right">
-                <SessionName $inactive={inactive}>{displayName}</SessionName>
-            </AppTooltip>
-            {(forkState.isPendingActivation || forkState.isActivationFailed) && (
-                <ForkStateBadge
-                    variant={forkState.isActivationFailed ? 'error' : 'pending'}
-                    errorText={forkState.errorText}
-                />
-            )}
-            {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
+            <SessionLink
+                href={`/sessions/${encodeURIComponent(session.id)}`}
+                aria-label={displayName}
+                aria-current={active ? 'page' : undefined}
+                data-session-link
+                onClick={(e) => {
+                    // 原生链接仍支持在新标签打开；普通点击和 Enter 走 SPA。
+                    e.stopPropagation()
+                    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+                    e.preventDefault()
+                    onClick()
+                }}
+            >
+                <SessionStatusDot session={session} />
+                <AppTooltip title={displayName} mouseEnterDelay={0.5} placement="right">
+                    <SessionName $inactive={inactive}>{displayName}</SessionName>
+                </AppTooltip>
+                {(forkState.isPendingActivation || forkState.isActivationFailed) && (
+                    <ForkStateBadge
+                        variant={forkState.isActivationFailed ? 'error' : 'pending'}
+                        errorText={forkState.errorText}
+                    />
+                )}
+                {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
+            </SessionLink>
             <TimeLabel $token={token} className="session-time">{relativeTime}</TimeLabel>
             <SessionActions className="session-actions">
                 {/* 次要按钮（重命名 / 置顶）：仍按 hover 显隐；「更多」是菜单锚点必须常驻，
@@ -161,7 +175,7 @@ export function SessionRow({
                 </ActionButton>
                 <DropdownMenu
                     trigger={
-                        <ActionButton $token={token} title={t('common.more')} onClick={(e) => e.stopPropagation()}>
+                        <ActionButton $token={token} aria-label={t('common.more')} title={t('common.more')} onClick={(e) => e.stopPropagation()}>
                             <MoreOutlined style={{ fontSize: 11 }} />
                         </ActionButton>
                     }

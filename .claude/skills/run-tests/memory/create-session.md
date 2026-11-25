@@ -3,7 +3,7 @@ name: create-session
 description: 创建会话 — 项目即环境（可搜索下拉选项目 / 下拉底部新建项目 / 发消息即建 / 权限模式显式选 auto）
 metadata:
   type: recipe
-  last_verified: 2026-09-06
+  last_verified: 2026-11-25
 ---
 
 # 创建会话（项目即环境）
@@ -32,8 +32,7 @@ metadata:
 
 ## 无项目时
 
-下拉底部固定「+ New Project」按钮 → 打开新建项目 Modal → 创建完成后**自动回填选中**
-（无需手动再选），机器/目录随项目派生。见 [[create-project]]。
+空白实例在 PC 和 Mobile 都直接显示「选择项目文件夹并开始」；点开表单，输入主目录后提交，即**自动选中**并显示消息框。已有工作区时仍可从下拉底部新建。见 [[create-project]]。
 
 ## URL 预选
 

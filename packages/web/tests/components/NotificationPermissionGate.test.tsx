@@ -29,12 +29,12 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-async function renderGate() {
+async function renderGate(eligible = true) {
     const { NotificationPermissionGate } = await import('@/features/layout/NotificationPermissionGate')
     return render(
         <ConfigProvider>
             <AntdApp>
-                <NotificationPermissionGate />
+                <NotificationPermissionGate eligible={eligible} />
             </AntdApp>
         </ConfigProvider>
     )
@@ -48,49 +48,40 @@ describe('NotificationPermissionGate', () => {
     })
     afterEach(() => {
         vi.useRealTimers()
-        // antd notification 渲染到全局 body portal，必须 cleanup 清理，否则跨用例残留污染
         cleanup()
+        localStorage.removeItem('mobi:notification-onboarding-dismissed')
         vi.unstubAllGlobals()
     })
 
-    it('permission=default → 2s 后弹授权引导', async () => {
+    it('未完成回复时不提示，等待也不会弹出引导', async () => {
         vi.stubGlobal('Notification', { permission: 'default' })
-        await renderGate()
-        // 未到 2s 不弹
+        await renderGate(false)
+        act(() => { vi.advanceTimersByTime(10_000) })
         expect(screen.queryByText('notification.permissionRequest')).not.toBeInTheDocument()
-        act(() => {
-            vi.advanceTimersByTime(2000)
-        })
+    })
+
+    it('完成回复后在当前页面就地解释，不自动请求授权；跳过后刷新也不再提示', async () => {
+        vi.stubGlobal('Notification', { permission: 'default' })
+        const { unmount } = await renderGate()
         expect(screen.getByText('notification.permissionRequest')).toBeInTheDocument()
+        expect(mockEnable).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'notification.permissionLater' }))
+        unmount()
+        vi.resetModules()
+        await renderGate()
+        expect(screen.queryByText('notification.permissionRequest')).not.toBeInTheDocument()
     })
 
     it('点击授权按钮触发 enable（授权 + 订阅，而非仅 requestPermission）', async () => {
         vi.stubGlobal('Notification', { permission: 'default' })
         await renderGate()
-        act(() => {
-            vi.advanceTimersByTime(2000)
-        })
-        act(() => {
-            fireEvent.click(screen.getByText('notification.permissionRequestBtn'))
-        })
-        expect(mockEnable).toHaveBeenCalled()
+        fireEvent.click(screen.getByRole('button', { name: 'notification.permissionRequestBtn' }))
+        expect(mockEnable).toHaveBeenCalledOnce()
     })
 
-    it('permission=denied → 弹引导去浏览器设置', async () => {
-        vi.stubGlobal('Notification', { permission: 'denied' })
+    it.each(['denied', 'granted'])('permission=%s 时不打扰，设置页仍可管理', async (permission) => {
+        vi.stubGlobal('Notification', { permission })
         await renderGate()
-        act(() => {
-            vi.advanceTimersByTime(2000)
-        })
-        expect(screen.getByText('notification.permissionGuide')).toBeInTheDocument()
-    })
-
-    it('permission=granted → 不弹任何引导', async () => {
-        vi.stubGlobal('Notification', { permission: 'granted' })
-        await renderGate()
-        act(() => {
-            vi.advanceTimersByTime(2000)
-        })
         expect(screen.queryByText('notification.permissionRequest')).not.toBeInTheDocument()
         expect(screen.queryByText('notification.permissionGuide')).not.toBeInTheDocument()
     })

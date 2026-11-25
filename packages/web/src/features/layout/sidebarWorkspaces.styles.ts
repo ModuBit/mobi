@@ -217,13 +217,30 @@ export const SessionItem = styled.div<{
     /* 菜单打开期间保持行内展开态：鼠标移向 portal 菜单会离开行，判据取触发器自身的
        data-state（Radix 置 open）比受控 open state 更贴近事实，行也不必持有菜单状态 */
     &:hover .session-action-secondary,
+    &:focus-within .session-action-secondary,
     &:has(.session-actions [data-state='open']) .session-action-secondary {
         display: inline-flex;
     }
-    /* hover 时隐藏时间 */
-    &:hover .session-time {
+    /* 展露操作时给操作组腾出时间戳的空间。 */
+    &:hover .session-time,
+    &:focus-within .session-time {
         display: none;
     }
+`
+
+/** 会话正文是独立链接；右侧命令按钮不属于导航。 */
+export const SessionLink = styled.a`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+    align-self: stretch;
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--radius-icon);
+    &:hover { color: inherit; }
+    &:focus-visible { outline: 2px solid var(--mobi-ink); outline-offset: -2px; }
 `
 
 // 会话名称

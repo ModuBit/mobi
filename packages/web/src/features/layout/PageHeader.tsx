@@ -18,6 +18,7 @@ import type { ReactNode } from 'react'
 import { Layout } from 'antd'
 import styled from '@emotion/styled'
 import { shouldNotForwardDollarProps } from '@/core/lib/styledUtils'
+import { EDGE_WIDTH } from '@/ui/base/interactive/shouldTriggerSwipe'
 
 /**
  * 页面头部左侧区域
@@ -47,11 +48,13 @@ export const PAGE_HEADER_HEIGHT = 48
 
 const StyledHeader = styled(Layout.Header, {
     shouldForwardProp: shouldNotForwardDollarProps,
-})<{ $bg: string }>`
+})<{ $bg: string; $edgeSwipe: boolean }>`
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 0 16px;
+    /* 留出左缘手势抑制条的独占区域，不让菜单触区依赖合成点击穿透。 */
+    padding-left: ${p => p.$edgeSwipe ? `${EDGE_WIDTH}px` : '16px'};
     /* 移动端 PWA standalone 顶部贴状态栏，避让刘海区域；桌面（env=0）不影响 */
     @media (hover: none) and (pointer: coarse) {
         padding-top: max(0px, env(safe-area-inset-top));
@@ -66,14 +69,15 @@ const StyledHeader = styled(Layout.Header, {
 interface PageHeaderProps {
     left?: ReactNode
     right?: ReactNode
+    edgeSwipe?: boolean
 }
 
 /**
  * 统一的页面头部组件，基于 antd Layout.Header
  */
-export function PageHeader({ left, right }: PageHeaderProps) {
+export function PageHeader({ left, right, edgeSwipe = false }: PageHeaderProps) {
     return (
-        <StyledHeader $bg="transparent">
+        <StyledHeader $bg="transparent" $edgeSwipe={edgeSwipe}>
             <HeaderLeft>{left}</HeaderLeft>
             {right && <HeaderRight>{right}</HeaderRight>}
         </StyledHeader>

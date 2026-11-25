@@ -38,10 +38,6 @@ const RUNTIME_INTERVAL = 2600
 const REACH_INTERVAL = 2200
 const CMD_INTERVAL = 3000
 const TAGLINE_INTERVAL = 4200
-/** connection 进度条：8 格纯 CSS 扫动（无 JS tick，不触发组件重渲染） */
-const BAR_TOTAL = 8
-const BAR_SWEEP_PERIOD = 2.64 // 秒，8 格按 idx 错开 delay 形成往返扫动波
-
 const blink = keyframes`50% { opacity: 0; }`
 
 /**
@@ -69,12 +65,6 @@ const TERMINAL = {
 const fade = keyframes`
     from { opacity: 0; transform: translateY(-2px); }
     to { opacity: 1; transform: translateY(0); }
-`
-
-/** 进度条单格扫动（亮峰经过时变绿） */
-const barSweep = keyframes`
-    0%, 100% { color: ${TERMINAL.lineStrong}; }
-    50% { color: var(--mobi-stage-success); }
 `
 
 /** 左侧终端面板：neofetch 风仪表盘，替换原 BrandPanel，仅 PC 显示 */
@@ -154,23 +144,11 @@ const Title = styled.span`
     }
 `
 
-/** 标题栏右侧在线指示 */
 const TbRight = styled.span`
     margin-left: auto;
-    font-size: 10px;
-    color: ${TERMINAL.inkDim};
-    display: flex;
-    align-items: center;
-    gap: 5px;
+    font-size: 11px;
+    color: var(--mobi-stage-ink-secondary);
     letter-spacing: 0.04em;
-`
-
-const TbDot = styled.span`
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--mobi-stage-success);
-    box-shadow: 0 0 6px color-mix(in srgb, var(--mobi-stage-success) 60%, transparent);
 `
 
 const Body = styled.div`
@@ -374,17 +352,6 @@ const TreeName = styled.span`
     color: var(--mobi-stage-success);
 `
 
-const TreeFill = styled.span`
-    flex: 1;
-    border-bottom: 1px dotted ${TERMINAL.lineStrong};
-    transform: translateY(-3px);
-    margin: 0 4px;
-`
-
-const TreeVal = styled.span`
-    color: var(--mobi-stage-ink-secondary);
-`
-
 /** 底栏：进度条 + 历史命令 + 系统信息 + prompt（固定常驻，不随内容滚动） */
 const Status = styled.div`
     display: flex;
@@ -395,39 +362,6 @@ const Status = styled.div`
     background: rgba(0, 0, 0, 0.18);
     position: relative;
     z-index: 1;
-`
-
-const Progress = styled.div`
-    font-size: 11px;
-    color: var(--mobi-stage-ink-tertiary);
-    display: flex;
-    align-items: center;
-    gap: 8px;
-`
-
-/** 进度条容器：8 格 █，纯 CSS 扫动（reduced-motion 下前 2 格静态亮） */
-const Bar = styled.span`
-    display: inline-flex;
-    gap: 1px;
-    letter-spacing: 0;
-
-    /* reduced-motion：定格前 2 格亮（静态连接指示） */
-    @media (prefers-reduced-motion: reduce) {
-        & > span:nth-child(-n + 2) {
-            color: var(--mobi-stage-success);
-        }
-    }
-`
-
-const BarCell = styled.span<{ $idx: number }>`
-    color: ${TERMINAL.lineStrong};
-    animation: ${barSweep} ${BAR_SWEEP_PERIOD}s linear infinite;
-    /* 8 格按 idx 错开 delay，形成从左到右的扫动波 */
-    animation-delay: ${({ $idx }) => $idx * (BAR_SWEEP_PERIOD / BAR_TOTAL)}s;
-
-    @media (prefers-reduced-motion: reduce) {
-        animation: none;
-    }
 `
 
 /** 历史命令行（淡化，营造曾执行过的终端感） */
@@ -483,9 +417,9 @@ const Foot = styled.div`
 /** boot log 启动序列（逐行打字机滚出，终端启动感） */
 const BOOT_LOG: { msg: string }[] = [
     { msg: 'initializing mobi daemon' },
-    { msg: 'loading plugin registry (24)' },
+    { msg: 'loading plugin registry' },
     { msg: 'mounting workspace' },
-    { msg: 'pairing devices (3)' },
+    { msg: 'pairing devices' },
     { msg: 'establishing secure tunnel' },
     { msg: 'warming context cache' },
 ]
@@ -500,18 +434,8 @@ export function BootLogPanel() {
     const device = useRotation(DEVICES, REACH_INTERVAL)
     const cmd = useRotation(COMMANDS, CMD_INTERVAL)
     const taglineKey = useRotation(TAGLINE_KEYS, TAGLINE_INTERVAL)
-    // workspace 数字行小幅波动（terminal / files 状态词固定）
-    const sessionsVal = useRotation(['3 active', '4 active', '2 active'], 2500)
-    const devicesVal = useRotation(['2 paired', '3 paired', '1 paired'], 2900)
-    const pluginsVal = useRotation(['24 loaded', '26 loaded', '23 loaded'], 2300)
-    // workspace 能力树：name 顺序固定，val 数字行轮播 / terminal·files 状态词固定
-    const treeRows = [
-        { name: 'sessions', val: sessionsVal },
-        { name: 'devices', val: devicesVal },
-        { name: 'terminal', val: 'live' },
-        { name: 'plugins', val: pluginsVal },
-        { name: 'files', val: 'synced' },
-    ]
+    // 能力树是产品介绍，不展示虚构的会话、配对或插件计数。
+    const treeRows = ['sessions', 'devices', 'terminal', 'plugins', 'files']
 
     // 打字机驱动 feature（hero / boot log / 状态行各自由 hook 驱动）
     const lines = useMemo<BootLine[]>(
@@ -587,10 +511,7 @@ export function BootLogPanel() {
                 <Title>
                     <b>mobi</b> — boot sequence
                 </Title>
-                <TbRight>
-                    <TbDot />
-                    online
-                </TbRight>
+                <TbRight>{t('login.terminalPreview')}</TbRight>
             </Titlebar>
             <Body>
                 <Hero>
@@ -646,31 +567,16 @@ export function BootLogPanel() {
 
                 <Sep>{'workspace'}</Sep>
                 <Block>
-                    {treeRows.map(({ name, val }, i) => (
+                    {treeRows.map((name, i) => (
                         <TreeRow key={name}>
                             <TreeBranch>{i === treeRows.length - 1 ? '└──' : '├──'}</TreeBranch>
                             <TreeName>{name}/</TreeName>
-                            <TreeFill />
-                            <TreeVal>
-                                <FadeText key={`${name}-${val}`}>{val}</FadeText>
-                            </TreeVal>
                         </TreeRow>
                     ))}
                 </Block>
             </Body>
 
             <Status>
-                <Progress>
-                    connection{' '}
-                    <Bar>
-                        {Array.from({ length: BAR_TOTAL }, (_, i) => (
-                            <BarCell key={i} $idx={i}>
-                                █
-                            </BarCell>
-                        ))}
-                    </Bar>{' '}
-                    idle
-                </Progress>
                 <CmdLine>
                     <CmdDollar>$</CmdDollar> <FadeText key={cmd}>{cmd}</FadeText>
                 </CmdLine>

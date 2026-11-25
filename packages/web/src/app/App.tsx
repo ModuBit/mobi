@@ -23,7 +23,6 @@ import { setUnauthorizedHandler, createApiClient, useMobiApi } from '@/core/data
 import { ErrorBoundary } from '@/ui/base/layout/ErrorBoundary'
 import { prefetchRouteChunks } from '@/app/routeChunks'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
-import { NotificationPermissionGate } from '@/features/layout/NotificationPermissionGate'
 import { ensureKeyboardViewportWatchers } from '@/features/chat/useKeyboardViewport'
 
 export function App() {
@@ -103,8 +102,6 @@ export function App() {
     return (
         <ErrorBoundary>
             <SSEProvider>
-                {/* 通知权限引导：全局横切 UI，由组装层挂载（分层治理票 01，原在 SSEProvider 内） */}
-                {authenticated && <NotificationPermissionGate />}
                 {/* root 级懒加载兜底：只接 MainLayout/LoginPage 自身 chunk 的 suspend。
                     页面级 chunk 由 MainLayout 内容区的内层 Suspense 兜——跳转时布局不动 */}
                 <Suspense fallback={<RouteLoadingFallback />}>

@@ -3,7 +3,7 @@ name: create-project
 description: 工作区（原「项目」，2026-09-28 更名）— 建工作区 / 工作区内新建会话 / 归入工作区往返 / 编辑 folders / 删工作区 的 UI 操作
 metadata:
   type: recipe
-  last_verified: 2026-09-28
+  last_verified: 2026-11-25
 ---
 
 # 工作区 UI 操作（2026-09-28「项目」→「工作区」全量更名后验证）
@@ -12,18 +12,17 @@ metadata:
 入口按钮多为 **hover 才显示**（CSS），CDP `click`/`hover` 工具常超时——用 `evaluate_script`
 定位按钮 `.click()`（点 UI 按钮不算绕过）。
 
-## 建工作区（新建工作区对话框）—— 两处入口
+## 建工作区（新建工作区对话框）
 
 1. 侧边栏「工作区」分区标题行 `button[title="新建工作区"]`（hover 显示，evaluate click）
-2. **新建会话页工作区下拉底部「+ 新建工作区」**（2026-08-14 起，`popupRender` footer）——
-   创建完成后自动回填选中，机器/目录随工作区派生，直接发消息即可
+2. 新建会话页：没有工作区时直接点「选择项目文件夹并开始」；已有工作区时打开下拉，点底部「+ 新建工作区」。这两个入口创建后都自动回填选中，直接发消息即可。
 
-对话框操作（两处入口相同，PC Modal / 移动端底部 Drawer）：
+对话框操作（PC 居中 / 移动端底部）：
 
-1. 填名称：click + `type_text`
-2. folder 行：click combobox（**必须用 take_snapshot 拿 uid 再 click**，evaluate 点 `[role=combobox]` div 不聚焦内部 input，type_text 落空）→ `type_text` 全路径 → **不要按 Escape**（见坑）
-3. 加第二个 folder：点 "Add folder"，新行同样 snapshot-uid click 后输入
-4. 提交按钮变 enabled 后 click
+1. 用 `take_snapshot` 拿文件夹 combobox 的 uid，click 后 `type_text` 输入绝对路径或 `~/…`。不要用 Escape 收起补全。
+2. 工作区名默认取主目录末段；无需手填，想改名才编辑名称。
+3. 加第二个文件夹：点「添加文件夹」，新行同样用 snapshot uid 点入后输入。
+4. 提交按钮启用后点击。
 
 注意：**环境只有一台机器时 Machine 选择器整行省略**（自动选中，2026-08-19 实测），不必找机器下拉。
 
@@ -48,7 +47,7 @@ metadata:
 - **播种数据必须带 `metadata.machineId`（2026-08-25 踩过）** — 用 store 脚本造会话时 metadata 缺 machineId，「归入工作区」弹窗按会话机器过滤工作区，会显示「该机器暂无工作区」。播种 metadata 里加 `machineId: 'm-e2e'`（与工作区 machineId 一致）即可；改完须刷新页面（弹窗读的是 Web 缓存里的 session）
 - **Escape 关掉整个 modal** — 新建工作区对话框内按 Escape（想取消 autocompletion）会把对话框直接关闭，已填内容全丢。folder 路径输完直接进行下一步，不按 Enter 也不按 Escape
 - **folder 路径必须在机器主目录内**（hub 校验）— `/tmp/xxx` 会被拒（"Folder path must be within the machine home directory (/Users/…)"），用 `~/workspace/demo` 等 home 下路径
-- **folder combobox 输错无法全选重输** — Ctrl+A / Meta+A 在该 combobox 都不生效（Ctrl+A 跳行首，输入变追加），Remove 按钮单行时 disabled；输错了直接 Escape 关 modal 重开重填最快
+- **folder combobox 路径改错** — Ctrl+A / Meta+A 在该 combobox 不可靠；聚焦后按 `End` → `Shift+Home`，可用只读探针确认 `selectionStart=0`、`selectionEnd=value.length`，再 `type_text` 覆盖。PC Chrome E2E 实测此法成功；`~/…` 按宿主主目录展开，服务器仍校验目录边界。不要用 Escape 重来，以免丢掉已填内容。
 - **evaluate 点 combobox 不聚焦** — 见上；用 a11y uid click
 - **fill_form 灌 folder combobox 会崩整页（2026-08-17 踩坑）** — `fill_form` 对 New Project 对话框的 FolderRow AutoComplete 程序化赋值触发 "Maximum update depth exceeded"（Select 组件 setState 循环），整个 app 崩到 error boundary。恢复：重新 navigate 到 /sessions/new 重填。folder 输入**必须** click（snapshot uid）+ `type_text`，禁 `fill`/`fill_form`
 - **hover 条件渲染按钮 CDP 工具点不到** — 工作区组「+」、行内 more、Assign 按钮都是 hover 显示；dispatch 合成 mouseover 不触发 CSS :hover，直接 evaluate `.click()` 即可

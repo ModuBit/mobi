@@ -109,7 +109,7 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
                 <AppTooltip title={t('session.inspector.expand')}>
                     <IconButton
                         icon={<PanelRight size={16} />}
-                        size={24}
+                        size={isMobile ? 44 : 24}
                         aria-label={t('session.inspector.expand')}
                         onClick={() => setExpanded(sessionId, true)}
                     />
@@ -128,7 +128,7 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
 
     return (
         <Layout style={{ height: '100%' }}>
-            <PageHeader left={headerLeft} right={headerRight} />
+            <PageHeader left={headerLeft} right={headerRight} edgeSwipe={isMobile} />
 
             {/* 实时系统提示横幅（02 票）：warning informational 的 SSE 到达提示，纯内存态刷新即消失 */}
             <LiveSystemNoticeBar sessionId={sessionId} />

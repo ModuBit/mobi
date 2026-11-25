@@ -251,6 +251,26 @@ describe('WorkspaceFormModal（新建 + onCreated 回填）', () => {
         expect(updateMutateAsync).not.toHaveBeenCalled()
     })
 
+    it('先填目录即可生成名称，并以宿主绝对路径创建工作区', async () => {
+        renderModal()
+        const folder = await screen.findByRole('combobox', { name: 'workspace.folders' })
+        expect(screen.queryByText('workspace.nameRequired')).not.toBeInTheDocument()
+        expect(screen.queryByText('workspace.folderPathRequired')).not.toBeInTheDocument()
+        expect(okButton()).toBeDisabled()
+
+        const name = screen.getByPlaceholderText('workspace.namePlaceholder')
+        fireEvent.change(folder, { target: { value: '~/first/' } })
+        expect(name).toHaveValue('first')
+        fireEvent.change(name, { target: { value: '自定义名称' } })
+        fireEvent.change(folder, { target: { value: '~/second' } })
+        expect(name).toHaveValue('自定义名称')
+        fireEvent.click(okButton())
+
+        await waitFor(() => expect(createMutateAsync).toHaveBeenCalledWith({
+            name: '自定义名称', folders: [{ path: '/home/u/second', primary: true }],
+        }))
+    })
+
     it('home 外路径门禁：提示须位于宿主主目录内 + 提交禁用（与创建会话 cwd 同一约束）', async () => {
         renderModal(makeWorkspace())
 

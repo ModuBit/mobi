@@ -417,7 +417,7 @@ function InspectorChrome({
                 )
             )}
             <AppTooltip title={t('session.inspector.collapse')}>
-                <IconButton icon={<PanelRightClose size={16} />} size={28} aria-label={t('session.inspector.collapse')} onClick={onCollapse} />
+                <IconButton icon={<PanelRightClose size={16} />} size={isMobile ? 44 : 28} aria-label={t('session.inspector.collapse')} onClick={onCollapse} />
             </AppTooltip>
         </div>
     )

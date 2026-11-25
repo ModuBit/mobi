@@ -37,8 +37,9 @@ import styled from '@emotion/styled'
 const { useToken } = antTheme
 
 const MenuButton = styled.button<{ $token: ReturnType<typeof useToken>['token'] }>`
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -47,7 +48,7 @@ const MenuButton = styled.button<{ $token: ReturnType<typeof useToken>['token'] 
     color: ${props => props.$token.colorText};
     border-radius: var(--radius-icon);
     cursor: pointer;
-    transition: all 0.2s;
+    transition: background-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard);
 
     @media (hover: hover) {
         &:hover {

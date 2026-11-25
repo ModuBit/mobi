@@ -43,6 +43,7 @@ import { BubbleListChat, type BubbleListChatHandle, type ChatBubbleItem } from '
 import type { ChatReadingPosition } from '@/features/chat/useChatViewport'
 import { reconcileBubbleItems, type BubbleItemsCache } from '@/features/chat/reconcileBubbleItems'
 import { filterBlocksForPagination } from '@/features/chat/filterBlocksForPagination'
+import { NotificationPermissionGate } from '@/features/layout/NotificationPermissionGate'
 import { ChatComposer, type ChatComposerHandle } from '@/pages/session/ChatComposer'
 import { UiSendProvider } from '@/ui/openui/actionContext'
 import { useOpenUIActionLifecycle } from '@/ui/openui/useOpenUIActionLifecycle'
@@ -413,6 +414,12 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         prevByIdRef.current = byId
         return { ...raw, blocks, byId }
     }, [messages, session?.agentState])
+
+    const hasCompletedReply = useMemo(() => rawBlocks.some(block => {
+        if (block.kind !== 'agent-event' || block.event.type !== 'turn-result' || block.event.error) return false
+        const { numTurns } = block.event
+        return typeof numTurns === 'number' && numTurns > 0
+    }), [rawBlocks])
 
     // 同步 chatBlocks byId 到 store，供 ComposerInfoPanel 查找 block
     useEffect(() => {
@@ -1800,6 +1807,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         {/* composer stacking（z 102）高于画板浮层（z 101）：开合为滑沉消隐（不发生
             穿越位移），z 序只为维持 stacking 阶梯（见 sketchLayout）；全屏形态浮层升 103 */}
         <div style={{ position: 'relative', zIndex: SKETCH_Z_COMPOSER }}>
+            <NotificationPermissionGate eligible={hasFetchedLatest && hasCompletedReply} />
             <ChatComposer
                 ref={composerHandleRef}
                 onQuoteLocate={handleQuoteLocate}

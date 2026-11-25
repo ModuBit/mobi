@@ -14,71 +14,57 @@
  * limitations under the License.
  */
 
-import { useEffect } from 'react'
-import { App } from 'antd'
+import { useState } from 'react'
+import styled from '@emotion/styled'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { useTranslation } from 'react-i18next'
 import { useNotificationSetup } from '@/core/data/hooks/useNotificationSetup'
-import { claimPermissionPrompt } from '@/core/notifications/permissionPrompt'
+import { dismissPermissionPrompt, isPermissionPromptDismissed } from '@/core/notifications/permissionPrompt'
 
-/**
- * 首次通知权限引导。
- *
- * 页面加载 2s 后检查 Notification.permission：
- * - default：弹带「允许」按钮的引导，点击调用 enable()（授权 + 订阅 push，而非仅 requestPermission）。
- * - denied：弹引导提示用户去浏览器站点设置开启。
- * - granted：什么都不做。
- *
- * 渲染 null（纯副作用组件）。由 App 组装层在 token 存在时挂载（分层治理票 01
- * 起不再由 SSEProvider 挂载），将权限引导逻辑收敛到此，使其可独立测试；
- * 引导 flag（一次性守卫 + 换号重置）在 core/notifications/permissionPrompt。
- */
-export function NotificationPermissionGate() {
-    const { notification } = App.useApp()
+const Prompt = styled.aside`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    padding: 4px 8px;
+    margin: 0 8px;
+    border-radius: var(--radius-control);
+    background: var(--mobi-hover);
+    color: var(--mobi-ink-secondary);
+    font-size: var(--text-sm);
+    line-height: 1.45;
+
+    strong { color: var(--mobi-ink); }
+`
+
+/** 先让用户看到一次真实回复，再就地解释权限用途，不遮挡导航或发出原生弹窗。 */
+export function NotificationPermissionGate({ eligible }: { eligible: boolean }) {
+    const [dismissed, setDismissed] = useState(isPermissionPromptDismissed)
+    if (!eligible || dismissed || typeof Notification === 'undefined' || Notification.permission !== 'default') return null
+
+    return <PermissionOffer onDismiss={() => {
+        dismissPermissionPrompt()
+        setDismissed(true)
+    }} />
+}
+
+function PermissionOffer({ onDismiss }: { onDismiss: () => void }) {
     const { t } = useTranslation()
-    const { enable } = useNotificationSetup('')
+    const { permission, enable } = useNotificationSetup('')
+    if (permission !== 'default') return null
 
-    useEffect(() => {
-        if (typeof Notification === 'undefined') return
-
-        const timerId = setTimeout(() => {
-            if (!claimPermissionPrompt()) return
-
-            if (Notification.permission === 'default') {
-                // 需要用户手势触发浏览器授权弹窗，用带按钮的页面通知承载
-                notification.info({
-                    key: 'notification-permission-request',
-                    title: t('notification.permissionRequest'),
-                    description: t('notification.permissionRequestDesc'),
-                    duration: 0,
-                    actions: [
-                        <Button
-                            key="allow"
-                            variant="primary"
-                            size="sm"
-                            onClick={() => {
-                                // enable 内部：default → requestPermission → granted → pushManager.subscribe → 上报
-                                // 即「授权即订阅」，避免授权后忘了订阅导致 Web Push 链路空转
-                                void enable()
-                                notification.destroy('notification-permission-request')
-                            }}
-                        >
-                            {t('notification.permissionRequestBtn')}
-                        </Button>,
-                    ],
-                })
-            } else if (Notification.permission === 'denied') {
-                notification.info({
-                    key: 'notification-permission-guide',
-                    title: t('notification.permissionGuide'),
-                    description: t('notification.permissionGuideDesc'),
-                    duration: 10,
-                })
-            }
-        }, 2000)
-
-        return () => clearTimeout(timerId)
-    }, [notification, t, enable])
-
-    return null
+    return (
+        <Prompt aria-label={t('notification.permissionRequest')}>
+            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                <strong>{t('notification.permissionRequest')}</strong>{' '}
+                {t('notification.permissionRequestDesc')}
+            </div>
+            <div style={{ display: 'flex', gap: 4, marginInlineStart: 'auto' }}>
+                <Button variant="ghost" size="sm" onClick={onDismiss}>{t('notification.permissionLater')}</Button>
+                <Button variant="secondary" size="sm" onClick={() => { void enable(); onDismiss() }}>
+                    {t('notification.permissionRequestBtn')}
+                </Button>
+            </div>
+        </Prompt>
+    )
 }
