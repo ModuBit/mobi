@@ -58,6 +58,7 @@ import { actionStateKey, type OpenUIActionPhase } from './actionState'
 import { resolveMergedSnapshotInjection } from './snapshotInjection'
 import { resolveActionBindings, EMPTY_BINDINGS } from './bindingParser'
 import { mobiLibrary, takeClickedActionStatementId } from './mobiLibrary'
+import { OpenUIFocusBoundary } from './modal'
 
 export interface OpenUIRendererProps {
     /** fence 内的 OpenUI Lang 源码 */
@@ -194,7 +195,7 @@ export default function OpenUIRenderer({ code, streaming, fenceIndex }: OpenUIRe
     }, [anchor, phasesByVar, snapshotInjection])
 
     return (
-        <div className="openui-block">
+        <OpenUIFocusBoundary>
             <ThemeProvider mode={mode} lightTheme={OPENUI_LIGHT_THEME} darkTheme={OPENUI_DARK_THEME}>
                 <Renderer
                     response={code}
@@ -224,6 +225,6 @@ export default function OpenUIRenderer({ code, streaming, fenceIndex }: OpenUIRe
                     }
                 />
             )}
-        </div>
+        </OpenUIFocusBoundary>
     )
 }

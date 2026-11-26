@@ -24,7 +24,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 
 import { streamingDisplayState } from '../helpers/streamingContentMock'
@@ -46,15 +46,21 @@ nameField = FormControl("Name", Input("name", "Your name", "text"))
 msgField = FormControl("Message", TextArea("message", "Tell us more...", 4))
 btns = Buttons([Button("Submit", Action([@ToAssistant("Submit")]), "primary")])`
 
+const MODAL_SAMPLE = `root = Stack([first, second, modal])
+$open = false
+first = Button("Open from first", Action([@Set($open, true)]))
+second = Button("Open from second", Action([@Set($open, true)]))
+modal = Modal("Review", $open, [Form("inside", Buttons([Button("Close review", Action([@Set($open, false)]))]), [FormControl("Details", TextArea("details", "More information", 3), "Optional details")])])`
+
 const fenced = (body: string) => '```openui\n' + body + '\n```'
 
 /** 渲染带 provider 的 fenced 表单，返回 sendMessage spy */
-function renderWithProvider(streaming = false) {
+function renderWithProvider(streaming = false, code = FORM_SAMPLE) {
     const sendMessage = vi.fn()
-    streamingDisplayState.current = fenced(FORM_SAMPLE)
+    streamingDisplayState.current = fenced(code)
     render(
         <UiSendProvider sendMessage={sendMessage}>
-            <Markdown content={fenced(FORM_SAMPLE)} streaming={streaming} />
+            <Markdown content={fenced(code)} streaming={streaming} />
         </UiSendProvider>,
     )
     return sendMessage
@@ -88,6 +94,25 @@ describe('回路②：openui Button → send-message 回灌', () => {
         expect(text).toContain('林墨墨')
     })
 
+    it('操作按钮不触发浏览器原生表单提交', async () => {
+        renderWithProvider()
+        await ready()
+        expect(screen.getByRole('button', { name: 'Submit' })).toHaveAttribute('type', 'button')
+    })
+
+    it('继续使用必填校验：先拦截空表单，填完后再发送', async () => {
+        const sendMessage = renderWithProvider(false, FORM_SAMPLE.replace('"Your name", "text"', '"Your name", "text", {required: true}'))
+        await ready()
+        const submit = screen.getByRole('button', { name: 'Submit' })
+
+        fireEvent.click(submit)
+        expect(sendMessage).not.toHaveBeenCalled()
+
+        fireEvent.change(screen.getByPlaceholderText('Your name'), { target: { value: '测试名称' } })
+        fireEvent.click(submit)
+        expect(sendMessage).toHaveBeenCalledTimes(1)
+    })
+
     it('流式期间点击 → 不发送（块自身未封口）', async () => {
         const sendMessage = vi.fn()
         render(
@@ -116,6 +141,39 @@ describe('回路②：openui Button → send-message 回灌', () => {
         await ready()
 
         expect(sendMessage).not.toHaveBeenCalled()
+    })
+})
+
+describe('文字表单和弹层的可访问交互', () => {
+    afterEach(() => cleanup())
+
+    it('同名字段在不同表单各自关联标签与提示，校验错误可被该字段读到', async () => {
+        const send = renderWithProvider(false, `root = Stack([first, second])
+first = Form("first", Buttons([Button("Save first", Action([@ToAssistant("Save first")]))]), [FormControl("First name", Input("name", "First placeholder", "text", {required: true}), "First hint")])
+second = Form("second", Buttons([Button("Save second", Action([@ToAssistant("Save second")]))]), [FormControl("Second name", Input("name", "Second placeholder", "text", {required: true}), "Second hint")])`)
+        const first = await screen.findByRole('textbox', { name: /First name/ })
+        const second = screen.getByRole('textbox', { name: /Second name/ })
+        expect(first).toHaveAccessibleDescription('First hint')
+        expect(second).toHaveAccessibleDescription('Second hint')
+        fireEvent.click(screen.getByRole('button', { name: 'Save second' }))
+        expect(send).not.toHaveBeenCalled()
+        expect(second).toHaveAttribute('aria-invalid', 'true')
+        expect(second).not.toHaveAccessibleDescription('Second hint')
+        expect(first).not.toHaveAttribute('aria-invalid', 'true')
+    })
+
+    it('关闭弹层后焦点回到实际按下的触发器（即使点击没有让触发器获得焦点）', async () => {
+        const send = renderWithProvider(false, MODAL_SAMPLE)
+        const first = await screen.findByRole('button', { name: 'Open from first' })
+        const second = screen.getByRole('button', { name: 'Open from second' })
+        first.focus()
+        fireEvent.click(second)
+        const dialog = await screen.findByRole('dialog', { name: 'Review' })
+        expect(within(dialog).getByRole('textbox', { name: 'Details' })).toHaveAccessibleDescription('Optional details')
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Close review' }))
+        await waitFor(() => expect(second).toHaveFocus())
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        expect(send).not.toHaveBeenCalled()
     })
 })
 

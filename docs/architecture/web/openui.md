@@ -33,7 +33,7 @@ TextBlock ──annotateOpenuiFences()──▶ Markdown
 
 ```mermaid
 graph LR
-    click["用户点击按钮"] -->|"capture 同步帧写 statementId"| reg["点击 registry<br/>(mobiLibrary, globalThis 槽位)"]
+    click["用户点击 Mobi 按钮"] -->|"校验通过、触发动作前写 statementId"| reg["点击 registry<br/>(mobiLibrary, globalThis 槽位)"]
     click -->|"onAction 同帧 take"| ra["renderer handleAction"]
     ra -->|"回查绑定表 actions"| sv["状态变量 stateVar"]
     ra -->|"setPhase 乐观 running"| store["actionStore<br/>(anchor#var → phase)"]
@@ -61,19 +61,28 @@ graph LR
 | `openui/bindingParser.ts` | fence 源码 → 操作绑定表（AST 主 seam，parser schema 取 mobiLibrary 与渲染同源）；产出 setTargets/stateVars/actions/forms |
 | `openui/snapshotInjection.ts` | 表单快照 → initialState 键映射（两代形状：0.x `$` 平铺走 bindingDefaults、1.0 formName 嵌套走 store.set）；多快照逐条解析后合并 |
 | `openui/fenceIndex.ts` | fence 身份 token 注解/反解（GFM 围栏扫描） |
-| `openui/mobiLibrary.tsx` | mobi 库派生（`openuiLibrary.extend`）：Button capture 同步帧写 statementId 到 globalThis registry（取后即清）+ @函数目录 + 自定义组件（票 03）挂载 |
+| `openui/mobiLibrary.tsx` | 派生上游库；Button 改用 Mobi Button，保留表单校验、流式禁用与动作身份；挂载文字字段、弹层、@函数与自定义组件 |
+| `openui/textFields.tsx` | Input、TextArea 与文字类 FormControl 复用 Mobi 字段外壳；绑定与校验仍由 react-lang 提供，标签和提示通过独立 DOM ID 关联；非文字 FormControl 透传 |
+| `openui/modal.tsx` | Modal 使用 AdaptiveDialog（桌面 Dialog／移动 BottomSheet），保留原开合绑定；围栏记录实际触发器，关闭后归还焦点，不改变滚动位置 |
 | `openui/chartComponent.tsx` | Chart 组件实现（bar/line/area/pie/donut/scatter）：行式数据 → 内联 SVG，分类色取 `--mobi-chart-N`（tokens.ts 双档单源） |
 | `openui/mapComponent.tsx` | Map 组件实现（高德三档）：JS API key → 交互地图（loader + 覆盖物）、仅 Web 服务 key → `<img>` 走 daemon `/api/map/static` 代理、都没配 → URI 链接降级；配置读模块级缓存 `mapSettingsCache` |
 | `core/data/mapSettingsCache.ts` | 地图设置模块级缓存（30s + in-flight 去重）：openui 渲染器裸渲染不保证有 QueryClient |
 | `openui/svgComponents.tsx` | Svg 容器 + 9 个图元（Circle/Ellipse/Rect/Line/Path/Polyline/Polygon/G/SvgText）：属性白名单校验 + 颜色 token 投影 |
 | `openui/htmlViewComponent.tsx` | HtmlView：`srcDoc` 沙箱 iframe（opaque origin、无表单/弹层），CSP 按 mobi 基线收紧（connect-src 'none'） |
-| `openui/theme.ts` | antd token → react-ui Theme 双档翻译（主题同源跟随） |
+| `openui/theme.ts` | Mobi 色彩与排版 → react-ui Theme 双档投影；正文使用 `--font-chat`，原生操作控件使用 `--font-body` |
+| `styles/openui.css` | 隔离 Markdown 围栏的代码字体与空白规则；对齐 Card 的底面、边界、内衬与标题层级；不影响沙箱应用 |
+
+## 组件检阅台
+
+开发环境登录后访问 `/__openui-gallery`（生产构建不注册此路由）。样例走会话的 `TextBlock → Markdown → OpenUIBlock`，对照侧挂载真实 Mobi 组件。页内动作只生成本地回执，可模拟完成和失败，不发送聊天消息。通过 `openuiGallery.test.ts` 检查所有样例无解析错误、已注册组件至少被一个样例从根节点实际引用；不出画面的旧版 `Slice` 单列例外。
+
+验收从默认页开始：桌面并排、移动端上下，浅色和深色分别比较正文的字体/字号/行高/字重、卡片的底色/描边/内衬/圆角、主次按钮的尺寸和焦点。「表单与选择」对照单行、多行文字字段；「切换、展开与弹层」对照桌面 Dialog 和移动 BottomSheet，等待退场后验证焦点还给原触发器。其他选择控件仍用上游实现。再从「完整消息」走一遍空表单校验、提交、回执和重试。检阅台用于对比，不替代真实会话中的历史渲染和状态恢复验收。
 
 ## 关键决策
 
 | 决策 | 原因 |
 |------|------|
-| 操作身份由渲染层提供（Button 覆盖 + statementId registry） | react-lang 的 ActionEvent 不携带操作身份（formPayload 在 steps 循环前捕获，`Set` 置位不进载荷）；capture 同步帧写、onAction 同帧 take，无交错窗口。registry 走 `Symbol.for` globalThis 槽位——vite re-optimize 会产生同模块双实例，模块级变量各持一份必断 |
+| 操作身份由渲染层提供（Mobi Button 适配 + statementId registry） | react-lang 的 ActionEvent 不携带操作身份；表单校验通过后，按钮在触发动作前写入 statementId，onAction 同帧取走。registry 走 `Symbol.for` globalThis 槽位——vite re-optimize 会产生同模块双实例，模块级变量各持一份必断 |
 | 终点判据走 shared 单源（`isTurnResultUnwrapped`，data.type === 'result'） | 字段启发式（stop_reason/usage 在场）会因 `typeof null === 'object'` 把 usage:null 误判为终态证据 |
 | 孤儿 result 剥离算术：`孤儿数 = result数 − 已消费锚点数` | turn 进行中点击 → 锚点消费翻转不触发重扫 → 重扫时旧 turn 的收尾 result 已滞留窗口、会被队首闸门错配。顺序 turn 保证孤儿必在合法 result 之前，纯算术剥离让扫描时刻/刷新窗口同口径，无需历史消费时刻 |
 | applyDerived 终态单调守卫（done/failed 不被打回 running） | rewind 删掉 result 行后派生会给出 running，覆写让一次性按钮复活且终态证据已不在窗口；重跑走 setPhase 乐观口不经此。守卫条目整条跳过（phase 与快照同进退） |

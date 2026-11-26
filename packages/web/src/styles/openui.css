@@ -14,17 +14,10 @@
  * limitations under the License.
  */
 
-/* openui（Native UI）块内字号对齐聊天流：react-ui 的 -default 族是 16px，
-   聊天流正文是 antd 的 14px——真机实测整大一号。把 -default 族覆写到 14px
-   （同 -sm 档）；font/line-height 用 var 引用主题变量，不与上游默认漂移。
-   仅作用于 .openui-block 容器（renderer.tsx 根类名），不影响 sandbox app iframe。 */
-.openui-block {
-    --openui-text-body-default: 400 var(--openui-font-size-sm) / var(--openui-line-height-body) var(--openui-font-body);
-    --openui-text-body-default-heavy: 500 var(--openui-font-size-sm) / var(--openui-line-height-body) var(--openui-font-body);
-    --openui-text-label-default: 400 var(--openui-font-size-sm) / var(--openui-line-height-label) var(--openui-font-label);
-    --openui-text-label-default-heavy: 500 var(--openui-font-size-sm) / var(--openui-line-height-label) var(--openui-font-label);
-    --openui-text-numbers-default: 400 var(--openui-font-size-sm) / var(--openui-line-height-body) var(--openui-font-numbers);
-    --openui-text-numbers-default-heavy: 500 var(--openui-font-size-sm) / var(--openui-line-height-body) var(--openui-font-numbers);
+/* Markdown 把围栏包在 <pre> 中；交互 UI 不是代码，不能继承它的等宽字体和空白处理。 */
+.openui-block, .openui-block-loading {
+    font-family: var(--font-body);
+    white-space: normal;
 }
 
 /* ==========================================================================
@@ -105,14 +98,46 @@
 .openui-block .iui-html-view > iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
 .openui-block .iui-html-view-wait { display: grid; place-items: center; height: 100%; color: var(--iui-muted); font-size: 13px; }
 
-/* Card 的 "card" 变体上游是无外观的布局容器（无内衬/底色/描边），模型按语义写
-   Card(..., "card") 时整块看起来就是纯文本。这里补成真正的卡片外观，与
-   CardBlock/卡片列表的视觉一致；"sunk"/"clear" 保持上游语义不动。 */
-.openui-block .openui-card-card {
-    padding: var(--openui-space-l);
+/* 正常面、凹陷面、透明面仍是三种语义；普通内容卡采用设置组的底色和分隔线，
+   不用浮层色。沿用上游 Card 的布局参数，只替换绘制和内衬。 */
+.openui-block :is(.openui-card-card, .openui-card-sunk) {
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--mobi-hairline);
     border-radius: var(--radius-panel);
-    background: var(--openui-elevated);
-    border-color: var(--openui-border-default);
+    box-shadow: none;
+}
+
+.openui-block .openui-card-card { background: var(--openui-background); }
+
+/* 卡内标题不是页面大标题；正文、标题、注脚各自复用一个文字角色。 */
+.openui-block :is(.openui-card-card, .openui-card-sunk) :is(.openui-header, .openui-inline-header) {
+    gap: var(--space-1);
+    margin: 0;
+}
+.openui-block .openui-header-top-left {
+    font: var(--openui-text-body-default-heavy);
+    letter-spacing: normal;
+}
+.openui-block :is(.openui-header-bottom, .openui-inline-header-description) {
+    font: var(--openui-text-body-sm);
+    letter-spacing: normal;
+}
+
+/* Card 等上游容器会重新声明聊天正文字体；嵌在其中的原生控件仍属界面文字。 */
+.openui-block .openui-mobi-control {
+    font-family: var(--font-body);
+}
+
+.openui-block.openui-adaptive-dialog-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+}
+
+/* 按钮换成原生的 Mobi 密度后，动作行仍须在窄消息列换行。 */
+.openui-block .openui-buttons-horizontal {
+    flex-wrap: wrap;
+    gap: var(--space-2);
 }
 
 /* Map 标注胶囊：带 label 的 marker 覆盖高德默认图标，数字/短名直接可见 */

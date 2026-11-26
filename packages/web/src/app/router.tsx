@@ -228,6 +228,15 @@ const pocDiffRoute = import.meta.env.DEV
     })
     : null
 
+// OpenUI 检阅台沿用登录后的主题和布局，不进入生产构建。
+const openuiGalleryRoute = import.meta.env.DEV
+    ? createRoute({
+        getParentRoute: () => mainLayoutRoute,
+        path: '__openui-gallery',
+        component: lazy(() => import('./dev/OpenUIGallery')),
+    })
+    : null
+
 // Create router
 export const router = createRouter({
     routeTree: rootRoute.addChildren([
@@ -241,6 +250,7 @@ export const router = createRouter({
             newSessionRoute,
             archivedRoute,
             ...(pocDiffRoute ? [pocDiffRoute] : []),
+            ...(openuiGalleryRoute ? [openuiGalleryRoute] : []),
             settingsRoute.addChildren([
                 settingsIndexRoute,
                 settingsNotificationsRoute,

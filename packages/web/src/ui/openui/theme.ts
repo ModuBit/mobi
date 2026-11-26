@@ -27,9 +27,43 @@ import { contrastOnPrimary } from '@/ui/base/theme/contrastOnPrimary'
 
 type AntdToken = typeof shadcnLightToken
 
+const bodyFont = 'var(--font-body)'
+// 对话正文沿用聊天字体（中文与 Latin 同口径）；操作控件仍用 Mobi 界面字体。
+const proseFont = 'var(--font-chat)'
+const bodySize = 'var(--ant-font-size, var(--text-sm))'
+const bodyLeading = 'var(--ant-line-height, 22px)'
+
+/** react-ui 默认把字体硬编码进完整 font 简写，仅设置 fontBody 不会改变这些文本角色。 */
+const bodyTypography = {
+    fontBody: bodyFont,
+    fontHeading: bodyFont,
+    fontLabel: bodyFont,
+    fontNumbers: bodyFont,
+    fontCode: 'var(--font-mono)',
+    fontVariationRegular: 'normal',
+    fontVariationMedium: 'normal',
+    textBodySm: `400 var(--text-xs) / 18px ${proseFont}`,
+    textBodySmHeavy: `600 var(--text-xs) / 18px ${proseFont}`,
+    textBodyDefault: `400 ${bodySize} / ${bodyLeading} ${proseFont}`,
+    textBodyDefaultHeavy: `600 ${bodySize} / ${bodyLeading} ${proseFont}`,
+    textBodyLg: `400 var(--text-lg) / 24px ${proseFont}`,
+    textBodyLgHeavy: `600 var(--text-lg) / 24px ${proseFont}`,
+    textLabelDefault: `400 ${bodySize} / var(--openui-line-height-label) ${bodyFont}`,
+    textLabelDefaultHeavy: `500 ${bodySize} / var(--openui-line-height-label) ${bodyFont}`,
+    textNumbersDefault: `400 ${bodySize} / ${bodyLeading} ${bodyFont}`,
+    textNumbersDefaultHeavy: `500 ${bodySize} / ${bodyLeading} ${bodyFont}`,
+    textBodySmLetterSpacing: 'normal',
+    textBodySmHeavyLetterSpacing: 'normal',
+    textBodyDefaultLetterSpacing: 'normal',
+    textBodyDefaultHeavyLetterSpacing: 'normal',
+    textBodyLgLetterSpacing: 'normal',
+    textBodyLgHeavyLetterSpacing: 'normal',
+} satisfies Theme
+
 /** antd token → react-ui Theme 覆写的字段名翻译（两档共用同一映射；图表分类色随档给） */
 function toOpenUITheme(t: AntdToken, chartPalette: readonly string[]): Theme {
     return createTheme({
+        ...bodyTypography,
         background: t.colorBgContainer,
         foreground: t.colorText,
         popoverBackground: t.colorBgElevated,

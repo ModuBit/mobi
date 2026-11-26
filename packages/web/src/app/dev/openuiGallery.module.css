@@ -1,0 +1,121 @@
+.page {
+    width: min(100%, 1200px);
+    min-width: 0;
+    height: 100%;
+    margin-inline: auto;
+    padding: clamp(16px, 3vw, 36px);
+    overflow-y: auto;
+    color: var(--ant-color-text);
+}
+
+.masthead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-block-end: 24px;
+    border-block-end: 1px solid var(--ant-color-border-secondary);
+    padding-block-end: 20px;
+}
+
+.masthead h1 {
+    font-size: clamp(24px, 4vw, 36px);
+    line-height: 1.15;
+    margin-block: 6px 8px;
+    font-weight: 650;
+    text-wrap: balance;
+}
+
+.eyebrow, .lane h2 {
+    font-size: 12px;
+    line-height: 1.5;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    color: var(--ant-color-text-secondary);
+    margin: 0;
+}
+
+.note {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ant-color-text-secondary);
+    margin: 0;
+}
+
+.nativeFields { display: grid; gap: var(--space-4); }
+
+.actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.comparison, .specimen {
+    padding-block-start: 20px;
+    display: grid;
+    gap: 24px;
+}
+
+.comparison {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.specimen {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 660px;
+}
+
+.lane {
+    display: grid;
+    min-width: 0;
+    align-content: start;
+    gap: 12px;
+}
+
+.lane h2 {
+    padding-block-end: 8px;
+    border-block-end: 1px solid var(--ant-color-border-secondary);
+}
+
+.chatProse, .referenceCard { font-family: var(--font-chat); }
+
+.referenceCard {
+    padding: var(--space-3) var(--space-4);
+    display: grid;
+    gap: 12px;
+}
+
+.cardHeading {
+    display: grid;
+    gap: var(--space-1);
+}
+
+.cardHeading > strong { font-weight: 600; }
+
+.referenceCard :global(.x-markdown) p:last-child { margin: 0; }
+
+.source, .receipt {
+    padding-block: 12px;
+    margin-block-start: 20px;
+    border-block-start: 1px solid var(--ant-color-border-secondary);
+}
+
+.source pre {
+    max-height: 36vh;
+    overflow: auto;
+    padding: 12px;
+    background: var(--ant-color-fill-quaternary);
+    border-radius: var(--radius-square);
+    font: 12px/1.5 var(--font-mono);
+}
+
+.receipt p {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+@media (max-width: 720px) {
+    .comparison { grid-template-columns: minmax(0, 1fr); }
+}

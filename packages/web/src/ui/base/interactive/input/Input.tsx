@@ -25,17 +25,38 @@
 "use client";
 
 import { forwardRef, useId } from "react";
-import type { CSSProperties, InputHTMLAttributes } from "react";
+import type { CSSProperties, InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from "react";
 import { FieldMessage } from "@/ui/base/interactive/fieldMessageShared";
 import { isSubmitEnter } from "@/core/lib/inputEnterKeys";
 import styles from "./input.module.css";
 
-export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+interface FieldChromeProps {
   label?: string;
   description?: string;
   error?: string;
-  /** 控件高度档：md（默认 36，--control-height-md）/ sm（行内 28，--control-height-sm） */
   inputSize?: "sm" | "md";
+}
+
+function useFieldIds(id: string | undefined, description: string | undefined, error: string | undefined, describedBy: string | undefined) {
+  const generatedId = useId();
+  const controlId = id ?? generatedId;
+  const hintId = description ? `${controlId}-description` : undefined;
+  const errorId = error ? `${controlId}-error` : undefined;
+  return { controlId, hintId, errorId, describedBy: [describedBy, hintId, errorId].filter(Boolean).join(" ") || undefined };
+}
+
+function FieldChrome({ label, description, error, inputSize, controlId, hintId, errorId, required, className, style, children }: FieldChromeProps & {
+  controlId: string; hintId?: string; errorId?: string; required?: boolean; className?: string; style?: CSSProperties; children: ReactNode;
+}) {
+  return <div style={style} className={[styles.field, inputSize === "sm" ? styles.sm : "", className].filter(Boolean).join(" ")}>
+    {label && <label className={styles.label} htmlFor={controlId}>{label}{required && <span className={styles.required} aria-hidden="true"> *</span>}</label>}
+    {children}
+    <FieldMessage id={hintId} text={description} className={styles.description} />
+    <FieldMessage id={errorId} text={error} className={styles.error} alert />
+  </div>;
+}
+
+export interface InputProps extends InputHTMLAttributes<HTMLInputElement>, FieldChromeProps {
   /** 回车提交（bindInput 四件套）：IME 组合中的 Enter（确认候选词）不触发 */
   onPressEnter?: () => void;
   /** 内层 input 的文字样式（fontSize/fontFamily 等）；布局尺寸走 style（落组件根） */
@@ -45,22 +66,27 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   { label, description, error, inputSize, onPressEnter, id, className, style, inputStyle, ...props }, ref,
 ) {
-  const generatedId = useId();
-  const controlId = id ?? generatedId;
-  const hintId = description ? `${controlId}-description` : undefined;
-  const errorId = error ? `${controlId}-error` : undefined;
-  const describedBy = [props["aria-describedby"], hintId, errorId].filter(Boolean).join(" ") || undefined;
-  return <div style={style} className={[styles.field, inputSize === "sm" ? styles.sm : "", className].filter(Boolean).join(" ")}>
-    {label && <label className={styles.label} htmlFor={controlId}>{label}</label>}
+  const { controlId, hintId, errorId, describedBy } = useFieldIds(id, description, error, props["aria-describedby"]);
+  return <FieldChrome {...{ label, description, error, inputSize, controlId, hintId, errorId, className, style }} required={props["aria-required"] === true}>
     <input {...props} style={inputStyle} id={controlId} ref={ref} className={styles.input} aria-invalid={error ? true : props["aria-invalid"]} aria-describedby={describedBy}
       onKeyDown={onPressEnter ? (event) => {
         // Enter 提交与消费方 onKeyDown 共存（Escape 取消等场景），组合态不触发
         if (isSubmitEnter(event)) onPressEnter();
         props.onKeyDown?.(event);
       } : props.onKeyDown} />
-    <FieldMessage id={hintId} text={description} className={styles.description} />
-    <FieldMessage id={errorId} text={error} className={styles.error} alert />
-  </div>;
+  </FieldChrome>;
 });
 
 Input.displayName = "Input";
+
+/** 多行控件与 Input 共用标签、错误提示和边框状态。 */
+export const TextArea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<HTMLTextAreaElement> & Omit<FieldChromeProps, "inputSize">>(function TextArea(
+  { label, description, error, id, className, style, ...props }, ref,
+) {
+  const { controlId, hintId, errorId, describedBy } = useFieldIds(id, description, error, props["aria-describedby"]);
+  return <FieldChrome {...{ label, description, error, controlId, hintId, errorId, className, style }} required={props["aria-required"] === true}>
+    <textarea {...props} id={controlId} ref={ref} className={`${styles.input} ${styles.textArea}`} aria-invalid={error ? true : props["aria-invalid"]} aria-describedby={describedBy} />
+  </FieldChrome>;
+});
+
+TextArea.displayName = "TextArea";
