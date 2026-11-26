@@ -86,3 +86,9 @@ Emulation.setEmulatedMedia { features: [{ name: 'prefers-reduced-motion', value:
 - 完成提醒用两个真实会话：A 发一轮无需工具的短回复，前台 B 接提醒。同一 A 的普通提醒受 60 秒冷却限制，过快重试时「未弹」不能用于判回归。B 逐帧采 `.mobi-ready-notice` 顶边与头部按钮的中心、四边命中。**要包含 opacity=0 的准备帧**，因为不可见 DOM 也会截获触控。PC 右上、Mobile 居中，均不挡页头；过期后节点应清除。
 - Mobile 菜单打开时点完成提醒：先确认提醒中心能命中，再看路由变更首帧必须已经没有菜单 dialog。短时序可用 `.click()` 触发可见提醒，同一份证据不用于证明触感。等待中如需看返回哨兵，使用隔离生产 bundle，不用 dev StrictMode 的历史长度判定。
 
+## 宽按钮边缘与审批前插（2026-11-26）
+
+- 宽按钮用 CDP `Input.dispatchMouseEvent` 在距按钮左边 4px、纵向居中处受信按下；让 300px 宽的共享 Button 按压面收至 0.96，原位松开。逐帧校验原生按钮矩形不变、该点 `elementFromPoint` 仍命中，再确认收到一次受信 click 且动作发生。旧版只在按钮收到 pointerdown；只测中心点击无法复现。
+- 在隔离 daemon 的同一个远程会话，用宿主 socket 的 `update-state`（每次使用上一成功回执的版本）上报足以填满审批滚动区的 Bash 请求。受信打开拒绝原因、输入文字后再前插 Write。断言同一个 textarea 仍有焦点、保有草稿且中心能命中；DPR 1 时 Blink 的 `scrollTop` 是整像素，须精确等于最接近原相对位置的可达值 `round(scrollTop + 新相对位置 - 原相对位置)`，不要用宽松的像素容差。旧版两端均保焦但中心已被裁掉。可同时上报 `filePath` 兼容字段，检查 Chip 的链接目标和预览路径一致，并保留同一个可见且继续递增的耗时节点。
+- Skills 的短分段用 CDP 模拟 `forced-colors: active`，先按方向键切换，再按 Tab 离开。选中标记在两态都应存在且不出现在未选中项，键盘焦点环只随焦点；不能只读 `aria-selected`。手机通知设置的开关用受信触按，在正常与减少动效下都检查开／关终点：勾号显隐、拇指视觉尺寸，单测仅负责受控状态与可访问名称等行为。
+

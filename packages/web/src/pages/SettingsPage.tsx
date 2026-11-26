@@ -109,9 +109,11 @@ const SettingsHeaderRow = styled.button<{ $token: Token }>`
 
 const SearchSlot = styled.div`
     padding: 0 2px;
+    --search-field-radius: var(--radius-pill);
 `
 
 const NavGroups = styled.nav`
+    --settings-nav-radius: var(--radius-pill);
     position: relative; /* 滑移底色层的定位容器（层与行平级，几何取行 offsetTop） */
     isolation: isolate; /* 滑移层 z-index:-1 落在内容之下、容器背景之上 */
     display: flex;
@@ -140,7 +142,7 @@ const NavItem = styled.button<{ $token: Token; $active: boolean }>`
     padding: 8px 10px;
     border: none;
     cursor: pointer;
-    border-radius: ${p => p.$token.borderRadius}px;
+    border-radius: var(--settings-nav-radius);
     font-size: 13.5px;
     text-align: left;
     /* 底色由滑移层绘制（hover/selected 两档），行只负责文字与字重 */
@@ -208,9 +210,12 @@ const SectionMainInner = styled.div<{ $fill: boolean }>`
 /** 分区页题（Codex 形态）：内容区顶部大字号分区名，与组卡小标题（组标签层）区分层级 */
 const SectionTitle = styled.h1<{ $token: Token }>`
     margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-    line-height: 1.3;
+    min-width: 0;
+    font-size: clamp(23px, 2vw, 30px);
+    font-weight: 680;
+    line-height: 1.2;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
     color: ${p => p.$token.colorText};
 `
 
@@ -331,8 +336,8 @@ function Sidebar({ $token, active, goBack }: SidebarProps) {
                 </SearchSlot>
                 <NavGroups aria-label={t('settings.title')} ref={containerRef}>
                     {/* 滑移底色层：hover 最淡一档、active 深半档，跨分组弹簧滑移（行零重渲染） */}
-                    <HoverGlideLayer containerRef={containerRef} $background={$token.colorBgTextHover} />
-                    <GlideLayer target={activeEl} $background={$token.colorPrimaryBg} />
+                    <HoverGlideLayer containerRef={containerRef} $background={$token.colorBgTextHover} $radius="var(--settings-nav-radius)" />
+                    <GlideLayer target={activeEl} $background={$token.colorPrimaryBg} $radius="var(--settings-nav-radius)" />
                     {items.length > 0 && (
                         <div>
                             <GroupLabel $token={$token}>{t('settings.itemSearch.title')}</GroupLabel>

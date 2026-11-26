@@ -15,6 +15,7 @@
  */
 
 import { isObject, type PermissionUpdate, type SDKUIHints } from '@mobi/shared'
+import { getFileToolTarget } from '@/core/lib/toolInputUtils'
 import type { ToolInfo } from './types'
 
 /** agentState.requests 里一条待审批请求的形状（CLI 上报可能缺字段，一律按可选处理） */
@@ -57,14 +58,14 @@ export type PendingFileProposal = (
 ) & { filePath: string | undefined }
 
 /** 审批预览只读原请求；不读取磁盘，不从工具结果推断这次拟修改。 */
-export function getPendingFileProposal(tool: ToolInfo): PendingFileProposal | undefined {
-    const input = tool.input
+export function getPendingFileProposal(request: PendingRequest): PendingFileProposal | undefined {
+    const input = request.arguments
     if (!isObject(input)) return
-    const filePath = typeof input.file_path === 'string' ? input.file_path : undefined
-    if (tool.name === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
+    const filePath = getFileToolTarget(input) ?? undefined
+    if (request.tool === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
         return { kind: 'edit', before: input.old_string, after: input.new_string, replaceAll: input.replace_all === true, filePath }
     }
-    if (tool.name === 'Write') {
+    if (request.tool === 'Write') {
         const content = typeof input.content === 'string' ? input.content : input.text
         if (typeof content === 'string') return { kind: 'write', content, filePath }
     }

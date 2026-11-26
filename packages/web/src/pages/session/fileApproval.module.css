@@ -1,0 +1,173 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+.scroll {
+    max-height: 40dvh;
+    overflow-anchor: none;
+}
+
+.list {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+
+.card {
+    --approval-ink: color-mix(in oklab, var(--approval-signal) 37%, var(--mobi-ink));
+    --approval-wash: color-mix(in oklab, var(--approval-signal) 11%, var(--mobi-paper));
+    padding: 10px 12px 12px;
+    border-radius: var(--radius-surface);
+    border-end-end-radius: var(--radius-control);
+    background: var(--approval-wash);
+    color: var(--mobi-ink);
+    animation: handoff var(--mobi-duration-mid) var(--mobi-ease-out) both;
+}
+
+.heading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: none;
+    text-align: start;
+    color: inherit;
+    cursor: pointer;
+}
+
+.heading:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+.icon {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-control);
+    color: var(--approval-ink);
+    background: color-mix(in oklab, var(--approval-signal) 14%, var(--approval-wash));
+}
+
+.icon > svg {
+    animation: cue var(--mobi-duration-mid) var(--mobi-ease-out) both;
+}
+
+.copy {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.state {
+    color: var(--approval-ink);
+    font-size: 12px;
+    line-height: 1.4;
+    font-weight: 600;
+}
+
+.title {
+    font-size: 18px;
+    font-weight: 650;
+    letter-spacing: -.02em;
+    line-height: 1.25;
+    text-wrap: balance;
+}
+
+.chevron {
+    flex: none;
+    color: var(--mobi-ink-secondary);
+    transition: transform var(--mobi-duration-mid) var(--mobi-ease-out);
+}
+
+.heading[aria-expanded='true'] .chevron {
+    transform: rotate(180deg);
+}
+
+.details {
+    display: grid;
+    justify-items: start;
+    gap: 3px;
+    margin-block-start: 4px;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--mobi-ink-secondary);
+    overflow-wrap: anywhere;
+}
+
+/* 表面由共享对话框提供；这里只设预览的标题字级。 */
+.preview h2 {
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -.02em;
+    text-wrap: balance;
+}
+
+.previewPath {
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+}
+
+.previewAction {
+    min-height: 32px;
+    min-width: 0;
+    white-space: normal;
+    text-align: center;
+    justify-content: center;
+}
+
+@media (max-width: 767px) {
+    .scroll {
+        /* 键盘 overlay 下 dvh 不缩小；高度预算要按可见空间，输入区保留在原轨上。 */
+        max-height: min(40dvh, calc((100dvh - var(--kb-inset, 0px)) * .55));
+    }
+    .card {
+        padding: 8px 10px 10px;
+    }
+    .title {
+        font-size: 16px;
+    }
+    .preview h2 {
+        font-size: 17px;
+    }
+    .previewAction {
+        min-height: 44px;
+    }
+}
+
+@keyframes handoff {
+    from { background-color: var(--mobi-paper); border-radius: var(--radius-panel); }
+}
+
+@keyframes cue {
+    from { opacity: 0; scale: .25; filter: blur(4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .card,
+    .icon > svg {
+        animation: none;
+    }
+    .chevron {
+        transition: none;
+    }
+}

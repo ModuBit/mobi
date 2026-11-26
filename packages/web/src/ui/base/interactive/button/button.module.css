@@ -1,13 +1,26 @@
 /* uiarc button 快照（自管件）。arc foundation 公共子集消费 cssVars.ts :root 单源
  * （UIARC_ALIAS_VARS，2026-10-16 票 01 补 --space-4/5、--control-height-sm/lg、
- * --leading-body、--danger），本模块无组件专有映射块。 */
+ * --leading-body、--danger）。本地覆盖见文末。 */
 
-/* Press scale is driven by Motion (whileTap) alone, so transform never gets a CSS transition here. */
-.button { position: relative; display: inline-flex; min-height: var(--control-height-md); align-items: center; justify-content: center; gap: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-control); padding: 0 var(--space-4); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard); }
+/* 原生按钮保留布局、焦点环和命中盒；只缩放无事件的底面和文案。 */
+.button { position: relative; display: inline-flex; min-height: var(--control-height-md); align-items: center; justify-content: center; gap: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-control); padding: 0 var(--space-4); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); white-space: nowrap; background: transparent; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard); }
+.surface {
+  position: absolute;
+  /* 绝对定位以 padding box 为基准；向外一像素覆到按钮的透明描边。 */
+  inset: -1px;
+  pointer-events: none;
+  border: 1px solid var(--button-border, transparent);
+  border-radius: inherit;
+  background: var(--button-background, transparent);
+  box-shadow: var(--button-shadow, none);
+  transition: background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard);
+}
+.content { position: relative; display: flex; flex: 1 1 auto; min-width: 0; align-items: inherit; justify-content: inherit; }
+.surface, .content { transform: scale(calc(1 - .04 * var(--button-press, 0))); }
+/* 锚点标记可能在交互中由浮层注入；即使已开始动画，也让视觉停在原位。 */
+.button:is([aria-haspopup]:not([aria-haspopup="false"]), [data-state], [role="combobox"]) > :is(.surface, .content) { --button-press: 0; }
 .button:disabled { cursor: not-allowed; opacity: .52; }
 .button[aria-busy="true"] { cursor: progress; }
-/* Anchors of floating layers never scale: Radix opens on pointerdown and would measure a shrunken trigger. */
-.button:is([aria-haspopup]:not([aria-haspopup="false"]), [data-state], [role="combobox"]) { transform: none !important; }
 /* The slot's width follows the incoming label on a spring. The label stays centered and may overflow evenly while the slot catches up;
    the outgoing label pops out of flow against the slot itself, so it keeps its place instead of following the new content box. */
 .labelSlot { position: relative; display: inline-flex; min-width: 0; align-items: center; justify-content: center; transition: opacity var(--duration-fast) var(--ease-standard); }
@@ -15,24 +28,24 @@
 .labelContent { display: inline-flex; flex: none; align-items: center; gap: var(--space-2); }
 .labelPhase { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); white-space: nowrap; }
 .labelPhase svg { flex: none; }
-.primary { color: var(--background); background: var(--foreground); border-color: var(--foreground); }
-.secondary { color: var(--foreground); background: var(--surface); border-color: var(--border); }
-.ghost { color: var(--text-secondary); background: transparent; border-color: transparent; }
-.danger { color: var(--danger); background: var(--surface); border-color: var(--border); }
+.primary { color: var(--background); --button-background: var(--foreground); --button-border: var(--foreground); }
+.secondary { color: var(--foreground); --button-background: var(--surface); --button-border: var(--border); }
+.ghost { color: var(--text-secondary); }
+.danger { color: var(--danger); --button-background: var(--surface); --button-border: var(--border); }
 /* A disabled outlined button keeps its shape and fades only its label, so it still reads as a button that is off, not as plain text. */
-.secondary:disabled, .danger:disabled { opacity: 1; color: var(--text-muted); background: var(--surface-muted); border-color: var(--border); }
+.secondary:disabled, .danger:disabled { opacity: 1; color: var(--text-muted); --button-background: var(--surface-muted); }
 .danger:disabled { color: color-mix(in oklab, var(--danger) 55%, var(--surface-muted)); }
 .ghost:disabled { opacity: 1; color: var(--text-muted); }
 @media (hover: hover) and (pointer: fine) {
-  .primary:hover:not(:disabled) { opacity: .91; box-shadow: var(--shadow-resting); }
-  .secondary:hover:not(:disabled) { background: var(--surface-muted); box-shadow: var(--shadow-resting); }
-  .ghost:hover:not(:disabled) { color: var(--foreground); background: var(--surface-muted); }
-  .danger:hover:not(:disabled) { border-color: var(--danger); background: var(--surface-muted); }
+  .primary:hover:not(:disabled) { opacity: .91; --button-shadow: var(--shadow-resting); }
+  .secondary:hover:not(:disabled) { --button-background: var(--surface-muted); --button-shadow: var(--shadow-resting); }
+  .ghost:hover:not(:disabled) { color: var(--foreground); --button-background: var(--surface-muted); }
+  .danger:hover:not(:disabled) { --button-border: var(--danger); --button-background: var(--surface-muted); }
 }
 /* Color feedback on press, so touch and menu triggers (which never scale) still answer the finger. */
 .primary:active:not(:disabled) { opacity: .84; }
-.secondary:active:not(:disabled), .ghost:active:not(:disabled) { color: var(--foreground); background: var(--surface-muted); }
-.danger:active:not(:disabled) { border-color: var(--danger); background: var(--surface-muted); }
+.secondary:active:not(:disabled), .ghost:active:not(:disabled) { color: var(--foreground); --button-background: var(--surface-muted); }
+.danger:active:not(:disabled) { --button-border: var(--danger); --button-background: var(--surface-muted); }
 .sm { min-height: var(--control-height-sm); padding-inline: var(--space-3); font-size: var(--text-sm); }
 .md { min-height: var(--control-height-md); }
 .lg { min-height: var(--control-height-lg); padding-inline: var(--space-5); font-size: var(--text-sm); }
@@ -49,7 +62,18 @@
    需压过上面 dangerTone 的红字规则（同特异性但靠后）与 .primary 的底色。 */
 .block { width: 100%; }
 .dangerTone, .dangerTone:hover:not(:disabled), .dangerTone:active:not(:disabled) { color: var(--danger); }
-.primary.dangerTone { color: var(--background); background: var(--danger); border-color: var(--danger); }
-.primary.dangerTone:hover:not(:disabled), .primary.dangerTone:active:not(:disabled) { color: var(--background); background: var(--danger); }
+.primary.dangerTone { color: var(--background); --button-background: var(--danger); --button-border: var(--danger); }
+.primary.dangerTone:hover:not(:disabled), .primary.dangerTone:active:not(:disabled) { color: var(--background); --button-background: var(--danger); }
 @keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .button { transition: none; } .labelSlot { transition: opacity var(--duration-instant) linear; } .spinner { animation-duration: .01ms; animation-iteration-count: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .surface, .content { --button-press: 0; }
+  .button, .surface { transition: none; }
+  .labelSlot { transition: opacity var(--duration-instant) linear; }
+  .spinner { animation-duration: .01ms; animation-iteration-count: 1; }
+}
+
+/* 本地 Expressive：用档位半高做插值起点，避免以 --radius-pill 起步时长时间钳在半高。 */
+.primary { --button-half-height: calc(var(--control-height-md) / 2); border-radius: var(--button-half-height); }
+.primary.sm { --button-half-height: calc(var(--control-height-sm) / 2); }
+.primary.lg { --button-half-height: calc(var(--control-height-lg) / 2); }
+.primary > .surface { border-radius: calc(var(--button-half-height) + var(--button-press, 0) * (var(--radius-control-sm) - var(--button-half-height))); }

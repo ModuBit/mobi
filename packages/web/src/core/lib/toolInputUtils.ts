@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isObject } from '@mobi/shared'
+import { getField, isObject } from '@mobi/shared'
 
 /**
  * 获取输入对象中指定键的字符串值
@@ -41,7 +41,8 @@ export function getInputStringAny(input: unknown, keys: readonly string[]): stri
  * 兼容字段及优先级在此集中，调用方只负责展示、去重或交互规则。
  */
 export function getFileToolTarget(input: unknown): string | null {
-    return getInputStringAny(input, ['file_path', 'path', 'file'])
+    const filePath = isObject(input) ? getField(input, 'file_path') : undefined
+    return typeof filePath === 'string' && filePath ? filePath : getInputStringAny(input, ['path', 'file'])
 }
 
 /** 数一个文本的行数：尾随换行不计、空串为 0（'a\nb\n' = 2 行——行数语义，

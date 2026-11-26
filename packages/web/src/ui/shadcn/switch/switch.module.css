@@ -13,3 +13,8 @@
 .switch:focus-visible .track { box-shadow: 0 0 0 2px var(--ant-color-text-tertiary); }
 .label { line-height: var(--leading-body); }
 @media (prefers-reduced-motion: reduce) { .track, .track::before, .thumb { transition: none; } }
+
+/* 本地 Expressive：沿用双主题开态轨道色作为拇指内勾号的前景。 */
+.thumb { display: grid; place-items: center; }
+.check { display: block; color: var(--control-on); pointer-events: none; }
+.check svg { display: block; }

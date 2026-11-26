@@ -306,11 +306,13 @@ vi.mock('@/core/data/hooks/queries/useMessages', () => ({
     }),
 }))
 
-// 会话数据源：最小形状（不 running、无 runtimeState）
+// 会话数据源：按真实 SSE 更新形状替换 session 快照。
+const sessionState = vi.hoisted(() => ({
+    running: false, active: true, metadata: null, runtimeState: null,
+    agentState: undefined as import('@/core/data/api/types').AgentState | undefined,
+}))
 vi.mock('@/core/data/hooks/queries/useSession', () => ({
-    useSession: () => ({
-        data: { running: false, active: true, metadata: null, runtimeState: null },
-    }),
+    useSession: () => ({ data: sessionState }),
 }))
 
 // 错误卡片宿主读取模型清单：测试里无 API provider，直接喂空
@@ -370,12 +372,13 @@ vi.mock('@/ui/pixel-avatar/PixelAvatar', () => ({
 
 // 气泡列表替身：只渲染 footer（被测标注所在），content 链（tiptap 等）不进 DOM
 vi.mock('@/features/chat/BubbleListChat', () => ({
-    BubbleListChat: (props: { items: Array<{ key: string; footer?: React.ReactNode }> }) =>
+    BubbleListChat: (props: { items: Array<{ key: string; footer?: React.ReactNode; content?: React.ReactNode; classNames?: { root?: string } }> }) =>
         createElement(
             'div',
             null,
             props.items.map(item =>
-                createElement('div', { key: item.key, 'data-bubble-key': item.key }, item.footer ?? null),
+                createElement('div', { key: item.key, className: `ant-bubble ${item.classNames?.root ?? ''}`, 'data-bubble-key': item.key },
+                    item.key === '__loading__' ? item.content : item.footer ?? null),
             ),
         ),
 }))
@@ -400,6 +403,8 @@ function userMsg(id: string, text: string, lifecycle: string | null): DecryptedM
 beforeEach(() => {
     chatState.messages = []
     chatState.hasFetchedLatest = true
+    sessionState.running = false
+    sessionState.agentState = undefined
 })
 
 afterEach(() => {
@@ -420,6 +425,36 @@ describe('首页历史加载占位', () => {
         render(createElement(ChatContainer, { sessionId: 'test-session' }))
         expect(screen.queryByRole('status', { name: 'chat.loadingHistory' })).not.toBeInTheDocument()
         expect(screen.getByText(/^chat\.welcome\.(morning|afternoon|evening)$/)).toBeInTheDocument()
+    })
+})
+
+describe('文件审批接力', () => {
+    it('有真实文件待批时只让出重复提示；审批前后沿用可见的本轮耗时', () => {
+        sessionState.running = true
+        const view = createElement(ChatContainer, { sessionId: 'test-session' })
+        const { rerender } = render(view)
+        expect(screen.getByRole('status')).toHaveTextContent('chat.runStatus.responding')
+        const elapsed = screen.getByText(/^\d+s$/)
+        expect(elapsed).toBeVisible()
+
+        sessionState.agentState = { requests: { edit: {
+            tool: 'Edit', arguments: { file_path: '/tmp/test.txt', old_string: 'a', new_string: 'b' }, createdAt: 1,
+        } } }
+        rerender(createElement(ChatContainer, { sessionId: 'test-session' }))
+        expect(screen.queryByText('chat.tool.waitingForApproval')).not.toBeInTheDocument()
+        expect(elapsed).toBeVisible()
+
+        sessionState.agentState = { requests: {} }
+        rerender(createElement(ChatContainer, { sessionId: 'test-session' }))
+        expect(screen.getByRole('status')).toHaveTextContent('chat.runStatus.responding')
+        expect(elapsed).toBeVisible()
+    })
+
+    it('非文件请求维持原尾泡等待提示', () => {
+        sessionState.running = true
+        sessionState.agentState = { requests: { bash: { tool: 'Bash', arguments: { command: 'echo hello' }, createdAt: 1 } } }
+        render(createElement(ChatContainer, { sessionId: 'test-session' }))
+        expect(screen.getByRole('status')).toHaveTextContent('chat.tool.waitingForApproval')
     })
 })
 

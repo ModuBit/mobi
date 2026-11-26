@@ -53,6 +53,7 @@ import { getAgentStatus } from '@/ui/pixel-avatar/types'
 import { isCommandInProgress, isClearInProgress, isCompactCompletion, isCompactStart, COMPACT_COMMAND, REWIND_COMMAND, isRewindInProgress, getCrossSessionFrom } from '@/domain/chat/presentation'
 import { collectUserText } from '@/domain/chat/userContent'
 import { findCurrentActiveTool, formatActiveToolTitle } from '@/domain/chat/groupToolCalls'
+import { getPendingFileProposal } from '@/domain/tool/pendingRequest'
 import { isTerminalUserLifecycle, terminalLifecycleLabelKey, terminalReasonLabelKey } from '@/domain/chat/terminalReason'
 import { canRewindMessage, collectChainHeadUserRowIds, collectRewindBatchText, extractRewindRejectReason, mergeSegmentRows, rewindFailureKind, rewindFailedReasonKey, rewindFilesFailedKey, rewindRejectReasonKey, type NativeMessageMetadata } from '@/domain/chat/rewind'
 import { CLAUDE_MODEL_FALLBACK } from '@mobi/shared'
@@ -1445,6 +1446,12 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         return items
     }, [chatBlocks, errorCardContext, session?.running, session?.active, session?.mode, metadata, api, sessionId, sendMutation.isPending, t, messages, sessionNativeSessionId, backgroundTasksCount, rewindBusy, chainHeadIds, handleOpenRewind, rewindDraft, rewindDryRun, rewindExecuting, confirmRewind, cancelRewind, openForkPopover, forkPending, confirmFork, cancelFork, forkDraft, isMobile, handleEditSketchFromBubble, rewindCompletion])
 
+    const requests = session?.agentState?.requests
+    const hasFileApproval = useMemo(
+        () => Object.values(requests ?? {}).some((request) => getPendingFileProposal(request) !== undefined),
+        [requests],
+    )
+
     const bubbleItems = useMemo(() => {
         // 列表尾部的「系统动作行」：命令进行中（compact/clear/rewind）、缓存过期提示、
         // 运行指示（AgentLoadingBubble——running 且未在 compact；compact 期间已由
@@ -1497,20 +1504,24 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         }
 
         if (showLoading) {
+            const status = getAgentStatus({
+                active: session?.active ?? false,
+                running: true,
+                agentState: session?.agentState,
+            })
+            // 状态交给文件审批卡，尾泡只保留可见的本轮耗时与原计时实例。
+            const handoff = status === 'awaiting_auth' && hasFileApproval
             items.push({
                 key: '__loading__',
                 role: 'assistant',
                 content: (
                     <AgentLoadingBubble
-                        status={getAgentStatus({
-                            active: session?.active ?? false,
-                            running: true,
-                            agentState: session?.agentState,
-                        })}
+                        status={status}
                         lastActivityAt={activityAtSecond}
                         startedAt={runStartedAt}
                         toolRunning={hasRunningTool}
                         toolActivity={toolActivity}
+                        elapsedOnly={handoff}
                     />
                 ),
                 variant: 'borderless',
@@ -1532,7 +1543,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     }, [
         decoratedItems, isCompressing, isClearing, isRewinding,
         session?.running, session?.active, session?.agentState, session?.runtimeState?.cacheStatus,
-        sessionId, activityAtSecond, runStartedAt, showStatusPills, hasRunningTool, toolActivity,
+        sessionId, activityAtSecond, runStartedAt, showStatusPills, hasRunningTool, toolActivity, hasFileApproval,
     ])
 
     // 入参为 composer 完整分段；wire blocks（serializeSegments）由 useSendMessage 内部统一序列化。
@@ -1833,6 +1844,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                 allowSendWhenInactive
                 running={session?.running ?? false}
                 agentState={session?.agentState}
+                fileApprovalPending={hasFileApproval}
                 metadata={metadata}
                 agentFlavor={agentFlavor}
                 mode={session?.mode}

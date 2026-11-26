@@ -142,7 +142,9 @@ sequenceDiagram
 
 **Web UI**：`PermissionFooter` — 提供「允许本次」、按 SDK 建议展示的授权范围和拒绝操作。文件编辑类工具的主操作「允许本次」不传权限模式；只有在次级入口明确选择「自动接受文件编辑」才传 `mode: 'acceptEdits'`。另有「带原因拒绝」入口（展开 textarea 输入原因，走 `denyWithFeedback` 带 reason；对齐 Claude Code CLI 的 reject-with-feedback）。
 
-**会话内预览**：`ComposerInfoPanel` 从原待批请求读取内容。`Edit` 的 `replace_all: true` 表示替换同一文件内所有匹配，否则是单处替换；审批卡与预览都显示范围。对比只使用 `old_string` / `new_string`，行号相对于片段而不是文件。`FileProposalBody` 只把每侧不超过 200 行、两侧合计不超过 32 Ki UTF-16 码元的请求送入 `DiffView`；超预算时改为分别显示前后原文，长文本可分段阅读。`Write` 只显示拟写入文本。打开或关闭预览不发送审批结果；PC 用对话框，移动端用 BottomSheet，关闭后回到预览入口。
+**输入区接力**：可预览的 `Edit` / `Write` 只在 `agentState.requests` 真实存在时由 `ComposerInfoPanel` 上方优先呈现。文件卡插入或收起时优先维持正在操作的审批控件在滚动区内的位置，输入框与草稿不重挂、不自动聚焦。若聊天尾泡此时本来就会显示「等待确认」，只隐藏它的重复提示；尾泡及可见的本轮耗时继续使用原计时实例，回复、静默、工具运行提示仍由聊天流原有口径控制。卡片随原请求消失而收起，不从批准或请求消失推断工具已经执行或成功。非文件审批、问答、队列与通知继续走原入口。
+
+**会话内预览**：`FileApprovalCard` 从原待批请求读取内容；卡片路径和预览共用文件工具的目标路径解析。`Edit` 的 `replace_all: true` 表示替换同一文件内所有匹配，否则是单处替换；审批卡与预览都显示范围。对比只使用 `old_string` / `new_string`，行号相对于片段而不是文件。`FileProposalBody` 只把每侧不超过 200 行、两侧合计不超过 32 Ki UTF-16 码元的请求送入 `DiffView`；超预算时改为分别显示前后原文，长文本可分段阅读。`Write` 只显示拟写入文本。打开或关闭预览不发送审批结果；`AdaptiveDialog` 桌面使用共享对话框，移动端使用共享 BottomSheet，关闭后回到预览入口。
 
 **SDK 0.3.268 审批 hint**（cli `handleToolCall` 透传到 `sdkHints`，web 据此调整弹窗形态）：
 - `suppressAlwaysAllowRule: true` → 隐藏全部持久档（suggestion 档 / fallback 字面档 / Edit「全部允许」），只留「允许本次」+ 拒绝——该规则会超出本 ask 的授权范围

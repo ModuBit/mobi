@@ -20,12 +20,13 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@/core/config/i18n'
 import type { MobiApi } from '@/core/data/api/client'
+import type { AgentState } from '@/core/data/api/types'
 import { ComposerInfoPanel } from '@/pages/session/ComposerInfoPanel'
 
 const { diffView, useIsMobile } = vi.hoisted(() => ({ diffView: vi.fn(), useIsMobile: vi.fn(() => false) }))
 vi.mock('@/core/data/hooks/useMediaQuery', () => ({ useIsMobile }))
 // 文件跳转需要页面 Router；这里只验审批预览和按钮，不走跳转链。
-vi.mock('@/ui/base/display/FileChip', () => ({ FileChip: () => null }))
+vi.mock('@/ui/base/display/FileChip', () => ({ FileChip: ({ chip }: { chip: { text: string } }) => <code>{chip.text}</code> }))
 // 此处不需要排队消息或其网络拉取。
 vi.mock('@/core/data/hooks/queries/useMessages', () => ({ useMessages: () => ({}) }))
 // 不运行渲染器本体：审批层必须决定预算超限时完全不调用它。
@@ -40,19 +41,22 @@ const approve = vi.fn().mockResolvedValue(undefined)
 const deny = vi.fn().mockResolvedValue(undefined)
 const api = { permissions: { approve, deny } } as unknown as MobiApi
 
-function renderRequest(tool: string, args: Record<string, unknown>) {
-    render(
-        <QueryClientProvider client={new QueryClient()}>
-            <ComposerInfoPanel
-                sessionId="s1"
-                agentState={{ requests: { req: { tool, arguments: { file_path: '/tmp/example.txt', ...args }, createdAt: 1 } } }}
-                metadata={null}
-                api={api}
-                disabled={false}
-                onRequestDone={vi.fn()}
-            />
-        </QueryClientProvider>,
+function renderPanel(initialRequests: AgentState['requests'], withDraft = false) {
+    const queryClient = new QueryClient()
+    const onRequestDone = vi.fn()
+    const view = (requests: AgentState['requests']) => (
+        <QueryClientProvider client={queryClient}>
+            <ComposerInfoPanel sessionId="s1" agentState={{ requests }} metadata={null} api={api}
+                disabled={false} onRequestDone={onRequestDone} />
+            {withDraft && <textarea aria-label="消息草稿" defaultValue="尚未发送的草稿" />}
+        </QueryClientProvider>
     )
+    const { rerender } = render(view(initialRequests))
+    return (requests: AgentState['requests']) => rerender(view(requests))
+}
+
+function renderRequest(tool: string, args: Record<string, unknown>) {
+    renderPanel({ req: { tool, arguments: { file_path: '/tmp/example.txt', ...args }, createdAt: 1 } })
 }
 
 const previewEdit = '先看拟修改'
@@ -67,6 +71,72 @@ beforeEach(async () => {
 afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+})
+
+describe('ComposerInfoPanel 文件审批接力', () => {
+    it('文件请求后来时优先露出但不聚焦，已有非文件审批的折叠状态不丢失', () => {
+        const bash = { tool: 'Bash', arguments: { command: 'echo hello' }, createdAt: 1 }
+        const edit = { tool: 'Edit', arguments: { file_path: '/tmp/settings.json', old_string: 'a', new_string: 'b' }, createdAt: 2 }
+        const update = renderPanel({ bash }, true)
+        const bashToggle = screen.getByTestId('tool-request-toggle-bash')
+        fireEvent.click(bashToggle)
+        const draft = screen.getByRole('textbox', { name: '消息草稿' })
+        draft.focus()
+        update({ bash, edit })
+
+        const card = screen.getByRole('region', { name: '允许修改这个文件？' })
+        expect(within(card).getByText('等待确认')).toBeVisible()
+        expect(within(card).getByText(/settings\.json$/)).toBeVisible()
+        expect(card.compareDocumentPosition(bashToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(bashToggle).toHaveAttribute('aria-expanded', 'false')
+        expect(draft).toHaveFocus()
+        expect(draft).toHaveValue('尚未发送的草稿')
+
+        update({ bash })
+        expect(screen.queryByRole('region', { name: '允许修改这个文件？' })).toBeNull()
+        expect(bashToggle).toHaveAttribute('aria-expanded', 'false')
+        expect(draft).toHaveFocus()
+    })
+
+    it('在其他审批中填写拒绝原因时，前插文件卡不移动正在编辑的输入框', () => {
+        const bash = { tool: 'Bash', arguments: { command: 'echo hello' }, createdAt: 1 }
+        const edit = { tool: 'Edit', arguments: { file_path: 'settings.json', old_string: 'a', new_string: 'b' }, createdAt: 2 }
+        const write = { tool: 'Write', arguments: { file_path: 'notes.txt', content: 'draft' }, createdAt: 3 }
+        const update = renderPanel({ bash })
+        fireEvent.click(screen.getByRole('button', { name: '带原因拒绝' }))
+        const reason = screen.getByRole('textbox')
+        reason.focus()
+        fireEvent.change(reason, { target: { value: '保留原文件' } })
+        let scrollport = reason.parentElement
+        while (scrollport && scrollport.style.overflow !== 'auto') scrollport = scrollport.parentElement
+        if (!scrollport) throw new Error('没有审批滚动容器')
+        const scroll = scrollport
+        // jsdom 不做排版：按新卡的占位模拟真实浏览器中控件的视口坐标。
+        vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 400, 200))
+        vi.spyOn(reason, 'getBoundingClientRect').mockImplementation(() => new DOMRect(
+            0, 200 + scroll.querySelectorAll('[data-file-approval]').length * 150 - scroll.scrollTop, 400, 60,
+        ))
+        scroll.scrollTop = 40
+        const position = reason.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+        for (const requests of [{ bash, edit }, { bash, edit, write }, { bash }]) {
+            update(requests)
+            expect(reason).toHaveFocus()
+            expect(reason).toHaveValue('保留原文件')
+            expect(reason.getBoundingClientRect().top - scroll.getBoundingClientRect().top).toBe(position)
+        }
+    })
+
+    it('高风险文件请求仍以拒绝为主，并可填写拒绝原因', async () => {
+        renderPanel({ req: { tool: 'Write', arguments: { file_path: 'settings.json', content: 'a' }, createdAt: 1, sdkHints: { defaultToNo: true } } })
+        const card = screen.getByRole('region', { name: '允许写入这个文件？' })
+        const buttons = within(card).getAllByRole('button')
+        expect(buttons[1]).toHaveAccessibleName('拒绝')
+        fireEvent.click(within(card).getByRole('button', { name: '带原因拒绝' }))
+        fireEvent.change(within(card).getByRole('textbox'), { target: { value: '请保留原配置' } })
+        fireEvent.click(within(card).getByRole('button', { name: '发送反馈' }))
+        await waitFor(() => expect(deny).toHaveBeenCalledExactlyOnceWith('s1', 'req', { reason: '请保留原配置' }))
+        expect(approve).not.toHaveBeenCalled()
+    })
 })
 
 describe('ComposerInfoPanel 文件审批预览', () => {
@@ -138,12 +208,26 @@ describe('ComposerInfoPanel 文件审批预览', () => {
         expect(diffView).not.toHaveBeenCalled()
     })
 
+    it.each(['filePath', 'path', 'file'])('卡片与预览显示同一个 %s 目标', async (key) => {
+        const file = '/tmp/legacy-settings.json'
+        renderPanel({ req: { tool: 'Write', arguments: { [key]: file, content: 'draft' }, createdAt: 1 } })
+        const card = screen.getByRole('region', { name: '允许写入这个文件？' })
+        expect(within(card).getByText(file)).toBeVisible()
+        fireEvent.click(within(card).getByRole('button', { name: '先看拟写入内容' }))
+        const dialog = await screen.findByRole('dialog', { name: '先看拟写入内容' })
+        await waitFor(() => expect(within(dialog).getByText(file)).toBeVisible())
+        expect(approve).not.toHaveBeenCalled()
+    })
+
     it('Write 仍按原请求显示拟写入文本，不冒充 diff、不触发审批', async () => {
         const content = '  first\n\tsecond\n'
         renderRequest('Write', { content })
-        fireEvent.click(screen.getByRole('button', { name: '先看拟写入内容' }))
+        const opener = screen.getByRole('button', { name: '先看拟写入内容' })
+        fireEvent.click(opener)
         const dialog = await screen.findByRole('dialog', { name: '先看拟写入内容' })
         expect(dialog.querySelector('pre')?.textContent).toBe(content)
+        fireEvent.click(within(dialog).getByRole('button', { name: '返回' }))
+        await waitFor(() => expect(opener).toHaveFocus())
         expect(diffView).not.toHaveBeenCalled()
         expect(approve).not.toHaveBeenCalled()
         expect(deny).not.toHaveBeenCalled()

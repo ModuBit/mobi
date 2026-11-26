@@ -45,7 +45,10 @@ describe('SettingsIndex（mobile 入口列表）', () => {
         mediaMatches.value = false
         vi.mocked(useWebToolsStatus).mockReturnValue('enabled')
         render(<SettingsIndex />)
-        expect(screen.getByRole('button', { name: 'settings.sections.notifications.title' })).toBeTruthy()
+        expect(screen.getByRole('button', {
+            name: 'settings.sections.notifications.title',
+            description: 'settings.sections.notifications.desc',
+        })).toBeTruthy()
         // web-tools 行可访问名含徽标文案（值 + chevron 并存），用前缀正则匹配
         expect(screen.getByRole('button', { name: /settings\.sections\.webTools\.title/ })).toBeTruthy()
         expect(screen.queryByRole('button', { name: /settings\.sections\.debug\.title/ })).toBeNull()

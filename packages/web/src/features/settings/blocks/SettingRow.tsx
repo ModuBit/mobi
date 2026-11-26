@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ReactNode, Ref } from 'react'
+import { useId, type ReactNode, type Ref } from 'react'
 import type { InputHTMLAttributes } from 'react'
 import { theme as antTheme } from 'antd'
 import { ChevronRight } from 'lucide-react'
@@ -67,6 +67,8 @@ export type SettingRowProps = SettingRowBase &
               variant: 'navigate'
               onClick: () => void
               disabled?: boolean
+              /** 设置入口使用独立底色；featured 为已有首要入口留一档层级。 */
+              appearance?: 'entry' | 'featured'
               /** 右侧当前值（值 + chevron 并存，ChatGPT 行形态，可选） */
               value?: ReactNode
           }
@@ -96,21 +98,35 @@ const Row = styled.div<{ $token: Token }>`
     ${rowBase}
 `
 
+type EntryAppearance = 'entry' | 'featured'
+
 /** 导航行：唯一整行可点形态，button 语义 + hover 反馈 */
-const NavRow = styled.button<{ $token: Token; $disabled: boolean }>`
+const NavRow = styled.button<{ $token: Token; $disabled: boolean; $appearance?: EntryAppearance }>`
     ${rowBase}
     cursor: ${p => (p.$disabled ? 'not-allowed' : 'pointer')};
     opacity: ${p => (p.$disabled ? 0.5 : 1)};
+    ${p => p.$appearance && `
+        background: ${p.$appearance === 'featured' ? p.$token.colorPrimaryBg : p.$token.colorBgContainer};
+        border-radius: ${p.$token.borderRadiusSM}px;
+        min-height: ${p.$appearance === 'featured' ? 68 : 48}px;
+        padding: 8px 12px;
+        ${p.$appearance === 'featured' ? `margin-bottom: 3px; --setting-label-weight: 600;` : ''}
+    `}
 
-    &:hover {
-        background: ${p => (p.$disabled ? 'transparent' : p.$token.colorFillQuaternary)};
+    @media (hover: hover) {
+        &:hover:not(:disabled) { background: ${p => p.$token.colorFillTertiary}; }
     }
+    &:active:not(:disabled) { background: ${p => p.$token.colorFillSecondary}; }
 `
 
 const IconBox = styled.span<{ $token: Token }>`
-    display: flex;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
     flex-shrink: 0;
-    /* 弱化用色 token 而非 opacity：随主题/状态联动（与 GuideSection IconBox 同语言） */
+    border-radius: ${p => p.$token.borderRadiusSM}px;
+    background: ${p => p.$token.colorFillQuaternary};
     color: ${p => p.$token.colorTextSecondary};
 `
 
@@ -124,6 +140,7 @@ const TextCol = styled.span`
 
 const Label = styled.span<{ $token: Token }>`
     font-size: 14px;
+    font-weight: var(--setting-label-weight, 400);
     color: ${p => p.$token.colorText};
 `
 
@@ -185,17 +202,23 @@ const ActionSlot = styled.div`
 export function SettingRow(props: SettingRowProps) {
     const { token } = useToken()
     const { label, description, icon: Icon } = props
+    const rowId = useId()
+    // 导航行的补充说明由读屏单独读出，避免把整段说明并入按钮名称。
+    const describedNav = props.variant === 'navigate' && description != null
+    const labelId = describedNav ? `${rowId}-label` : undefined
+    const descriptionId = describedNav ? `${rowId}-description` : undefined
+    const valueId = describedNav && props.value != null ? `${rowId}-value` : undefined
 
     const text = (
         <TextCol>
-            <Label $token={token}>{label}</Label>
-            {description !== undefined && <Description $token={token}>{description}</Description>}
+            <Label id={labelId} $token={token}>{label}</Label>
+            {description !== undefined && <Description id={descriptionId} $token={token}>{description}</Description>}
         </TextCol>
     )
 
     const accessibleName = typeof label === 'string' ? label : undefined
 
-    let nav: { onClick: () => void; disabled?: boolean } | null = null
+    let nav: { onClick: () => void; disabled?: boolean; appearance?: EntryAppearance } | null = null
     let right: ReactNode
 
     switch (props.variant) {
@@ -234,10 +257,10 @@ export function SettingRow(props: SettingRowProps) {
             )
             break
         case 'navigate':
-            nav = { onClick: props.onClick, disabled: props.disabled }
+            nav = props
             right = (
                 <>
-                    {props.value !== undefined && <ValueText $token={token}>{props.value}</ValueText>}
+                    {props.value !== undefined && <ValueText id={valueId} $token={token}>{props.value}</ValueText>}
                     <Chevron $token={token}>
                         <ChevronRight size={16} />
                     </Chevron>
@@ -270,6 +293,9 @@ export function SettingRow(props: SettingRowProps) {
                 type="button"
                 $token={token}
                 $disabled={Boolean(nav.disabled)}
+                $appearance={nav.appearance}
+                aria-labelledby={valueId ? `${labelId} ${valueId}` : labelId}
+                aria-describedby={descriptionId}
                 disabled={nav.disabled}
                 onClick={nav.onClick}
             >

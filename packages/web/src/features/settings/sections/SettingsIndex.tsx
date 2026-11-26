@@ -32,7 +32,7 @@ type Token = ReturnType<typeof useToken>['token']
 /** 底部悬浮搜索需避让的净空：搜索框高度 + 间距 + safe-area */
 const FLOATING_SEARCH_CLEARANCE = 76
 
-const Wrap = styled.div<{ $token: Token }>`
+const Wrap = styled.div`
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -74,7 +74,7 @@ const FloatingSearch = styled(SearchField)`
 
 /**
  * /settings index（mobile 专属）：PC 由路由 beforeLoad「记住上次分区」重定向，落不到这里。
- * ChatGPT 移动端形态：分组无缝圆角卡（行 = icon + 标题 + 右值/chevron）+ 底部悬浮「搜索设置」。
+ * 分组入口保留既有次序，用形状与留白区分层级；底部搜索依旧悬浮在触屏可达区域。
  * 入口 = registry 分组视图；声明了 badge 的分区行右侧显示实时状态徽标。
  */
 export function SettingsIndex() {
@@ -93,31 +93,37 @@ export function SettingsIndex() {
     const items = searchSettingsItems(keyword, t)
 
     return (
-        <Wrap $token={token}>
+        <Wrap>
             <GroupList>
                 {items.length > 0 && (
-                    <SettingGroupCard title={t('settings.itemSearch.title')}>
+                    <SettingGroupCard title={t('settings.itemSearch.title')} layout="navigation">
                         {items.map(({ section, title, target }) => (
                             <SettingRow key={target} label={title} description={t(section.titleKey)} icon={section.icon}
-                                variant="navigate"
+                                variant="navigate" appearance="entry"
                                 onClick={() => destination?.openItem(section.id, target)} />
                         ))}
                     </SettingGroupCard>
                 )}
                 {groups.map((group) => (
-                    <SettingGroupCard key={group.id}>
-                        {group.sections.map((s) => (
-                            <SettingRow
-                                key={s.id}
-                                label={t(s.titleKey)}
-                                icon={s.icon}
-                                variant="navigate"
-                                value={s.badge === 'web-tools-status' ? <WebToolsStatusBadge /> : undefined}
-                                onClick={() => {
-                                    void navigate({ to: `/settings/${s.id}` })
-                                }}
-                            />
-                        ))}
+                    <SettingGroupCard key={group.id} title={t(group.titleKey)} layout="navigation">
+                        {group.sections.map((s) => {
+                            // 搜索结果不人为强调某一分区；仅总览首入口保留说明和更大的动作区。
+                            const featured = !keyword.trim() && s.id === 'notifications'
+                            return (
+                                <SettingRow
+                                    key={s.id}
+                                    label={t(s.titleKey)}
+                                    description={featured ? t(s.descKey) : undefined}
+                                    icon={s.icon}
+                                    variant="navigate"
+                                    appearance={featured ? 'featured' : 'entry'}
+                                    value={s.badge === 'web-tools-status' ? <WebToolsStatusBadge /> : undefined}
+                                    onClick={() => {
+                                        void navigate({ to: `/settings/${s.id}` })
+                                    }}
+                                />
+                            )
+                        })}
                     </SettingGroupCard>
                 ))}
                 {groups.length === 0 && items.length === 0 && <EmptyHint $token={token} role="status">{t('settings.searchEmpty')}</EmptyHint>}

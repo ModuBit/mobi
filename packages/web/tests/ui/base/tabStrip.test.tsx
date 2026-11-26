@@ -406,6 +406,45 @@ describe('TabStrip 拖拽滚动', () => {
 })
 
 describe('TabStrip 结构契约', () => {
+    it('短分段组的方向键自动激活，焦点移出后保留选中', () => {
+        function Harness() {
+            const [value, setValue] = useState('a')
+            return (
+                <TabStrip value={value} onValueChange={setValue}>
+                    <TabStripList ariaLabel="分段" fill extra={<button type="button">关闭</button>}>
+                        <TabStripTab value="a" panelless>A</TabStripTab>
+                        <TabStripTab value="b" panelless>B</TabStripTab>
+                        <TabStripTab value="c" panelless>C</TabStripTab>
+                    </TabStripList>
+                </TabStrip>
+            )
+        }
+        render(<Harness />)
+        expect(screen.getByRole('tablist', { name: '分段' })).toHaveAttribute('data-tab-appearance', 'segmented')
+        tab('A').focus()
+        fireEvent.keyDown(tab('A'), { key: 'ArrowRight' })
+        expect(tab('B')).toHaveFocus()
+        expect(tab('B')).toHaveAttribute('aria-selected', 'true')
+        screen.getByRole('button', { name: '关闭' }).focus()
+        expect(tab('B')).not.toHaveFocus()
+        expect(tab('B')).toHaveAttribute('aria-selected', 'true')
+        expect(tab('A')).toHaveAttribute('aria-selected', 'false')
+    })
+
+    it.each(['close', 'panel', 'long'] as const)('不是短分段组（%s）时保留原滑块和轨道', (variant) => {
+        render(
+            <TabStrip value="a" onValueChange={() => {}}>
+                <TabStripList ariaLabel="页签">
+                    <TabStripTab value="a" panelless>A</TabStripTab>
+                    <TabStripTab value="b" panelless={variant !== 'panel'} onClose={variant === 'close' ? vi.fn() : undefined}>B</TabStripTab>
+                    {variant === 'long' && [3, 4].map(value => <TabStripTab key={value} value={String(value)} panelless>{value}</TabStripTab>)}
+                </TabStripList>
+            </TabStrip>,
+        )
+        expect(screen.getByRole('tablist', { name: '页签' })).not.toHaveAttribute('data-tab-appearance', 'segmented')
+        expect(tab('A').querySelector('[data-tab-selection]')).not.toBeNull()
+    })
+
     it('extra 在 tablist 之外，不是任何 role="tab" 的后代', () => {
         render(
             <TabStrip value="a" onValueChange={() => {}}>

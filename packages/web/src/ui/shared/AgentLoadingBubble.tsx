@@ -51,9 +51,11 @@ interface AgentLoadingBubbleProps {
     toolRunning?: boolean
     /** 已观测到的工具动作；等待确认时优先交接，不再显示此文案。 */
     toolActivity?: string
+    /** 状态已经在别处呈现时，本行继续保留原计时。 */
+    elapsedOnly?: boolean
 }
 
-export function AgentLoadingBubble({ status, startedAt, lastActivityAt, toolRunning, toolActivity }: AgentLoadingBubbleProps) {
+export function AgentLoadingBubble({ status, startedAt, lastActivityAt, toolRunning, toolActivity, elapsedOnly }: AgentLoadingBubbleProps) {
     const { token } = theme.useToken()
     const { t } = useTranslation()
     const mountTimeRef = useRef(Date.now())
@@ -80,11 +82,15 @@ export function AgentLoadingBubble({ status, startedAt, lastActivityAt, toolRunn
 
     return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: token.colorTextSecondary, maxWidth: '100%' }}>
-            {loaderVariant ? <PixelLoader variant={loaderVariant} size={3} color={loaderColor} /> : <StatusStateIcon state={status} />}
-            {/* 文字只随实际状态改变；动画留给图形，计时不进 live region。 */}
-            <span role="status" style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
-                {(status === 'outputting' && toolActivity) || t(labelKey)}
-            </span>
+            {!elapsedOnly && (
+                <>
+                    {loaderVariant ? <PixelLoader variant={loaderVariant} size={3} color={loaderColor} /> : <StatusStateIcon state={status} />}
+                    {/* 文字只随实际状态改变；动画留给图形，计时不进 live region。 */}
+                    <span role="status" style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
+                        {(status === 'outputting' && toolActivity) || t(labelKey)}
+                    </span>
+                </>
+            )}
             <span aria-hidden="true" style={{ color: token.colorTextTertiary, fontSize: 11, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                 {elapsedTime}
             </span>

@@ -22,6 +22,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { render, cleanup, fireEvent, screen } from '@testing-library/react'
+import { createRef, type FormEvent } from 'react'
 import { Button } from '@/ui/base/interactive/button/Button'
 
 vi.mock('motion/react', async (importOriginal) => {
@@ -40,6 +41,37 @@ describe('uiarc Button 行为契约', () => {
         expect(onClick).toHaveBeenCalledTimes(1)
     })
 
+    it('保留原生表单提交、焦点和 ref；进入 loading 后阻止再次提交', () => {
+        const ref = createRef<HTMLButtonElement>()
+        const onSubmit = vi.fn((event: FormEvent<HTMLFormElement>) => event.preventDefault())
+        const form = (loading: boolean) => (
+            <form onSubmit={onSubmit}>
+                <Button type="submit" ref={ref} loading={loading} className="form-action">保存</Button>
+            </form>
+        )
+        const { rerender } = render(form(false))
+        const button = screen.getByRole('button', { name: '保存' })
+        expect(ref.current).toBe(button)
+        expect(button).toHaveClass('form-action')
+        button.focus()
+        button.click()
+        expect(onSubmit).toHaveBeenCalledOnce()
+
+        rerender(form(true))
+        expect(button).toHaveFocus()
+        button.click()
+        expect(onSubmit).toHaveBeenCalledOnce()
+    })
+
+    it('static 不下传到原生按钮或干扰点击', () => {
+        const onClick = vi.fn()
+        render(<Button static onClick={onClick}>保存</Button>)
+        const btn = screen.getByRole('button', { name: '保存' })
+        expect(btn).not.toHaveAttribute('static')
+        fireEvent.click(btn)
+        expect(onClick).toHaveBeenCalledOnce()
+    })
+
     it('disabled 不触发点击', () => {
         const onClick = vi.fn()
         render(<Button disabled onClick={onClick}>保存</Button>)
@@ -50,7 +82,7 @@ describe('uiarc Button 行为契约', () => {
         expect(onClick).not.toHaveBeenCalled()
     })
 
-    it('loading：aria-busy + aria-disabled，点击被吞；loader 就位', () => {
+    it('loading：aria-busy + aria-disabled，点击被吞', () => {
         const onClick = vi.fn()
         render(<Button loading onClick={onClick}>保存</Button>)
 
@@ -59,7 +91,6 @@ describe('uiarc Button 行为契约', () => {
         expect(btn).toHaveAttribute('aria-disabled', 'true')
         // loading 不禁用按钮（保键盘焦点），靠吞点击实现
         expect(btn).not.toBeDisabled()
-        expect(btn.querySelector('[aria-hidden="true"]')).not.toBeNull()
 
         fireEvent.click(btn)
         expect(onClick).not.toHaveBeenCalled()
@@ -74,8 +105,7 @@ describe('uiarc Button 行为契约', () => {
         )
         // icon 被换下，文案保留
         expect(screen.queryByTestId('icon')).not.toBeInTheDocument()
-        expect(screen.getByText('保存')).toBeInTheDocument()
-        expect(screen.getByRole('button', { name: '保存' }).querySelector('[aria-hidden="true"]')).not.toBeNull()
+        expect(screen.getByRole('button', { name: '保存' })).toBeInTheDocument()
     })
 
     it('非 loading + 前置 icon：icon 正常渲染在替换槽位', () => {

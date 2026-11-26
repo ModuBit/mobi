@@ -33,6 +33,9 @@
  * 4. **溢出时两端渐隐**（`viewport` 的 `mask-image`）：滚到某端之外还有内容，该端淡出，
  *    暗示那边还有页签。选中项变化时 `reveal()` 把它滚进视口
  *
+ * 短分段组（2–3 个无面板、不可关闭的直接页签）用 Expressive 外观：整组两端圆、当前项独立成丸；
+ * 检查器等面板页签仍使用上述轨道和滑块。
+ *
  * **不搬的两处**：
  * - 面板的入/出场动效（x 位移 + 高度 morph + 出界面板钉原位）：它靠 `AnimatePresence` + 面板卸载成立，
  *   而检查器面板是 `keepMounted` + `display:none`（终端不重连、文件树不回根），两者语义冲突
@@ -62,7 +65,9 @@
  */
 
 import {
+    Children,
     createContext,
+    isValidElement,
     useContext,
     useEffect,
     useId,
@@ -98,8 +103,10 @@ const Row = styled.div`
     min-width: 0;
 `
 
-/* 分段控件外壳（uiarc .listShell）：描边 + 轨道底色 + 圆角，页签在轨道里滑动 */
-const Shell = styled.div<{ $fill: boolean }>`
+const TAB_HEIGHT = 28
+
+/* 页签条外壳（uiarc .listShell）：常规页签保留轨道；短分段组只隐藏轨道、不改尺寸。 */
+const Shell = styled.div<{ $fill: boolean; $segmented: boolean }>`
     position: relative;
     display: inline-flex;
     /* 缺省按内容宽（气泡等内联场景：控件多大就是多大）；$fill 时吃满所在行的余量，
@@ -110,9 +117,9 @@ const Shell = styled.div<{ $fill: boolean }>`
     align-items: center;
     /* 圈住层级：选中块的 z-index:-1 只沉到轨道之下，不会穿到父级背景之后 */
     isolation: isolate;
-    border: 1px solid var(--mobi-hairline);
+    border: 1px solid ${(p) => (p.$segmented ? 'transparent' : 'var(--mobi-hairline)')};
     border-radius: var(--radius-control);
-    background: var(--mobi-hover);
+    background: ${(p) => (p.$segmented ? 'transparent' : 'var(--mobi-hover)')};
 `
 
 /* 滚动视口（uiarc .viewport）：滚的是它，外壳那道描边不跟着动 */
@@ -170,7 +177,7 @@ const TabList = styled.div`
     padding: 2px;
 `
 
-const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean }>`
+const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean; $segmented: boolean }>`
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -179,7 +186,7 @@ const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean }>`
     /* 不收缩：空间不够时由视口滚动解决，页签本身永远是可读的自然宽度 */
     flex: 0 0 auto;
     min-width: 5.5rem;
-    min-height: 28px;
+    min-height: ${TAB_HEIGHT}px;
     padding: 0 12px;
     border: 0;
     /* 与外框同心的内层档位（外框 control，内层收一档即 control-sm） */
@@ -218,6 +225,49 @@ const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean }>`
        在亮档还比 ink 浅一档——见 tokens.ts），所以「强调」在这里的正确表达是最重的墨，
        而不是某个色相；块的存在感交给下面那块滑移的面。 */
     ${(p) => p.$selected && `color: var(--mobi-ink);`}
+
+    ${(p) => p.$segmented && `
+        /* 不改分段宽高；直接换底色并收展轮廓，不让滑块掠过其它段。 */
+        --tab-round-end: ${TAB_HEIGHT / 2}px;
+        background: var(--mobi-hover);
+        border-radius: var(--radius-icon);
+        transition: border-radius var(--mobi-duration-fast) var(--mobi-ease-out);
+
+        &:first-child {
+            border-start-start-radius: var(--tab-round-end);
+            border-end-start-radius: var(--tab-round-end);
+        }
+        &:last-child {
+            border-start-end-radius: var(--tab-round-end);
+            border-end-end-radius: var(--tab-round-end);
+        }
+        &:focus-visible {
+            outline-offset: -3px;
+        }
+        &[aria-selected='true'] {
+            border-radius: var(--tab-round-end);
+            background: var(--primary);
+            color: var(--primary-foreground);
+            outline-color: var(--primary-foreground);
+        }
+        @media (forced-colors: active) {
+            /* 底色会被系统统一覆盖；选中描边独立于内侧焦点环，失焦仍可辨认。 */
+            &[aria-selected='true']::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                border: 2px solid Highlight;
+                border-radius: inherit;
+                pointer-events: none;
+            }
+            &:focus-visible {
+                outline-color: CanvasText;
+            }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            transition: none;
+        }
+    `}
 
     ${(p) =>
         p.$disabled &&
@@ -295,6 +345,7 @@ interface TabStripContextValue {
 }
 
 interface TabStripListContextValue {
+    segmented: boolean
     listRef: React.RefObject<HTMLDivElement | null>
     viewportRef: React.RefObject<HTMLDivElement | null>
     /** 关闭前登记：关活动 tab 才需要挪焦点，且此刻被关的 tab 还在 DOM 里（可就地算下标） */
@@ -351,6 +402,14 @@ export interface TabStripListProps {
     style?: CSSProperties
 }
 
+function isShortSegmentedGroup(children: ReactNode): boolean {
+    const tabs = Children.toArray(children)
+    // 在列表接缝读 React props，不观察 DOM、不按 label 文案或消费方的 class 猜用途。
+    return tabs.length >= 2 && tabs.length <= 3 && tabs.every(tab =>
+        isValidElement<TabStripTabProps>(tab) && tab.type === TabStripTab && tab.props.panelless && !tab.props.onClose,
+    )
+}
+
 export function TabStripList({ ariaLabel, extra, fill = false, children, style }: TabStripListProps) {
     const { value: selectedValue, setValue } = useTabStripContext('TabStripList')
     const listRef = useRef<HTMLDivElement | null>(null)
@@ -358,9 +417,11 @@ export function TabStripList({ ariaLabel, extra, fill = false, children, style }
     const pendingCloseRef = useRef<{ closedValue: string; closedIndex: number } | null>(null)
     const reduced = useReducedMotion() ?? false
     const edges = useStripScroll(viewportRef, listRef, selectedValue, reduced)
+    const segmented = isShortSegmentedGroup(children)
 
     const listCtx = useMemo<TabStripListContextValue>(
         () => ({
+            segmented,
             listRef,
             viewportRef,
             notifyClosed(value, wasSelected) {
@@ -370,7 +431,7 @@ export function TabStripList({ ariaLabel, extra, fill = false, children, style }
                 if (index >= 0) pendingCloseRef.current = { closedValue: value, closedIndex: index }
             },
         }),
-        [],
+        [segmented],
     )
 
     // 关活动 tab 后的焦点落点：等消费方换完选中的那一帧再定——
@@ -449,7 +510,7 @@ export function TabStripList({ ariaLabel, extra, fill = false, children, style }
     return (
         <Row style={style} data-tab-strip-row="">
             <TabStripListContext.Provider value={listCtx}>
-                <Shell data-left={edges.left} data-right={edges.right} $fill={fill}>
+                <Shell data-left={edges.left} data-right={edges.right} $fill={fill} $segmented={segmented}>
                     <Viewport
                         ref={viewportRef}
                         data-dragging={dragging}
@@ -476,6 +537,7 @@ export function TabStripList({ ariaLabel, extra, fill = false, children, style }
                             role="tablist"
                             aria-orientation="horizontal"
                             aria-label={ariaLabel}
+                            data-tab-appearance={segmented ? 'segmented' : undefined}
                             onKeyDown={handleKeyDown}
                         >
                             {children}
@@ -514,7 +576,7 @@ export interface TabStripTabProps {
 
 export function TabStripTab({ value, children, disabled, onClose, closeLabel, panelless, className, style }: TabStripTabProps) {
     const { value: selectedValue, setValue, baseId } = useTabStripContext('TabStripTab')
-    const { notifyClosed } = useTabStripListContext('TabStripTab')
+    const { notifyClosed, segmented } = useTabStripListContext('TabStripTab')
     const selected = selectedValue === value
     const encoded = encodeURIComponent(value)
     const reduced = useReducedMotion() ?? false
@@ -532,6 +594,7 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
             data-tab-value={value}
             $selected={selected}
             $disabled={!!disabled}
+            $segmented={segmented}
             className={className}
             style={style}
             onClick={() => {
@@ -546,7 +609,7 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
                 }
             }}
         >
-            {selected && (
+            {selected && !segmented && (
                 <Selection
                     data-tab-selection=""
                     aria-hidden

@@ -18,7 +18,7 @@ import type { MobiApi } from '@/core/data/api/client'
 import type { SessionMetadataSummary } from '@/core/data/api/types'
 import type { ToolInfo, ToolPermission } from '@/domain/tool/types'
 import type { PermissionUpdate, PermissionUpdateDestination, SDKUIHints } from '@mobi/shared'
-import { memo, useMemo, useState } from 'react'
+import { useMemo, useState, memo, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
 import { describeActionError } from '@/domain/chat/actionError'
@@ -157,6 +157,8 @@ type PermissionFooterProps = {
     tool: ToolInfo
     disabled: boolean
     onDone: () => void
+    /** Composer 文件审批卡的只读预览入口；置于主决策之后，不参与授权。 */
+    previewAction?: ReactNode
 }
 
 type ActionConfig = {
@@ -357,6 +359,7 @@ function PermissionFooterInner(props: PermissionFooterProps) {
     // 等价语义为视觉重心（CLI 形态的「open on decline, no digit shortcut」）
     const denyFirst = defaultToNo && !isExitPlanMode
     const mainAction: ActionConfig = denyFirst ? denyConfig : primaryAction
+    const alternateFileAction = denyFirst ? primaryAction : denyConfig
     const secondaryRowActions: ActionConfig[] = denyFirst
         ? [...secondaryActions, primaryAction]
         : secondaryActions
@@ -526,6 +529,29 @@ function PermissionFooterInner(props: PermissionFooterProps) {
                                     </div>
                                 </>
                             )
+                        ) : props.previewAction ? (
+                            <>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                    <Button variant="primary" danger={denyFirst} disabled={mainAction.disabled}
+                                        loading={mainAction.loading} onClick={mainAction.onClick} block={isMobile}
+                                        style={{ minHeight: actionMinHeight, justifyContent: 'center' }}>
+                                        {denyFirst ? <CloseOutlined /> : <CheckOutlined />} {mainAction.label}
+                                    </Button>
+                                    {props.previewAction}
+                                    <Button variant={denyFirst ? 'secondary' : 'ghost'} danger={!denyFirst}
+                                        disabled={alternateFileAction.disabled} loading={alternateFileAction.loading}
+                                        onClick={alternateFileAction.onClick} style={{ minHeight: actionMinHeight }}>
+                                        {alternateFileAction.label}
+                                    </Button>
+                                    <Button variant="ghost" size="sm" disabled={disabledAll} onClick={() => setShowFeedback(true)}
+                                        style={{ minHeight: actionMinHeight, color: token.colorTextSecondary }}>
+                                        {t('chat.tool.denyWithReason')}
+                                    </Button>
+                                </div>
+                                <span style={{ fontSize: 11, color: token.colorTextSecondary }}>
+                                    {t('chat.tool.irreversibleHint')}
+                                </span>
+                            </>
                         ) : isMobile ? (
                             <>
                                 {/* 主操作满宽独占；次要档+允许+拒绝并排（defaultToNo 时拒绝在主位） */}
@@ -719,13 +745,13 @@ function PermissionFooterInner(props: PermissionFooterProps) {
                                     : t('chat.tool.denyReasonPlaceholder')}
                                 rows={3}
                                 status="error"
-                                style={{ fontSize: 12 }}
+                                style={{ fontSize: props.previewAction && isMobile ? 16 : 12 }}
                                 autoFocus
                             />
                             <Button
                                 variant="danger"
                                 size="sm"
-                                style={{ marginTop: 4 }}
+                                style={{ marginTop: 4, minHeight: props.previewAction ? actionMinHeight : undefined }}
                                 onClick={denyWithFeedback}
                                 loading={pendingAction === 'deny'}
                                 disabled={disabledAll}

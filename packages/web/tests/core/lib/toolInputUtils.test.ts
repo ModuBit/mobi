@@ -24,6 +24,11 @@ describe('getFileToolTarget', () => {
         expect(getFileToolTarget({ file: 'c.ts' })).toBe('c.ts')
     })
 
+    it('兼容旧审批中的驼峰路径，以原生 file_path 为准', () => {
+        expect(getFileToolTarget({ filePath: 'legacy.ts', path: 'fallback.ts' })).toBe('legacy.ts')
+        expect(getFileToolTarget({ file_path: 'native.ts', filePath: 'legacy.ts' })).toBe('native.ts')
+    })
+
     it('没有非空字符串目标时返回 null', () => {
         expect(getFileToolTarget({ file_path: '', path: 1, file: null })).toBeNull()
         expect(getFileToolTarget(null)).toBeNull()

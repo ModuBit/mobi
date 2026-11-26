@@ -19,7 +19,7 @@
  * 在输入区上方展示各种状态信息：工具交互请求、任务列表、文件修改等
  */
 
-import { useMemo, useRef, useState, useEffect, useCallback, useSyncExternalStore, type ReactNode } from 'react'
+import { Component, useMemo, useRef, useState, useEffect, useCallback, useSyncExternalStore, type ReactNode, type RefObject } from 'react'
 import { Space, Typography, theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
@@ -28,9 +28,7 @@ import { ExclamationCircleOutlined } from '@ant-design/icons'
 import { ChevronDown } from 'lucide-react'
 import type { AgentState, SessionMetadataSummary, DecryptedMessage } from '@/core/data/api/types'
 import type { MobiApi } from '@/core/data/api/client'
-import type { PermissionAnswers } from '@mobi/shared'
-import { Button } from '@/ui/base/interactive/button/Button'
-import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
+import type { AgentStateRequest, PermissionAnswers } from '@mobi/shared'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { PermissionFooter, getPermissionDisplayText } from '@/features/chat/tool-card/PermissionFooter'
 import { AskUserQuestionFooter } from '@/features/chat/tool-card/AskUserQuestionFooter'
@@ -39,8 +37,9 @@ import { isAskUserQuestionToolName, joinQuestionHeaders } from '@/domain/tool/as
 import { isRequestUserInputToolName } from '@/domain/tool/requestUserInput'
 import { describeActionError } from '@/domain/chat/actionError'
 import { isElicitationToolName, parseElicitationPayload } from '@/domain/tool/elicitation'
-import { buildPendingToolInfo, getPendingFileProposal, type PendingFileProposal } from '@/domain/tool/pendingRequest'
-import { FileProposalBody } from './FileProposalBody'
+import { buildPendingToolInfo, getPendingFileProposal } from '@/domain/tool/pendingRequest'
+import { FileApprovalCard } from './FileApprovalCard'
+import styles from './fileApproval.module.css'
 import { ElicitationFormCard } from '@/features/composer/ElicitationFormCard'
 import { getPermissionDescription } from '@/core/lib/toolInputUtils'
 import { inferToolRow } from '@/core/lib/toolRow'
@@ -128,12 +127,9 @@ function ToolInteractionPanel({
                     />
                 )
 
-                const proposal = getPendingFileProposal(tool)
                 const titleText = isAskUserQuestion
                     ? (askUserQuestionHeader || t('chat.tool.askUserQuestion.title'))
-                    : proposal
-                        ? t(proposal.kind === 'write' ? 'chat.tool.proposedWriteTitle' : 'chat.tool.proposedEditTitle')
-                        : getPermissionDisplayText(tool.permission, tool.name, tool.input, t, tool.sdkHints)
+                    : getPermissionDisplayText(tool.permission, tool.name, tool.input, t, tool.sdkHints)
                 // 具体授权内容（Bash 命令/文件路径等）；与 titleText 去重避免重复显示
                 const detail = (isAskUserQuestion || isRequestUserInput)
                     ? null
@@ -154,7 +150,6 @@ function ToolInteractionPanel({
                         titleText={titleText}
                         subtitle={subtitleForChip}
                         chipNode={chipNode}
-                        proposal={proposal}
                         footerNode={footerNode}
                     />
                 )
@@ -257,24 +252,16 @@ function ElicitationRequestsSection({
  * chipNode 是可交互元素（文件 Chip），渲染在折叠 button 之外——按钮内嵌链接非法且
  * 点击语义冲突（折叠 vs 打开文件）。
  */
-function ToolRequestCard({ titleText, subtitle, chipNode, proposal, footerNode, testId }: {
+function ToolRequestCard({ titleText, subtitle, chipNode, footerNode, testId }: {
     titleText: string
     subtitle?: string
     chipNode?: ReactNode
-    proposal?: PendingFileProposal
     footerNode: ReactNode
     testId: string
 }) {
     const { token } = useToken()
-    const { t } = useTranslation()
     const isMobile = useIsMobile()
     const [collapsed, setCollapsed] = useState(false)
-    const [previewOpen, setPreviewOpen] = useState(false)
-    const previewTrigger = useRef<HTMLButtonElement>(null)
-    const previewLabel = t(proposal?.kind === 'write' ? 'chat.tool.previewWrite' : 'chat.tool.previewEdit')
-    const editScopeText = proposal?.kind === 'edit'
-        ? t(proposal.replaceAll ? 'chat.tool.previewEditScopeAll' : 'chat.tool.previewEditScopeSingle')
-        : undefined
     const reducedMotion = typeof window !== 'undefined' && window.matchMedia
         ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
         : false
@@ -308,7 +295,6 @@ function ToolRequestCard({ titleText, subtitle, chipNode, proposal, footerNode, 
                     <Text strong style={{ fontSize: isMobile ? 16 : 18, fontWeight: 650, lineHeight: 1.25, overflowWrap: 'anywhere' }}>
                         {titleText}
                     </Text>
-                    {editScopeText && <Text style={{ fontSize: 12, color: token.colorTextSecondary }}>{editScopeText}</Text>}
                     {subtitle ? (
                         <Text style={{
                             fontSize: 12, color: token.colorTextSecondary, overflowWrap: 'anywhere',
@@ -332,20 +318,9 @@ function ToolRequestCard({ titleText, subtitle, chipNode, proposal, footerNode, 
             ) : null}
             {!collapsed ? (
                 <div id={`${testId}-panel`} style={{ marginTop: 8 }}>
-                    {proposal && (
-                        <Button ref={previewTrigger} variant="secondary" size="sm" aria-haspopup="dialog"
-                            onClick={() => setPreviewOpen(true)} style={{ minHeight: isMobile ? 44 : undefined, marginBottom: 8 }}>
-                            {previewLabel}
-                        </Button>
-                    )}
                     {footerNode}
                 </div>
             ) : null}
-            {proposal && (
-                <AdaptiveDialog open={previewOpen} onOpenChange={setPreviewOpen} title={previewLabel} width={700}
-                    returnFocusRef={previewTrigger} showMobileClose body={<FileProposalBody proposal={proposal} scopeText={editScopeText} />}
-                />
-            )}
         </div>
     )
 }
@@ -379,6 +354,53 @@ function QueuedMessagesSection({ sessionId }: { sessionId: string }) {
     return <QueuedMessagesBar sessionId={sessionId} messages={messages} />
 }
 
+type ApprovalScrollProps = {
+    scrollRef: RefObject<HTMLDivElement | null>
+    fileRequestIds: readonly string[]
+    children: ReactNode
+}
+
+type ApprovalScrollSnapshot = { anchor: HTMLElement; offsetTop: number } | 'show-first-file' | null
+
+/** 文件卡前插/收起时，量取 DOM 提交前后的位置；不能等 layout effect 才找旧坐标。 */
+class ApprovalScroll extends Component<ApprovalScrollProps, object, ApprovalScrollSnapshot> {
+    getSnapshotBeforeUpdate(previous: ApprovalScrollProps): ApprovalScrollSnapshot {
+        const { fileRequestIds, scrollRef } = this.props
+        const before = previous.fileRequestIds
+        if (before === fileRequestIds || (before.length === fileRequestIds.length
+            && before.every((id, index) => id === fileRequestIds[index]))) return null
+
+        const scroll = scrollRef.current
+        const anchor = document.activeElement
+        if (scroll && anchor instanceof HTMLElement && scroll.contains(anchor)) {
+            return { anchor, offsetTop: anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top }
+        }
+        return fileRequestIds.length > 0 && fileRequestIds[0] !== before[0] ? 'show-first-file' : null
+    }
+
+    componentDidUpdate(_previous: ApprovalScrollProps, _state: object, snapshot: ApprovalScrollSnapshot) {
+        const scroll = this.props.scrollRef.current
+        if (!scroll || !snapshot) return
+        if (snapshot === 'show-first-file') {
+            scroll.scrollTop = 0
+        } else if (document.activeElement === snapshot.anchor && scroll.contains(snapshot.anchor)) {
+            const offsetTop = snapshot.anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+            scroll.scrollTop += offsetTop - snapshot.offsetTop
+        }
+    }
+
+    render() {
+        const { scrollRef, fileRequestIds, children } = this.props
+        const hasFile = fileRequestIds.length > 0
+        return (
+            <div ref={scrollRef} className={hasFile ? `hide-scrollbar ${styles.scroll}` : 'hide-scrollbar'}
+                style={{ overflow: 'auto', maxHeight: hasFile ? undefined : '40dvh' }}>
+                {children}
+            </div>
+        )
+    }
+}
+
 /**
  * Composer 信息面板
  * 在输入区上方展示各种状态信息
@@ -391,7 +413,19 @@ export function ComposerInfoPanel({
     disabled,
     onRequestDone,
 }: ComposerInfoPanelProps) {
-    const hasPendingRequests = agentState?.requests && Object.keys(agentState.requests).length > 0
+    const requests = agentState?.requests
+    // 待确认的文件卡先露出，其他请求及队列仍各自保留顺序、挂载和按钮。
+    const { fileApprovals, fileRequestIds, otherRequests } = useMemo(() => {
+        const fileApprovals = []
+        const otherEntries: [string, AgentStateRequest][] = []
+        for (const [id, request] of Object.entries(requests ?? {})) {
+            const proposal = getPendingFileProposal(request)
+            if (proposal) fileApprovals.push({ id, proposal, tool: buildPendingToolInfo(id, request) })
+            else otherEntries.push([id, request])
+        }
+        return { fileApprovals, fileRequestIds: fileApprovals.map(({ id }) => id), otherRequests: Object.fromEntries(otherEntries) }
+    }, [requests])
+    const hasPendingRequests = fileApprovals.length > 0 || Object.keys(otherRequests).length > 0
 
     // 只订阅「是否存在排队消息」布尔（hasContent 门禁信号，无第二个消费者）。
     // 不走 useMessages：它的 getSnapshot 返回 state 对象，messageWindowStore 每次 SSE
@@ -429,16 +463,21 @@ export function ComposerInfoPanel({
 
     return (
         <div style={{ position: 'relative', padding: '8px 0', marginBottom: 4 }}>
-            <div
-                ref={scrollRef}
-                className="hide-scrollbar"
-                style={{ maxHeight: '40dvh', overflow: 'auto' }}
-            >
+            <ApprovalScroll scrollRef={scrollRef} fileRequestIds={fileRequestIds}>
                 <Space orientation="vertical" size={8} style={{ width: '100%' }}>
-                    <QueuedMessagesSection sessionId={sessionId} />
+                    {fileApprovals.length > 0 && (
+                        <div key="file-approvals" className={styles.list}>
+                            {fileApprovals.map(({ id, proposal, tool }) => (
+                                <FileApprovalCard key={id} id={id} proposal={proposal} tool={tool} sessionId={sessionId}
+                                    api={api} metadata={metadata} disabled={disabled} onDone={onRequestDone} />
+                            ))}
+                        </div>
+                    )}
+                    <QueuedMessagesSection key="queue" sessionId={sessionId} />
 
                     <ElicitationRequestsSection
-                        requests={agentState?.requests}
+                        key="elicitation"
+                        requests={otherRequests}
                         api={api}
                         sessionId={sessionId}
                         disabled={disabled}
@@ -446,7 +485,8 @@ export function ComposerInfoPanel({
                     />
 
                     <ToolInteractionPanel
-                        requests={agentState?.requests}
+                        key="tool-requests"
+                        requests={otherRequests}
                         metadata={metadata}
                         api={api}
                         sessionId={sessionId}
@@ -454,7 +494,7 @@ export function ComposerInfoPanel({
                         onDone={onRequestDone}
                     />
                 </Space>
-            </div>
+            </ApprovalScroll>
             {showFade && (
                 <div style={{
                     position: 'absolute',

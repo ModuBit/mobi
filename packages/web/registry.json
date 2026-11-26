@@ -8,7 +8,8 @@
             "migratedIn": "2026-11-11",
             "localMods": [
                 "Apache 版权头",
-                "motion-tokens import 接线（上游 lib/motion-tokens → @/ui/base/motion/motionTokens 单源）"
+                "motion-tokens import 接线（上游 lib/motion-tokens → @/ui/base/motion/motionTokens 单源）",
+                "Expressive（#31）：轨道与语义保持原样；开态拇指 18→20px、中心不移，勾号经现有 Motion 渐变，减弱动效直达终态"
             ],
             "note": "antd Switch 已全站清零且 eslint 禁新增。消费点：SettingRow variant=switch 右槽、ProviderCard 启用开关（loading 形态以 disabled+aria-busy 替代）、ElicitationFormCard boolean 字段（BooleanSwitch 桥 antd Form value/onChange 契约）。触觉委托按 role=switch 排除，反馈由 onChange 按新状态决定"
         },

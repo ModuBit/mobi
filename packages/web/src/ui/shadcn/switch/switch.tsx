@@ -19,6 +19,7 @@
 import { forwardRef, useEffect, useRef, useState } from "react";
 import type { ComponentPropsWithoutRef, ElementRef } from "react";
 import * as SwitchPrimitive from "@radix-ui/react-switch";
+import { Check } from "lucide-react";
 import { animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
 import { motionTokens } from "@/ui/base/motion/motionTokens";
@@ -28,13 +29,19 @@ export interface SwitchProps extends ComponentPropsWithoutRef<typeof SwitchPrimi
   label?: string;
 }
 
-/** Track inner width (42 - 6 padding) minus the 18px thumb; keep in sync with switch.module.css. */
+// Expressive 保留轨道 42×24px；开态继承原中心点（3 + 17 + 20/2 = 30px），只长大拇指。
 const size = 18;
-const travel = 18;
+const checkedSize = 20;
+const travel = 17;
 /** How far the thumb widens toward the other side while pressed. */
 const stretch = 5;
 /** Critically damped: the thumb lands on its end without overshooting the state it reports. */
 const glide: Transition = { type: "spring", visualDuration: 0.3, bounce: 0 };
+const thumbTransition: Transition = { x: glide, width: motionTokens.spring.snappy, height: motionTokens.spring.snappy };
+const instant: Transition = { duration: 0 };
+const checkOff = { opacity: 0, scale: .25, filter: "blur(4px)" };
+const checkOn = { opacity: 1, scale: 1, filter: "blur(0px)" };
+const checkTransition: Transition = { type: "spring", duration: 0.3, bounce: 0 };
 
 export const Switch = forwardRef<ElementRef<typeof SwitchPrimitive.Root>, SwitchProps>(function Switch(
   { label, className, checked, defaultChecked, onCheckedChange, onPointerDown, onPointerUp, onPointerLeave, onPointerCancel, onKeyDown, onKeyUp, onBlur, ...props },
@@ -58,6 +65,7 @@ export const Switch = forwardRef<ElementRef<typeof SwitchPrimitive.Root>, Switch
     return () => controls.stop();
   }, [on, reduceMotion, scaleX]);
   const extra = pressed && !reduceMotion && !props.disabled ? stretch : 0;
+  const thumbSize = on ? checkedSize : size;
   const classes = [styles.switch, className].filter(Boolean).join(" ");
 
   return (
@@ -78,7 +86,23 @@ export const Switch = forwardRef<ElementRef<typeof SwitchPrimitive.Root>, Switch
     >
       <span className={styles.track}>
         {/* The thumb stretches like a held finger and keeps its far edge anchored, then travels on a spring. */}
-        <motion.span className={styles.thumb} style={{ scaleX }} initial={false} animate={{ x: on ? travel - extra : 0, width: size + extra }} transition={reduceMotion ? { duration: 0 } : { x: glide, width: motionTokens.spring.snappy }} />
+        <motion.span
+          className={styles.thumb}
+          style={{ scaleX }}
+          initial={false}
+          animate={{ x: on ? travel - extra : 0, width: thumbSize + extra, height: thumbSize }}
+          transition={reduceMotion ? instant : thumbTransition}
+        >
+          <motion.span
+            className={styles.check}
+            aria-hidden="true"
+            initial={false}
+            animate={on ? checkOn : checkOff}
+            transition={reduceMotion ? instant : checkTransition}
+          >
+            <Check size={12} strokeWidth={2.5} />
+          </motion.span>
+        </motion.span>
       </span>
       {label ? <span className={styles.label}>{label}</span> : null}
     </SwitchPrimitive.Root>

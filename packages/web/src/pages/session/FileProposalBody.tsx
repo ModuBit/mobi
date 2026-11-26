@@ -20,8 +20,8 @@ import type { PendingFileProposal } from '@/domain/tool/pendingRequest'
 import { DiffView } from '@/features/chat/tool-card/views/DiffView'
 import { ToolViewPanel } from '@/features/chat/tool-card/views/ToolViewPanel'
 import { ToolViewScopeProvider } from '@/features/chat/tool-card/views/toolViewScope'
-import { FilePathText } from '@/ui/base/display/FilePathText'
 import { Button } from '@/ui/base/interactive/button/Button'
+import styles from './fileApproval.module.css'
 
 // DiffView 对无原生 patch 的入参同步做行级二次扫描。两道预算分别限制扫描次数和文本处理量，
 // 不能只限制字符（短行也能很多），也不能只限制行数（单行也能很长）。
@@ -82,7 +82,7 @@ function RawProposalText({ text, label }: { text: string; label: string }) {
 
 export function FileProposalBody({ proposal, scopeText }: { proposal: PendingFileProposal; scopeText?: string }) {
     const { t } = useTranslation()
-    const path = proposal.filePath ? <div style={{ display: 'flex' }}><FilePathText path={proposal.filePath} /></div> : undefined
+    const path = proposal.filePath ? <code className={styles.previewPath}>{proposal.filePath}</code> : undefined
     if (proposal.kind === 'write') {
         // Write 不提供旧内容，不能假装这是执行后的 diff。
         return (

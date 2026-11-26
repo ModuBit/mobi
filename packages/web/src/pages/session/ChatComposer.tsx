@@ -113,6 +113,8 @@ interface ChatComposerProps {
     /** init 上报的可选 style 名（sdkMetadata.availableOutputStyles），透传 OutputStyleSwitch 追加非内置下拉项 */
     availableOutputStyles?: string[]
     agentState?: AgentState | null
+    /** 原生文件审批到来时由输入区播报，既不聚焦审批也不重复播报聊天尾泡。 */
+    fileApprovalPending?: boolean
     metadata?: SessionMetadataSummary | null
     agentFlavor?: string | null
     mode?: Session['mode']
@@ -252,6 +254,7 @@ export function ChatComposer(props: ChatComposerProps) {
         outputStyle = null,
         availableOutputStyles,
         agentState,
+        fileApprovalPending = false,
         metadata,
         agentFlavor,
         mode,
@@ -706,6 +709,9 @@ export function ChatComposer(props: ChatComposerProps) {
             padding: '0 24px max(12px, calc(env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)))',
             transition: 'padding-bottom var(--kb-anim)',
         }} data-perf-region="composer">
+            <span className="sr-only" aria-live="polite" aria-atomic="true">
+                {fileApprovalPending ? t('common.awaitingConfirm') : ''}
+            </span>
             {/* Dock 的进退场（ComposerDock 的 :has(> :only-child)）依赖此处的结构契约：
                 InfoPanel 与 goal 行空态必须渲染 null——直接子元素只剩 wrapper 一个时
                 Dock 背后无内容层，整体退场；多出任何一个非 null 孩子即现身 */}

@@ -16,15 +16,15 @@
 
 // uiarc button（registry 快照，自管件：深度本地化后脱离 registry，不登记 registry.json）。
 // 本地修改：①motionTokens 改引 @/ui/base/motion/motionTokens（上游 ../lib/motion-tokens 不存在）
-// ②arc foundation 变量消费 cssVars.ts :root 单源（UIARC_ALIAS_VARS），组件 css 无本地映射块
-// 其余与上游一致；antd 迁移映射（spec：.scratch/button-migration/spec.md）：
+// ②arc foundation 变量消费 cssVars.ts :root 单源（UIARC_ALIAS_VARS）
+// antd 迁移映射（spec：.scratch/button-migration/spec.md）：
 // type="primary"→primary、default→secondary、text→ghost、danger→danger、loading→loading、
 // size small/缺省/large→sm/md/lg、block→style 宽度、icon={<X/>}→children 内联。
 // 本地行为 ③：loading 时 spinner 原位替换 children 的前置 icon（antd 是插在文案前），避免 icon+spinner 并排。
-import { Children, forwardRef, isValidElement, useCallback, useRef } from "react";
-import type { ButtonHTMLAttributes, ReactNode, Ref, RefObject } from "react";
+import { Children, forwardRef, isValidElement, useRef } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
-import type { Variants } from "motion/react";
+import type { TargetAndTransition } from "motion/react";
 import { motionTokens } from "@/ui/base/motion/motionTokens";
 // morph 基建（宽度 spring / glyph diff / 进出场常量）与 ActionButton/SplitButton/ButtonGroup 共享单源
 import { fadeIn, fadeOut, iconEnter, iconIn, iconOut, labelKey, rest, textIn, textOut, useMorphWidth } from "../morphShared";
@@ -39,17 +39,18 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   loading?: boolean;
   /** 占满容器宽度（antd block 的等价 prop，替代散落的 style={{ width: '100%' }}） */
   block?: boolean;
+  /** 不做按压缩放或变形；点击、颜色与触觉反馈照常。 */
+  static?: boolean;
   /** 危险语义色：ghost 底红字（原 antd text danger 的落位，替代散落的 colorError 内联） */
   danger?: boolean;
 }
 
-/** Icon buttons press a little deeper, wide buttons a little less, so every size reads as the same push. */
-const pressVariants: Variants = {
-  pressed: (button: RefObject<HTMLButtonElement | null>) => {
-    const width = button.current?.offsetWidth ?? 0;
-    return { scale: width > 220 ? .985 : width && width <= 48 ? .96 : .97, transition: { duration: motionTokens.duration.instant, ease: [...motionTokens.ease.standard] } };
-  },
+// 轮廓、底面和文案沿用同一次 Motion 手势；原生按钮的命中盒不参与缩放。
+const press: TargetAndTransition = {
+  "--button-press": 1,
+  transition: { duration: motionTokens.duration.instant, ease: [...motionTokens.ease.standard] },
 };
+const pressRest = { "--button-press": 0 };
 
 /**
  * 拆出 children 的前置 icon（首个非空白节点是元素即视为 icon，即「icon+文案内联」形态）。
@@ -76,40 +77,35 @@ function LabelPhase({ children, icon, reduced, ref }: { children: ReactNode; ico
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant = "primary", size = "md", loading = false, block = false, danger = false, disabled, children, onClick, ...props },
+  { className, variant = "primary", size = "md", loading = false, block = false, static: staticPress = false, danger = false, disabled, children, onClick,
+    style: { background, backgroundColor, borderColor, boxShadow, ...style } = {}, ...props },
   ref,
 ) {
   const reduceMotion = useReducedMotion() ?? false;
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
   const contentRef = useRef<HTMLSpanElement>(null);
   const key = labelKey(children);
   const width = useMorphWidth(contentRef, key, reduceMotion);
-  const setRefs = useCallback((node: HTMLButtonElement | null) => {
-    buttonRef.current = node;
-    if (typeof ref === "function") ref(node); else if (ref) ref.current = node;
-  }, [ref]);
-  // A trigger that anchors a menu, popover, or dialog keeps its rect still while pressed, so the layer never measures a scaled anchor.
-  // Radix triggers (asChild) pass aria-haspopup or data-state through; the stylesheet repeats the guard.
+  // Radix asChild 带入浮层锚点标记。锚点保留纯颜色反馈，不播放按压动效。
   const popup = props["aria-haspopup"];
   const anchorsLayer = (popup !== undefined && popup !== false && popup !== "false") || props.role === "combobox" || (props as Record<string, unknown>)["data-state"] !== undefined;
   // 前置 icon 拆分：loading 时 spinner 原位换 icon；无前置 icon 才走「文案前插入」
   const split = splitLeadingIcon(children);
   const labelNode = split ? split.rest : children;
   const inert = disabled || loading || props["aria-disabled"] === true || props["aria-disabled"] === "true";
+  const canPress = !staticPress && !reduceMotion && !anchorsLayer && !inert;
   const classes = [styles.button, styles[variant], styles[size], block && styles.block, danger && styles.dangerTone, className].filter(Boolean).join(" ");
 
   return (
     <motion.button
-      ref={setRefs}
+      ref={ref}
       tabIndex={props.tabIndex ?? 0}
       className={classes}
       // 危险语义 → 触觉委托给 confirm 双脉冲（haptics.ts resolveHapticPattern），区别于普通 tap
       data-haptic={danger ? "confirm" : undefined}
       disabled={disabled}
       aria-busy={loading || undefined}
-      custom={buttonRef}
-      variants={pressVariants}
-      whileTap={reduceMotion || anchorsLayer || inert ? undefined : "pressed"}
+      style={{ ...pressRest, ...style }}
+      whileTap={canPress ? press : undefined}
       transition={motionTokens.spring.snappy}
       {...props}
       // Loading keeps the button focusable (a disabled button would drop keyboard focus mid-action) and swallows presses instead.
@@ -118,29 +114,33 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       // 触觉反馈由 installHapticFeedback 全局委托承担（haptics.ts）——勿在组件层再挂，
       // 否则同一按下会双震
     >
-      <motion.span className={styles.labelSlot} style={{ width }}>
-        <span ref={contentRef} className={styles.labelContent}>
-          {split ? (
-            // 前置 icon 独立占位，loading 时与 spinner 同格 crossfade——替换而非并排
-            <span className={styles.iconSlot}>
+      {/* 只缩放装饰面与文案。底色等绘制覆盖随面走；尺寸、布局、事件和 ref 仍属原生按钮。 */}
+      <span className={styles.surface} data-button-surface aria-hidden="true" style={{ background, backgroundColor, borderColor, boxShadow, borderRadius: style.borderRadius }} />
+      <span className={styles.content}>
+        <motion.span className={styles.labelSlot} style={{ width }}>
+          <span ref={contentRef} className={styles.labelContent}>
+            {split ? (
+              // 前置 icon 独立占位，loading 时 spinner 原位换 icon，不并排
+              <span className={styles.iconSlot}>
+                <AnimatePresence initial={false}>
+                  {loading ? <Loader reduced={reduceMotion} /> : (
+                    <motion.span key="icon" className={styles.iconSwap} aria-hidden="true" initial={reduceMotion ? fadeIn : iconIn} animate={rest} exit={reduceMotion ? fadeOut : iconOut} transition={reduceMotion ? { duration: motionTokens.duration.instant } : iconEnter}>{split.icon}</motion.span>
+                  )}
+                </AnimatePresence>
+              </span>
+            ) : (
               <AnimatePresence initial={false}>
-                {loading ? <Loader reduced={reduceMotion} /> : (
-                  <motion.span key="icon" className={styles.iconSwap} aria-hidden="true" initial={reduceMotion ? fadeIn : iconIn} animate={rest} exit={reduceMotion ? fadeOut : iconOut} transition={reduceMotion ? { duration: motionTokens.duration.instant } : iconEnter}>{split.icon}</motion.span>
-                )}
+                {loading ? <Loader reduced={reduceMotion} /> : null}
               </AnimatePresence>
-            </span>
-          ) : (
-            <AnimatePresence initial={false}>
-              {loading ? <Loader reduced={reduceMotion} /> : null}
-            </AnimatePresence>
-          )}
-          {labelNode != null && (
-            <AnimatePresence mode="popLayout" initial={false}>
-              <LabelPhase key={key} icon={!/\S/.test(key.replace(/<[^>]*>/g, ""))} reduced={reduceMotion}>{labelNode}</LabelPhase>
-            </AnimatePresence>
-          )}
-        </span>
-      </motion.span>
+            )}
+            {labelNode != null && (
+              <AnimatePresence mode="popLayout" initial={false}>
+                <LabelPhase key={key} icon={!/\S/.test(key.replace(/<[^>]*>/g, ""))} reduced={reduceMotion}>{labelNode}</LabelPhase>
+              </AnimatePresence>
+            )}
+          </span>
+        </motion.span>
+      </span>
     </motion.button>
   );
 });

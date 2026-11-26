@@ -45,9 +45,11 @@ export interface AdaptiveDialogProps {
     returnFocusRef?: RefObject<HTMLElement | null>
     /** 移动端在固定头部显示关闭钮，不必滚到内容末尾 */
     showMobileClose?: boolean
+    /** 仅针对调用场景定制面板外观；两端都挂在 portal 的面板根上。 */
+    className?: string
 }
 
-export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose }: AdaptiveDialogProps) {
+export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose, className }: AdaptiveDialogProps) {
     const isMobile = useIsMobile()
 
     if (isMobile) {
@@ -58,6 +60,7 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width,
                 title={title}
                 peek={false}
                 showClose={showMobileClose}
+                className={className}
                 onExited={returnFocusRef ? () => {
                     // 退出期间如果用户已聚焦别的控件，不抢回焦点。
                     if (document.activeElement === document.body) returnFocusRef.current?.focus({ preventScroll: true })
@@ -75,6 +78,7 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width,
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent
                 title={title}
+                className={className}
                 onCloseAutoFocus={returnFocusRef ? (event) => {
                     const trigger = returnFocusRef.current
                     if (!trigger?.isConnected) return

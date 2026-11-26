@@ -247,6 +247,20 @@ describe('SettingsPage 响应式壳', () => {
         expect(router.state.location.search).toMatchObject({ workspaceId: 'system' })
     })
 
+    it('移动总览突出通知入口，搜索时仍用普通结果进入原分区', async () => {
+        mediaMatches.value = false
+        const router = await renderLayout('/settings')
+        expect(await screen.findByText('settings.groups.general.title')).toBeTruthy()
+        expect(screen.getByText('settings.sections.notifications.desc')).toBeTruthy()
+        const search = screen.getByRole('searchbox', { name: 'settings.search' })
+        fireEvent.change(search, { target: { value: 'notifications' } })
+        expect(screen.queryByText('settings.sections.notifications.desc')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: 'settings.sections.notifications.title', exact: true }))
+        expect(await screen.findByTestId('child-outlet')).toBeTruthy()
+        expect(router.state.location.pathname).toBe('/settings/notifications')
+        expect(router.state.location.hash).toBe('')
+    })
+
     it('mobile（<992px）：不渲染分区导航，渲染子内容 + 返回键', async () => {
         mediaMatches.value = false
         await renderLayout('/settings/notifications')
