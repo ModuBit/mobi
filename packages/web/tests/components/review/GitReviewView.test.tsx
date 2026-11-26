@@ -179,6 +179,23 @@ function submenuTrigger(): HTMLElement | undefined {
 }
 
 describe('GitReviewView（hook 注入 v2）', () => {
+    it('新卡的精确请求不被较旧、已挂载的总览阻断', () => {
+        const target = { kind: 'turn', turnIndex: 4, archiveId: 'sealed-four' } as const
+        const filesFor = vi.fn((requested: DiffTarget | null) => requested === target ? FILES_FOR(requested) : null)
+        render(<GitReviewView sessionId="s1" target={target} deps={makeDeps({ overview: OVERVIEW, filesFor })} />)
+        expect(filesFor).toHaveBeenCalledWith(target)
+        expect(screen.queryByText('review.expiredTurn')).toBeNull()
+        expect(screen.getAllByTestId('review-file-row')).toHaveLength(2)
+    })
+
+    it('精确卡的过期由文件查询确认，即使缓存总览编号相同', () => {
+        const target = { kind: 'turn', turnIndex: 3, archiveId: 'expired-three' } as const
+        const filesFor = (requested: DiffTarget | null) => ({ ...FILES_FOR(requested)!, files: [], turnExpired: true })
+        render(<GitReviewView sessionId="s1" target={target} deps={makeDeps({ overview: OVERVIEW, filesFor })} />)
+        expect(screen.getByText('review.expiredTurn')).toBeTruthy()
+        expect(screen.queryByTestId('review-file-row')).toBeNull()
+        expect(screen.getByTestId('review-scope-switch')).toBeTruthy()
+    })
     it('header 统计 + 清单默认全收起；点开才发起 patch/contents 查询（懒加载）', () => {
         const queries: (string | null)[] = []
         render(
@@ -274,6 +291,18 @@ describe('GitReviewView（hook 注入 v2）', () => {
         expect(onQuery).not.toHaveBeenCalled()
         fireEvent.click(sameFile)
         expect(onQuery).toHaveBeenLastCalledWith('b.ts', nextTurn)
+    })
+
+    it('历史轮归档已过期时不展示最新轮文件，仍可切换到其他范围', () => {
+        const filesFor = vi.fn(FILES_FOR)
+        render(<GitReviewView sessionId="s1" target={{ kind: 'turn', turnIndex: 2 }}
+            deps={makeDeps({ overview: OVERVIEW, filesFor })} />)
+
+        expect(filesFor).toHaveBeenLastCalledWith(null)
+        expect(screen.getByText('review.expiredTurn')).toBeDefined()
+        expect(screen.queryByTestId('review-file-row')).toBeNull()
+        openScopeDropdown()
+        expect(menuItems().length).toBeGreaterThan(0)
     })
 
     it('总览身份未知或清单待定时不发起错轮查询、不覆盖已存展开，原轮清单就绪后恢复', () => {

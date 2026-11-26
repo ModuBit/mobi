@@ -66,7 +66,11 @@ export const TurnDiffStatsSchema = z.object({
 })
 export type TurnDiffStats = z.infer<typeof TurnDiffStatsSchema>
 
+const ArchiveIdSchema = z.string().min(1)
+
 export const TurnDiffPayloadSchema = z.object({
+    /** 只有成功封口的轮才有归档身份；投影和旧卡仅展示清单。 */
+    archiveId: ArchiveIdSchema.optional(),
     /** 归属轮次序号：git 模式 = 快照链序；非 git 模式 = 会话内合成计数 */
     turnIndex: z.number().int().positive(),
     /** diff 基线轮次（null = 会话首个有快照的 turn，无更早快照可作基线——不存在 HEAD 兜底语义） */
@@ -115,7 +119,7 @@ export const GIT_REVIEW_RPC = {
  *  commit = 任意提交对（本轮协议预留，first-parent 语义由 CLI resolver 决定） */
 export const DiffTargetSchema = z.discriminatedUnion('kind', [
     /** 上一轮：缺省 turnIndex = 链尾（最新完成的轮） */
-    z.object({ kind: z.literal('turn'), turnIndex: z.number().int().positive().optional() }),
+    z.object({ kind: z.literal('turn'), turnIndex: z.number().int().positive().optional(), archiveId: ArchiveIdSchema.optional() }),
     z.object({ kind: z.literal('worktree'), area: z.enum(['uncommitted', 'unstaged', 'staged']) }),
     z.object({
         kind: z.literal('commit'),
@@ -156,6 +160,7 @@ export const ReviewOverviewSchema = z.object({
     }),
     /** 上一轮统计读取的封口归档轮次；无归档或旧响应不含此字段。 */
     turnIndex: z.number().int().positive().optional(),
+    archiveId: ArchiveIdSchema.optional(),
     /** 总览统计超过内联上限时打标（明细仍可拉，UI 降级提示） */
     truncated: z.boolean(),
     /** 总览刷新版本：任何影响档位数据的会话事件自增；web 缓存键携带防陈旧 */
@@ -182,6 +187,8 @@ export type ReviewFileEntry = z.infer<typeof ReviewFileEntrySchema>
 
 /** 文件明细（files 方法响应）：targetGeneration 随行，web 原样并入后续 diff/contents 查询的缓存键 */
 export const ReviewFilesResultSchema = z.object({
+    /** 文件查询时，权威归档已不再是请求的轮次。 */
+    turnExpired: z.literal(true).optional(),
     files: z.array(ReviewFileEntrySchema),
     stats: TurnDiffStatsSchema,
     truncated: z.boolean(),

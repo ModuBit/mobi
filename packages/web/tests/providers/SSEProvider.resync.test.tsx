@@ -186,6 +186,23 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
     })
 })
 
+describe('SSEProvider 归档封口', () => {
+    it('已提交归档的卡片让审查总览重新对账；只有投影的卡片不触发', async () => {
+        const { queryClient } = await renderProvider()
+        const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+        function receive(archiveId?: string) {
+            sseListener.current!({ type: 'message-received', sessionId: 'sealed-session', message: {
+                id: archiveId ?? 'projection', seq: 1, localId: null, createdAt: 1,
+                content: { role: 'custom', content: [{ type: 'custom-event', name: 'turn-diff', value: { archiveId } }] },
+            } })
+        }
+        receive()
+        expect(invalidatedKeys(invalidateSpy)).not.toContainEqual(['git-review-v2-overview', 'sealed-session'])
+        receive('sealed-archive')
+        expect(invalidatedKeys(invalidateSpy)).toContainEqual(['git-review-v2-overview', 'sealed-session'])
+    })
+})
+
 describe('SSEProvider session-updated —— 详情缓存未建立时不丢信号（渲染集成）', () => {
     // 回归：spawn 后 CLI 首次心跳的 active:true 广播常早于会话页首次 GET 往返抵达——
     // patchSessionCache 的 updater 对无数据 entry 返回原值，信号被静默丢弃；

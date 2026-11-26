@@ -15,7 +15,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { groupCollapsibleToolCalls, formatGroupTitle, formatGroupActiveTitle, countFailedInGroup, activeGroupToolName, hasActiveTool } from '@/domain/chat/groupToolCalls'
+import { groupCollapsibleToolCalls, formatGroupTitle, formatGroupActiveTitle, countFailedInGroup, activeGroupToolName, findCurrentActiveTool } from '@/domain/chat/groupToolCalls'
 import zhLocale from '@/core/config/i18n/locales/zh.json'
 import type { AgentReasoningBlock, ToolCallBlock } from '@/domain/chat'
 import type { ChatBlock } from '@/domain/chat'
@@ -527,6 +527,18 @@ describe('formatGroupTitle', () => {
     })
   })
 
+  it('只统计实际完成的文件修改；拒绝、停止和失败不冒充写入结果', () => {
+    const completed = makeToolCall({ id: 'w1', name: 'Write' })
+    completed.tool.input = { file_path: 'written.txt' }
+    const denied = makeToolCall({ id: 'w2', name: 'Write', state: 'error' })
+    denied.tool.input = { file_path: 'denied.txt' }
+    const interrupted = makeToolCall({ id: 'e1', name: 'Edit', state: 'error' })
+    const reasoning = makeReasoning({ durationMs: 9100 })
+    expect(formatGroupTitle([reasoning, denied, interrupted], t)).toBe('思考 9.1 秒')
+    expect(formatGroupTitle([completed, denied, interrupted], t)).toBe('写入 1 个文件')
+    expect(formatGroupTitle([denied, interrupted], t)).toBe('文件修改请求')
+  })
+
   describe('目标去重计数（文件/模式/命令按真实数量，非调用次数）', () => {
     it('同一文件 edit 三次计 1 个文件', () => {
       const blocks = [1, 2, 3].map(i => {
@@ -930,7 +942,7 @@ describe('activeGroupToolName（组活跃时头图标用工具名，与动态标
   })
 })
 
-describe('hasActiveTool（静默告警抑制口径）', () => {
+describe('findCurrentActiveTool（会话运行状态）', () => {
   function makeTurnResult(id: string): ChatBlock {
     return {
       kind: 'agent-event',
@@ -940,25 +952,44 @@ describe('hasActiveTool（静默告警抑制口径）', () => {
     } as ChatBlock
   }
 
-  it('当前 turn 有运行/待审批工具 → true', () => {
-    expect(hasActiveTool([makeToolCall({ state: 'running' })])).toBe(true)
-    expect(hasActiveTool([makeToolCall({ state: 'pending' })])).toBe(true)
+  it.each(['running', 'pending'] as const)('找到本轮的 %s 工具', (state) => {
+    const tool = makeToolCall({ state })
+    expect(findCurrentActiveTool([tool])).toBe(tool)
   })
 
-  it('嵌套工具卡里的活跃调用同样计入', () => {
-    const task = makeToolCall({ id: 'task-1', name: 'Task' })
-    task.children = [makeToolCall({ id: 'child-1', state: 'running' })]
-    expect(hasActiveTool([task])).toBe(true)
+  it('选最新的活跃块，嵌套工具优先于承载它的 Agent', () => {
+    const earlier = makeToolCall({ id: 'earlier', state: 'running' })
+    const task = makeToolCall({ id: 'task-1', name: 'Task', state: 'running' })
+    const nested = makeToolCall({ id: 'child-1', state: 'running' })
+    task.children = [nested]
+    expect(findCurrentActiveTool([earlier, task, makeToolCall({ state: 'completed' })])).toBe(nested)
+  })
+
+  it('比较并行工具与后来启动的嵌套工具，不按父块位置排序', () => {
+    const task = makeToolCall({ id: 'agent', name: 'Agent', state: 'running' })
+    const bash = makeToolCall({ id: 'bash', name: 'Bash', state: 'running' })
+    const read = makeToolCall({ id: 'read', name: 'Read', state: 'running' })
+    task.tool.startedAt = 1000
+    bash.tool.startedAt = 2000
+    read.tool.startedAt = 3000
+    task.children = [read]
+    expect(findCurrentActiveTool([task, bash])).toBe(read)
+  })
+
+  it('终态父工具下遗留的 running 子块不算活跃', () => {
+    const task = makeToolCall({ name: 'Agent', state: 'completed' })
+    task.children = [makeToolCall({ name: 'Read', state: 'running' })]
+    expect(findCurrentActiveTool([task])).toBeNull()
   })
 
   it('历史 turn 的孤儿 running 块不算活跃（防止永久抑制静默告警）', () => {
     const stale = makeToolCall({ id: 'stale', state: 'running' })
-    expect(hasActiveTool([stale, makeTurnResult('tr-1')])).toBe(false)
+    expect(findCurrentActiveTool([stale, makeTurnResult('tr-1')])).toBeNull()
   })
 
   it('只看最近一次 turn-result 之后：上一 turn 的活跃块不影响当前 turn', () => {
     const stale = makeToolCall({ id: 'stale', state: 'running' })
     const current = makeToolCall({ id: 'current', state: 'completed' })
-    expect(hasActiveTool([stale, makeTurnResult('tr-1'), current])).toBe(false)
+    expect(findCurrentActiveTool([stale, makeTurnResult('tr-1'), current])).toBeNull()
   })
 })

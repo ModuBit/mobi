@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import type { InputHTMLAttributes } from 'react'
 import { theme as antTheme } from 'antd'
 import { ChevronRight } from 'lucide-react'
@@ -53,6 +53,8 @@ export type SettingRowProps = SettingRowBase &
               disabled?: boolean
               /** 开关的可访问名（缺省用 label） */
               ariaLabel?: string
+              /** 可选深链绑定：焦点落在开关本身，而非整行。 */
+              target?: { id: string; ref: Ref<HTMLButtonElement> }
           }
         | {
               variant: 'input'
@@ -207,6 +209,9 @@ export function SettingRow(props: SettingRowProps) {
         case 'switch':
             right = (
                 <Switch
+                    id={props.target?.id}
+                    ref={props.target?.ref}
+                    data-settings-target={props.target ? '' : undefined}
                     checked={props.checked}
                     onCheckedChange={props.onCheckedChange}
                     disabled={props.disabled}

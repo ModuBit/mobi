@@ -18,7 +18,9 @@ import { useState } from 'react'
 import { Alert, theme as antTheme } from 'antd'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import { type WebToolProviderId } from '@mobi/shared'
+import { WEB_TOOL_PROVIDER_IDS, type WebToolProviderId } from '@mobi/shared'
+import { useSettingsDestination, useSettingTarget } from '@/features/settings/blocks/settingsDestination'
+import { webToolsCredentialTarget } from './registry'
 import { useMobiApi } from '@/core/data/api/client'
 import { useWebToolsSubmission } from '@/features/settings/webtools/useWebToolsSubmission'
 import { RouteCard } from '@/features/settings/webtools/RouteCard'
@@ -59,8 +61,14 @@ export function WebToolsSection() {
     const { t } = useTranslation()
     const api = useMobiApi()
     const { config, offline, loadError, loaded, saving, providerEntries, setRoute, clearRoute, toggleProvider, saveCredentials } = useWebToolsSubmission()
-    // 展开态提升到本层持有：保存后 invalidate 重读脱敏配置，子树不卸载编辑器不收起，A 卡展开时操作 B 卡互不影响
-    const [expandedId, setExpandedId] = useState<WebToolProviderId | null>(null)
+    const request = useSettingsDestination()?.request
+    const target = request?.target ?? ''
+    const requestedProvider = WEB_TOOL_PROVIDER_IDS.find(id => webToolsCredentialTarget(id) === target)
+    // 本次定位只设默认展开项；手动收起仍有效，下一次点击搜索结果可重新定位。
+    const [expansion, setExpansion] = useState<{ request: typeof request; provider: WebToolProviderId | null }>()
+    const manualExpansion = expansion?.request === request ? expansion : undefined
+    const expandedId = manualExpansion ? manualExpansion.provider : requestedProvider
+    const offlineTargetRef = useSettingTarget<HTMLDivElement>(target, !!requestedProvider)
 
     const enabledIds = providerEntries.filter((p) => p.enabled).map((p) => p.id)
 
@@ -86,8 +94,13 @@ export function WebToolsSection() {
 
     return (
         <Wrap $token={token}>
-            {offline && <Alert type="warning" showIcon title={t('settings.webTools.offline')} />}
-            {loadError !== null && <Alert type="error" showIcon title={loadError || t('settings.webTools.loadFailed')} />}
+            {(offline || loadError !== null) && (
+                <div id={requestedProvider ? target : undefined} ref={offlineTargetRef}
+                    tabIndex={requestedProvider ? -1 : undefined} data-settings-target={requestedProvider ? '' : undefined}>
+                    {offline && <Alert type="warning" showIcon title={t('settings.webTools.offline')} />}
+                    {loadError !== null && <Alert type="error" showIcon title={loadError || t('settings.webTools.loadFailed')} />}
+                </div>
+            )}
 
             {config && !offline && loadError === null && (
                 <>
@@ -107,7 +120,8 @@ export function WebToolsSection() {
                                 provider={provider}
                                 referencedBy={referencedBy(provider.id)}
                                 expanded={expandedId === provider.id}
-                                onExpandedChange={(expanded) => setExpandedId(expanded ? provider.id : null)}
+                                skipExpandMotion={!!requestedProvider && !manualExpansion}
+                                onExpandedChange={(expanded) => setExpansion({ request, provider: expanded ? provider.id : null })}
                                 saving={saving}
                                 onToggle={(enabled) => toggleProvider(provider.id, enabled)}
                                 onSaveCredentials={(credentials) => saveCredentials(provider.id, credentials)}

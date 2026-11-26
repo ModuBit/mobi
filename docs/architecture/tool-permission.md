@@ -142,6 +142,8 @@ sequenceDiagram
 
 **Web UI**：`PermissionFooter` — 提供「允许本次」、按 SDK 建议展示的授权范围和拒绝操作。文件编辑类工具的主操作「允许本次」不传权限模式；只有在次级入口明确选择「自动接受文件编辑」才传 `mode: 'acceptEdits'`。另有「带原因拒绝」入口（展开 textarea 输入原因，走 `denyWithFeedback` 带 reason；对齐 Claude Code CLI 的 reject-with-feedback）。
 
+**会话内预览**：`ComposerInfoPanel` 从原待批请求读取内容。`Edit` 的 `replace_all: true` 表示替换同一文件内所有匹配，否则是单处替换；审批卡与预览都显示范围。对比只使用 `old_string` / `new_string`，行号相对于片段而不是文件。`FileProposalBody` 只把每侧不超过 200 行、两侧合计不超过 32 Ki UTF-16 码元的请求送入 `DiffView`；超预算时改为分别显示前后原文，长文本可分段阅读。`Write` 只显示拟写入文本。打开或关闭预览不发送审批结果；PC 用对话框，移动端用 BottomSheet，关闭后回到预览入口。
+
 **SDK 0.3.268 审批 hint**（cli `handleToolCall` 透传到 `sdkHints`，web 据此调整弹窗形态）：
 - `suppressAlwaysAllowRule: true` → 隐藏全部持久档（suggestion 档 / fallback 字面档 / Edit「全部允许」），只留「允许本次」+ 拒绝——该规则会超出本 ask 的授权范围
 - `defaultToNo: true` → 拒绝升主位（danger 实心）、approve 降次要行，消除单键误批的视觉引导

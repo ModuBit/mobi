@@ -29,6 +29,8 @@ import { previewAttentionSound } from '@/core/notifications/attentionFeedback'
 import { useUiStore } from '@/core/data/stores/uiStore'
 import { SettingGroupCard } from './blocks/SettingGroupCard'
 import { SettingRow } from './blocks/SettingRow'
+import { useSettingTarget } from './blocks/settingsDestination'
+import { VIBRATION_TARGET } from './sections/registry'
 import { GuideSection } from './blocks/GuideSection'
 import { PwaCard } from './blocks/PwaCard'
 
@@ -95,6 +97,7 @@ const SubValue = styled.span<{ $token: Token; $on: boolean }>`
 export function NotificationSettings({ namespace }: NotificationSettingsProps) {
     const { token } = useToken()
     const { t } = useTranslation()
+    const vibrationTargetRef = useSettingTarget<HTMLButtonElement>(VIBRATION_TARGET)
     const { permission, subscribed, error, enable, refreshPermission } = useNotificationSetup(namespace)
     const { message } = App.useApp()
     // 反馈开关（默认开；persist 跟随用户偏好）
@@ -214,6 +217,7 @@ export function NotificationSettings({ namespace }: NotificationSettingsProps) {
                     icon={Vibrate}
                     description={t('notification.settings.vibrationDesc')}
                     variant="switch"
+                    target={{ id: VIBRATION_TARGET, ref: vibrationTargetRef }}
                     checked={hapticFeedbackEnabled}
                     onCheckedChange={(v) => {
                         setHapticFeedbackEnabled(v)

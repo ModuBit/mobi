@@ -107,6 +107,8 @@ export function useReviewFiles(sessionId: string, target: DiffTarget | null, ver
             return reviewQueryPayload(ReviewFilesResultSchema, res.data, 'Failed to load review files')
         },
         enabled: !!sessionId && !!target,
+        // 确切归档虽不再改写，但随时可能被滚动淘汰；重开必须向服务端确认。
+        ...(target?.kind === 'turn' && target.archiveId !== undefined ? { staleTime: 0 } : {}),
     })
     return {
         data: q.data?.data ?? undefined,

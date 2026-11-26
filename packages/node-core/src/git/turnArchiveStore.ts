@@ -63,6 +63,8 @@ export type TurnArchiveFile = {
 
 /** 一轮的封口记录（即落盘 wire 形状：单条顶层对象） */
 export type TurnArchiveRecord = {
+    /** 独立于展示序号的封口身份；旧归档无此字段。 */
+    archiveId?: string
     /** 会话内递增的轮次序号 */
     turnIndex: number
     /** 基线轮序号（无 = 首轮） */
@@ -123,6 +125,7 @@ function restoreRecord(raw: unknown): TurnArchiveRecord | null {
     }
     return {
         turnIndex: r.turnIndex,
+        ...(typeof r.archiveId === 'string' && r.archiveId.length > 0 ? { archiveId: r.archiveId } : {}),
         baseTurnIndex: typeof r.baseTurnIndex === 'number' ? r.baseTurnIndex : null,
         sealedAt: typeof r.sealedAt === 'number' ? r.sealedAt : 0,
         files,

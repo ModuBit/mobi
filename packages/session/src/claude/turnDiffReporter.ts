@@ -25,17 +25,15 @@
  *   ZCode per-turn 快照同款机制）；git: null（快照链退役后恒 null，web 卡按钮不依赖它）。合成后封口归档
  *   （turnArchiveStore，历史轮回看的精确性基础）。
  * - 投影层（降级档）：累积为空时用工具事件行数累加（Bash/subagent 写入不在内），
- *   `git: null` 显式标记（web 卡按钮同样可用——审查 turn 档由归档/降级源供数）。
+ *   卡片只有清单和统计，没有审查入口。
  *
  * 轮界隔离（排队消息竞态，2026-09-30）：result 到达时**同步冻结**本轮采集上下文
  * （TurnContext 五件套整包换新），旧引用闭包交给封口链——封口操作的是冻结快照，
  * 与后续轮的 observe 天然隔离（queue 立即投喂下一轮时不串轮、不丢数据）。封口
  * 入串行队列执行（归档 seal / 全文落盘不并发，滚动单条语义下并发覆盖会丢轮）。
  *
- * 时序：卡片先于归档 IO——卡片 wire 载荷（stats/files）纯内存可算，在在途读盘
- * 收口后立即入流，归档封口（全文落盘 + 目录 diff + seal，秒级盘 IO）在卡片之后
- * 后台执行。排队消息场景下保证卡片落库在下一轮用户消息之前（result → 卡片 →
- * 下一轮 user）；归档晚到由读侧降级协议兜底。
+ * 时序：卡片在封口尝试后入流。成功才携带可寻址的 archiveId；仅投影或封口失败仍
+ * 出清单。后台队列不会阻塞下一轮；result nativeId 负责把晚到的卡片锚回原轮。
  *
  * journal 采集边界：覆盖 Edit/Write/MultiEdit/NotebookEdit 的 toolUseResult 全文对
  * （afterContent 落笔即读盘补全），主线与 sidechain（subagent）消息流一视同仁——
@@ -46,6 +44,7 @@
  * Bash 写入不在内——漏但不错归因（ZCode 同行为）。投影口径（降级档）同此边界。
  */
 
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import type { RawJSONLines } from './types'
 import { OVERSIZE_DIFF_LINES, TURN_DIFF_EVENT, getField, summarizeTurnDiffFiles, TurnDiffPayloadSchema, type TurnDiffFileEntry, type TurnDiffPayload } from '@mobi/shared'
@@ -158,9 +157,8 @@ export class TurnDiffReporter {
                     : undefined
                 if (typeof filePath === 'string' && filePath.length > 0) {
                     const sidechain = getField(message, 'isSidechain') === true
+                    // 这里只记关联键。工具请求可能被拒绝或中止，只有成功结果才能进入统计。
                     this.ctx.toolFilePaths.set(block.id, { path: filePath, toolName: block.name })
-                    // sidechain 不进投影：其结果永不带 structuredPatch，只会产 0/0 噪声条目
-                    if (!sidechain && !this.ctx.projected.has(filePath)) this.ctx.projected.set(filePath, { additions: 0, deletions: 0 })
                     // sidechain 兜底的 before 侧预读（主线结果带 toolUseResult，用不上不预读）
                     if (sidechain) this.schedulePreRead(filePath)
                 }
@@ -185,6 +183,8 @@ export class TurnDiffReporter {
             }
             const patches: unknown[] = Array.isArray(raw) ? raw : [raw]
             for (const [i, result] of results.entries()) {
+                // 保留批内索引，失败结果也占一个 toolUseResult 槽。
+                if (getField(result, 'isError') === true) continue
                 const observed = this.ctx.toolFilePaths.get(result.tool_use_id)
                 if (!observed) continue
                 // 单结果形态 toolUseResult 就是对象本身；合并数组形态按序对应（缺位跳过）
@@ -252,7 +252,7 @@ export class TurnDiffReporter {
     private captureUnattributedWrites(results: ReadonlyArray<{ type: 'tool_result'; tool_use_id: string }>): void {
         const ctx = this.ctx
         for (const result of results) {
-            if ((result as { is_error?: unknown }).is_error === true) continue
+            if (getField(result, 'isError') === true) continue
             const observed = ctx.toolFilePaths.get(result.tool_use_id)
             if (!observed) continue
             const preRead = ctx.preReads.get(observed.path)
@@ -305,17 +305,8 @@ export class TurnDiffReporter {
         await Promise.all([...ctx.pendingReads])
         const files = (await this.composeFromTurnAccumulation(ctx)) ?? await this.composeFromProjection(ctx)
         if (files.files.length === 0) return
-        // 卡片先发：wire 载荷纯内存可算，不等归档 IO——排队消息场景下保证卡片
-        // 落库在下一轮用户消息之前（result → 卡片 → 下一轮 user）
-        const payload = TurnDiffPayloadSchema.parse({
-            turnIndex: files.turnIndex,
-            baseTurnIndex: files.baseTurnIndex,
-            stats: summarizeTurnDiffFiles(files.files),
-            files: files.files,
-            git: files.git,
-        })
-        this.sendEnvelope(payload, resultNativeId)
-        // journal 口径：封口归档（历史轮回看的事实源），失败吞错（消费端走兜底）。
+        let archiveId: string | undefined
+        // journal 口径：封口成功才给卡片审查身份，失败仍保留文件清单。
         // hydration：全文镜像落 a/b 目录（turnFulltextStore），patch 由目录模式单次
         // diff 合成，归档条目带 ref；无全文产出（旧构造/路径逃逸/落盘失败）走单文件兜底
         if (files.source === 'journal' && this.archive) {
@@ -356,12 +347,15 @@ export class TurnDiffReporter {
                         ...(viaFulltext?.ref ? { ref: viaFulltext.ref } : {}),
                     }]
                 }))
+                const id = randomUUID()
                 await this.archive.seal({
+                    archiveId: id,
                     turnIndex: files.turnIndex,
                     baseTurnIndex: files.baseTurnIndex,
                     sealedAt: Date.now(),
                     files: sealedFiles.flat(),
                 })
+                archiveId = id
                 // 全文存储治理在 seal 成功后（seal 失败时旧全文目录仍被归档 ref 引用，
                 // 提前 prune 会悬空 ref）；滚动单条下 prune 删的是上一轮目录
                 if (this.fulltext) await this.fulltext.prune()
@@ -369,6 +363,16 @@ export class TurnDiffReporter {
                 logger.debug('[TurnDiffReporter] archive seal failed', e)
             }
         }
+        // 即使排队的下一轮已经开始，result 锚仍会把晚到的卡片放回原轮。
+        const payload = TurnDiffPayloadSchema.parse({
+            archiveId,
+            turnIndex: files.turnIndex,
+            baseTurnIndex: files.baseTurnIndex,
+            stats: summarizeTurnDiffFiles(files.files),
+            files: files.files,
+            git: files.git,
+        })
+        this.sendEnvelope(payload, resultNativeId)
     }
 
     /** turn-diff 自定义事件入流（卡片时间线在 result 之后） */

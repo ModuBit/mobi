@@ -26,7 +26,7 @@ import { useMobiApi } from '@/core/data/api/client'
 import { resetPermissionPrompt } from '@/core/notifications/permissionPrompt'
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import type { Session, SyncEvent, DecryptedMessage, UserContentBlock } from '@mobi/shared'
-import { isObject } from '@mobi/shared'
+import { isObject, TURN_DIFF_EVENT, unwrapRoleWrappedRecordEnvelope } from '@mobi/shared'
 import { decideToastAction, parseActiveSessionId, showSystemNotification } from '@/core/notifications'
 import { HAPTIC_PATTERNS, hapticsEnabled } from '@/core/notifications/haptics'
 import {
@@ -361,7 +361,10 @@ export function SSEProvider({ children, onReadyNotification }: {
         scheduleInvalidation('workspaceViews')
         // 断连窗口内的 daemon-status 不会被重放，patch 模式的确定性对账点
         scheduleInvalidation('daemonStatus')
-        if (sid && apiRef.current) void fetchLatestMessages(apiRef.current, sid)
+        if (sid && apiRef.current) {
+            void fetchLatestMessages(apiRef.current, sid)
+            void queryClientRef.current.invalidateQueries({ queryKey: queryKeys.gitReviewOverview(sid) })
+        }
     }
 
     /**
@@ -454,6 +457,16 @@ export function SSEProvider({ children, onReadyNotification }: {
                     if (suggestion) {
                         usePromptSuggestionStore.getState().setSuggestion(event.sessionId, suggestion)
                         break
+                    }
+                    // running→idle 可能先于封口；只有携带归档身份的卡片才宣告审查数据已经更新。
+                    if (!event.backfill) {
+                        const message = unwrapRoleWrappedRecordEnvelope(event.message.content)
+                        if (message?.role === 'custom' && Array.isArray(message.content) && message.content.some(
+                            (block: unknown) => isObject(block) && block.type === 'custom-event' && block.name === TURN_DIFF_EVENT
+                                && isObject(block.value) && typeof block.value.archiveId === 'string' && block.value.archiveId.length > 0,
+                        )) {
+                            void qc.invalidateQueries({ queryKey: queryKeys.gitReviewOverview(event.sessionId) })
+                        }
                     }
                     ingestIncomingMessages(event.sessionId, [event.message as DecryptedMessage], { skipIfNotSnapshot: true, backfill: event.backfill })
                 }

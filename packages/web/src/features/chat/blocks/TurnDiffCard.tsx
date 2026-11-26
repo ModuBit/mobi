@@ -17,8 +17,7 @@
 /**
  * 轮次变更卡（Turn Diff Card）：渲染 CLI 合成的 turn-diff 自定义事件（ADR 0008）。
  * 卡片是已落库事实的呈现，自身不做任何统计——数字即载荷（唯一权威口径，ADR 0008）。
- * 带「审查」按钮：打开 inspector 审查 tab 并强制落「上一轮」档（供数反转后审查 turn
- * 档由封口归档供数，卡片不再依赖 payload.git 两树指针——journal 口径同样出按钮）。
+ * 「查看变更」打开 inspector 中对应归档轮次，journal 口径不依赖 payload.git 两树指针。
  *
  * 布局（对齐参考稿）：宽 100%；头部图标砖 + 标题/总统计两行 + 右侧审查；分隔线下
  * 文件清单默认铺开（前 PREVIEW_COUNT 条），超出时底部「再显示 N 个文件」展开/收起。
@@ -31,6 +30,8 @@ import type { TurnDiffPayload } from '@mobi/shared'
 import { theme } from 'antd'
 import { useUiStore, resolveTheme } from '@/core/data/stores/uiStore'
 import { FilePathLabel, KindBadge, DiffStat } from '@/ui/shared/present'
+import { Button } from '@/ui/base/interactive/button/Button'
+import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 
 /** 清单默认铺开的条数，超出折叠进「再显示 N 个文件」 */
 const PREVIEW_COUNT = 3
@@ -38,12 +39,14 @@ const PREVIEW_COUNT = 3
 /** prefers-reduced-motion 检测（jsdom 等无 matchMedia 环境安全退化；非响应式足够——只影响时长） */
 const REDUCED_MOTION = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 
-export const TurnDiffCard = memo(function TurnDiffCard({ payload, onReview }: { payload: TurnDiffPayload; onReview?: () => void }) {
+export const TurnDiffCard = memo(function TurnDiffCard({ payload, onReview }: { payload: TurnDiffPayload; onReview?: (turnIndex: number, archiveId: string) => void }) {
     const { t } = useTranslation()
     const { token } = theme.useToken()
+    const isMobile = useIsMobile()
     const [expanded, setExpanded] = useState(false)
     const isDark = useUiStore((s) => resolveTheme(s.theme, s.systemIsDark) === 'dark')
 
+    const { archiveId } = payload
     const overflow = payload.files.length - PREVIEW_COUNT
 
     const renderFileRow = (file: TurnDiffPayload['files'][number]) => {
@@ -56,7 +59,7 @@ export const TurnDiffCard = memo(function TurnDiffCard({ payload, onReview }: { 
                 <KindBadge kind={file.kind} isDark={isDark} fontSize={token.fontSizeSM} />
                 <FilePathLabel path={file.path} />
                 {file.previousPath && (
-                    <span style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary, marginLeft: 6, flexShrink: 0 }}>
+                    <span title={file.previousPath} style={{ fontSize: token.fontSizeSM, color: token.colorTextTertiary, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         ← {file.previousPath}
                     </span>
                 )}
@@ -70,9 +73,10 @@ export const TurnDiffCard = memo(function TurnDiffCard({ payload, onReview }: { 
             data-testid="turn-diff-card"
             style={{
                 width: '100%',
+                minWidth: 0,
                 border: `1px solid ${token.colorBorderSecondary}`,
                 borderRadius: token.borderRadiusLG,
-                background: token.colorBgContainer,
+                background: `linear-gradient(${token.colorFillQuaternary}, ${token.colorFillQuaternary}), ${token.colorBgContainer}`,
                 padding: '12px 16px',
                 margin: '4px 0',
             }}
@@ -90,25 +94,21 @@ export const TurnDiffCard = memo(function TurnDiffCard({ payload, onReview }: { 
                     <FileDiff size={16} color={token.colorTextSecondary} />
                 </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: token.fontSize, color: token.colorText }}>
+                    <div style={{ fontSize: isMobile ? 16 : 18, fontWeight: 650, color: token.colorText, textWrap: 'balance' }}>
                         {t('chat.turnDiff.filesEdited', { count: payload.stats.files })}
                     </div>
                     <DiffStat additions={payload.stats.additions} deletions={payload.stats.deletions} fontSize={token.fontSizeSM} />
                 </div>
-                {onReview && (
-                    <button
-                        type="button"
+                {onReview && archiveId && (
+                    <Button
+                        variant="secondary"
+                        size="sm"
                         data-testid="turn-diff-review"
-                        onClick={onReview}
-                        style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0,
-                            cursor: 'pointer', borderRadius: 'var(--radius-pill)',
-                            border: `1px solid ${token.colorBorder}`, padding: '3px 12px',
-                            fontSize: token.fontSizeSM, color: token.colorText, background: token.colorBgContainer,
-                        }}
+                        onClick={() => onReview(payload.turnIndex, archiveId)}
+                        style={{ flexShrink: 0, minHeight: isMobile ? 44 : undefined }}
                     >
                         {t('chat.turnDiff.review')}
-                    </button>
+                    </Button>
                 )}
             </div>
 

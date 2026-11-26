@@ -289,6 +289,8 @@ describe('GitReviewReader turn 档（归档直读，真 git 集成）', () => {
         // 滚动单条：历史轮不可查
         await expect(reader.files(sid, { kind: 'turn', turnIndex: 1 })).rejects.toThrow(/not found/)
         await expect(reader.files(sid, { kind: 'turn', turnIndex: 99 })).rejects.toThrow(/not found/)
+        const reusedNumber = ReviewFilesResultSchema.parse(await reader.files(sid, { kind: 'turn', turnIndex: 7, archiveId: 'other-archive' }))
+        expect(reusedNumber).toMatchObject({ turnExpired: true, files: [] })
     })
 
     it('patch(turn) 直读归档封口定稿；contents 空降级；未记录路径空 patch；路径闸保持', async () => {

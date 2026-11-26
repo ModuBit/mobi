@@ -3,7 +3,7 @@ name: turn-diff-verify
 description: turn-diff 特性 E2E recipe——卡片对表/审查 tab/归档断言全链路步骤与实证坑（hydration 后口径）
 metadata:
   type: recipe
-last_verified: 2026-09-30
+last_verified: 2026-11-26
 ---
 
 # turn-diff 轮次变更卡 + 审查视图验证
@@ -22,13 +22,12 @@ last_verified: 2026-09-30
 
 1. bootstrap + 登录（[[env-bootstrap]] [[login]]）→ 新建工作区/会话选 demo，权限模式确认 Auto（[[create-project]] [[create-session]]）
 2. 发「用 Write 创建文件 X，内容 N 行」类确定性 prompt → 等 result（[[chat-verify]]）
-3. 卡片断言：turn 卡（`Edited N files`）出现在 result 之后；统计来自封口归档；
-   subagent 轮（Task 派活）卡片也有统计（hydration sidechain 兜底，修复前是 0/0）
-4. **审查入口（2026-09-29 起）**：turn 卡上不再有审核按钮（`payload.git` 恒 null 不渲染）——
-   点 header「Open file panel」→ inspector 面板内「Review」按钮（**CDP click uid 可靠**；
-   inspector 未展开时先点「Open file panel」，EmptyState 即含 Open File/Terminal/Review 按钮）
-5. 审查 tab：`[data-testid="git-review-view"]` + `[data-testid="review-file-row"]`；默认「Last turn」档
-   （combobox 非 Segmented，选项 Last turn/Uncommitted/Unstaged/Staged/Commits…，option 用 evaluate click）
+3. 卡片断言：封口成功的卡片带 `archiveId`，即使后于排队消息落库，也按归属 result 的锚呈现在该轮结尾、下一条用户消息之前。验晚到顺序用消息 `seq` 和 `position_at` 两列，不要把写入顺序当呈现顺序。subagent 轮（Task 派活）卡片也有统计（hydration sidechain 兜底）；仅投影/封口失败/旧卡保留清单，不出「查看变更」。
+4. **审查入口**：点本轮变更卡的「查看变更」，PC 进入审查 tab，移动端打开审查页；范围显示
+   「第 N 轮」。保持旧轮面板挂载，在另一端批准新文件修改；新轮封口后，旧面板自动提示过期，新卡只显示新轮文件。直接请求当前 `turnIndex` + 不匹配的 `archiveId`：清单必须 `turnExpired: true`、空文件，patch / 全文必须拒绝。
+   另测拒绝、待批时停止：没有写盘、没有 `+0 -0` 卡，工具组也不显示已写入；不覆盖最后成功归档。
+5. 审查视图：`[data-testid="git-review-view"]` + `[data-testid="review-file-row"]`；
+   从 inspector「Review」进入仍默认「上一轮」，范围菜单可切换未提交、暂存、提交等范围。
 6. **diff 断言（pierre 渲染已换 shadow DOM）**：内容在 `<diffs-container>` 的 shadowRoot 里，
    `.cm-line`/`.cm-changedLine` 恒 0（过时断言）——断言用
    `document.querySelector('diffs-container').shadowRoot.textContent` 含期望行内容；
@@ -41,7 +40,7 @@ last_verified: 2026-09-30
    `[data-testid="review-too-big"]` 只在旧归档无 ref 时出现
 8. **归档落盘断言**（事实源直读，最可靠）：
    `~workspace/demo/.mobi/turn-diffs/<sessionId>/turn-archive.json` —— wire 形状
-   `{turnIndex, baseTurnIndex, sealedAt, files:[{path, kind, additions, deletions, writeCount, toolNames, patch, oversizedPatch, ref?}]}`；
+   `{turnIndex, archiveId, baseTurnIndex, sealedAt, files:[{path, kind, additions, deletions, writeCount, toolNames, patch, oversizedPatch, ref?}]}`；
    **滚动单条**（第二轮 seal 后旧 turn 目录被删）；hydration 后同目录有 `<turnIndex>/{a,b}/` 全文目录
    （turn 目录只留最新 1 个）；oversized 条目 `patch:''` + `oversizedPatch:true` + `ref:{after:'b/...'}`；
    patch 头必须无临时路径泄漏（`mobi-review-patch-` / `/var/folders/` / `/tmp/`）
@@ -51,8 +50,7 @@ last_verified: 2026-09-30
 - **patch 头泄漏临时路径（2026-09-29 修复 ea14b5ae）**：`git diff --no-index` 目录模式下单侧 null
   时 git 把非缺侧路径指到对端目录（add: a 侧路径指 b 目录），剥前缀须按四 token 归位而非
   `a{TMP}/a/`→`a/` 单形态
-- **审查 tab 常挂数据陈旧**：antd Tabs 不卸载 tabpane，review 数据靠 running→idle 翻转 refetch 驱动；
-  切走再切回档位可强制 refetch
+- **审查 tab 常挂数据刷新**：`running→idle` 尽早刷新工作区档位，但可能早于封口；带 `archiveId` 的卡片消息到达后补失效总览。精确目标直接请求文件清单，不等总览猜测过期。
 - **会话/runner CLI 进程持有旧代码**：同会话内修复不生效，重启环境 + 新会话才载新源码
 - **页面 reload 后 inspector 收起**：review tab 状态不跨刷新，重新「Open file panel」→「Review」
 - 主题切换：`localStorage['mobi-ui']` state.theme 改后 reload（prefers-color-scheme emulation 不影响手动主题）

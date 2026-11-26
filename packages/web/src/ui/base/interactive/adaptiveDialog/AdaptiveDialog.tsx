@@ -24,7 +24,7 @@
  * 关闭语义：PC 走 Radix（遮罩/Escape/关闭钮 → onOpenChange(false)），移动端走 BottomSheet
  * 既有「先通知后动画、可否决」约束——父组件不翻转 open 即否决关闭。
  */
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { Dialog, DialogContent } from '@/ui/shadcn/dialog/dialog'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
@@ -41,9 +41,13 @@ export interface AdaptiveDialogProps {
     footer?: ReactNode
     /** PC 面板宽度（像素或任意 CSS 长度），默认沿用 uiarc 440px；移动端忽略 */
     width?: number | string
+    /** 外部触发器：对话框完全关闭后将焦点交还给它 */
+    returnFocusRef?: RefObject<HTMLElement | null>
+    /** 移动端在固定头部显示关闭钮，不必滚到内容末尾 */
+    showMobileClose?: boolean
 }
 
-export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width }: AdaptiveDialogProps) {
+export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose }: AdaptiveDialogProps) {
     const isMobile = useIsMobile()
 
     if (isMobile) {
@@ -53,6 +57,11 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width 
                 onClose={() => onOpenChange(false)}
                 title={title}
                 peek={false}
+                showClose={showMobileClose}
+                onExited={returnFocusRef ? () => {
+                    // 退出期间如果用户已聚焦别的控件，不抢回焦点。
+                    if (document.activeElement === document.body) returnFocusRef.current?.focus({ preventScroll: true })
+                } : undefined}
             >
                 <div className={styles.mobileBody}>
                     {body}
@@ -66,6 +75,12 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width 
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent
                 title={title}
+                onCloseAutoFocus={returnFocusRef ? (event) => {
+                    const trigger = returnFocusRef.current
+                    if (!trigger?.isConnected) return
+                    event.preventDefault()
+                    trigger.focus({ preventScroll: true })
+                } : undefined}
                 // 宽度按调用方给的面板宽走，但不得超出视口（窄窗下内联宽度会盖掉
                 // uiarc css 自带的 min(100vw - 32px, 440px) 上限）
                 style={width === undefined

@@ -62,28 +62,28 @@ export function isActiveTool(block: ToolCallBlock): boolean {
   return block.tool.state === 'running' || block.tool.state === 'pending'
 }
 
-/** 块列表里是否存在活跃工具（含工具卡 children 的嵌套调用） */
-export function hasActiveTool(blocks: ChatBlock[]): boolean {
-  // 只看最近一次 turn-result 之后：历史 turn 里缺 tool_result 的孤儿 tool_use
-  // 会被 reducer 永远标成 running，若一并统计，静默告警会被历史块永久抑制
-  let start = 0
-  for (let i = blocks.length - 1; i >= 0; i -= 1) {
-    const block = blocks[i]
-    if (block?.kind === 'agent-event' && block.event.type === 'turn-result') {
-      start = i + 1
-      break
+/** 父块位置不是子工具的时间线。并行分支按活动时间比较；同刻保留靠后、更具体的候选。 */
+export function findCurrentActiveTool(blocks: readonly ChatBlock[]): ToolCallBlock | null {
+  let latest: ToolCallBlock | null = null
+  let latestAt = -Infinity
+  function consider(block: ToolCallBlock): void {
+    const at = block.tool.startedAt ?? block.tool.createdAt
+    if (at <= latestAt) return
+    latestAt = at
+    latest = block
+  }
+  function visit(branch: readonly ChatBlock[]): void {
+    for (let i = branch.length - 1; i >= 0; i -= 1) {
+      const block = branch[i]
+      if (block.kind === 'agent-event' && (block.event.type === 'turn-result' || block.event.type === 'aborted')) break
+      // 历史轮或已结束的调用下，缺 tool_result 的孤儿块不再参与。
+      if (block.kind !== 'tool-call' || !isActiveTool(block)) continue
+      visit(block.children)
+      consider(block)
     }
   }
-  for (let i = start; i < blocks.length; i += 1) {
-    const block = blocks[i]
-    if (block?.kind === 'tool-call' && (isActiveTool(block) || hasActiveToolDeep(block.children))) return true
-  }
-  return false
-}
-
-/** 嵌套工具卡（Task/Agent children）内部不做 turn 边界判定：它们属于当前 turn */
-function hasActiveToolDeep(blocks: ChatBlock[]): boolean {
-  return blocks.some(b => b.kind === 'tool-call' && (isActiveTool(b) || hasActiveToolDeep(b.children)))
+  visit(blocks)
+  return latest
 }
 
 /**
@@ -152,7 +152,7 @@ const THINK_MIN_DISPLAY_MS = 50
 /**
  * 格式化折叠组标题（汇总形态：全部落定或无活跃内容时）。
  * thinking 部分：组内 reasoning 的 durationMs 求和 —— 有（remote）展示「思考 X.X 秒」，全无（local/历史）兜底「思考」。
- * tool 部分：按类别计数——文件操作类按去重文件数（同文件多次编辑计 1 个文件，数量=真实文件数），其余按调用次数。
+ * tool 部分：文件操作按去重目标计数，其余按调用次数。只有成功的写入/编辑才算文件修改。
  * 文案经 i18n（t 由组件层传入 useTranslation 的 t）。
  */
 export function formatGroupTitle(
@@ -167,9 +167,14 @@ export function formatGroupTitle(
   // tool 计数：单次遍历同时累计调用次数、去重目标集合、无目标块数，读取端按计数语义取值
   const buckets = new Map<ToolCategory, { targets: Set<string>; unknown: number; calls: number }>()
   const mcpCounts: Record<string, number> = {}
+  let hasUncompletedFileChanges = false
   for (const block of blocks) {
     if (block.kind === 'agent-reasoning') continue
     const cat = TOOL_CATEGORY_MAP[block.tool.name]
+    if ((cat === 'write' || cat === 'edit') && block.tool.state !== 'completed') {
+      hasUncompletedFileChanges = true
+      continue
+    }
     if (cat) {
       const bucket = buckets.get(cat) ?? { targets: new Set<string>(), unknown: 0, calls: 0 }
       bucket.calls++
@@ -204,6 +209,7 @@ export function formatGroupTitle(
     parts.push(t('chat.group.mcp', { server: formatMCPServerDisplay(server), count: n }))
   }
 
+  if (parts.length === 0 && hasUncompletedFileChanges) return t('chat.group.fileChangeRequests')
   return capitalize(parts.join(t('chat.group.separator')))
 }
 
@@ -244,18 +250,22 @@ export function formatGroupActiveTitle(
       if (isActiveReasoning?.(block)) return t('chat.group.running.thinking')
       continue
     }
-    if (!isActiveTool(block)) continue
-    const target = extractActiveTarget(block.tool.name, block.tool.input, block.tool.description)
-    // 等待确认（pending）优先展示「等待确认」；运行中展示「正在 xxx」
-    if (block.tool.state === 'pending') {
-      return target ? `${t('chat.group.waiting.approval')} ${target}` : t('chat.group.waiting.approval')
-    }
-    const category = TOOL_CATEGORY_MAP[block.tool.name]
-    // MCP 的 server 目标走插值；其余类别拼在文案后（拿不到目标则只展示类别文案）
-    if (!category) return t('chat.group.running.mcp', { server: target })
-    return target ? `${t(`chat.group.running.${category}`)} ${target}` : t(`chat.group.running.${category}`)
+    if (isActiveTool(block)) return formatActiveToolTitle(block, t)
   }
   return null
+}
+
+/** 会话尾部与工具折叠组使用同一份动作/目标文案；陌生工具不会被误报为 MCP。 */
+export function formatActiveToolTitle(block: ToolCallBlock, t: Translate): string {
+  const { name, input, description, state } = block.tool
+  const target = extractActiveTarget(name, input, description)
+  if (state === 'pending') {
+    return target ? `${t('chat.group.waiting.approval')} ${target}` : t('chat.group.waiting.approval')
+  }
+  const category = TOOL_CATEGORY_MAP[name]
+  if (!category) return target ? t('chat.group.running.mcp', { server: target }) : t('chat.runStatus.usingTool')
+  const action = t(`chat.group.running.${category}`)
+  return target ? `${action} ${target}` : action
 }
 
 /** 判断是否为可折叠块（可折叠工具 或 reasoning） */

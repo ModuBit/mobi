@@ -111,7 +111,7 @@ GET /api/sessions/:id/directory?path=src
 
 ### 审查上一轮
 
-`GET /api/sessions/:id/git-review/overview` 返回审查总览。若已有封口归档，`turnIndex` 是 `scopes.turn` 所对应的实际轮次；未有封口归档则省略。前端以该轮次隔离展开状态，后续文件清单、patch、全文查询均沿用已有的显式 `turnIndex` 参数。滚动归档只保留最新轮；若在两次请求之间换轮，旧轮次请求不会转而读取新轮次。
+`GET /api/sessions/:id/git-review/overview` 返回审查总览。`turnIndex` 是 `scopes.turn` 所对应的显示序号；新封口归档还返回不可复用的 `archiveId`。从「上一轮」进入时按总览解析归档，从变更卡进入时直接使用卡片的身份。清单、patch、全文请求都沿用同一目标；只保留一份详细归档，身份不再匹配时清单返回 `turnExpired: true`，patch 和全文拒绝读取，不会转到其他轮。旧归档仍可通过「上一轮」按编号读取。
 
 ## 流程
 

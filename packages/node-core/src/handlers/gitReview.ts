@@ -51,7 +51,7 @@ import {
 import { assembleDiffEntries, git, isMobiStatePath, parseNameStatus, textLineCount } from '@mobi/node-core/git/gitExec'
 import type { TurnArchiveRecord } from '@mobi/node-core/git/turnArchiveStore'
 import { getTurnFulltextRoot } from '@mobi/node-core/git/turnFulltextStore'
-import { archiveToReviewEntries, gatePathForSource, toReviewEntry, TurnAttributionProvider } from '@mobi/node-core/git/turnAttributionProvider'
+import { archiveToReviewEntries, gatePathForSource, toReviewEntry, TurnArchiveNotFoundError, TurnAttributionProvider } from '@mobi/node-core/git/turnAttributionProvider'
 import { resolveDiffTarget } from '@mobi/node-core/git/diffTargetResolver'
 import type { TurnDiffStats } from '@mobi/shared'
 import { rpcError } from './rpcResponses'
@@ -217,9 +217,10 @@ export class GitReviewReader {
      *  工作区 status 条数刻度。同进程内按 (sealedAt, dirty) 状态对单调化（见下）。
      *  statusOut 可传入共享的 status 查询（与 untrackedEntries 同一次喂两者）；非 git
      *  目录 gitAtRoot null → dirty 0，generation 只随封口推进 */
-    private lastGenState: { turnIndex: number; sealedAt: number; dirty: number; generation: number } | null = null
+    private lastGenState: { turnIndex: number; sealedAt: number; archiveId: string | undefined; dirty: number; generation: number } | null = null
 
     private async computeGeneration(latest: TurnArchiveRecord | null, statusOut?: Promise<string | null>): Promise<number> {
+        const archiveId = latest?.archiveId
         const sealedAt = latest?.sealedAt ?? 0
         const turnIndex = latest?.turnIndex ?? 0
         const raw = await (statusOut ?? this.gitAtRoot(['status', '--porcelain=v2', '-z']))
@@ -236,9 +237,9 @@ export class GitReviewReader {
         // dirty) 状态对判状态：未变返回原键（同状态同代），前进时保证键严格大于此前
         // 任何值
         const prev = this.lastGenState
-        if (prev !== null && prev.turnIndex === turnIndex && prev.sealedAt === sealedAt && prev.dirty === dirty) return prev.generation
+        if (prev !== null && prev.archiveId === archiveId && prev.turnIndex === turnIndex && prev.sealedAt === sealedAt && prev.dirty === dirty) return prev.generation
         const generation = Math.max(Math.floor(sealedAt / 10) * 10000 + Math.min(dirty, 9999), prev !== null ? prev.generation + 1 : 0)
-        this.lastGenState = { turnIndex, sealedAt, dirty, generation }
+        this.lastGenState = { archiveId, turnIndex, sealedAt, dirty, generation }
         return generation
     }
 
@@ -265,6 +266,7 @@ export class GitReviewReader {
                     staged: null,
                 },
                 turnIndex: turn?.turnIndex,
+                archiveId: turn?.archiveId,
                 truncated: false,
                 targetGeneration: await this.computeGeneration(turn),
             })
@@ -301,6 +303,7 @@ export class GitReviewReader {
                 staged: summary(stagedEntries),
             },
             turnIndex: turn?.turnIndex,
+            archiveId: turn?.archiveId,
             truncated: untracked.truncated,
             targetGeneration,
         })
@@ -309,9 +312,15 @@ export class GitReviewReader {
     /** 文件明细：五档统一形状。turn 档统一走供数器；工作区三档纯 git */
     async files(sessionId: string, target: DiffTarget): Promise<unknown> {
         if (target.kind === 'turn') {
-            const turn = await this.turnAttribution().resolve(sessionId, target)
-            const files = turn ? archiveToReviewEntries(turn) : []
-            return ReviewFilesResultSchema.parse({ files, stats: summarizeReviewFiles(files), truncated: false, targetGeneration: await this.computeGeneration(turn) })
+            try {
+                const turn = await this.turnAttribution().resolve(sessionId, target)
+                const files = turn ? archiveToReviewEntries(turn) : []
+                return ReviewFilesResultSchema.parse({ files, stats: summarizeReviewFiles(files), truncated: false, targetGeneration: await this.computeGeneration(turn) })
+            } catch (e) {
+                // 滚动归档换轮是正常状态，不将 IO/请求错误误报为过期。
+                if (target.archiveId === undefined || !(e instanceof TurnArchiveNotFoundError)) throw e
+                return ReviewFilesResultSchema.parse({ turnExpired: true, files: [], stats: summarizeReviewFiles([]), truncated: false, targetGeneration: 0 })
+            }
         }
         const resolved = await resolveDiffTarget(target, { isGitRepository: await this.isGitRepo() })
         if (!resolved.isGitRepository) throw new Error('target requires a git repository')

@@ -24,7 +24,8 @@ import type { LucideIcon } from 'lucide-react'
 import { Outlet, useLocation, useNavigate } from '@tanstack/react-router'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
 import { useMediaQuery } from '@/core/data/hooks/useMediaQuery'
-import { SETTINGS_WIDE_QUERY, activeSection, searchSettingsSectionGroups, type SettingsSection } from '@/features/settings/sections/registry'
+import { SETTINGS_WIDE_QUERY, activeSection, searchSettingsItems, searchSettingsSectionGroups, type SettingsSection } from '@/features/settings/sections/registry'
+import { SettingsDestinationProvider, useSettingsDestination } from '@/features/settings/blocks/settingsDestination'
 import { writeLastSettingsSection } from '@/features/settings/sections/lastSettingsSection'
 import { WebToolsStatusBadge } from '@/features/settings/sections/WebToolsStatusBadge'
 import { useSettingsHeaderSlot } from '@/features/settings/blocks/settingsHeaderSlot'
@@ -36,12 +37,32 @@ const { useToken } = antTheme
 
 type Token = ReturnType<typeof useToken>['token']
 
+/** 搜索以鼠标或触屏打开时，落点也要看得见，不只靠键盘的 :focus-visible。 */
+const destinationFocus = css`
+    & [data-settings-target] {
+        scroll-margin: 4px;
+    }
+    & [data-settings-target]:focus {
+        outline: 2px solid var(--ant-color-primary);
+        outline-offset: var(--settings-focus-offset, 2px);
+    }
+`
+
+const MobileSettings = styled.div`
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    ${destinationFocus}
+`
+
 /** PC 全屏接管壳：设置视图占满内容区（MainLayout 已让位主侧栏） */
 const SettingsTakeover = styled.div`
     display: flex;
     width: 100%;
     height: 100%;
     min-height: 0;
+    ${destinationFocus}
 `
 
 const SettingsSidebar = styled.aside<{ $token: Token }>`
@@ -132,6 +153,15 @@ const NavItem = styled.button<{ $token: Token; $active: boolean }>`
     }
 `
 
+const NavSearchText = styled.span<{ $token: Token }>`
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-wrap: anywhere;
+    small { color: ${p => p.$token.colorTextTertiary}; font-size: 11.5px; }
+`
+
 const NavIcon = styled.span`
     display: flex;
     flex-shrink: 0;
@@ -218,6 +248,8 @@ const SettingsContent = styled.div<{ $token: Token; $fill: boolean }>`
 
 /** mobile 设置头部（ChatGPT 移动端形态）：返回箭头 + 居中标题三栏；避让 PWA 刘海 */
 const MobileHeader = styled.header<{ $token: Token }>`
+    /* 页级动作贴近视口边缘，聚焦环向内画，避免被窄屏裁切。 */
+    --settings-focus-offset: -2px;
     display: grid;
     /* 两侧等宽 1fr：中列标题恒居中，右侧动作（安装）宽度不影响标题位置 */
     grid-template-columns: 1fr auto 1fr;
@@ -274,8 +306,10 @@ interface SidebarProps {
 function Sidebar({ $token, active, goBack }: SidebarProps) {
     const { t } = useTranslation()
     const navigate = useNavigate()
+    const destination = useSettingsDestination()
     const [keyword, setKeyword] = useState('')
     const groups = searchSettingsSectionGroups(keyword, t)
+    const items = searchSettingsItems(keyword, t)
     // 悬停 / 激活两档滑移底色（与主侧栏导航同一套弹簧手感，跨分组滑移）
     const { containerRef, activeEl } = useGlideHighlight<HTMLDivElement>()
 
@@ -299,6 +333,22 @@ function Sidebar({ $token, active, goBack }: SidebarProps) {
                     {/* 滑移底色层：hover 最淡一档、active 深半档，跨分组弹簧滑移（行零重渲染） */}
                     <HoverGlideLayer containerRef={containerRef} $background={$token.colorBgTextHover} />
                     <GlideLayer target={activeEl} $background={$token.colorPrimaryBg} />
+                    {items.length > 0 && (
+                        <div>
+                            <GroupLabel $token={$token}>{t('settings.itemSearch.title')}</GroupLabel>
+                            <NavList>
+                                {items.map(({ section, title, target }) => (
+                                    <NavItem key={target} $token={$token} $active={false} data-glide-row=""
+                                        onClick={() => destination?.openItem(section.id, target)}>
+                                        <NavIcon><section.icon size={15} strokeWidth={1.5} /></NavIcon>
+                                        <NavSearchText $token={$token}>
+                                            {title}<small>{t(section.titleKey)}</small>
+                                        </NavSearchText>
+                                    </NavItem>
+                                ))}
+                            </NavList>
+                        </div>
+                    )}
                     {groups.map((group) => (
                         <div key={group.id}>
                             <GroupLabel $token={$token}>{t(group.titleKey)}</GroupLabel>
@@ -328,7 +378,7 @@ function Sidebar({ $token, active, goBack }: SidebarProps) {
                             </NavList>
                         </div>
                     ))}
-                    {groups.length === 0 && <EmptyHint $token={$token}>{t('settings.searchEmpty')}</EmptyHint>}
+                    {groups.length === 0 && items.length === 0 && <EmptyHint $token={$token} role="status">{t('settings.searchEmpty')}</EmptyHint>}
                 </NavGroups>
             </SidebarScroll>
         </SettingsSidebar>
@@ -340,6 +390,10 @@ function Sidebar({ $token, active, goBack }: SidebarProps) {
  * - mobile（<992px）：主侧栏不受影响；Outlet 直渲染，子页 appbar 带返回键（← 回 /settings 入口列表）
  */
 export function SettingsPage() {
+    return <SettingsDestinationProvider><SettingsLayout /></SettingsDestinationProvider>
+}
+
+function SettingsLayout() {
     const { token } = useToken()
     const { t } = useTranslation()
     const isWide = useMediaQuery(SETTINGS_WIDE_QUERY)
@@ -351,6 +405,11 @@ export function SettingsPage() {
     const goBack = () => { void navigate({ to: resolveSettingsLeaveTarget().to }) }
     // 页题行动落点：单对 hook/host（PC 与移动端共用同一个实例，挂到各自标题行）
     const headerSlot = useSettingsHeaderSlot()
+    const sectionOutlet = (
+        <Suspense fallback={<SectionFallback />}>
+            <Outlet />
+        </Suspense>
+    )
 
     // 记住上次分区：激活分区变化即写（深链以 URL 为准并覆盖记录）
     useEffect(() => {
@@ -373,7 +432,7 @@ export function SettingsPage() {
         }
         const fill = active?.layout === 'fill'
         return (
-            <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
+            <MobileSettings>
                 {headerSlot.wrap(<>
                     <MobileHeader $token={token}>
                         <MobileHeaderSide>
@@ -387,12 +446,10 @@ export function SettingsPage() {
                         </MobileHeaderSide>
                     </MobileHeader>
                     <SettingsContent $token={token} $fill={fill}>
-                        <Suspense fallback={<SectionFallback />}>
-                            <Outlet />
-                        </Suspense>
+                        {sectionOutlet}
                     </SettingsContent>
                 </>)}
-            </div>
+            </MobileSettings>
         )
     }
 
@@ -408,9 +465,7 @@ export function SettingsPage() {
                             <SectionTitle $token={token}>{t(active?.titleKey ?? 'settings.title')}</SectionTitle>
                             {headerSlot.host}
                         </SectionTitleRow>
-                        <Suspense fallback={<SectionFallback />}>
-                            <Outlet />
-                        </Suspense>
+                        {sectionOutlet}
                     </>)}
                 </SectionMainInner>
             </SectionMain>

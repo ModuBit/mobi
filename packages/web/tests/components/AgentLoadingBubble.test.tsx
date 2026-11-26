@@ -87,6 +87,15 @@ describe('AgentLoadingBubble', () => {
         expect(container.querySelector('.pixel-loader-orbit')).toBeNull()
     })
 
+    it('使用已观测到的工具动作，交接审批时不再显示旧动作', () => {
+        const { getByRole, rerender } = render(
+            <AgentLoadingBubble status="outputting" toolRunning toolActivity="Reading package.json" />,
+        )
+        expect(getByRole('status').textContent).toBe('Reading package.json')
+        rerender(<AgentLoadingBubble status="awaiting_auth" toolRunning toolActivity="Reading package.json" />)
+        expect(getByRole('status').textContent).toBe('Needs your confirmation')
+    })
+
     it('工具执行中的静默不算模型无响应', () => {
         const { container, getByRole } = render(
             <AgentLoadingBubble status="outputting" lastActivityAt={Date.now() - 200_000} toolRunning />,

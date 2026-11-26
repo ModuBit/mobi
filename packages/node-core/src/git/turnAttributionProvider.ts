@@ -77,16 +77,19 @@ export function toReviewEntry(e: { path: string; previousPath?: string | null; k
 /** 单文件 patch 出口形状（patch 直读归档封口定稿，不再查询时合成） */
 export type TurnSuppliedPatch = { patch: string; oversizedPatch: boolean }
 
+export class TurnArchiveNotFoundError extends Error {}
+
 export class TurnAttributionProvider {
     constructor(private readonly cwd: string) {}
 
-    /** 供数源判定（单层）：归档最新轮（滚动单条）；带 turnIndex 而非最新轮 = 抛错
-     *  （明确请求了不存在的轮次）；无归档 = null（调用方走空降级） */
+    /** 请求指定身份/编号但不再是最新归档时，所有读通道统一拒绝，不退回另一轮。 */
     async resolve(sessionId: string, target: DiffTarget): Promise<TurnArchiveRecord | null> {
         if (target.kind !== 'turn') throw new Error('turn attribution provider only serves turn targets')
         const latest = await this.loadTurnArchive(sessionId)
-        if (target.turnIndex === undefined) return latest
-        if (latest?.turnIndex !== target.turnIndex) throw new Error(`turn not found (turnIndex: ${target.turnIndex})`)
+        if ((target.archiveId !== undefined && latest?.archiveId !== target.archiveId)
+            || (target.turnIndex !== undefined && latest?.turnIndex !== target.turnIndex)) {
+            throw new TurnArchiveNotFoundError(`turn not found (turnIndex: ${target.turnIndex})`)
+        }
         return latest
     }
 

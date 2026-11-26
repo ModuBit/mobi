@@ -16,6 +16,7 @@
 
 import { Bell, Globe, Bug, Brain, Activity, MapPin, FolderTree, Archive, Sparkles, Server, Puzzle, type LucideIcon } from 'lucide-react'
 import { isDebugUnlocked } from '@/core/lib/debug'
+import { WEB_TOOL_PROVIDER_IDS, type WebToolProviderId } from '@mobi/shared'
 import { normalizeNeedle } from '@/ui/base/interactive/optionSearch'
 import { SETTINGS_WIDE_QUERY } from '@/domain/navigation/settingsPath'
 
@@ -124,6 +125,34 @@ export function searchSettingsSectionGroups(
     const visible = SETTINGS_SECTIONS.filter((s) => s.visible())
     const filtered = filterSettingsSections(keyword, visible, (s) => [t(s.titleKey), t(s.descKey)])
     return groupedSettingsSections(filtered)
+}
+
+export const VIBRATION_TARGET = 'notification-vibration'
+export const MCP_CONNECTION_TARGET = 'mcp-connection-check'
+
+export function webToolsCredentialTarget(provider: WebToolProviderId) {
+    return `web-tools-key-${provider}`
+}
+
+/** 设置项只索引固定产品能力和名称，不读用户配置、服务名或凭据。 */
+export function searchSettingsItems(keyword: string, t: (key: string) => string) {
+    const needle = normalizeNeedle(keyword)?.replace(/[-_\s]+/g, ' ')
+    if (!needle) return []
+    const entries = [
+        { sectionId: 'notifications', target: VIBRATION_TARGET, title: t('notification.settings.vibration'), terms: ['震动', '振动', 'vibration', 'haptic'] },
+        ...WEB_TOOL_PROVIDER_IDS.map((id) => ({
+            sectionId: 'web-tools', target: webToolsCredentialTarget(id),
+            title: `${t(`settings.webTools.providers.${id}`)} · ${t('settings.webTools.apiKey')}`,
+            terms: [id, 'api key', 'apikey', '密钥', 'key', 'credential'],
+        })),
+        { sectionId: 'mcp', target: MCP_CONNECTION_TARGET, title: t('settings.itemSearch.mcpConnection'), terms: ['重连', '重新连接', '重新检查', 'reconnect', 'connection', 'mcp'] },
+    ]
+    const words = needle.split(' ')
+    return entries.flatMap(({ sectionId, target, title, terms }) => {
+        const section = SETTINGS_SECTIONS.find(s => s.id === sectionId && s.visible())
+        const matches = words.every(word => [title, ...terms].some(text => text.toLocaleLowerCase().includes(word)))
+        return section && matches ? [{ section, title, target }] : []
+    })
 }
 
 /**

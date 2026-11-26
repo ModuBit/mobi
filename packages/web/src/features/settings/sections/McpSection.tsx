@@ -32,6 +32,8 @@ import { Button } from '@/ui/base/interactive/button/Button'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
 import { SettingGroupCard } from '@/features/settings/blocks/SettingGroupCard'
 import { SettingsHeaderActions } from '@/features/settings/blocks/settingsHeaderSlot'
+import { useSettingTarget } from '@/features/settings/blocks/settingsDestination'
+import { MCP_CONNECTION_TARGET } from './registry'
 import { ScopeTabbedSection } from '@/features/settings/blocks/ScopeTabbedSection'
 import { Skeleton } from '@/ui/shadcn/skeleton/skeleton'
 import { HoverGlideLayer } from '@/ui/base/motion/GlideLayer'
@@ -125,6 +127,7 @@ export function McpSection() {
     const inventoryRevision = pluginRows.length ? pluginQuery.dataUpdatedAt : undefined
     const { statuses, previousServers, phase } = useMcpStatus(tab, { enabled: canProbe, ...(inventoryRevision && { inventoryRevision }) })
     const refresh = useMcpRefresh(tab)
+    const connectionTargetRef = useSettingTarget<HTMLButtonElement>(MCP_CONNECTION_TARGET, !canProbe || !refresh.busy)
     const authorizeSession = useMcpAuthorizeSession()
     const statusMap = useMemo(() => statusIndex(statuses), [statuses])
     const previousStatusMap = useMemo(() => statusIndex(phase === 'pending' ? previousServers : undefined), [phase, previousServers])
@@ -183,12 +186,14 @@ export function McpSection() {
             {/* 「重新检查」请求当前视角的新观测，并刷新清单。 */}
             <SettingsHeaderActions>
                 {!canProbe ? (
-                    <Button variant="ghost" size="sm" onClick={refresh.reloadList} data-testid="mcp-list-refresh">
+                    <Button variant="ghost" size="sm" onClick={refresh.reloadList} data-testid="mcp-list-refresh"
+                        id={MCP_CONNECTION_TARGET} ref={connectionTargetRef} data-settings-target="">
                         <RefreshCw size={13} />
                         {t('settings.mcp.reloadList')}
                     </Button>
                 ) : (
-                    <Button variant="ghost" size="sm" onClick={refresh.run} disabled={refresh.busy} data-testid="mcp-refresh">
+                    <Button variant="ghost" size="sm" onClick={refresh.run} disabled={refresh.busy} data-testid="mcp-refresh"
+                        id={MCP_CONNECTION_TARGET} ref={connectionTargetRef} data-settings-target="">
                         <RefreshCw size={13} />
                         {t('settings.mcp.refresh')}
                     </Button>

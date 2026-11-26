@@ -284,7 +284,7 @@ packages/web/src/
 │   └── settings/               设置组件（SettingRow 行式形态，2026-11-09 重构：PC 全屏接管壳
 │       │                       自带分组侧栏 / mobile 入口分组卡 + 子页返回，壳在 pages/SettingsPage.tsx）
 │       ├── NotificationSettings.tsx / blocks/（行式原语 SettingRow + SettingGroupCard 无缝分组卡 /
-│       │                       GuideSection / PwaCard / DebugSection / shared）
+│       │                       GuideSection / PwaCard / DebugSection / settingsDestination）
 │       ├── sections/           设置分区（registry.ts 单一真相 + 各 Section 均为即改即存行式；路由布局见 pages/SettingsPage.tsx）
 │       └── webtools/           Web 工具子页（RouteCard / ProviderCard / CredentialEditor）
 │
@@ -369,6 +369,8 @@ graph TD
 | `/settings/skills` | SkillsSection | 独立技能管理及只读插件技能 |
 | `/settings/mcp` | McpSection | 普通 MCP 管理、只读插件 MCP 与逐行拨测结果 |
 
+设置搜索在 PC 侧栏和移动入口共用静态索引，同时匹配分区和具体设置项。具体结果用 URL hash 指向震动开关、指定服务商的 API Key 编辑区或当前 MCP 页头操作；控件就绪后仅在没有后续操作时滚动、聚焦，不触发写入或强制检查。继续输入、重聚焦、键盘操作、点击或滚动会取消尚未完成的定位；再次选择同一结果可以重新定位，不增历史记录。移动端返回设置列表保留本次搜索词，离开设置后清空。
+
 三页共用 [插件清单与连接状态 API](../daemon/web/api/mcp.md)。插件 Skill 行在技能管理页和插件详情中与普通技能行是同一种交互：整行可点、可用键盘触发，就地打开同一个只读正文面板；「由 … 提供」仍定位到插件详情。正文按 `workspaceId`、`instanceId` 和 `definitionKey` 按需读取，不装配应用动作或交互围栏，不自动加载外部资源。
 
 同一工作区中，daemon 用 `displayGroupId` 确认是同一份插件内容时，三页只显示一行，插件详情保留各安装范围的说明。不同版本或定义仍分开，列表提示版本和范围。旧链接打开的是指定的原安装实例；MCP 行只读该实例的状态和工具，不借用同组其他实例的结果。
@@ -433,7 +435,7 @@ sequenceDiagram
 ### 阅读与审查状态
 
 - 切换会话时保存可见消息锚点、视口相对偏移以及已加载的最旧历史游标。锚点被数据窗口裁掉时，返回后沿分页游标补回连续历史再定位；锚点消失或补拉无进展、超过 32 页或等待 5 秒时，退回最新消息。
-- 审查的「上一轮」只恢复同一封口轮次的展开状态。总览返回实际 `turnIndex` 后才读取该轮文件；不同轮次即使修改同一路径也不继承展开状态。
+- 审查用封口归档身份隔离文件清单、patch、全文和展开状态。「上一轮」经总览解析；变更卡携带 `archiveId` 时直接请求该归档，由文件接口确认是否过期，不使用总览缓存猜测。封口卡片到达后使本会话总览失效；断线恢复也会对账。
 
 ### 消息渲染管线
 

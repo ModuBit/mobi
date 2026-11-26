@@ -21,6 +21,8 @@ import styled from '@emotion/styled'
 import { Switch } from '@/ui/shadcn/switch/switch'
 import { credentialKeysFor } from '@mobi/shared'
 import { CredentialEditor, type ProviderEntry, type VerifyResult } from './CredentialEditor'
+import { webToolsCredentialTarget } from '../sections/registry'
+import { useSettingTarget } from '../blocks/settingsDestination'
 
 const { useToken } = antTheme
 
@@ -32,6 +34,8 @@ export interface ProviderCardProps {
     referencedBy: ('search' | 'fetch')[]
     /** 展开态受控（由上层持有）：reload 重读配置后编辑器不收起 */
     expanded: boolean
+    /** 搜索直达先布好最终布局再定位；手动展开/收起仍保留动画。 */
+    skipExpandMotion?: boolean
     onExpandedChange: (expanded: boolean) => void
     saving: boolean
     /** 启用开关：返回是否成功（失败提示由上层负责） */
@@ -123,31 +127,37 @@ const SwitchArea = styled.span`
 
 // 展开区：内联凭据编辑器。grid-rows 0fr↔1fr 过渡（尺寸变化必须有过渡动画）；
 // 收起时内容仍挂载（草稿保留），visibility 延迟隐藏防tab焦点落进 0 高度区
-const Body = styled.div<{ $token: Token; $expanded: boolean }>`
+const Body = styled.div<{ $token: Token; $expanded: boolean; $skipMotion?: boolean }>`
     display: grid;
     grid-template-rows: ${p => (p.$expanded ? '1fr' : '0fr')};
-    transition: grid-template-rows 0.2s ease;
+    transition: ${p => p.$skipMotion ? 'none' : 'grid-template-rows 0.2s ease'};
     border-top: 1px solid ${p => p.$token.colorBorderSecondary};
 `
 
-const BodyInner = styled.div<{ $visible: boolean }>`
+const BodyInner = styled.div<{ $visible: boolean; $skipMotion?: boolean }>`
     overflow: hidden;
     visibility: ${p => (p.$visible ? 'visible' : 'hidden')};
     padding: 0 16px ${p => (p.$visible ? '16px' : '0')} 68px;
-    transition: padding 0.2s ease, visibility 0.2s;
+    transition: ${p => p.$skipMotion ? 'none' : 'padding 0.2s ease, visibility 0.2s'};
+`
+
+const CredentialTarget = styled.div<{ $token: Token }>`
+    border-radius: ${p => p.$token.borderRadius}px;
 `
 
 /**
  * Provider 卡：logo/名称/描述/API Key 状态 + 启用开关外置；点击卡身展开内联凭据编辑器。
  * 禁用预校验：provider 正承担 search/fetch 路由时拒绝关闭（提示先调整路由），不动开关不发 RPC。
  */
-export function ProviderCard({ provider, referencedBy, expanded, onExpandedChange, saving, onToggle, onSaveCredentials, onVerify }: ProviderCardProps) {
+export function ProviderCard({ provider, referencedBy, expanded, skipExpandMotion, onExpandedChange, saving, onToggle, onSaveCredentials, onVerify }: ProviderCardProps) {
     const { token } = useToken()
     const { t } = useTranslation()
     const { message } = App.useApp()
 
     // 展开区容器 id：卡头 aria-controls 关联（无障碍）
-    const editorId = `webtools-editor-${provider.id}`
+    const editorId = webToolsCredentialTarget(provider.id)
+    const editorTargetRef = useSettingTarget<HTMLDivElement>(editorId, expanded && !!skipExpandMotion)
+    const providerName = t(`settings.webTools.providers.${provider.id}`)
     // 凭据状态：任一凭据键已设置即视为"已设置"（当前 provider 均为单键 apiKey）
     const keySet = credentialKeysFor(provider.id).some((key) => provider.credentials[key]?.set)
 
@@ -174,7 +184,7 @@ export function ProviderCard({ provider, referencedBy, expanded, onExpandedChang
                 tabIndex={0}
                 aria-expanded={expanded}
                 aria-controls={editorId}
-                aria-label={t(`settings.webTools.providers.${provider.id}`)}
+                aria-label={providerName}
                 onClick={toggleExpanded}
                 onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -185,7 +195,7 @@ export function ProviderCard({ provider, referencedBy, expanded, onExpandedChang
             >
                 <Logo $token={token}>{t(`settings.webTools.providerLogo.${provider.id}`)}</Logo>
                 <HeadText>
-                    <Name $token={token}>{t(`settings.webTools.providers.${provider.id}`)}</Name>
+                    <Name $token={token}>{providerName}</Name>
                     <Desc $token={token}>{t(`settings.webTools.providerDesc.${provider.id}`)}</Desc>
                     <KeyState $token={token} $set={keySet}>
                         {keySet
@@ -210,12 +220,13 @@ export function ProviderCard({ provider, referencedBy, expanded, onExpandedChang
                 </SwitchArea>
             </Head>
 
-            <Body $token={token} $expanded={expanded}>
+            <Body $token={token} $expanded={expanded} $skipMotion={skipExpandMotion}>
                 {/* 常挂载：收起后草稿保留，重新展开不丢输入 */}
-                <BodyInner $visible={expanded}>
-                    <div id={editorId}>
+                <BodyInner $visible={expanded} $skipMotion={skipExpandMotion}>
+                    <CredentialTarget $token={token} id={editorId} ref={editorTargetRef} tabIndex={expanded ? -1 : undefined}
+                        role="group" aria-label={`${providerName} · ${t('settings.webTools.apiKey')}`} data-settings-target="">
                         <CredentialEditor provider={provider} onSave={onSaveCredentials} onVerify={onVerify} />
-                    </div>
+                    </CredentialTarget>
                 </BodyInner>
             </Body>
         </Card>

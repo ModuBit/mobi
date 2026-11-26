@@ -49,9 +49,11 @@ interface AgentLoadingBubbleProps {
      * 不复用这条模型响应判据）。
      */
     toolRunning?: boolean
+    /** 已观测到的工具动作；等待确认时优先交接，不再显示此文案。 */
+    toolActivity?: string
 }
 
-export function AgentLoadingBubble({ status, startedAt, lastActivityAt, toolRunning }: AgentLoadingBubbleProps) {
+export function AgentLoadingBubble({ status, startedAt, lastActivityAt, toolRunning, toolActivity }: AgentLoadingBubbleProps) {
     const { token } = theme.useToken()
     const { t } = useTranslation()
     const mountTimeRef = useRef(Date.now())
@@ -77,11 +79,11 @@ export function AgentLoadingBubble({ status, startedAt, lastActivityAt, toolRunn
     const loaderColor = isAwaitingAuth ? AWAITING_AUTH_LOADER.color : stalled ? token.colorWarning : undefined
 
     return (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: token.colorTextSecondary }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: token.colorTextSecondary, maxWidth: '100%' }}>
             {loaderVariant ? <PixelLoader variant={loaderVariant} size={3} color={loaderColor} /> : <StatusStateIcon state={status} />}
             {/* 文字只随实际状态改变；动画留给图形，计时不进 live region。 */}
-            <span role="status" style={{ fontSize: 12, minWidth: 0 }}>
-                {t(labelKey)}
+            <span role="status" style={{ fontSize: 13, fontWeight: 600, minWidth: 0, overflowWrap: 'anywhere' }}>
+                {(status === 'outputting' && toolActivity) || t(labelKey)}
             </span>
             <span aria-hidden="true" style={{ color: token.colorTextTertiary, fontSize: 11, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                 {elapsedTime}

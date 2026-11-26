@@ -20,7 +20,8 @@ import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from '@tanstack/react-router'
 import styled from '@emotion/styled'
-import { searchSettingsSectionGroups } from './registry'
+import { searchSettingsItems, searchSettingsSectionGroups } from './registry'
+import { useSettingsDestination } from '@/features/settings/blocks/settingsDestination'
 import { WebToolsStatusBadge } from './WebToolsStatusBadge'
 import { SettingGroupCard } from '@/features/settings/blocks/SettingGroupCard'
 import { SettingRow } from '@/features/settings/blocks/SettingRow'
@@ -80,13 +81,29 @@ export function SettingsIndex() {
     const { token } = useToken()
     const { t } = useTranslation()
     const navigate = useNavigate()
-    const [keyword, setKeyword] = useState('')
+    const destination = useSettingsDestination()
+    const draft = destination?.draft
+    const [keyword, setKeyword] = useState(() => draft?.current ?? '')
+    const changeKeyword = (value: string) => {
+        if (draft) draft.current = value
+        setKeyword(value)
+    }
 
     const groups = searchSettingsSectionGroups(keyword, t)
+    const items = searchSettingsItems(keyword, t)
 
     return (
         <Wrap $token={token}>
             <GroupList>
+                {items.length > 0 && (
+                    <SettingGroupCard title={t('settings.itemSearch.title')}>
+                        {items.map(({ section, title, target }) => (
+                            <SettingRow key={target} label={title} description={t(section.titleKey)} icon={section.icon}
+                                variant="navigate"
+                                onClick={() => destination?.openItem(section.id, target)} />
+                        ))}
+                    </SettingGroupCard>
+                )}
                 {groups.map((group) => (
                     <SettingGroupCard key={group.id}>
                         {group.sections.map((s) => (
@@ -103,12 +120,12 @@ export function SettingsIndex() {
                         ))}
                     </SettingGroupCard>
                 ))}
-                {groups.length === 0 && <EmptyHint $token={token}>{t('settings.searchEmpty')}</EmptyHint>}
+                {groups.length === 0 && items.length === 0 && <EmptyHint $token={token} role="status">{t('settings.searchEmpty')}</EmptyHint>}
             </GroupList>
             <FloatingSearch
                 style={{ boxShadow: `0 4px 16px ${token.colorBgMask}` }}
                 value={keyword}
-                onValueChange={setKeyword}
+                onValueChange={changeKeyword}
                 placeholder={t('settings.search')}
                 aria-label={t('settings.search')}
             />

@@ -34,7 +34,8 @@ import { TurnDiffCard } from './TurnDiffCard'
  */
 
 /** 自定义事件渲染组件的公共 props：payload 必带；onReview 是审查视图入口（无会话上下文时缺省） */
-type CustomEventViewProps = { payload: never; onReview?: () => void }
+type OpenTurnReview = (turnIndex: number, archiveId: string) => void
+type CustomEventViewProps = { payload: never; onReview?: OpenTurnReview }
 
 /**
  * 自定义事件渲染注册表：name → 渲染组件。新结构化消息在此注册一行。
@@ -45,14 +46,14 @@ export const CUSTOM_EVENT_VIEWS: Record<string, React.ComponentType<CustomEventV
 }
 
 /** 单个 custom-event block → 渲染节点；未注册事件返回 null（调用方跳过） */
-function renderCustomEvent(block: UserCustomEventBlock, key: string, onReview?: () => void): React.ReactNode {
+function renderCustomEvent(block: UserCustomEventBlock, key: string, onReview?: OpenTurnReview): React.ReactNode {
     const View = CUSTOM_EVENT_VIEWS[block.name]
     if (!View) return null
     return <View key={key} payload={block.value as never} onReview={onReview} />
 }
 
 /** 单个 block → 渲染节点；未注册类型返回 null（调用方跳过）。key 由调用方（位置序）提供 */
-function renderBlock(block: ContentBlock, key: string, onReview?: () => void): React.ReactNode {
+function renderBlock(block: ContentBlock, key: string, onReview?: OpenTurnReview): React.ReactNode {
     switch (block.type) {
         case 'text':
             // 非流式、不带 slash command / mention：custom 消息由 mobi 生成，无用户输入语法。
@@ -72,10 +73,9 @@ export const CustomBlockView = memo(function CustomBlockView({ block, sessionId 
     const openReviewTab = useWorkspaceStore((s) => s.openReviewTab)
     const setExpanded = useWorkspaceStore((s) => s.setExpanded)
 
-    // 「审查」入口：开审查 tab 强制落「上一轮」档并展开 inspector（折叠时只开 tab 等于没做；
-    // 已有 review tab 停在别的档时也拉回——入口语义是「看这轮的审查」，不是「切到审查面板」）
-    const onReview = sessionId ? () => {
-        openReviewTab(sessionId, serializeTargetKey({ kind: 'turn' }))
+    // 历史卡也打开它自己的归档轮；「上一轮」是审查菜单的另一种滚动视图。
+    const onReview: OpenTurnReview | undefined = sessionId ? (turnIndex, archiveId) => {
+        openReviewTab(sessionId, serializeTargetKey({ kind: 'turn', turnIndex, archiveId }))
         setExpanded(sessionId, true)
     } : undefined
 

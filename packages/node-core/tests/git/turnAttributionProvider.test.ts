@@ -90,6 +90,15 @@ describe('TurnAttributionProvider（归档单层供数）', () => {
         await expect(provider.resolve(DIR_SID, { kind: 'turn', turnIndex: 1 })).rejects.toThrow(/not found/)
     })
 
+    it('归档编号相同但身份不同，清单、patch、全文均不得读取另一轮', async () => {
+        await sealLatest(DIR_SID, [{ path: 'a.ts' }])
+        const provider = new TurnAttributionProvider(dir)
+        const target = { kind: 'turn', turnIndex: 7, archiveId: 'another-archive' } as const
+        await expect(provider.entriesOf(DIR_SID, target)).rejects.toThrow(/not found/)
+        await expect(provider.patchOf(DIR_SID, target, 'a.ts')).rejects.toThrow(/not found/)
+        await expect(provider.contentsOf(DIR_SID, target, 'a.ts')).rejects.toThrow(/not found/)
+    })
+
     it('patchOf 路径闸：workspace 闸（cwd 外绝对路径拒绝）', async () => {
         await sealLatest(DIR_SID, [{ path: 'a.ts' }])
         const provider = new TurnAttributionProvider(dir)

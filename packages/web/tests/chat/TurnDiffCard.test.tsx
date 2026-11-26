@@ -36,6 +36,7 @@ vi.mock('react-i18next', async (orig) => {
 
 import { CustomBlockView, CUSTOM_EVENT_VIEWS } from '@/features/chat/blocks/customBlock'
 import { TurnDiffCard } from '@/features/chat/blocks/TurnDiffCard'
+import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
 import type { CustomBlock } from '@/domain/chat/types'
 import { TURN_DIFF_EVENT, type TurnDiffPayload } from '@mobi/shared'
 
@@ -52,6 +53,8 @@ const PAYLOAD: TurnDiffPayload = {
     ],
     git: { baseTree: 'a'.repeat(40), headTree: 'b'.repeat(40) },
 }
+
+const ARCHIVE_ID = 'archive-for-turn-three'
 
 /** 超出预览条数（3）的载荷：6 个文件，用于展开/收起断言 */
 const OVERFLOW_PAYLOAD: TurnDiffPayload = {
@@ -111,15 +114,35 @@ describe('turn-diff 渲染链', () => {
         expect(screen.queryByTestId('turn-diff-review')).toBeNull()
 
         // 卡片级按钮语义直测（CustomBlockView→onReview 的接线单测在 workspaceStore 侧覆盖动作本身）
-        rerender(<TurnDiffCard payload={OVERFLOW_PAYLOAD} onReview={onReview} />)
+        rerender(<TurnDiffCard payload={{ ...OVERFLOW_PAYLOAD, archiveId: ARCHIVE_ID }} onReview={onReview} />)
         fireEvent.click(screen.getByTestId('turn-diff-review'))
         expect(onReview).toHaveBeenCalledTimes(1)
         // 点击不触发展开（溢出区保持收起）
         expect(screen.getByTestId('turn-diff-overflow').getAttribute('aria-hidden')).toBe('true')
     })
 
+    it('没有归档身份的历史/投影卡保留文件清单，但不能凭编号打开另一轮', () => {
+        render(<CustomBlockView sessionId="summary-only" block={makeCustomBlock([
+            { type: 'custom-event', name: TURN_DIFF_EVENT, value: PAYLOAD },
+        ])} />)
+        expect(screen.getAllByTestId('turn-diff-file')).toHaveLength(3)
+        expect(screen.queryByTestId('turn-diff-review')).toBeNull()
+    })
+
+    it('精确变更卡按归档身份打开对应轮次，而不是打开最新一轮', () => {
+        const sessionId = 'archived-turn-card-session'
+        render(<CustomBlockView sessionId={sessionId} block={makeCustomBlock([
+            { type: 'custom-event', name: TURN_DIFF_EVENT, value: { ...PAYLOAD, archiveId: ARCHIVE_ID } },
+        ])} />)
+        fireEvent.click(screen.getByTestId('turn-diff-review'))
+        const pane = useWorkspaceStore.getState().sessions.get(sessionId)
+        expect(pane?.expanded).toBe(true)
+        expect(JSON.parse(pane?.tabs.find(t => t.id === pane.activeTabId)?.viewState?.reviewTarget ?? 'null'))
+            .toEqual({ kind: 'turn', turnIndex: 3, archiveId: ARCHIVE_ID })
+    })
+
     it('journal 口径（git: null）同样出「审查」按钮（供数反转后卡片事实源是归档，审查 turn 档可达）', () => {
-        render(<TurnDiffCard payload={{ ...PAYLOAD, git: null }} onReview={() => {}} />)
+        render(<TurnDiffCard payload={{ ...PAYLOAD, git: null, archiveId: ARCHIVE_ID }} onReview={() => {}} />)
         expect(screen.getByTestId('turn-diff-review')).toBeTruthy()
         // ≈ 近似标记随快照链退役：journal 内容对是精确统计，不再打「近似」标
         expect(screen.queryByTitle('chat.turnDiff.approximate')).toBeNull()

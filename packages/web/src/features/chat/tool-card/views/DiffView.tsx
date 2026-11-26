@@ -117,6 +117,8 @@ export function DiffView(props: {
     filePath?: string
     variant?: 'preview' | 'inline'
     statsType?: 'edit' | 'write'
+    /** 拟修改仅展示输入片段；片段行数不是整个文件的变更统计。 */
+    showStats?: boolean
 }) {
     const { t } = useTranslation()
     const { token } = useToken()
@@ -161,6 +163,7 @@ export function DiffView(props: {
     const header = useMemo(() => (
         <>
             <div style={{
+                display: 'flex',
                 fontSize: 11,
                 color: token.colorTextSecondary,
                 overflow: 'hidden',
@@ -171,18 +174,20 @@ export function DiffView(props: {
                     <FilePathText path={props.filePath} style={{ fontSize: 11 }} />
                 ) : 'Diff'}
             </div>
-            <div style={{
-                fontSize: 11,
-                color: token.colorTextTertiary,
-                fontFamily: 'var(--font-mono)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-            }}>
-                {statsLabel}
-            </div>
+            {props.showStats !== false && (
+                <div style={{
+                    fontSize: 11,
+                    color: token.colorTextTertiary,
+                    fontFamily: 'var(--font-mono)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                }}>
+                    {statsLabel}
+                </div>
+            )}
         </>
-    ), [props.filePath, statsLabel, token])
+    ), [props.filePath, props.showStats, statsLabel, token])
 
     // 高度自适应由 AutoHeightHost 承担（量 pierre shadow 内容高、超限内滚、补滚动条占位）；
     // 横向滚动是 pierre 自己的事（内部 `<code>` 是滚动区，行号 gutter 是它的 sticky 子元素），

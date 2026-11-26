@@ -111,6 +111,7 @@ describe('TurnDiffReporter（投影降级口径）', () => {
         expect(payload!.baseTurnIndex).toBeNull()
         expect(payload!.files).toEqual([{ path: '/proj/a.ts', kind: 'modify', additions: 2, deletions: 1 }])
         expect(payload!.stats).toEqual({ files: 1, additions: 2, deletions: 1 })
+        expect(payload!.archiveId).toBeUndefined()
     })
 
     it('并行工具调用合并消息：多条 tool_result 与 toolUseResult 数组按序归位，不漏计', async () => {
@@ -142,16 +143,50 @@ describe('TurnDiffReporter（投影降级口径）', () => {
         ])
     })
 
-    it('本轮无编辑观测：不出卡；下一轮计数接续', async () => {
+    it('仅有工具请求、被拒绝或中止：不出变更卡，也不覆盖上次归档', async () => {
         const send = vi.fn()
-        const reporter = new TurnDiffReporter(send)
+        const archive = createInMemoryTurnArchiveStore()
+        const reporter = new TurnDiffReporter(send, archive)
+        reporter.observe(assistantToolUse('success', 'Write', '/proj/done.txt'))
+        reporter.observe({
+            type: 'user',
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'success' }] },
+            tool_use_result: { content: 'written\n' },
+        } as unknown as RawJSONLines)
+        await reporter.onTurnEnd()
+        const lastArchive = await archive.loadLatest()
+        send.mockClear()
+
+        // 停止可能先到轮末，工具结果尚未出现。
+        reporter.observe(assistantToolUse('pending', 'Write', '/proj/pending.txt'))
+        await reporter.onTurnEnd()
+        // 拒绝是 is_error 的 tool_result，不是写入成功。同批索引需要保留。
+        reporter.observe(assistantToolUse('denied', 'Write', '/proj/denied.txt'))
+        reporter.observe({
+            type: 'user',
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'denied', is_error: true }] },
+            tool_use_result: 'permission denied',
+        } as unknown as RawJSONLines)
         await reporter.onTurnEnd()
         expect(send).not.toHaveBeenCalled()
+        expect(await archive.loadLatest()).toEqual(lastArchive)
+    })
 
-        reporter.observe(assistantToolUse('t1', 'MultiEdit', '/b.ts'))
+    it('并行结果混有失败时，只归因成功的补丁，且不打乱结果与补丁位置', async () => {
+        const send = vi.fn()
+        const reporter = new TurnDiffReporter(send)
+        reporter.observe(assistantToolUse('failed', 'Edit', '/proj/failed.ts'))
+        reporter.observe(assistantToolUse('succeeded', 'Edit', '/proj/succeeded.ts'))
+        reporter.observe({
+            type: 'user',
+            message: { role: 'user', content: [
+                { type: 'tool_result', tool_use_id: 'failed', is_error: true },
+                { type: 'tool_result', tool_use_id: 'succeeded' },
+            ] },
+            tool_use_result: [{ structuredPatch: [{ lines: ['+not written'] }] }, { structuredPatch: [{ lines: ['+written'] }] }],
+        } as unknown as RawJSONLines)
         await reporter.onTurnEnd()
-        const [payload] = sentPayloads(send)
-        expect(payload!.turnIndex).toBe(2) // 计数只在合成时递增
+        expect(sentPayloads(send)[0]?.files).toEqual([{ path: '/proj/succeeded.ts', kind: 'modify', additions: 1, deletions: 0 }])
     })
 
     it('snake_case tool_use_result（真实 SDK 消息形态，E2E 实证）：归因照常采集', async () => {
@@ -385,6 +420,7 @@ describe('TurnDiffReporter（归因主源 + 封口归档）', () => {
             } as unknown as RawJSONLines)
             await expect(reporter.onTurnEnd()).resolves.toBeUndefined()
             expect(sentPayloads(send)).toHaveLength(1)
+            expect(sentPayloads(send)[0]?.archiveId).toBeUndefined()
         } finally {
             await rm(dir, { recursive: true, force: true })
         }
@@ -810,7 +846,7 @@ describe('TurnDiffReporter（排队消息竞态隔离）', () => {
         }
     })
 
-    it('卡片发送不等归档 IO：send 先于 fulltext sealFiles（queue 场景卡片顺序保障）', async () => {
+    it('可审查卡片仅在归档提交后发送，并携带同一归档身份', async () => {
         const dir = await mkdtemp(join(tmpdir(), 'mobi-reporter-send-first-'))
         try {
             const filePath = join(dir, 'a.ts')
@@ -836,9 +872,10 @@ describe('TurnDiffReporter（排队消息竞态隔离）', () => {
             } as unknown as RawJSONLines)
             await reporter.onTurnEnd()
 
-            // 卡片载荷纯内存可算：必须在归档 IO 之前入流（落库顺序 = result → 卡片 → 下一轮 user）
-            expect(order[0]).toBe('send')
-            expect(order).toContain('sealFiles')
+            expect(order).toEqual(['sealFiles', 'send'])
+            const saved = await archive.loadLatest()
+            expect(saved?.archiveId).toEqual(expect.any(String))
+            expect(sentPayloads(send)[0]?.archiveId).toBe(saved?.archiveId)
         } finally {
             await rm(dir, { recursive: true, force: true })
         }

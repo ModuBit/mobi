@@ -29,6 +29,9 @@ import { ChevronDown } from 'lucide-react'
 import type { AgentState, SessionMetadataSummary, DecryptedMessage } from '@/core/data/api/types'
 import type { MobiApi } from '@/core/data/api/client'
 import type { PermissionAnswers } from '@mobi/shared'
+import { Button } from '@/ui/base/interactive/button/Button'
+import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
+import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { PermissionFooter, getPermissionDisplayText } from '@/features/chat/tool-card/PermissionFooter'
 import { AskUserQuestionFooter } from '@/features/chat/tool-card/AskUserQuestionFooter'
 import { RequestUserInputFooter } from '@/features/chat/tool-card/RequestUserInputFooter'
@@ -36,7 +39,8 @@ import { isAskUserQuestionToolName, joinQuestionHeaders } from '@/domain/tool/as
 import { isRequestUserInputToolName } from '@/domain/tool/requestUserInput'
 import { describeActionError } from '@/domain/chat/actionError'
 import { isElicitationToolName, parseElicitationPayload } from '@/domain/tool/elicitation'
-import { buildPendingToolInfo } from '@/domain/tool/pendingRequest'
+import { buildPendingToolInfo, getPendingFileProposal, type PendingFileProposal } from '@/domain/tool/pendingRequest'
+import { FileProposalBody } from './FileProposalBody'
 import { ElicitationFormCard } from '@/features/composer/ElicitationFormCard'
 import { getPermissionDescription } from '@/core/lib/toolInputUtils'
 import { inferToolRow } from '@/core/lib/toolRow'
@@ -124,9 +128,12 @@ function ToolInteractionPanel({
                     />
                 )
 
+                const proposal = getPendingFileProposal(tool)
                 const titleText = isAskUserQuestion
                     ? (askUserQuestionHeader || t('chat.tool.askUserQuestion.title'))
-                    : getPermissionDisplayText(tool.permission, tool.name, tool.input, t, tool.sdkHints)
+                    : proposal
+                        ? t(proposal.kind === 'write' ? 'chat.tool.proposedWriteTitle' : 'chat.tool.proposedEditTitle')
+                        : getPermissionDisplayText(tool.permission, tool.name, tool.input, t, tool.sdkHints)
                 // 具体授权内容（Bash 命令/文件路径等）；与 titleText 去重避免重复显示
                 const detail = (isAskUserQuestion || isRequestUserInput)
                     ? null
@@ -147,6 +154,7 @@ function ToolInteractionPanel({
                         titleText={titleText}
                         subtitle={subtitleForChip}
                         chipNode={chipNode}
+                        proposal={proposal}
                         footerNode={footerNode}
                     />
                 )
@@ -245,30 +253,44 @@ function ElicitationRequestsSection({
 /**
  * 单个工具交互请求卡片：标题区（图标 + 标题 + 展开箭头）作为折叠头，
  * 折叠/展开能力上移到此层，Footer 自身不再含折叠头（消除两层标题头语义重复）。
- * 中性背景/边框避免与 Footer 内层中性组件色温断裂；attention 浓缩到左侧图标。
+ * 等待状态独占第一行；标题和影响范围不因窄屏省略。
  * chipNode 是可交互元素（文件 Chip），渲染在折叠 button 之外——按钮内嵌链接非法且
  * 点击语义冲突（折叠 vs 打开文件）。
  */
-function ToolRequestCard({ titleText, subtitle, chipNode, footerNode, testId }: {
+function ToolRequestCard({ titleText, subtitle, chipNode, proposal, footerNode, testId }: {
     titleText: string
     subtitle?: string
     chipNode?: ReactNode
+    proposal?: PendingFileProposal
     footerNode: ReactNode
     testId: string
 }) {
     const { token } = useToken()
+    const { t } = useTranslation()
+    const isMobile = useIsMobile()
     const [collapsed, setCollapsed] = useState(false)
+    const [previewOpen, setPreviewOpen] = useState(false)
+    const previewTrigger = useRef<HTMLButtonElement>(null)
+    const previewLabel = t(proposal?.kind === 'write' ? 'chat.tool.previewWrite' : 'chat.tool.previewEdit')
+    const editScopeText = proposal?.kind === 'edit'
+        ? t(proposal.replaceAll ? 'chat.tool.previewEditScopeAll' : 'chat.tool.previewEditScopeSingle')
+        : undefined
     const reducedMotion = typeof window !== 'undefined' && window.matchMedia
         ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
         : false
 
     return (
         <div style={{
-            padding: 12,
-            background: token.colorBgContainer,
-            border: `1px solid ${token.colorBorderSecondary}`,
-            borderRadius: 'var(--radius-control-sm)',
+            padding: '10px 12px 12px',
+            background: `color-mix(in srgb, ${token.colorWarningBg} 65%, ${token.colorBgContainer})`,
+            border: `1px solid ${token.colorWarningBorder}`,
+            borderRadius: token.borderRadiusLG,
         }}>
+            {/* 先标明谁需要行动；依据和操作在下方，不挤占标题宽度。 */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 2 }}>
+                <ExclamationCircleOutlined aria-hidden style={{ color: token.colorWarningText, fontSize: 14 }} />
+                <AwaitingConfirmBadge />
+            </div>
             <button
                 type="button"
                 data-testid={testId}
@@ -277,28 +299,25 @@ function ToolRequestCard({ titleText, subtitle, chipNode, footerNode, testId }: 
                 onClick={() => setCollapsed((c) => !c)}
                 style={{
                     display: 'flex', alignItems: 'center', gap: 8, width: '100%',
-                    minHeight: 32, cursor: 'pointer',
+                    minHeight: isMobile ? 44 : 32, cursor: 'pointer',
                     color: token.colorText, fontSize: 13, fontWeight: 500,
                     background: 'transparent', border: 'none', padding: 0, textAlign: 'left',
                 }}
             >
-                <ExclamationCircleOutlined style={{ color: token.colorWarningText, fontSize: 14, flexShrink: 0 }} />
-                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    <Text strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <Text strong style={{ fontSize: isMobile ? 16 : 18, fontWeight: 650, lineHeight: 1.25, overflowWrap: 'anywhere' }}>
                         {titleText}
                     </Text>
+                    {editScopeText && <Text style={{ fontSize: 12, color: token.colorTextSecondary }}>{editScopeText}</Text>}
                     {subtitle ? (
                         <Text style={{
-                            fontSize: 12, color: token.colorTextTertiary,
-                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                            fontFamily: titleText.includes('Bash') ? 'monospace' : undefined,
+                            fontSize: 12, color: token.colorTextSecondary, overflowWrap: 'anywhere',
+                            fontFamily: titleText.includes('Bash') ? 'var(--font-mono)' : undefined,
                         }}>
                             {subtitle}
                         </Text>
                     ) : null}
                 </div>
-                {/* 统一等待确认徽章：审批/问答/Plan 三种阻塞共用同一状态表达 */}
-                <AwaitingConfirmBadge />
                 <ChevronDown
                     size={14}
                     style={{
@@ -312,8 +331,21 @@ function ToolRequestCard({ titleText, subtitle, chipNode, footerNode, testId }: 
                 <div style={{ marginTop: 6 }}>{chipNode}</div>
             ) : null}
             {!collapsed ? (
-                <div id={`${testId}-panel`} style={{ marginTop: 8 }}>{footerNode}</div>
+                <div id={`${testId}-panel`} style={{ marginTop: 8 }}>
+                    {proposal && (
+                        <Button ref={previewTrigger} variant="secondary" size="sm" aria-haspopup="dialog"
+                            onClick={() => setPreviewOpen(true)} style={{ minHeight: isMobile ? 44 : undefined, marginBottom: 8 }}>
+                            {previewLabel}
+                        </Button>
+                    )}
+                    {footerNode}
+                </div>
             ) : null}
+            {proposal && (
+                <AdaptiveDialog open={previewOpen} onOpenChange={setPreviewOpen} title={previewLabel} width={700}
+                    returnFocusRef={previewTrigger} showMobileClose body={<FileProposalBody proposal={proposal} scopeText={editScopeText} />}
+                />
+            )}
         </div>
     )
 }

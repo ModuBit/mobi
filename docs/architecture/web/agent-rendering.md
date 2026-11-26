@@ -178,7 +178,7 @@ Drawer 内的 sidechain 对话渲染，使用 `Bubble.List` 组件。
 | `ToolCard` | `features/chat/tool-card/index.tsx` | 卡片式渲染（Card + Modal），含 Task 摘要 |
 | `ToolDetailDrawer` | `features/chat/tool-card/ToolDetailDrawer.tsx` | Drawer 容器，路由到 Agent / 普通视图 |
 | `AgentDrawerContent` | `features/chat/tool-card/AgentDrawerContent.tsx` | Drawer 内 sidechain Bubble.List |
-| `AgentLoadingBubble` | `ui/shared/AgentLoadingBubble.tsx` | 运行状态与计时；提供活动时间时，无工具执行且等待回复满 120 秒才显示等待提示 |
+| `AgentLoadingBubble` | `ui/shared/AgentLoadingBubble.tsx` | 运行状态与计时；主会话可传本轮已观察到的执行动作，待审批时不显示动作；提供活动时间时，无工具执行且等待回复满 120 秒才显示等待提示 |
 | `useAgentSidechain` | `features/chat/tool-card/useAgentSidechain.ts` | Agent sidechain 数据获取（双路径） |
 | `knownTools` | `features/chat/tool-card/knownTools.tsx` | 工具注册（`isAgentTool` / `getAgentTitle` / subtitle） |
 | `getAgentPrompt` | `features/chat/tool-card/index.tsx` | 提取 Agent 工具的 prompt 文本 |

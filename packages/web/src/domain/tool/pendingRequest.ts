@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { PermissionUpdate, SDKUIHints } from '@mobi/shared'
+import { isObject, type PermissionUpdate, type SDKUIHints } from '@mobi/shared'
 import type { ToolInfo } from './types'
 
 /** agentState.requests 里一条待审批请求的形状（CLI 上报可能缺字段，一律按可选处理） */
@@ -49,4 +49,24 @@ export function buildPendingToolInfo(requestId: string, request: PendingRequest)
         },
         sdkHints: request.sdkHints,
     }
+}
+
+export type PendingFileProposal = (
+    | { kind: 'edit'; before: string; after: string; replaceAll: boolean }
+    | { kind: 'write'; content: string }
+) & { filePath: string | undefined }
+
+/** 审批预览只读原请求；不读取磁盘，不从工具结果推断这次拟修改。 */
+export function getPendingFileProposal(tool: ToolInfo): PendingFileProposal | undefined {
+    const input = tool.input
+    if (!isObject(input)) return
+    const filePath = typeof input.file_path === 'string' ? input.file_path : undefined
+    if (tool.name === 'Edit' && typeof input.old_string === 'string' && typeof input.new_string === 'string') {
+        return { kind: 'edit', before: input.old_string, after: input.new_string, replaceAll: input.replace_all === true, filePath }
+    }
+    if (tool.name === 'Write') {
+        const content = typeof input.content === 'string' ? input.content : input.text
+        if (typeof content === 'string') return { kind: 'write', content, filePath }
+    }
+    return undefined
 }

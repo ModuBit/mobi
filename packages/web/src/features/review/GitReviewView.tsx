@@ -75,13 +75,20 @@ const TARGET_OPTIONS = (
     ] as Array<{ target: DiffTarget; labelKey: string }>
 ).map((o) => ({ ...o, key: serializeTargetKey(o.target) }))
 
+function isRequestedTurnExpired(overview: ReviewOverview | undefined, target: DiffTarget): boolean {
+    // 归档只保留最新一轮。历史卡的统计仍可读，但绝不能拿新轮 patch 代替。
+    return target.kind === 'turn' && target.turnIndex !== undefined && overview !== undefined && (
+        overview.scopes.turn === null || (overview.turnIndex !== undefined && overview.turnIndex !== target.turnIndex)
+    )
+}
+
 function resolveReviewTarget(target: DiffTarget, overview: ReviewOverview | undefined): DiffTarget | null {
-    if (!overview || isTargetUnavailable(overview, target)) return null
+    if (target.kind === 'turn' && target.archiveId !== undefined) return target
+    if (!overview || isTargetUnavailable(overview, target) || isRequestedTurnExpired(overview, target)) return null
     if (target.kind !== 'turn') return target
-    // 菜单里的「上一轮」是滚动别名：清单与 diff 必须一起钉在总览解析的封口轮，
-    // 不能在两次请求间默默切到刚封口的新轮。缺身份时不退回裸 turn 请求。
+    // 滚动别名解析为总览读取的归档；清单、patch 和全文始终使用同一目标。
     const turnIndex = target.turnIndex ?? overview.turnIndex
-    return turnIndex === undefined ? null : { kind: 'turn', turnIndex }
+    return turnIndex === undefined ? null : { kind: 'turn', turnIndex, ...(overview.archiveId ? { archiveId: overview.archiveId } : {}) }
 }
 
 /**
@@ -251,7 +258,10 @@ export const GitReviewView = memo(function GitReviewView({
     // 清单和 diff 共用解析后的目标；缓存版本变化不改变同一轮的展开身份。
     const filesResult = deps.useReviewFiles(sessionId, resolvedTarget, version)
     const filesError = resolvedTarget && filesResult.error
-    const scopeData = resolvedTarget && !filesError ? filesResult.data : undefined
+    // 精确目标由文件接口直接裁决；总览缓存不能把刚封口的新卡误判成过期。
+    const exactTurn = target.kind === 'turn' && target.archiveId !== undefined
+    const turnExpired = filesResult.data?.turnExpired === true || (!exactTurn && isRequestedTurnExpired(overview.data, target))
+    const scopeData = resolvedTarget && !turnExpired && !filesError ? filesResult.data : undefined
     const canPersistExpansion = !!scopeData && !filesResult.isLoading
     const [expansionState, setExpansionState] = useState<ReviewExpansion | null>(null)
     const expansion = expansionProp === undefined ? expansionState : expansionProp
@@ -383,7 +393,7 @@ export const GitReviewView = memo(function GitReviewView({
         )
     }
     // 逐档可用性（非 git 目录 turn 档仍可用——工具层降级源；git 系档诚实空态 + 一键 init）
-    if (isTargetUnavailable(overview.data, target)) {
+    if (!exactTurn && !turnExpired && isTargetUnavailable(overview.data, target)) {
         if (overview.data?.isGitRepository === false) {
             return (
                 <Flex data-testid="git-review-view" vertical style={{ height: '100%' }}>
@@ -400,7 +410,16 @@ export const GitReviewView = memo(function GitReviewView({
 
     // 清单请求若遇到滚动归档换轮会失败；错误留在内容区，保留上方的刷新入口。
     // 清单提为局部 ReactNode：桌面进 RatioSplitLayout 左栏，移动/窄屏满宽直渲染（同一份 JSX）
-    const listNode = filesError ? (
+    const listNode = turnExpired ? (
+        <div style={{ padding: 16, color: 'var(--ant-color-text-secondary)' }}>
+            {t('review.expiredTurn')}
+        </div>
+    ) : filesResult.isLoading && exactTurn ? (
+        <Flex align="center" justify="center" gap={8} style={{ height: '100%', fontSize: 12, color: 'var(--ant-color-text-tertiary)' }}>
+            <Spin size="small" />
+            {t('review.loading')}
+        </Flex>
+    ) : filesError ? (
         <Flex align="center" justify="center" style={{ height: '100%' }}>
             <Empty image={<FileQuestion size={36} color="var(--ant-color-text-quaternary)" />} description={<span style={{ fontSize: 12 }}>{filesError}</span>} />
         </Flex>
@@ -529,6 +548,13 @@ export const GitReviewView = memo(function GitReviewView({
             : []),
     ]
 
+    const commit = target.kind === 'commit' ? commits.data.find((c) => c.sha === target.range.head) : undefined
+    const scopeLabel = target.kind === 'commit'
+        ? commit ? `${commit.sha.slice(0, 7)} · ${commit.subject}` : t('review.scope.commits')
+        : target.kind === 'turn' && target.turnIndex !== undefined
+            ? t('review.scope.numberedTurn', { number: target.turnIndex })
+            : t(TARGET_OPTIONS.find((o) => o.key === targetKey)?.labelKey ?? 'review.scope.commits')
+
     return (
         <Flex data-testid="git-review-view" vertical style={{ height: '100%', minHeight: 0 }}>
             {/* Header：范围切换 + 汇总统计 + 功能按钮 */}
@@ -543,16 +569,10 @@ export const GitReviewView = memo(function GitReviewView({
                             variant="ghost" size="sm"
                             data-testid="review-scope-switch"
                             aria-haspopup="menu"
+                            aria-label={scopeLabel}
                             style={{ maxWidth: 180, paddingInline: 6 }}
                         >
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {target.kind === 'commit'
-                                    ? (() => {
-                                        const c = commits.data.find((x) => x.sha === target.range.head)
-                                        return c ? `${c.sha.slice(0, 7)} · ${c.subject}` : t('review.scope.commits')
-                                    })()
-                                    : t(TARGET_OPTIONS.find((o) => o.key === targetKey)?.labelKey ?? 'review.scope.commits')}
-                            </span>
+                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{scopeLabel}</span>
                             <ChevronDown size={12} style={{ flexShrink: 0, color: 'var(--ant-color-text-tertiary)' }} />
                         </Button>
                     }

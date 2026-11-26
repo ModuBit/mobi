@@ -52,7 +52,7 @@ import { AgentLoadingBubble } from '@/ui/shared/AgentLoadingBubble'
 import { getAgentStatus } from '@/ui/pixel-avatar/types'
 import { isCommandInProgress, isClearInProgress, isCompactCompletion, isCompactStart, COMPACT_COMMAND, REWIND_COMMAND, isRewindInProgress, getCrossSessionFrom } from '@/domain/chat/presentation'
 import { collectUserText } from '@/domain/chat/userContent'
-import { hasActiveTool } from '@/domain/chat/groupToolCalls'
+import { findCurrentActiveTool, formatActiveToolTitle } from '@/domain/chat/groupToolCalls'
 import { isTerminalUserLifecycle, terminalLifecycleLabelKey, terminalReasonLabelKey } from '@/domain/chat/terminalReason'
 import { canRewindMessage, collectChainHeadUserRowIds, collectRewindBatchText, extractRewindRejectReason, mergeSegmentRows, rewindFailureKind, rewindFailedReasonKey, rewindFilesFailedKey, rewindRejectReasonKey, type NativeMessageMetadata } from '@/domain/chat/rewind'
 import { CLAUDE_MODEL_FALLBACK } from '@mobi/shared'
@@ -573,7 +573,10 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // 有工具正在执行（与渲染同一份投影）：运行指示静默超阈值时不切「等待响应」——
     // 工具卡自身已表达执行中，长工具（Bash/Agent 等）无新消息属正常，不等于上游挂死
     //（工具卡死另属一维度）。口径见 domain/chat 的 isActiveTool。
-    const hasRunningTool = useMemo(() => hasActiveTool(chatBlocks), [chatBlocks])
+    const running = Boolean(session?.running)
+    const currentTool = useMemo(() => running ? findCurrentActiveTool(chatBlocks) : null, [running, chatBlocks])
+    const toolActivity = currentTool?.tool.state === 'running' ? formatActiveToolTitle(currentTool, t) : undefined
+    const hasRunningTool = currentTool !== null
 
     // 从 chatBlocks 推导压缩状态：started 见 isCompactStart（手动/自动统一信号）；
     // 完成标志见 isCompactCompletion（compact-summary 成功 + compact-completed 失败兜底
@@ -1507,6 +1510,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                         lastActivityAt={activityAtSecond}
                         startedAt={runStartedAt}
                         toolRunning={hasRunningTool}
+                        toolActivity={toolActivity}
                     />
                 ),
                 variant: 'borderless',
@@ -1528,7 +1532,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     }, [
         decoratedItems, isCompressing, isClearing, isRewinding,
         session?.running, session?.active, session?.agentState, session?.runtimeState?.cacheStatus,
-        sessionId, activityAtSecond, runStartedAt, showStatusPills, hasRunningTool,
+        sessionId, activityAtSecond, runStartedAt, showStatusPills, hasRunningTool, toolActivity,
     ])
 
     // 入参为 composer 完整分段；wire blocks（serializeSegments）由 useSendMessage 内部统一序列化。
