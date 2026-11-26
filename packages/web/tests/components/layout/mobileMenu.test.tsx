@@ -15,35 +15,19 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, fireEvent, cleanup, act } from '@testing-library/react'
+import { render, renderHook, fireEvent, cleanup, act } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
 // ---- hooks / 数据源 mock ----
 // t(key) 直接返回 key,断言用 key 字符串
-vi.mock('react-i18next', () => ({
+vi.mock('react-i18next', async (original) => ({
+    ...await original<typeof import('react-i18next')>(),
     useTranslation: () => ({ t: (key: string) => key }),
 }))
 
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => vi.fn(),
     useLocation: () => ({ pathname: '/' }),
-}))
-
-// uiStore:setMobileMenuOpen 用 spy(no-op 不改 state),保持 drawer 开着便于连续查询
-const setMobileMenuOpen = vi.fn()
-vi.mock('@/core/data/stores/uiStore', () => ({
-    // 工厂被提升到文件顶部，顶层变量引用会在初始化前求值——state 必须在调用时才构造。
-    // 需要实现选择器语义：组件同时有用选择器与整对象两种读法。
-    // 菜单导航的离场取走与在场标记本文件不覆盖，给稳定 stub 即可
-    useUiStore: (selector?: (s: Record<string, unknown>) => unknown) => {
-        const state = {
-            mobileMenuOpen: true,
-            setMobileMenuOpen,
-            takeMenuNavigation: () => null,
-            setMenuSheetPresent: () => {},
-        }
-        return selector ? selector(state) : state
-    },
 }))
 
 vi.mock('@/core/data/stores/authStore', () => ({
@@ -54,8 +38,9 @@ vi.mock('@/core/data/api/client', () => ({
     useMobiApi: () => ({ auth: { logout: vi.fn() } }),
 }))
 
+const viewport = { mobile: true }
 vi.mock('@/core/data/hooks/useMediaQuery', () => ({
-    useIsMobile: () => true,
+    useIsMobile: () => viewport.mobile,
 }))
 
 vi.mock('@/ui/base/theme/useThemeLocaleToggle', () => ({
@@ -90,7 +75,52 @@ vi.mock('@/ui/base/interactive/bottom-sheet/BottomSheet', () => ({
         open ? <div data-testid="drawer">{children}</div> : null,
 }))
 
+import { useUiStore } from '@/core/data/stores/uiStore'
 import { MobileMenuDrawer } from '@/features/layout/mobileMenu'
+import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
+
+beforeEach(() => {
+    viewport.mobile = true
+    useUiStore.setState({ mobileMenuOpen: true, pendingMenuNavigation: null, menuSheetPresent: false })
+})
+afterEach(() => {
+    cleanup()
+    useUiStore.setState({ mobileMenuOpen: false, pendingMenuNavigation: null, menuSheetPresent: false })
+})
+
+describe('MobileMenuDrawer 断点切换', () => {
+    it('菜单打开时切到桌面，后续的通知导航立即执行，切回移动不会重开菜单', () => {
+        const { rerender, queryByTestId } = render(<MobileMenuDrawer />)
+        const { result } = renderHook(useMenuNavigate)
+        expect(queryByTestId('drawer')).not.toBeNull()
+
+        viewport.mobile = false
+        rerender(<MobileMenuDrawer />)
+        const go = vi.fn()
+        act(() => { result.current(go) })
+        expect(go).toHaveBeenCalledOnce()
+
+        viewport.mobile = true
+        rerender(<MobileMenuDrawer />)
+        expect(queryByTestId('drawer')).toBeNull()
+    })
+
+    it('关闭动画中切到桌面，已等待的导航在抽屉卸载后执行一次', () => {
+        const { rerender, queryByTestId } = render(<MobileMenuDrawer />)
+        const { result } = renderHook(useMenuNavigate)
+        const go = vi.fn()
+        act(() => { result.current(go) })
+        expect(go).not.toHaveBeenCalled()
+
+        viewport.mobile = false
+        rerender(<MobileMenuDrawer />)
+        expect(queryByTestId('drawer')).toBeNull()
+        expect(go).toHaveBeenCalledOnce()
+        expect(useUiStore.getState().pendingMenuNavigation).toBeNull()
+        rerender(<MobileMenuDrawer />)
+        expect(go).toHaveBeenCalledOnce()
+    })
+})
 
 describe('MobileMenuDrawer 刷新按钮', () => {
     let reloadSpy: ReturnType<typeof vi.fn>
@@ -103,7 +133,6 @@ describe('MobileMenuDrawer 刷新按钮', () => {
             value: { ...window.location, reload: reloadSpy },
             writable: true,
         })
-        setMobileMenuOpen.mockClear()
         restart.mockClear()
         // 默认 PWA 模式(刷新/重启行渲染);非 PWA 用例自行置 false
         pwaState.current = true
@@ -132,7 +161,7 @@ describe('MobileMenuDrawer 刷新按钮', () => {
         // 关键断言 1:点击后同步态,reload 尚未调用(被 setTimeout 推迟)
         expect(reloadSpy).not.toHaveBeenCalled()
         // drawer 关闭已发起(setMobileMenuOpen(false))
-        expect(setMobileMenuOpen).toHaveBeenCalledWith(false)
+        expect(useUiStore.getState().mobileMenuOpen).toBe(false)
 
         // 关键断言 2:推进定时器后,reload 才触发
         act(() => {

@@ -20,8 +20,8 @@
  * - GET /api/skills?workspaceId=global|<id>：列表（global=个人+synced；插件携带已归系统视角）
  * - PATCH /api/skills/:name/visibility：启停写归属层 skillOverrides（personal→user settings、
  *   project→workspace project settings），响应带回刷新后的行（遮蔽态即时可见）
- * - DELETE /api/skills/:name?workspaceId=：双路径删除——tracked 分派 skills CLI（user 级 -g、
- *   project 级 cwd=workspace），untracked 直接删 agent 目录条目（symlink 只删链接）
+ * - DELETE /api/skills/:name?workspaceId=：仅卸载当前视角的 Claude Code 目录条目，
+ *   单项 symlink 只删链接，保留共享真身与安装登记
  * - POST /api/skills/install：包装 skills add（symlink 形态、只装 claude-code agent）
  * - GET /api/skills/find：skills.sh 生态搜索（= CLI find，用户免知 repo 直接找 skill）
  * - POST /api/skills/:name/update：包装 skills update（tracked 限定）
@@ -47,7 +47,7 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
 import { defaultSkillScanRoots, findBundledPluginSkill, listBundledPluginSkills, listGlobalSkills, listWorkspaceSkills, occupiedWorkspaceIds, refreshOverrideFields, type SkillScanRoots } from '../../skills/skillScanner'
-import { removeUntrackedSkill } from '../../skills/skillRemoval'
+import { removeClaudeSkill } from '../../skills/skillRemoval'
 import { defaultSkillsApiClient, mergeAvailableWithInstalled } from '../../skills/skillInventoryClient'
 import { getBundledSkills } from '../../skills/bundledSkills'
 import { parseSkillDetail } from '../../skills/skillDetail'
@@ -165,22 +165,8 @@ export function createSkillsRoutes(
             return c.json({ error: 'Skill is managed elsewhere' }, 400)
         }
 
-        if (ctx.skill.tracked) {
-            // tracked：agent 条目 + 共享真身 + lock 条目归 skills API 闭环（其他 agent 仍引用时保留真身）
-            let result
-            try {
-                result = await api.removeInstalledSkill(ctx.skill.name, scopeApiOptions(ctx.scope))
-            } catch (error) {
-                return c.json({ error: error instanceof Error ? error.message : String(error) }, 502)
-            }
-            if (!result.ok) return c.json({ error: result.error ?? 'skills remove failed' }, 502)
-            notifySkillChange(c, engine, workspaceId)
-            return c.json({ ok: true })
-        }
-
-        // untracked：mobi 自管文件，删除前二次校验目标位置
-        const result = removeUntrackedSkill(ctx.skill, scanRoots(), ctx.scope)
-        if (!result.ok) return c.json({ error: result.error }, 500)
+        const result = removeClaudeSkill(ctx.skill, scanRoots(), ctx.scope)
+        if (!result.ok) return c.json({ error: result.error }, result.status)
         notifySkillChange(c, engine, workspaceId)
         return c.json({ ok: true })
     })

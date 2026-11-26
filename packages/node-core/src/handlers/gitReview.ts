@@ -49,9 +49,9 @@ import {
     type TurnDiffFileEntry,
 } from '@mobi/shared'
 import { assembleDiffEntries, git, isMobiStatePath, parseNameStatus, textLineCount } from '@mobi/node-core/git/gitExec'
-import { FileTurnArchiveStore, getTurnArchivePath, type TurnArchiveRecord } from '@mobi/node-core/git/turnArchiveStore'
+import type { TurnArchiveRecord } from '@mobi/node-core/git/turnArchiveStore'
 import { getTurnFulltextRoot } from '@mobi/node-core/git/turnFulltextStore'
-import { gatePathForSource, toReviewEntry, TurnAttributionProvider } from '@mobi/node-core/git/turnAttributionProvider'
+import { archiveToReviewEntries, gatePathForSource, toReviewEntry, TurnAttributionProvider } from '@mobi/node-core/git/turnAttributionProvider'
 import { resolveDiffTarget } from '@mobi/node-core/git/diffTargetResolver'
 import type { TurnDiffStats } from '@mobi/shared'
 import { rpcError } from './rpcResponses'
@@ -219,8 +219,7 @@ export class GitReviewReader {
      *  目录 gitAtRoot null → dirty 0，generation 只随封口推进 */
     private lastGenState: { turnIndex: number; sealedAt: number; dirty: number; generation: number } | null = null
 
-    private async computeGeneration(sessionId: string, statusOut?: Promise<string | null>): Promise<number> {
-        const latest = await this.turnArchiveLatest(sessionId)
+    private async computeGeneration(latest: TurnArchiveRecord | null, statusOut?: Promise<string | null>): Promise<number> {
         const sealedAt = latest?.sealedAt ?? 0
         const turnIndex = latest?.turnIndex ?? 0
         const raw = await (statusOut ?? this.gitAtRoot(['status', '--porcelain=v2', '-z']))
@@ -243,13 +242,9 @@ export class GitReviewReader {
         return generation
     }
 
-    /** 最新封口轮（generation 的封口刻度来源） */
-    private async turnArchiveLatest(sessionId: string): Promise<TurnArchiveRecord | null> {
-        try {
-            return await new FileTurnArchiveStore(getTurnArchivePath(this.cwd, sessionId)).loadLatest()
-        } catch {
-            return null
-        }
+    /** 最新封口轮：总览统计、轮次身份和 generation 共用同一次归档读取。 */
+    private turnArchiveLatest(sessionId: string): Promise<TurnArchiveRecord | null> {
+        return this.turnAttribution().resolve(sessionId, { kind: 'turn' })
     }
 
     // ── v2 六方法 ──────────────────────────────────────────────────────────────
@@ -258,7 +253,8 @@ export class GitReviewReader {
      *  git 系全 null。turn 档统计统一走 TurnAttributionProvider（审查 v3 反转） */
     async overview(sessionId: string): Promise<ReviewOverview> {
         if (!(await this.isGitRepo())) {
-            const turnStats = summarizeReviewFiles(await this.turnAttribution().entriesOf(sessionId, { kind: 'turn' }))
+            const turn = await this.turnArchiveLatest(sessionId)
+            const turnStats = summarizeReviewFiles(turn?.files ?? [])
             return ReviewOverviewSchema.parse({
                 unavailableScopes: { turn: false, uncommitted: true, unstaged: true, staged: true, commit: true },
                 isGitRepository: false,
@@ -268,16 +264,17 @@ export class GitReviewReader {
                     unstaged: null,
                     staged: null,
                 },
+                turnIndex: turn?.turnIndex,
                 truncated: false,
-                targetGeneration: await this.computeGeneration(sessionId),
+                targetGeneration: await this.computeGeneration(turn),
             })
         }
 
         // 五路查询互不依赖 → 并行（总览延迟 = 最慢一路而非五路之和）。status 查询
         // 单跑一份同时喂 untracked 与 generation（全工作区扫描是最贵的 git 操作）
         const statusTask = this.gitAtRoot(['status', '--porcelain=v2', '-z'])
-        const [turnEntries, stagedEntries, unstagedTracked, untracked, headExists] = await Promise.all([
-            this.turnAttribution().entriesOf(sessionId, { kind: 'turn' }),
+        const [turn, stagedEntries, unstagedTracked, untracked, headExists] = await Promise.all([
+            this.turnArchiveLatest(sessionId),
             this.entries(['diff', '--cached', '-M', 'HEAD']),
             this.entries(['diff', '-M']),
             this.untrackedEntries(statusTask),
@@ -291,8 +288,8 @@ export class GitReviewReader {
             const stats = summarizeTurnDiffFiles(files)
             return { fileCount: stats.files, additions: stats.additions, deletions: stats.deletions }
         }
-        const turnSummary = summarizeReviewFiles(turnEntries)
-        const targetGeneration = await this.computeGeneration(sessionId, statusTask)
+        const turnSummary = summarizeReviewFiles(turn?.files ?? [])
+        const targetGeneration = await this.computeGeneration(turn, statusTask)
 
         return ReviewOverviewSchema.parse({
             unavailableScopes: { turn: false, uncommitted: false, unstaged: false, staged: false, commit: !headExists },
@@ -303,6 +300,7 @@ export class GitReviewReader {
                 unstaged: summary(unstagedFull),
                 staged: summary(stagedEntries),
             },
+            turnIndex: turn?.turnIndex,
             truncated: untracked.truncated,
             targetGeneration,
         })
@@ -311,8 +309,9 @@ export class GitReviewReader {
     /** 文件明细：五档统一形状。turn 档统一走供数器；工作区三档纯 git */
     async files(sessionId: string, target: DiffTarget): Promise<unknown> {
         if (target.kind === 'turn') {
-            const files = await this.turnAttribution().entriesOf(sessionId, target)
-            return ReviewFilesResultSchema.parse({ files, stats: summarizeReviewFiles(files), truncated: false, targetGeneration: await this.computeGeneration(sessionId) })
+            const turn = await this.turnAttribution().resolve(sessionId, target)
+            const files = turn ? archiveToReviewEntries(turn) : []
+            return ReviewFilesResultSchema.parse({ files, stats: summarizeReviewFiles(files), truncated: false, targetGeneration: await this.computeGeneration(turn) })
         }
         const resolved = await resolveDiffTarget(target, { isGitRepository: await this.isGitRepo() })
         if (!resolved.isGitRepository) throw new Error('target requires a git repository')
@@ -324,7 +323,7 @@ export class GitReviewReader {
         const [tracked, untracked, generation] = await Promise.all([
             this.entries(['diff', ...resolved.diffArgs, '-M']),
             includeUntracked ? this.untrackedEntries(statusTask) : Promise.resolve({ files: [] as TurnDiffFileEntry[], truncated: false }),
-            this.computeGeneration(sessionId, statusTask),
+            this.turnArchiveLatest(sessionId).then((turn) => this.computeGeneration(turn, statusTask)),
         ])
         const merged = target.kind === 'worktree' && target.area === 'uncommitted'
             ? mergeEntries(tracked, [...untracked.files])

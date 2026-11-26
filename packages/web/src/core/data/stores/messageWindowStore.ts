@@ -389,21 +389,28 @@ export async function fetchLatestMessages(api: MobiApi, sessionId: string): Prom
  * 上滚加载历史。游标用 oldestSeq；merge 到 messages 头部。
  * generation 防竞态同 fetchLatest。
  */
-export async function fetchOlderMessages(api: MobiApi, sessionId: string): Promise<void> {
+export async function fetchOlderMessages(api: MobiApi, sessionId: string, signal?: AbortSignal): Promise<void> {
     const prev = _internal.getState(sessionId)
-    if (prev.isLoadingMore || !prev.hasMore || prev.oldestSeq === null) return
+    if (signal?.aborted || prev.isLoadingMore || !prev.hasMore || prev.oldestSeq === null) return
     const gen = beginAsyncGeneration(sessionId, 'older', { isLoadingMore: true })
+    const releasePage = () => updateStateForGeneration(sessionId, 'older', gen, p => _internal.buildState(p, { isLoadingMore: false }))
+    // 取消即归还分页锁，不能等传输异步 reject：重新挂载可能已在同一帧开始恢复。
+    signal?.addEventListener('abort', releasePage, { once: true })
     try {
-        const res = await api.messages.list(sessionId, { beforeSeq: prev.oldestSeq })
+        signal?.throwIfAborted()
+        const res = await api.messages.list(sessionId, { beforeSeq: prev.oldestSeq }, { signal })
+        // 自动恢复已结束：即使传输恰好已完成，也不能把取消的一页补进窗口。
+        signal?.throwIfAborted()
         if (!isCurrentGeneration(sessionId, 'older', gen)) return
         updateStateForGeneration(sessionId, 'older', gen, p => {
             const merged = mergeMessages(filterWithdrawn(sessionId, res.data.messages), p.messages)
             return _internal.buildState(p, { messages: merged, hasMore: res.data.page.hasMore, isLoadingMore: false, oldestSeq: computeOldestSeq(merged) })
         })
     } catch (err) {
-        console.error('[messageWindowStore] fetchOlder failed', sessionId, err)
-        if (!isCurrentGeneration(sessionId, 'older', gen)) return
-        updateStateForGeneration(sessionId, 'older', gen, p => _internal.buildState(p, { isLoadingMore: false }))
+        if (!signal?.aborted) console.error('[messageWindowStore] fetchOlder failed', sessionId, err)
+        releasePage()
+    } finally {
+        signal?.removeEventListener('abort', releasePage)
     }
 }
 

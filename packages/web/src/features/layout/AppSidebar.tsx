@@ -55,6 +55,12 @@ const SidebarInner = styled.div<{
     pointer-events: ${props => props.$expanded ? 'auto' : 'none'};
 `
 
+/** 焦点回到原历史条目，不能拿 pathname 当键（同一 URL 可出现多次）。 */
+function routerHistoryKey(state: { __TSR_key?: unknown } | null | undefined): string | undefined {
+    const key = state?.__TSR_key
+    return typeof key === 'string' ? key : undefined
+}
+
 /**
  * 侧边栏主组件
  * 桌面端 240px 宽侧边栏，包含 Logo、导航、会话列表、底部操作
@@ -72,8 +78,8 @@ export function AppSidebar() {
     const rememberKeyboardOrigin = (event: MouseEvent<HTMLElement>) => {
         if (event.detail !== 0 || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
         const target = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[data-session-link]') : null
-        const key = window.history.state?.__TSR_key
-        if (!target || typeof key !== 'string' || target.pathname === window.location.pathname) return
+        const key = routerHistoryKey(window.history.state)
+        if (!target || key === undefined || target.pathname === window.location.pathname) return
         const origins = keyboardOrigins.current
         origins.delete(key)
         origins.set(key, target)
@@ -88,9 +94,11 @@ export function AppSidebar() {
         let frame = 0
         const restore = (event: PopStateEvent) => {
             cancelAnimationFrame(frame)
-            const target = keyboardOrigins.current.get(event.state?.__TSR_key)
+            const key = routerHistoryKey(event.state)
+            if (key === undefined) return
+            const target = keyboardOrigins.current.get(key)
             if (!target) return
-            keyboardOrigins.current.delete(event.state.__TSR_key)
+            keyboardOrigins.current.delete(key)
             frame = requestAnimationFrame(() => {
                 if (target.isConnected && target.getClientRects().length > 0) target.focus({ preventScroll: true })
             })

@@ -15,10 +15,10 @@
  */
 
 /**
- * skills 编程 API 封装（skill 清单全链路：列出 / 安装 / 卸载 / 更新）。
+ * skills 编程 API 封装（列出 / 安装 / 更新；仅 Claude Code 的卸载由 skillRemoval 处理）。
  *
- * skills 是 npm 包且导出编程 API（resolveSource / listSkills / installSkills /
- * removeSkills），比 spawn CLI 强在：结构化返回（无 TUI 文本解析）、清单带
+ * skills 是 npm 包且导出编程 API（resolveSource / listSkills / installSkills），比 spawn
+ * CLI 强在：结构化返回（无 TUI 文本解析）、清单带
  * description、损坏 skill 扫描期自动跳过（不进清单 → 不存在「勾了坏的装一半」）、
  * 单 skill 失败落结构化 failed 数组。daemon 已无线 spawn skills CLI 的路径。
  *
@@ -39,7 +39,7 @@
  *   句柄经 createSourceCache 缓存，installSkills 直接吃 SkillSource 复用同一次克隆
  */
 
-import { installSkills, listSkills, removeSkills, resolveSource, type SkillSource } from 'skills'
+import { installSkills, listSkills, resolveSource, type SkillSource } from 'skills'
 import type { SkillAvailableInfo, SkillRegistrySkill, SkillUpdateCheckResponse } from '@mobi/shared'
 import { readdirSync } from 'node:fs'
 import { relative, sep } from 'node:path'
@@ -64,6 +64,8 @@ export interface InstalledSkillRef {
     source: string | null
     /** 条目来自哪一层清单（listInstalledSkillRefs 按查询作用域盖章，判定不靠列表顺序） */
     scope: SkillInstallScope
+    /** 共享源存在，但 Claude Code 没有安装条目；仅用于同名异源覆盖提示。 */
+    sharedOnly?: true
 }
 
 /** installSkills 的结构化结果（按 mobi 需要收窄） */
@@ -234,7 +236,7 @@ export async function resolveRepoSkills(source: string): Promise<{ repoSource: s
 }
 
 /**
- * API options → `skills` 包调用选项（list/install/remove/reinstall 四函数共用）。
+ * API options → `skills` 包调用选项（列出、安装、更新共用）。
  * 形状由 skills 包定（global 布尔 + project 时的 cwd）；漏传 cwd 会把操作落进错误 scope。
  */
 function toSkillsCallOptions(options: { global: boolean; cwd?: string }): { scope: 'global' | 'project'; cwd?: string } {
@@ -244,15 +246,20 @@ function toSkillsCallOptions(options: { global: boolean; cwd?: string }): { scop
     }
 }
 
-/** 列指定 scope 的已装清单（仅 claude-code agent——安装判定面与其他 agent 无关）。
- *  返回的引用按查询作用域盖章（scope），两层同名条目各自独立存在、无损保留 */
+/** 列指定 scope 的安装引用。包即使筛选 claude-code 仍返回共享仓条目；用 agents
+ * 区分 Claude Code 已装与仅共享源存在，两者都保留以判断覆盖冲突。 */
 export async function listInstalledSkillRefs(options: { global: boolean; cwd?: string }): Promise<InstalledSkillRef[]> {
     const result = await listSkills({
         agents: ['claude-code'],
         ...toSkillsCallOptions(options),
     })
     const scope: SkillInstallScope = options.global ? 'global' : 'workspace'
-    return result.skills.map(s => ({ name: s.name, source: s.source ?? null, scope }))
+    return result.skills.map(s => ({
+        name: s.name,
+        source: s.source ?? null,
+        scope,
+        ...(s.agents.includes('claude-code') ? {} : { sharedOnly: true as const }),
+    }))
 }
 
 /**
@@ -450,7 +457,6 @@ export const defaultSkillsApiClient = {
     resolveRepoSkills,
     listInstalledSkillRefs,
     installSelectedSkills,
-    removeInstalledSkill,
     reinstallSkill,
     checkSkillUpdate,
     searchRegistrySkills,
@@ -481,31 +487,10 @@ export async function searchRegistrySkills(query: string): Promise<SkillRegistry
         .map(s => ({ name: s.name, source: s.source, skillId: s.skillId, installs: s.installs ?? 0 }))
 }
 
-/** 单 skill 动作结果（卸载/更新共用：ok=false 时 error 透传前端） */
+/** 单 skill 更新结果（ok=false 时 error 透传前端） */
 export interface SkillActionResult {
     ok: boolean
     error?: string
-}
-
-/**
- * 卸载 tracked skill：removeSkills 闭环（agent 目录条目 + 共享真身 + lock 条目，
- * 真身仍被其他 agent 引用时保留——CLI 语义，mobi 不自判）。
- * removed 不含目标名（notFound / failed）即失败，错误信息逐项拼接。
- */
-export async function removeInstalledSkill(
-    name: string,
-    options: { global: boolean; cwd?: string },
-): Promise<SkillActionResult> {
-    const result = await removeSkills([name], {
-        agents: ['claude-code'],
-        ...toSkillsCallOptions(options),
-    })
-    if (result.removed.includes(name)) return { ok: true }
-    const failure = result.failed.find(f => f.skill === name)
-    return {
-        ok: false,
-        error: failure?.message ?? (result.notFound.includes(name) ? `Skill not found in lock: ${name}` : 'remove failed'),
-    }
 }
 
 /**
@@ -592,19 +577,21 @@ export function resolveEffectiveInstall(
     name: string,
     installedRefs: InstalledSkillRef[],
 ): InstalledSkillRef | null {
-    if (view === 'workspace') {
-        const projectRef = installedRefs.find(ref => ref.scope === 'workspace' && ref.name === name)
-        if (projectRef) return projectRef
-    }
-    return installedRefs.find(ref => ref.scope === 'global' && ref.name === name) ?? null
+    const projectRef = view === 'workspace'
+        ? installedRefs.find(ref => ref.scope === 'workspace' && ref.name === name)
+        : undefined
+    const globalRef = installedRefs.find(ref => ref.scope === 'global' && ref.name === name)
+    // 仅共享源存在的项目条目不遮蔽实际生效的全局 Claude 安装。
+    if (projectRef && !projectRef.sharedOnly) return projectRef
+    if (globalRef && !globalRef.sharedOnly) return globalRef
+    return projectRef ?? globalRef ?? null
 }
 
 /**
  * repo 清单 × 已装清单 → 复选框数据源（纯函数，测试直接覆盖）。
  *
- * - installed（readonly）：生效条目的 source 与本 repo 一致；
- * - conflict（警告）：生效条目同名但 source 不同（含 untracked 的 null）——安装会
- *   覆盖别家真身，UI 必须提示；installed 与 conflict 互斥（已装优先展示 readonly）
+ * - installed（readonly）：Claude Code 的生效条目源与本 repo 一致；只有共享源不算已装。
+ * - conflict（警告）：同名异源（含 untracked 的 null）会覆盖，保留共享源也要提示。
  * - 「生效条目」由 {@link resolveEffectiveInstall} 按视角解析（近层覆盖），
  *   不再依赖调用方「global 清单拼在 project 前面」这一顺序约定
  */
@@ -616,7 +603,7 @@ export function mergeAvailableWithInstalled(
 ): SkillAvailableInfo[] {
     return repoSkills.map(skill => {
         const effective = resolveEffectiveInstall(view, skill.name, installedRefs)
-        const installed = effective?.source === repoSource
+        const installed = Boolean(effective && !effective.sharedOnly && effective.source === repoSource)
         const conflict = Boolean(effective && effective.source !== repoSource)
         return { name: skill.name, description: skill.description, installed, conflict }
     })

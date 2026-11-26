@@ -23,7 +23,8 @@
 | 文件 | 职责 |
 |------|------|
 | `src/app/router.tsx` | 路由配置 |
-| `src/core/providers/SSEProvider.tsx` | SSE 连接管理 |
+| `src/core/providers/SSEProvider.tsx` | SSE 连接管理与通知分派 |
+| `src/features/layout/useReadyNotification.ts` | 前台完成提醒；由 `App` 注入 SSE，复用菜单离场导航 |
 | `src/core/data/api/types.ts` | API 类型定义 |
 | `src/core/data/sessionResume.ts` | 会话恢复（请求、权威 ID、查询缓存收敛） |
 | `src/domain/chat/normalize.ts` | 消息标准化（DecryptedMessage → NormalizedMessage） |

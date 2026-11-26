@@ -31,6 +31,8 @@ import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test'
 
 /** installSkills 收到的调用参数存档（每用例重建） */
 let captured: Array<{ source: unknown; options: Record<string, unknown> }> = []
+/** listSkills 可能返回共享源，即使筛选的 agent 未安装。 */
+let listed: Array<{ name: string; source: string; agents: string[] }> = []
 
 // 离线护栏：installSelectedSkills/reinstallSkill 对 GitHub 源先探测直连通道
 // （skillSourceFetcher 真 fetch），测试必须 stub 掉 fetch 保证不触外网——
@@ -52,8 +54,7 @@ mock.module('skills', () => ({
             failed: [],
         }
     },
-    listSkills: async () => ({ skills: [] }),
-    removeSkills: async () => ({ removed: [], failed: [], notFound: [] }),
+    listSkills: async () => ({ skills: listed }),
     // SkillSource 真实形状（clone 回退的 lock 补正读 handle.source/skills；
     // fetch 已 stub，补正在 trees 拉取处 warn 降级，不影响 mode 断言）
     resolveSource: async (source: string) => ({
@@ -64,7 +65,7 @@ mock.module('skills', () => ({
 }))
 
 // 动态 import：确保 mock.module 先于 skillInventoryClient 的模块解析生效
-const { installSelectedSkills, reinstallSkill } = await import('../../../src/skills/skillInventoryClient')
+const { installSelectedSkills, reinstallSkill, listInstalledSkillRefs, mergeAvailableWithInstalled } = await import('../../../src/skills/skillInventoryClient')
 
 describe('安装形态契约（mode: symlink 恒定）', () => {
     test('installSelectedSkills → installSkills 显式携带 mode symlink（global）', async () => {
@@ -96,4 +97,23 @@ describe('安装形态契约（mode: symlink 恒定）', () => {
         expect(result.error).toContain('no recorded source')
         expect(captured).toHaveLength(0)
     })
+})
+
+test('卸载后保留的共享源不算 Claude 已装，同名异源仍有覆盖提示', async () => {
+    listed = [
+        { name: 'shared-only', source: 'example/repo', agents: [] },
+        { name: 'other-source', source: 'different/repo', agents: [] },
+        { name: 'claude-installed', source: 'example/repo', agents: ['claude-code'] },
+    ]
+    try {
+        const refs = await listInstalledSkillRefs({ global: true })
+        const available = mergeAvailableWithInstalled('example/repo', listed.map(skill => ({ name: skill.name, description: '' })), refs, 'global')
+        expect(available).toEqual([
+            { name: 'shared-only', description: '', installed: false, conflict: false },
+            { name: 'other-source', description: '', installed: false, conflict: true },
+            { name: 'claude-installed', description: '', installed: true, conflict: false },
+        ])
+    } finally {
+        listed = []
+    }
 })

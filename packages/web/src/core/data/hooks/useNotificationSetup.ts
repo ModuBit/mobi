@@ -38,8 +38,8 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 /**
  * 通知权限 + Web Push 订阅封装。
  *
- * permission/subscribed/error 来自全局 useNotificationStore——NotificationPermissionGate（全局）
- * 与 NotificationSettings（设置面板）等多消费方订阅同一份状态：一处 enable() 后所有调用方
+ * permission/subscribed/error 来自全局 useNotificationStore。通知引导和设置页
+ * 消费同一份状态：一处 enable() 后所有调用方
  * 同步刷新，无需重载页面。
  *
  * ready 超时保护：navigator.serviceWorker.ready 用 awaitServiceWorkerReady 包裹，
@@ -53,9 +53,10 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
  * @param namespace 当前命名空间。
  *   daemon 端 /api/push/subscribe 通过 auth 中间件从 token 自动解析 namespace，
  *   client 无需在 body 显式传入；此参数为调用方语义对齐与未来 unsubscribe 扩展预留。
+ * @param options.readSubscription 是否查询 daemon 上的订阅状态。只提供授权动作的入口无需查询。
  * @returns permission 当前权限状态；error 订阅失败原因（null=无）；enable() 触发授权与订阅流程
  */
-export function useNotificationSetup(namespace: string) {
+export function useNotificationSetup(namespace: string, { readSubscription = true }: { readSubscription?: boolean } = {}) {
     // namespace 当前由 daemon 从 token 解析，client 不传；void 标注避免 lint 未用警告
     void namespace
     // useMobiApi 需要 token（见 client.ts 第 246 行 useMobiApi()）
@@ -72,10 +73,9 @@ export function useNotificationSetup(namespace: string) {
     const setSubscribed = useNotificationStore((s) => s.setSubscribed)
     const setError = useNotificationStore((s) => s.setError)
 
-    // mount 时查询当前 namespace 在 daemon 的订阅状态(而非浏览器站点级 getSubscription)。
-    // daemon 按 namespace 查询:换号(namespace 变)后 subscribed 反映新 namespace,不被上一用户遗留的
-    // 浏览器订阅误判(Gate 换号重挂 → useNotificationSetup 重新 mount → 重查 daemon)。
+    // 由需要展示订阅状态的入口查询当前 namespace，而不以浏览器站点级订阅代替。
     useEffect(() => {
+        if (!readSubscription) return
         let active = true
         apiRef.current.push.getSubscriptionStatus()
             .then(({ data }) => {
@@ -87,7 +87,7 @@ export function useNotificationSetup(namespace: string) {
         return () => {
             active = false
         }
-    }, [setSubscribed])
+    }, [readSubscription, setSubscribed])
 
     const enable = useCallback(async (): Promise<NotificationPermission> => {
         if (typeof Notification === 'undefined') return 'denied'

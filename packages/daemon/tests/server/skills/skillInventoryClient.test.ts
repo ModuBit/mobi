@@ -85,6 +85,14 @@ describe('mergeAvailableWithInstalled（scope 感知的生效安装判定）', (
         expect(merged[0]).toMatchObject({ installed: true, conflict: false })
     })
 
+    test('workspace 视角：卸载后保留的项目共享源不遮蔽 Claude 全局安装', () => {
+        const merged = mergeAvailableWithInstalled(repo.repoSource, repo.skills, [
+            { name: 'a', source: 'other/repo', scope: 'workspace', sharedOnly: true },
+            { name: 'a', source: 'octocat/repo', scope: 'global' },
+        ], 'workspace')
+        expect(merged[0]).toMatchObject({ installed: true, conflict: false })
+    })
+
     test('workspace 视角：项目层同名条目覆盖全局异源条目 → installed 而非 conflict', () => {
         const merged = mergeAvailableWithInstalled(repo.repoSource, repo.skills, [
             { name: 'a', source: 'other/repo', scope: 'global' },

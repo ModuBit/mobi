@@ -48,6 +48,7 @@ vi.mock('@/features/review/DiffViewer', () => ({
 
 import { GitReviewView, type GitReviewDeps } from '@/features/review/GitReviewView'
 import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
+import { serializeTargetKey } from '@/core/lib/targetKey'
 import type { DiffTarget, ReviewCommit, ReviewFileEntry, ReviewOverview } from '@mobi/shared'
 
 afterEach(cleanup)
@@ -92,6 +93,7 @@ const OVERVIEW: ReviewOverview = {
     },
     truncated: false,
     targetGeneration: 7,
+    turnIndex: 3,
 }
 
 const FILES_FOR = (target: DiffTarget | null) => {
@@ -113,10 +115,12 @@ function makeDeps(overrides: {
     overviewError?: string | null
     isLoading?: boolean
     filesFor?: (target: DiffTarget | null) => { files: ReviewFileEntry[]; truncated: boolean } | null
+    filesLoading?: boolean
+    filesError?: string
     contents?: { before: string | null; after: string | null } | null
     patchLoading?: boolean
     patchError?: string
-    onQuery?: (path: string | null) => void
+    onQuery?: (path: string | null, target: DiffTarget | null) => void
     running?: boolean | undefined
     refetch?: ReturnType<typeof vi.fn>
     commits?: ReviewCommit[]
@@ -132,10 +136,10 @@ function makeDeps(overrides: {
             const data = filesFor(target)
             // stats/targetGeneration 测试多数不关心：补默认值
             const normalized = data ? { stats: { files: data.files.length, additions: 0, deletions: 0 }, targetGeneration: 7, ...data } : null
-            return { data: normalized ?? undefined, error: null, isLoading: false }
+            return { data: normalized ?? undefined, error: overrides.filesError ?? null, isLoading: overrides.filesLoading ?? false }
         },
-        useReviewPatch: (_sessionId: string, _target: DiffTarget | null, path: string | null) => {
-            overrides.onQuery?.(path)
+        useReviewPatch: (_sessionId: string, target: DiffTarget | null, path: string | null) => {
+            overrides.onQuery?.(path, target)
             // 对齐 react-query 语义：error 态 data 为 undefined
             const data = path && !overrides.patchError ? { patch: '', previousPath: null, oversized: false, binary: false } : undefined
             return { data: overrides.patchLoading ? undefined : data, error: overrides.patchError ?? null, isLoading: overrides.patchLoading ?? false }
@@ -243,6 +247,96 @@ describe('GitReviewView（hook 注入 v2）', () => {
         expect(expandedOf(screen.getAllByTestId('review-file-row')[1]!)).toBe('true')
         second.rerender(<GitReviewView sessionId="s1" target={TARGET_STAGED} deps={deps} expansion={saved} />)
         expect(screen.getAllByTestId('review-file-row').every((row) => expandedOf(row) === 'false')).toBe(true)
+    })
+
+    it('滚动上一轮换轮：同名文件从收起开始，清单与新打开的 diff 均钉在已解析轮次', () => {
+        const previousTurn: DiffTarget = { kind: 'turn', turnIndex: 3 }
+        const nextTurn: DiffTarget = { kind: 'turn', turnIndex: 4 }
+        const filesFor = vi.fn(FILES_FOR)
+        const onQuery = vi.fn()
+        const view = (overview: ReviewOverview) => (
+            <GitReviewView sessionId="s1" deps={makeDeps({ overview, filesFor, onQuery })} />
+        )
+        const { rerender } = render(view(OVERVIEW))
+        expect(filesFor).toHaveBeenLastCalledWith(previousTurn)
+        fireEvent.click(screen.getAllByTestId('review-file-row')[0]!)
+        expect(onQuery).toHaveBeenLastCalledWith('b.ts', previousTurn)
+
+        // 单纯版本变化不是换轮，既有展开仍保留。
+        rerender(view({ ...OVERVIEW, targetGeneration: 8 }))
+        expect(expandedOf(screen.getAllByTestId('review-file-row')[0]!)).toBe('true')
+
+        onQuery.mockClear()
+        rerender(view({ ...OVERVIEW, turnIndex: 4, targetGeneration: 9 }))
+        expect(filesFor).toHaveBeenLastCalledWith(nextTurn)
+        const sameFile = screen.getAllByTestId('review-file-row')[0]!
+        expect(expandedOf(sameFile)).toBe('false')
+        expect(onQuery).not.toHaveBeenCalled()
+        fireEvent.click(sameFile)
+        expect(onQuery).toHaveBeenLastCalledWith('b.ts', nextTurn)
+    })
+
+    it('总览身份未知或清单待定时不发起错轮查询、不覆盖已存展开，原轮清单就绪后恢复', () => {
+        const turn: DiffTarget = { kind: 'turn', turnIndex: 3 }
+        const saved = { targetKey: serializeTargetKey(turn), paths: ['b.ts'] }
+        const filesFor = vi.fn(FILES_FOR)
+        const onQuery = vi.fn()
+        const onExpansionChange = vi.fn()
+        const view = (overrides: Parameters<typeof makeDeps>[0]) => (
+            <GitReviewView sessionId="s1" expansion={saved} onExpansionChange={onExpansionChange}
+                deps={makeDeps({ filesFor, onQuery, ...overrides })} />
+        )
+        const { rerender } = render(view({ isLoading: true }))
+        expect(filesFor).toHaveBeenLastCalledWith(null)
+        expect(onExpansionChange).not.toHaveBeenCalled()
+
+        rerender(view({ overview: { ...OVERVIEW, turnIndex: undefined } }))
+        expect(filesFor).toHaveBeenLastCalledWith(null)
+        expect(screen.queryByTestId('review-file-row')).toBeNull()
+        fireEvent.click(screen.getByTestId('review-collapse-all'))
+        expect(onExpansionChange).not.toHaveBeenCalled()
+        expect(onQuery).not.toHaveBeenCalled()
+
+        rerender(view({ overview: OVERVIEW, filesFor: () => null, filesLoading: true }))
+        expect(onExpansionChange).not.toHaveBeenCalled()
+        expect(onQuery).not.toHaveBeenCalled()
+
+        rerender(view({ overview: OVERVIEW }))
+        expect(expandedOf(screen.getAllByTestId('review-file-row')[0]!)).toBe('true')
+        expect(onQuery).toHaveBeenLastCalledWith('b.ts', turn)
+        expect(onExpansionChange).not.toHaveBeenCalled()
+    })
+
+    it('新轮总览到达但清单仍在加载，不清除旧轮存档；新轮清单就绪后才清除', () => {
+        const saved = { targetKey: serializeTargetKey({ kind: 'turn', turnIndex: 3 }), paths: ['b.ts'] }
+        const onExpansionChange = vi.fn()
+        const nextOverview = { ...OVERVIEW, turnIndex: 4, targetGeneration: 8 }
+        const view = (overrides: Parameters<typeof makeDeps>[0]) => (
+            <GitReviewView sessionId="s1" expansion={saved} onExpansionChange={onExpansionChange}
+                deps={makeDeps({ overview: nextOverview, ...overrides })} />
+        )
+        const { rerender } = render(view({ filesFor: () => null, filesLoading: true }))
+        fireEvent.click(screen.getByTestId('review-collapse-all'))
+        expect(onExpansionChange).not.toHaveBeenCalled()
+        rerender(view({}))
+        expect(onExpansionChange).toHaveBeenCalledExactlyOnceWith(null)
+        expect(expandedOf(screen.getAllByTestId('review-file-row')[0]!)).toBe('false')
+    })
+
+    it('归档先于清单请求换轮时保留存档和刷新入口，失败的清单不触发展开', () => {
+        const turn: DiffTarget = { kind: 'turn', turnIndex: 3 }
+        const saved = { targetKey: serializeTargetKey(turn), paths: ['b.ts'] }
+        const refetch = vi.fn()
+        const onQuery = vi.fn()
+        const onExpansionChange = vi.fn()
+        render(<GitReviewView sessionId="s1" expansion={saved} onExpansionChange={onExpansionChange}
+            deps={makeDeps({ overview: OVERVIEW, filesError: 'Failed to list review files', refetch, onQuery })} />)
+        expect(screen.getByText('Failed to list review files')).toBeDefined()
+        expect(screen.queryByTestId('review-file-row')).toBeNull()
+        expect(onQuery).not.toHaveBeenCalled()
+        expect(onExpansionChange).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByTestId('review-refresh'))
+        expect(refetch).toHaveBeenCalledOnce()
     })
 
     it('展开行 patch 请求中：行头出 loading 指示（chevron 位置），就绪后还原', () => {

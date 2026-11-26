@@ -26,7 +26,7 @@ import { DropdownMenu } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
 import type { DropdownItem } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
 import type { Session, Workspace } from '@/core/data/api/types'
 import {
-    GroupContainer, GroupHeader, HeaderActionButton, FolderIcon, GroupName,
+    GroupContainer, GroupHeader, SidebarDisclosure, HeaderActionButton, FolderIcon, GroupName,
     SessionListWrapper, SessionListInner,
 } from './sidebarWorkspaces.styles'
 import { SessionRowsList } from './SessionRowsList'
@@ -102,17 +102,15 @@ export function WorkspaceGroup({
         },
     ]), [t, assignPendingSessionId, onMoveToRecent, onChangeWorkspace])
 
-    // 展开容器在「有会话」或「正在首次加载」时撑开，避免点了没反馈
-    // 展开即撑开：空分组展示「暂无会话」占位（点击有反馈），加载中展示骨架
-    const wrapperExpanded = expanded
-
     return (
         <GroupContainer>
-            <GroupHeader $token={token} onClick={toggleExpanded}>
-                <FolderIcon $token={token}>
-                    {expanded ? <FolderOpen size={14} /> : <FolderClosed size={14} />}
-                </FolderIcon>
-                <GroupName>{workspace.name}</GroupName>
+            <GroupHeader $token={token}>
+                <SidebarDisclosure type="button" aria-expanded={expanded} onClick={toggleExpanded}>
+                    <FolderIcon $token={token}>
+                        {expanded ? <FolderOpen size={14} /> : <FolderClosed size={14} />}
+                    </FolderIcon>
+                    <GroupName>{workspace.name}</GroupName>
+                </SidebarDisclosure>
                 <span className="header-actions" style={{ display: 'inline-flex', gap: 2 }}>
                     <HeaderActionButton $token={token} className="new-session-btn" onClick={handleNewSession}>
                         <Plus size={13} />
@@ -131,7 +129,7 @@ export function WorkspaceGroup({
                     />
                 </span>
             </GroupHeader>
-            <SessionListWrapper $expanded={wrapperExpanded}>
+            <SessionListWrapper $expanded={expanded} inert={!expanded}>
                 <SessionListInner>
                     <SessionRowsList
                         {...shared}

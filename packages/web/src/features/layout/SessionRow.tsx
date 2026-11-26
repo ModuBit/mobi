@@ -15,6 +15,7 @@
  */
 
 import { Badge, theme as antTheme } from 'antd'
+import { createLink } from '@tanstack/react-router'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { EditOutlined, DeleteOutlined, MoonOutlined, MoreOutlined, PlayCircleOutlined } from '@ant-design/icons'
 import { Archive, Pin, PinOff } from 'lucide-react'
@@ -60,6 +61,8 @@ interface SessionRowProps {
     /** dropdown 分组附加项（「归入工作区」/「移至最近」「换工作区」），渲染在休眠/删除之前 */
     extraMenuItems?: DropdownItem[]
 }
+
+const SessionRouteLink = createLink(SessionLink)
 
 /** 桌面侧边栏单个会话行（含行内重命名与 hover 操作）。
  *  行内只保留高频的 编辑 + 置顶；休眠/恢复/删除与分组附加项统一收进「更多」dropdown */
@@ -132,18 +135,14 @@ export function SessionRow({
             data-glide-active={active || undefined}
             onClick={onClick}
         >
-            <SessionLink
-                href={`/sessions/${encodeURIComponent(session.id)}`}
+            <SessionRouteLink
+                to="/sessions/$sessionId"
+                params={{ sessionId: session.id }}
+                activeOptions={{ exact: true, includeSearch: false }}
                 aria-label={displayName}
                 aria-current={active ? 'page' : undefined}
                 data-session-link
-                onClick={(e) => {
-                    // 原生链接仍支持在新标签打开；普通点击和 Enter 走 SPA。
-                    e.stopPropagation()
-                    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-                    e.preventDefault()
-                    onClick()
-                }}
+                onClick={(e) => e.stopPropagation()}
             >
                 <SessionStatusDot session={session} />
                 <AppTooltip title={displayName} mouseEnterDelay={0.5} placement="right">
@@ -156,7 +155,7 @@ export function SessionRow({
                     />
                 )}
                 {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
-            </SessionLink>
+            </SessionRouteLink>
             <TimeLabel $token={token} className="session-time">{relativeTime}</TimeLabel>
             <SessionActions className="session-actions">
                 {/* 次要按钮（重命名 / 置顶）：仍按 hover 显隐；「更多」是菜单锚点必须常驻，

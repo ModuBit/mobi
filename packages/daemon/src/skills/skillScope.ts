@@ -64,7 +64,7 @@ export function cliCwd(scope: SkillScope): string {
 }
 
 /**
- * scope → skills 编程 API 的 options（列出已装/安装/更新/删除共用）。
+ * scope → skills 编程 API 的 options（列出、安装、更新共用）。
  *
  * 这组 options 的形状由 `skills` 包定（global 布尔 + project 时的 cwd），
  * 手写三元会在每个消费点重复同一条知识——漏掉 cwd 会把操作落进错误 scope。
@@ -73,7 +73,7 @@ export function scopeApiOptions(scope: SkillScope): { global: boolean; cwd?: str
     return scope.kind === 'global' ? { global: true } : { global: false, cwd: scope.path }
 }
 
-/** 视角派生路径族（扫描/新建目标/untracked 删除校验/归属 settings/CLI cwd 共用） */
+/** 视角派生路径族（扫描/新建目标/卸载校验/归属 settings/CLI cwd 共用） */
 export function scopeView(roots: ScopeViewRoots, scope: SkillScope): {
     /** agent 目录下 skill 根（personal → claudeConfigDir/skills；project → <ws>/.claude/skills） */
     skillRoot: string

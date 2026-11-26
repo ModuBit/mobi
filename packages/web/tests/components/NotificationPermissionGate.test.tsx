@@ -29,12 +29,12 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-async function renderGate(eligible = true) {
+async function renderGate(messagesReady = true, hasCompletedReply = () => true) {
     const { NotificationPermissionGate } = await import('@/features/layout/NotificationPermissionGate')
     return render(
         <ConfigProvider>
             <AntdApp>
-                <NotificationPermissionGate eligible={eligible} />
+                <NotificationPermissionGate messagesReady={messagesReady} hasCompletedReply={hasCompletedReply} />
             </AntdApp>
         </ConfigProvider>
     )
@@ -43,7 +43,7 @@ async function renderGate(eligible = true) {
 describe('NotificationPermissionGate', () => {
     beforeEach(() => {
         vi.useFakeTimers()
-        vi.clearAllMocks()
+        mockEnable.mockReset().mockResolvedValue('granted')
         vi.resetModules()
     })
     afterEach(() => {
@@ -53,10 +53,18 @@ describe('NotificationPermissionGate', () => {
         vi.unstubAllGlobals()
     })
 
-    it('未完成回复时不提示，等待也不会弹出引导', async () => {
+    it('首拉完成前不检查历史，等待也不会弹出引导', async () => {
         vi.stubGlobal('Notification', { permission: 'default' })
-        await renderGate(false)
+        const hasCompletedReply = vi.fn(() => true)
+        await renderGate(false, hasCompletedReply)
         act(() => { vi.advanceTimersByTime(10_000) })
+        expect(hasCompletedReply).not.toHaveBeenCalled()
+        expect(screen.queryByText('notification.permissionRequest')).not.toBeInTheDocument()
+    })
+
+    it('首拉完成但没有成功回复时不提示', async () => {
+        vi.stubGlobal('Notification', { permission: 'default' })
+        await renderGate(true, () => false)
         expect(screen.queryByText('notification.permissionRequest')).not.toBeInTheDocument()
     })
 
@@ -79,10 +87,27 @@ describe('NotificationPermissionGate', () => {
         expect(mockEnable).toHaveBeenCalledOnce()
     })
 
+    it('关闭原生授权提示不算跳过，当前页面可重试，刷新后仍可引导', async () => {
+        vi.stubGlobal('Notification', { permission: 'default' })
+        mockEnable.mockResolvedValue('default')
+        const { unmount } = await renderGate()
+        const allow = () => screen.getByRole('button', { name: 'notification.permissionRequestBtn' })
+        await act(async () => { fireEvent.click(allow()) })
+        expect(allow()).toBeEnabled()
+        await act(async () => { fireEvent.click(allow()) })
+        expect(mockEnable).toHaveBeenCalledTimes(2)
+
+        unmount()
+        vi.resetModules()
+        await renderGate()
+        expect(allow()).toBeInTheDocument()
+    })
+
     it.each(['denied', 'granted'])('permission=%s 时不打扰，设置页仍可管理', async (permission) => {
         vi.stubGlobal('Notification', { permission })
-        await renderGate()
+        const hasCompletedReply = vi.fn(() => true)
+        await renderGate(true, hasCompletedReply)
+        expect(hasCompletedReply).not.toHaveBeenCalled()
         expect(screen.queryByText('notification.permissionRequest')).not.toBeInTheDocument()
-        expect(screen.queryByText('notification.permissionGuide')).not.toBeInTheDocument()
     })
 })

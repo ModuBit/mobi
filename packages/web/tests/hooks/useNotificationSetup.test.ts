@@ -51,6 +51,12 @@ describe('useNotificationSetup', () => {
         mockPush.getSubscriptionStatus.mockResolvedValue({ data: { subscribed: false } })
     })
 
+    it('引导只提供授权动作，挂载时不查询订阅状态', () => {
+        mockPush.getSubscriptionStatus.mockClear()
+        renderHook(() => useNotificationSetup('', { readSubscription: false }))
+        expect(mockPush.getSubscriptionStatus).not.toHaveBeenCalled()
+    })
+
     it('enable: permission=default → requestPermission → granted → 订阅并上报', async () => {
         vi.stubGlobal('Notification', {
             permission: 'default',

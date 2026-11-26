@@ -151,7 +151,7 @@ Drawer 内的 sidechain 对话渲染，使用 `Bubble.List` 组件。
 
 1. `useAgentSidechain` 获取 sidechain blocks
 2. `buildChatBubbleItems` 转换为 `BubbleItemBase[]`（`disableDrawer: true` 防止嵌套 Drawer）
-3. 运行中追加 `AgentLoadingBubble`（PixelAvatar 动画 + 随机 "vibing" 文字 + 已用时间）
+3. 运行中追加 `AgentLoadingBubble`（状态图形、按实际状态切换的文案与已用时间；计时不参与实时播报）
 4. 完成后追加 result 分隔线 + Markdown 结果
 
 **Bubble role 配置**：Drawer 场景使用自定义 `DRAWER_BUBBLE_ROLES`，通过 `<Global>` 注入 CSS 覆盖 Bubble 内边距。
@@ -178,7 +178,7 @@ Drawer 内的 sidechain 对话渲染，使用 `Bubble.List` 组件。
 | `ToolCard` | `features/chat/tool-card/index.tsx` | 卡片式渲染（Card + Modal），含 Task 摘要 |
 | `ToolDetailDrawer` | `features/chat/tool-card/ToolDetailDrawer.tsx` | Drawer 容器，路由到 Agent / 普通视图 |
 | `AgentDrawerContent` | `features/chat/tool-card/AgentDrawerContent.tsx` | Drawer 内 sidechain Bubble.List |
-| `AgentLoadingBubble` | `features/chat/AgentLoadingBubble.tsx` | 运行中加载动画（PixelAvatar + vibing 文字） |
+| `AgentLoadingBubble` | `ui/shared/AgentLoadingBubble.tsx` | 运行状态与计时；提供活动时间时，无工具执行且等待回复满 120 秒才显示等待提示 |
 | `useAgentSidechain` | `features/chat/tool-card/useAgentSidechain.ts` | Agent sidechain 数据获取（双路径） |
 | `knownTools` | `features/chat/tool-card/knownTools.tsx` | 工具注册（`isAgentTool` / `getAgentTitle` / subtitle） |
 | `getAgentPrompt` | `features/chat/tool-card/index.tsx` | 提取 Agent 工具的 prompt 文本 |

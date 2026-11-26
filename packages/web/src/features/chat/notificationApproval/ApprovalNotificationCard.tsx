@@ -57,22 +57,24 @@ export function ApprovalNotificationCard({ item, onResolved, onOpen }: ApprovalN
     const api = useMobiApi()
     const { data: session, isError } = useSession(item.sessionId)
 
-    // 锚定的请求；老 daemon 没带 requestId 时回退第一条待审批
+    // 有锚点的通知只认原请求；只有老 daemon 未提供 requestId 时才取首条。
     const target = useMemo(() => {
-        const requests = session?.agentState?.requests ?? null
+        const requests = session?.agentState?.requests
         if (!requests) return null
-        if (item.requestId && requests[item.requestId]) {
-            return { id: item.requestId, request: requests[item.requestId]! }
+        const { requestId } = item
+        if (requestId !== null) {
+            const request = Object.hasOwn(requests, requestId) ? requests[requestId] : undefined
+            return request ? { id: requestId, request } : null
         }
         const first = Object.entries(requests)[0]
         return first ? { id: first[0], request: first[1] } : null
     }, [session?.agentState?.requests, item.requestId])
 
-    // 会话已加载但请求不在了（本地批完 / 在会话页批完 / 会话被删）→ 通知失去意义，收起
+    // 缓存未命中时保留跳转入口，等详情加载；已知请求不在或加载失败才收起。
+    const resolved = isError || (!!session && !target)
     useEffect(() => {
-        if (isError) onResolved()
-        else if (session && !target) onResolved()
-    }, [isError, session, target, onResolved])
+        if (resolved) onResolved()
+    }, [resolved, onResolved])
 
     const tool = useMemo<ToolInfo | null>(() => {
         if (!target) return null
@@ -90,6 +92,9 @@ export function ApprovalNotificationCard({ item, onResolved, onOpen }: ApprovalN
     const isAskUserQuestion = tool ? isAskUserQuestionToolName(tool.name) : false
     const isRequestUserInput = tool ? isRequestUserInputToolName(tool.name) : false
     const isElicitation = tool ? isElicitationToolName(tool.name) : false
+
+    // 收起时不闪出「打开会话处理」或可操作的旧面板。
+    if (resolved) return null
 
     return (
         // 操作区与通知整体点击（跳转）隔开：点按钮不跳走，点空白/标题才跳。

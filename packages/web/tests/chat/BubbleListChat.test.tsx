@@ -15,8 +15,12 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, render } from '@testing-library/react'
-import { BubbleListChat, type ChatBubbleItem } from '@/features/chat/BubbleListChat'
+import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { StrictMode, createRef, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { BubbleListChat, type BubbleListChatHandle, type ChatBubbleItem, type SavedChatReadingPosition } from '@/features/chat/BubbleListChat'
+import { clearMessageWindow, fetchLatestMessages, fetchOlderMessages, getMessageWindowState, setHistoryReading, subscribeMessageWindow } from '@/core/data/stores/messageWindowStore'
+import type { MobiApi } from '@/core/data/api/client'
+import type { DecryptedMessage } from '@/core/data/api/types'
 
 // jsdom 无 ResizeObserver / IntersectionObserver，Bubble.List 与 useStickToBottom 依赖它们
 const origRO = globalThis.ResizeObserver
@@ -37,6 +41,8 @@ beforeEach(() => {
     globalThis.IntersectionObserver = FakeIO as unknown as typeof IntersectionObserver
 })
 afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
     globalThis.ResizeObserver = origRO
     globalThis.IntersectionObserver = origIO
 })
@@ -158,6 +164,40 @@ function mockLayout({ scrollHeight, clientHeight }: { scrollHeight: number; clie
 }
 
 describe('BubbleListChat 返回会话', () => {
+    it('旧滑动窗口的底部不等于最新消息，也不会清除阅读锚点', () => {
+        vi.useFakeTimers()
+        const restore = mockLayout({ scrollHeight: 5000, clientHeight: 400 })
+        const rect = Element.prototype.getBoundingClientRect
+        Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            return this.dataset?.bubbleKey ? new DOMRect(0, 0, 300, 100) : rect.call(this)
+        }
+        try {
+            const onReadingChange = vi.fn()
+            const onLeavePosition = vi.fn()
+            const { container, unmount } = render(<BubbleListChat
+                items={Array.from({ length: 1000 }, (_, i) => item(`k${i}`))}
+                initialPosition={{ anchors: [{ key: 'k139', offset: 0 }], oldestSeq: 1 }}
+                hasNextPage={false}
+                isFetchingNextPage={false}
+                onLoadMore={() => {}}
+                onReadingChange={onReadingChange}
+                onLeavePosition={onLeavePosition}
+            />)
+            const box = container.querySelector('.ant-bubble-list-scroll-box')!
+            act(() => {
+                box.scrollTop = 4600
+                box.dispatchEvent(new Event('scroll'))
+                vi.advanceTimersByTime(200)
+            })
+            expect(onReadingChange).toHaveBeenLastCalledWith(true)
+            expect(container.querySelector('[data-bubble-key="k999"]')).toBeNull()
+            unmount()
+            expect(onLeavePosition).toHaveBeenCalledWith(expect.any(Array))
+        } finally {
+            restore()
+            Element.prototype.getBoundingClientRect = rect
+        }
+    })
     it('恢复同一条消息与视口顶边的偏移，不复用另一种布局的 scrollTop', () => {
         const restore = mockLayout({ scrollHeight: 2500, clientHeight: 400 })
         const rect = Element.prototype.getBoundingClientRect
@@ -184,8 +224,7 @@ describe('BubbleListChat 返回会话', () => {
             expect(onLeavePosition).toHaveBeenCalledWith(expect.arrayContaining([{ key: 'k5', offset: -60 }]))
 
             rowHeight = 125
-            const second = render(<BubbleListChat {...props} initialPosition={onLeavePosition.mock.lastCall?.[0]} />)
-            expect(second.container.querySelector<HTMLElement>('.ant-bubble-list-scroll-box')?.scrollTop).toBe(685)
+            const second = render(<BubbleListChat {...props} initialPosition={{ anchors: onLeavePosition.mock.lastCall?.[0], oldestSeq: null }} />)
             const anchor = second.container.querySelector('[data-bubble-key="k5"]')!
             expect(anchor.getBoundingClientRect().top).toBe(-60)
             expect(onReadingChange).toHaveBeenLastCalledWith(true)
@@ -196,12 +235,200 @@ describe('BubbleListChat 返回会话', () => {
         }
     })
 
+    it('切回时锚点已被裁剪，补拉期间离开不会覆盖原锚点', () => {
+        const restore = mockLayout({ scrollHeight: 5000, clientHeight: 400 })
+        try {
+            const onLoadMore = vi.fn<(signal?: AbortSignal) => Promise<void>>(() => new Promise(() => {}))
+            const onLeavePosition = vi.fn()
+            const { container, unmount } = render(<BubbleListChat
+                items={[item('k1501')]}
+                initialPosition={{ anchors: [{ key: 'k1499', offset: 0 }], oldestSeq: 1499 }}
+                oldestSeq={1501}
+                hasNextPage
+                isFetchingNextPage={false}
+                onLoadMore={onLoadMore}
+                onLeavePosition={onLeavePosition}
+            />)
+            expect(container.querySelector('.ant-bubble-list-scroll-box')?.scrollTop).toBe(0)
+            expect(container.querySelector('[data-bubble-key="k1501"]')).toBeNull()
+            expect(onLoadMore).toHaveBeenCalledTimes(1)
+            unmount()
+            expect(onLoadMore.mock.lastCall?.[0]?.aborted).toBe(true)
+            expect(onLeavePosition).not.toHaveBeenCalled()
+        } finally {
+            restore()
+        }
+    })
+
+    it('真实数据窗口超过 1500 行且历史未拉完：离场裁剪，返回按连续游标补拉到原锚点', async () => {
+        const sessionId = 'restore-after-trim'
+        const rows: DecryptedMessage[] = Array.from({ length: 1800 }, (_, i) => ({
+            id: `k${i + 1}`,
+            seq: i + 1,
+            positionAt: i + 1,
+            createdAt: i + 1,
+            localId: null,
+            lifecycle: null,
+            lifecycleAt: null,
+            snapshot: false,
+            content: { role: 'user', content: [{ type: 'text', text: 'test' }] },
+        }))
+        const completedCursors: number[] = []
+        const list = vi.fn(async (
+            _id: string, { beforeSeq = 1801 }: { beforeSeq?: number } = {}, { signal }: { signal?: AbortSignal } = {},
+        ) => {
+            // 传输取消异步落定；紧接着发起的恢复不能被已取消的请求占住分页锁。
+            await Promise.resolve()
+            signal?.throwIfAborted()
+            if (signal) completedCursors.push(beforeSeq)
+            const messages = rows.slice(Math.max(0, beforeSeq - 101), beforeSeq - 1)
+            const nextBeforeSeq = messages[0]?.seq ?? null
+            return { data: { messages, page: { hasMore: (nextBeforeSeq ?? 0) > 1, nextBeforeSeq } } }
+        })
+        const api = { messages: { list } } as unknown as MobiApi
+        const rowHeight = 25
+        const restore = mockLayout({ scrollHeight: 800 * rowHeight, clientHeight: 400 })
+        const originalRect = Element.prototype.getBoundingClientRect
+        Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            const box = this.closest('.ant-bubble-list-scroll-box')
+            if (!box) return originalRect.call(this)
+            if (!this.dataset?.bubbleKey) return new DOMRect(0, 0, 300, 400)
+            const index = Array.from(box.querySelectorAll('[data-bubble-key]')).indexOf(this)
+            return new DOMRect(0, index * rowHeight - box.scrollTop, 300, rowHeight)
+        }
+        let saved: SavedChatReadingPosition | undefined = { anchors: [{ key: 'k299', offset: -11 }], oldestSeq: 101 }
+        const markReading = (reading: boolean) => setHistoryReading(sessionId, reading)
+        const rememberPosition = (anchors: SavedChatReadingPosition['anchors'] | null) => {
+            saved = anchors ? { anchors, oldestSeq: getMessageWindowState(sessionId).oldestSeq } : undefined
+        }
+        function StoredChat() {
+            const state = useSyncExternalStore(
+                listener => subscribeMessageWindow(sessionId, listener),
+                () => getMessageWindowState(sessionId),
+            )
+            useEffect(() => () => markReading(false), [])
+            const items = useMemo(() => state.messages.map(row => item(row.id)), [state.messages])
+            return <BubbleListChat
+                items={items}
+                hasNextPage={state.hasMore}
+                isFetchingNextPage={state.isLoadingMore}
+                oldestSeq={state.oldestSeq}
+                onLoadMore={signal => fetchOlderMessages(api, sessionId, signal)}
+                initialPosition={saved}
+                onReadingChange={markReading}
+                onLeavePosition={rememberPosition}
+            />
+        }
+        try {
+            setHistoryReading(sessionId, true)
+            await fetchLatestMessages(api, sessionId)
+            while ((getMessageWindowState(sessionId).oldestSeq ?? 0) > 101) await fetchOlderMessages(api, sessionId)
+            expect(getMessageWindowState(sessionId).messages).toHaveLength(1700)
+            const first = render(<StoredChat />)
+            first.unmount()
+            expect(saved?.anchors[0]).toEqual({ key: 'k299', offset: -11 })
+            // 下一页先找回次选项 k301；不能在 k299 有机会找回时提前停。
+            expect(saved?.anchors).toContainEqual({ key: 'k301', offset: 39 })
+            expect(getMessageWindowState(sessionId).messages.some(message => message.id === 'k299')).toBe(false)
+            expect(getMessageWindowState(sessionId).hasMore).toBe(true)
+
+            completedCursors.length = 0
+            const second = render(<StrictMode><StoredChat /></StrictMode>)
+            expect(second.queryByRole('status')).not.toBeNull()
+            expect(second.container.querySelector('[data-bubble-key="k1800"]')).toBeNull()
+            await waitFor(() => {
+                const anchor = second.container.querySelector('[data-bubble-key="k299"]')
+                expect(anchor?.getBoundingClientRect().top).toBe(-11)
+            })
+            expect(completedCursors).toEqual([801, 701, 601, 501, 401, 301])
+            expect(second.container.querySelectorAll('[data-bubble-key]').length).toBeLessThanOrEqual(800)
+            second.unmount()
+        } finally {
+            clearMessageWindow(sessionId)
+            restore()
+            Element.prototype.getBoundingClientRect = originalRect
+        }
+    })
+
+    it('主动回到最新消息后离开，不保留旧历史锚点', () => {
+        const restore = mockLayout({ scrollHeight: 5000, clientHeight: 400 })
+        try {
+            const ref = createRef<BubbleListChatHandle>()
+            const onLeavePosition = vi.fn()
+            const { container, unmount } = render(<BubbleListChat
+                ref={ref}
+                items={Array.from({ length: 1000 }, (_, i) => item(`k${i}`))}
+                initialPosition={{ anchors: [{ key: 'k139', offset: 0 }], oldestSeq: 1 }}
+                hasNextPage={false}
+                isFetchingNextPage={false}
+                onLoadMore={() => {}}
+                onLeavePosition={onLeavePosition}
+            />)
+            act(() => ref.current?.scrollToBottom('smooth'))
+            expect(container.querySelector('[data-bubble-key="k139"]')).toBeNull()
+            expect(container.querySelector('[data-bubble-key="k999"]')).not.toBeNull()
+            expect(container.querySelector('.ant-bubble-list-scroll-box')?.scrollTop).toBe(4600)
+            unmount()
+            expect(onLeavePosition).toHaveBeenCalledWith(null)
+        } finally {
+            restore()
+        }
+    })
+
+    it.each([
+        { oldestSeq: 200, calls: 0, name: '当时看过的历史已在窗口但锚点已删除' },
+        { oldestSeq: 300, calls: 1, name: '补拉失败或游标没有推进' },
+    ])('$name时结束恢复、不循环请求', async ({ oldestSeq, calls }) => {
+        const restore = mockLayout({ scrollHeight: 5000, clientHeight: 400 })
+        try {
+            const onLoadMore = vi.fn(async () => {})
+            const { container, unmount } = render(<BubbleListChat
+                items={[item('k500')]}
+                initialPosition={{ anchors: [{ key: 'deleted', offset: 0 }], oldestSeq: 200 }}
+                oldestSeq={oldestSeq}
+                hasNextPage
+                isFetchingNextPage={false}
+                onLoadMore={onLoadMore}
+            />)
+            await waitFor(() => expect(container.querySelector('.ant-bubble-list-scroll-box')?.scrollTop).toBe(4600))
+            expect(onLoadMore).toHaveBeenCalledTimes(calls)
+            unmount()
+        } finally {
+            restore()
+        }
+    })
+
+    it('请求悬挂时到期显示最新内容，不再等待或补拉', () => {
+        vi.useFakeTimers()
+        const restore = mockLayout({ scrollHeight: 5000, clientHeight: 400 })
+        try {
+            const onLoadMore = vi.fn<(signal?: AbortSignal) => Promise<void>>(() => new Promise(() => {}))
+            const { container, unmount } = render(<BubbleListChat
+                items={[item('k500')]}
+                initialPosition={{ anchors: [{ key: 'k199', offset: 0 }], oldestSeq: 100 }}
+                oldestSeq={300}
+                hasNextPage
+                isFetchingNextPage={false}
+                onLoadMore={onLoadMore}
+            />)
+            expect(container.querySelector('[data-bubble-key="k500"]')).toBeNull()
+            act(() => vi.advanceTimersByTime(10_000))
+            expect(container.querySelector('[data-bubble-key="k500"]')).not.toBeNull()
+            expect(container.querySelector('.ant-bubble-list-scroll-box')?.scrollTop).toBe(4600)
+            expect(onLoadMore).toHaveBeenCalledTimes(1)
+            expect(onLoadMore.mock.lastCall?.[0]?.aborted).toBe(true)
+            unmount()
+        } finally {
+            restore()
+        }
+    })
+
     it('已缓存的旧消息不在末尾窗口时，恢复仍将它纳入有限渲染窗口', () => {
         const restore = mockLayout({ scrollHeight: 50000, clientHeight: 400 })
         try {
             const { container, unmount } = render(<BubbleListChat
                 items={Array.from({ length: 1000 }, (_, i) => item(`k${i}`))}
-                initialPosition={[{ key: 'k139', offset: 0 }]}
+                initialPosition={{ anchors: [{ key: 'k139', offset: 0 }], oldestSeq: 1 }}
                 hasNextPage={false}
                 isFetchingNextPage={false}
                 onLoadMore={() => {}}

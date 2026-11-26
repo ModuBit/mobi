@@ -15,7 +15,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { render as renderUi, screen, fireEvent, cleanup } from '@testing-library/react'
+import { RouterContextProvider } from '@tanstack/react-router'
+import { makeSessionRouter } from '../../helpers/makeSessionRouter'
 import '@testing-library/jest-dom/vitest'
 import type { Session } from '@/core/data/api/types'
 
@@ -33,15 +35,16 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-vi.mock('@tanstack/react-router', () => ({
-    useNavigate: () => vi.fn(),
-}))
-
 vi.mock('@/features/layout/useSessionRowNavigate', () => ({
     useSessionRowNavigate: () => vi.fn(),
 }))
 
 import { RecentGroup } from '@/features/layout/RecentGroup'
+
+function render(ui: React.ReactElement) {
+    const router = makeSessionRouter()
+    return renderUi(<RouterContextProvider router={router}>{ui}</RouterContextProvider>)
+}
 
 function makeSession(id: string, overrides: Partial<Session> = {}): Session {
     return {

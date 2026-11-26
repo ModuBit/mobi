@@ -115,7 +115,7 @@ export interface StickToBottomController {
  * `atBottomStateChange`：它的判据是 `scrollTop + viewportHeight - scrollHeight > -4px`，
  * 流式期间 scrollHeight 先增、scrollTop 后被钉回，每帧都在 4px 阈值内外翻转 → 按钮闪烁。
  */
-export function useStickToBottom(enabled: boolean, initiallyFollowing = true): StickToBottomController {
+export function useStickToBottom(enabled: boolean, initiallyFollowing = true, isLatestWindow?: () => boolean): StickToBottomController {
     const scrollerElRef = useRef<HTMLElement | null>(null)
     // 跟随意图。ref 供事件/observer 同步读写（避免闭包读到旧值），state 仅用于驱动按钮渲染
     const followRef = useRef(initiallyFollowing)
@@ -259,12 +259,13 @@ export function useStickToBottom(enabled: boolean, initiallyFollowing = true): S
         pinIfFollowing()
     }, [pinIfFollowing, releaseSmoothGate, stopChase])
 
-    /** 当前几何位置是否在底部附近 */
+    /** 当前几何位置是否在真实底部附近（滑动窗口可能不含最新消息）。 */
     const isNearBottom = useCallback(() => {
+        if (isLatestWindow?.() === false) return false
         const scroller = scrollerElRef.current
         if (!scroller) return true
         return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= AT_BOTTOM_THRESHOLD
-    }, [])
+    }, [isLatestWindow])
 
     const stickToBottom = useCallback((behavior: 'auto' | 'smooth' = 'smooth') => {
         setFollow(true)

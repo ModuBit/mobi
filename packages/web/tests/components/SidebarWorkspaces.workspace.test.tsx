@@ -19,6 +19,8 @@ import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-li
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider, App as AntdApp } from 'antd'
+import { RouterContextProvider } from '@tanstack/react-router'
+import { makeSessionRouter } from '../helpers/makeSessionRouter'
 import type { ReactNode } from 'react'
 
 // jsdom 没有 ResizeObserver（antd Modal/Select 等组件依赖）
@@ -71,7 +73,8 @@ vi.mock('@/core/data/hooks/useMediaQuery', async (importOriginal) => {
 })
 
 const navigateSpy = vi.hoisted(() => vi.fn())
-vi.mock('@tanstack/react-router', () => ({
+vi.mock('@tanstack/react-router', async (orig) => ({
+    ...await orig<typeof import('@tanstack/react-router')>(),
     useNavigate: () => navigateSpy,
     useParams: () => ({}),
     useSearch: () => ({}),
@@ -146,7 +149,9 @@ function setup(opts: { workspaces?: Workspace[]; workspaceSessionsMap?: Record<s
         <QueryClientProvider client={qc}>
             <ConfigProvider>
                 <AntdApp>
-                    <SidebarWorkspaces />
+                    <RouterContextProvider router={makeSessionRouter()}>
+                        <SidebarWorkspaces />
+                    </RouterContextProvider>
                 </AntdApp>
             </ConfigProvider>
         </QueryClientProvider>
@@ -177,6 +182,26 @@ describe('SidebarWorkspaces 工作区实体化', () => {
         await waitFor(() => expect(screen.getByText('工作区会话一')).toBeInTheDocument())
         // 游离会话在「最近」且默认展开（无需点击）
         expect(screen.getByText('游离会话')).toBeInTheDocument()
+    })
+
+    it('收起工作区时从键盘顺序中移除会话链接，折叠按钮仍能聚焦', async () => {
+        setup({ workspaceSessionsMap: { p1: [makeSession('s1', '工作区会话一')] } })
+        const link = await screen.findByRole('link', { name: '工作区会话一' })
+        const toggle = screen.getByRole('button', { name: 'Demo' })
+        toggle.focus()
+        expect(toggle).toHaveFocus()
+        if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
+        expect(toggle).toHaveAttribute('aria-expanded', 'true')
+        expect(link.closest('[inert]')).toBeNull()
+
+        fireEvent.click(toggle)
+        expect(toggle).toHaveFocus()
+        expect(toggle).toHaveAttribute('aria-expanded', 'false')
+        // jsdom 不实现 inert 的顺序焦点行为；实际 Tab 路径在浏览器验收。
+        expect(link.closest('[inert]')).not.toBeNull()
+
+        fireEvent.click(toggle)
+        expect(link.closest('[inert]')).toBeNull()
     })
 
     it('工作区组「新建会话」携带 workspaceId 跳转', async () => {

@@ -222,6 +222,30 @@ describe('fetchLatest / generation', () => {
     })
 })
 
+describe('fetchOlder / generation', () => {
+    beforeEach(() => _resetForTest())
+
+    it('已取消的自动恢复页不补进历史、且释放手动分页', async () => {
+        await fetchLatestMessages(makeApi([
+            { messages: [msg('latest', 3)], page: { hasMore: true, nextBeforeSeq: 3 } },
+        ]), 's1')
+        const controller = new AbortController()
+        const page = { messages: [msg('older', 2)], page: { hasMore: false, nextBeforeSeq: 2 } }
+        const api = makeApi([page])
+        const list = vi.spyOn(api.messages, 'list')
+        const fetching = fetchOlderMessages(api, 's1', controller.signal)
+        expect(list).toHaveBeenCalledWith('s1', { beforeSeq: 3 }, { signal: controller.signal })
+        expect(getMessageWindowState('s1').isLoadingMore).toBe(true)
+        controller.abort()
+        await fetching
+        expect(getMessageWindowState('s1').isLoadingMore).toBe(false)
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['latest'])
+
+        await fetchOlderMessages(makeApi([page]), 's1')
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['older', 'latest'])
+    })
+})
+
 describe('ingestIncomingMessages oldestSeq', () => {
     beforeEach(() => _resetForTest())
 

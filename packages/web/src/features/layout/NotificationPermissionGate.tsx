@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import styled from '@emotion/styled'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { useTranslation } from 'react-i18next'
@@ -38,9 +38,14 @@ const Prompt = styled.aside`
 `
 
 /** 先让用户看到一次真实回复，再就地解释权限用途，不遮挡导航或发出原生弹窗。 */
-export function NotificationPermissionGate({ eligible }: { eligible: boolean }) {
+export function NotificationPermissionGate({ messagesReady, hasCompletedReply }: {
+    messagesReady: boolean
+    hasCompletedReply: () => boolean
+}) {
     const [dismissed, setDismissed] = useState(isPermissionPromptDismissed)
-    if (!eligible || dismissed || typeof Notification === 'undefined' || Notification.permission !== 'default') return null
+    const canOffer = messagesReady && !dismissed && typeof Notification !== 'undefined' && Notification.permission === 'default'
+    const eligible = useMemo(() => canOffer && hasCompletedReply(), [canOffer, hasCompletedReply])
+    if (!eligible) return null
 
     return <PermissionOffer onDismiss={() => {
         dismissPermissionPrompt()
@@ -50,7 +55,7 @@ export function NotificationPermissionGate({ eligible }: { eligible: boolean }) 
 
 function PermissionOffer({ onDismiss }: { onDismiss: () => void }) {
     const { t } = useTranslation()
-    const { permission, enable } = useNotificationSetup('')
+    const { permission, enable } = useNotificationSetup('', { readSubscription: false })
     if (permission !== 'default') return null
 
     return (
@@ -61,7 +66,7 @@ function PermissionOffer({ onDismiss }: { onDismiss: () => void }) {
             </div>
             <div style={{ display: 'flex', gap: 4, marginInlineStart: 'auto' }}>
                 <Button variant="ghost" size="sm" onClick={onDismiss}>{t('notification.permissionLater')}</Button>
-                <Button variant="secondary" size="sm" onClick={() => { void enable(); onDismiss() }}>
+                <Button variant="secondary" size="sm" onClick={() => { void enable() }}>
                     {t('notification.permissionRequestBtn')}
                 </Button>
             </div>

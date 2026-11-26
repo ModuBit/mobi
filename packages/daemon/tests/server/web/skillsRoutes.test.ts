@@ -35,6 +35,7 @@ import { setupTestApp, getAuthToken } from '../helpers/setupTestApp'
 import type { SkillInfo, SkillAvailableInfo } from '@mobi/shared'
 import type { SkillInventoryChangedEvent } from '../../../src/sync/skillInventoryBus'
 import type { SkillsApiClient } from '../../../src/skills/skillInventoryClient'
+import { createSkillsRoutes } from '../../../src/web/routes/skills'
 
 /** workspaces 路由校验 folders 须落在宿主 home 内（401 起硬约束） */
 const HOST_HOME = homedir()
@@ -62,34 +63,8 @@ describe('skills REST 路由（GET /api/skills）', () => {
     let wsDir: string
     let claudeDir: string
 
-    /** tracked 单动作 fake（remove/reinstall）：记录调用参数，成功时按真实语义改 fixture。
-     *  failRemoveSkill 控制卸载失败分支（错误文案透传） */
-    const removeCalls: { name: string; global: boolean; cwd?: string }[] = []
+    /** tracked 更新 fake：记录调用参数。卸载直接对隔离 fixture 执行实际文件操作。 */
     const reinstallCalls: { name: string; source: string | null | undefined; global: boolean; cwd?: string }[] = []
-    let failRemoveSkill: string | null = null
-    const fakeRemoveInstalledSkill = async (name: string, opts: { global: boolean; cwd?: string }) => {
-        removeCalls.push({ name, ...opts })
-        if (failRemoveSkill === name) return { ok: false, error: `npm error: skill ${name} not found in lock` }
-        // 语义模拟：删 agent 条目 + lock 条目（global → claudeDir + user lock；project → ws 下两处）
-        if (opts.global) {
-            rmSync(join(claudeDir, 'skills', name), { recursive: true, force: true })
-            const lockPath = join(fixtureRoot, 'agents', '.skill-lock.json')
-            if (existsSync(lockPath)) {
-                const lock = JSON.parse(readFileSync(lockPath, 'utf-8')) as { skills: Record<string, unknown> }
-                delete lock.skills[name]
-                writeFileSync(lockPath, JSON.stringify(lock))
-            }
-        } else {
-            rmSync(join(opts.cwd!, '.claude', 'skills', name), { recursive: true, force: true })
-            const lockPath = join(opts.cwd!, 'skills-lock.json')
-            if (existsSync(lockPath)) {
-                const lock = JSON.parse(readFileSync(lockPath, 'utf-8')) as { skills: Record<string, unknown> }
-                delete lock.skills[name]
-                writeFileSync(lockPath, JSON.stringify(lock))
-            }
-        }
-        return { ok: true }
-    }
     const fakeReinstallSkill = async (name: string, source: string | null | undefined, opts: { global: boolean; cwd?: string }) => {
         reinstallCalls.push({ name, source, ...opts })
         return { ok: true }
@@ -150,7 +125,6 @@ describe('skills REST 路由（GET /api/skills）', () => {
             if (failInstall) throw new Error(failInstall)
             return fakeInstallResult
         },
-        removeInstalledSkill: fakeRemoveInstalledSkill,
         reinstallSkill: fakeReinstallSkill,
         checkSkillUpdate: fakeCheckSkillUpdate,
         searchRegistrySkills: async (query) => {
@@ -496,7 +470,7 @@ describe('skills REST 路由（GET /api/skills）', () => {
         })
     })
 
-    describe('DELETE /api/skills/:name（双路径删除）', () => {
+    describe('DELETE /api/skills/:name（仅卸载 Claude Code 条目）', () => {
         async function deleteSkill(name: string, query: string): Promise<Response> {
             return app.request(`/api/skills/${encodeURIComponent(name)}${query}`, {
                 method: 'DELETE',
@@ -530,27 +504,106 @@ describe('skills REST 路由（GET /api/skills）', () => {
             expect(existsSync(join(fixtureRoot, 'agents', 'skills', 'orphan-target', 'SKILL.md'))).toBe(true)
         })
 
-        test('API 失败：502 + 错误透传；条目保持原状', async () => {
-            failRemoveSkill = 'beta'
-            const res = await deleteSkill('beta', '?workspaceId=global')
-            failRemoveSkill = null
+        test('全局 tracked 链接：卸载 Claude 条目，不动 Cursor 安装、共享真身及登记', async () => {
+            const shared = join(fixtureRoot, 'agents', 'skills', 'beta')
+            const cursor = join(fixtureRoot, '.cursor', 'skills', 'beta')
+            const lock = join(fixtureRoot, 'agents', '.skill-lock.json')
+            const originalBody = readFileSync(join(shared, 'SKILL.md'), 'utf-8')
+            const originalLock = readFileSync(lock, 'utf-8')
+            mkdirSync(join(fixtureRoot, '.cursor', 'skills'), { recursive: true })
+            symlinkSync(shared, cursor)
 
-            expect(res.status).toBe(502)
-            const data = await res.json() as { error: string }
-            expect(data.error).toContain('not found in lock')
-            // 失败不动文件系统
-            expect(existsSync(join(claudeDir, 'skills', 'beta'))).toBe(true)
-        })
-
-        test('tracked：走 removeInstalledSkill API（global=true），条目与 lock 由 API 语义闭环', async () => {
             const res = await deleteSkill('beta', '?workspaceId=global')
             expect(res.status).toBe(200)
-
-            expect(removeCalls.at(-1)).toMatchObject({ name: 'beta', global: true })
-            // fake API 已按语义删条目与 lock
+            const { skills } = await listSkills('?workspaceId=global')
+            expect(byName(skills, 'beta')).toBeUndefined()
             expect(existsSync(join(claudeDir, 'skills', 'beta'))).toBe(false)
-            const lock = JSON.parse(readFileSync(join(fixtureRoot, 'agents', '.skill-lock.json'), 'utf-8'))
-            expect(lock.skills.beta).toBeUndefined()
+            expect(readFileSync(join(cursor, 'SKILL.md'), 'utf-8')).toBe(originalBody)
+            expect(readFileSync(join(shared, 'SKILL.md'), 'utf-8')).toBe(originalBody)
+            expect(readFileSync(lock, 'utf-8')).toBe(originalLock)
+        })
+
+        test.each(['copy', 'link'] as const)('项目 tracked %s：按扫描命中的目录卸载，不碰同名安装或登记', async (form) => {
+            const name = `project-uninstall-${form}`
+            const claude = join(wsDir, '.claude', 'skills', `different-directory-name-${form}`)
+            const cursor = join(wsDir, '.cursor', 'skills', name)
+            const shared = join(wsDir, '.agents', 'skills', name)
+            const lockPath = join(wsDir, 'skills-lock.json')
+            const lock = JSON.parse(readFileSync(lockPath, 'utf-8'))
+            lock.skills[name] = { source: 'example/repo', sourceType: 'github' }
+            const originalLock = JSON.stringify(lock)
+            writeFileSync(lockPath, originalLock)
+            const cursorBody = skillMd({ name }, 'Cursor copy')
+            mkdirSync(join(wsDir, '.cursor', 'skills'), { recursive: true })
+            if (form === 'link') {
+                mkdirSync(shared, { recursive: true })
+                writeFileSync(join(shared, 'SKILL.md'), cursorBody)
+                symlinkSync(shared, claude)
+                symlinkSync(shared, cursor)
+            } else {
+                mkdirSync(claude, { recursive: true })
+                writeFileSync(join(claude, 'SKILL.md'), skillMd({ name }, 'Claude copy'))
+                mkdirSync(cursor, { recursive: true })
+                writeFileSync(join(cursor, 'SKILL.md'), cursorBody)
+            }
+
+            const query = `?workspaceId=${workspaceId}`
+            expect((await deleteSkill(name, query)).status).toBe(200)
+            expect(existsSync(claude)).toBe(false)
+            expect(byName((await listSkills(query)).skills, name)).toBeUndefined()
+            expect(readFileSync(join(cursor, 'SKILL.md'), 'utf-8')).toBe(cursorBody)
+            expect(readFileSync(lockPath, 'utf-8')).toBe(originalLock)
+        })
+
+        test('全局 Claude 配置直接指向共享仓：拒绝卸载共享真身', async () => {
+            const sharedConfigDir = join(fixtureRoot, 'shared-root-config', '.agents')
+            const name = 'shared-root-direct'
+            const body = skillMd({ name })
+            const shared = join(sharedConfigDir, 'skills', name)
+            const lockPath = join(sharedConfigDir, '.skill-lock.json')
+            const lock = JSON.stringify({ version: 3, skills: { [name]: { source: 'example/repo' } } })
+            mkdirSync(shared, { recursive: true })
+            writeFileSync(join(shared, 'SKILL.md'), body)
+            writeFileSync(lockPath, lock)
+            const routes = createSkillsRoutes(() => engine, {
+                scanRoots: { claudeConfigDir: sharedConfigDir, userLockPath: lockPath, pluginDirs: [] },
+            })
+
+            const response = await routes.request(`/skills/${name}?workspaceId=global`, { method: 'DELETE' })
+            expect(response.status).toBe(409)
+            expect(await response.json()).toEqual({ error: 'Cannot uninstall from the shared agent skill root' })
+            expect(readFileSync(join(shared, 'SKILL.md'), 'utf-8')).toBe(body)
+            expect(readFileSync(lockPath, 'utf-8')).toBe(lock)
+        })
+
+        test.each(['claude-link', 'shared-link'] as const)('项目与其他 agent 共用技能根 %s：明确拒绝并保留真身', async (caseName) => {
+            const path = join(wsDir, `shared-root-workspace-${caseName}`)
+            const claude = join(path, '.claude', 'skills')
+            const shared = join(path, '.agents', 'skills')
+            const [link, target] = caseName === 'claude-link' ? [claude, shared] : [shared, claude]
+            const name = 'shared-root-skill'
+            const body = skillMd({ name })
+            mkdirSync(join(path, '.claude'), { recursive: true })
+            mkdirSync(join(path, '.agents'), { recursive: true })
+            mkdirSync(join(target, name), { recursive: true })
+            symlinkSync(target, link)
+            writeFileSync(join(target, name, 'SKILL.md'), body)
+            const workspace = await app.request('/api/workspaces', {
+                method: 'POST',
+                headers: { ...authHeaders, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: `shared-root-test-${caseName}`, folders: [{ path, primary: true }] }),
+            })
+            expect(workspace.status).toBe(200)
+            const data = await workspace.json() as { workspace: { id: string } }
+
+            const response = await deleteSkill(name, `?workspaceId=${data.workspace.id}`)
+            expect(response.status).toBe(409)
+            expect(await response.json()).toEqual({
+                error: caseName === 'claude-link'
+                    ? 'Cannot uninstall from a symlinked Claude Code skill root'
+                    : 'Cannot uninstall from the shared agent skill root',
+            })
+            expect(readFileSync(join(shared, name, 'SKILL.md'), 'utf-8')).toBe(body)
         })
 
         test('project untracked：删除 workspace 下 .claude/skills 条目', async () => {
@@ -559,11 +612,8 @@ describe('skills REST 路由（GET /api/skills）', () => {
             expect(existsSync(join(wsDir, '.claude', 'skills', 'del-proj'))).toBe(false)
         })
 
-        test('未知名 → 404 且不触达 remove API', async () => {
-            const before = removeCalls.length
-            const res = await deleteSkill('nope', '?workspaceId=global')
-            expect(res.status).toBe(404)
-            expect(removeCalls.length).toBe(before)
+        test('未知名 → 404', async () => {
+            expect((await deleteSkill('nope', '?workspaceId=global')).status).toBe(404)
         })
 
         test('synced 行不可删除 → 400；插件携带行不在清单 → 404', async () => {

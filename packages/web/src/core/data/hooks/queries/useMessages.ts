@@ -68,6 +68,7 @@ export function useMessages<T = DecryptedMessage[]>(
         /** 最近一次实时入库时刻（含 snapshot delta 帧）；null = 本次载入后尚无实时事件 */
         lastActivityAt: state.lastActivityAt,
         hasNextPage: state.hasMore,
+        oldestSeq: state.oldestSeq,
         isLoading: state.isLoading,
         /**
          * 首页历史是否已拉取完成（含失败）——false 表示历史仍在路上，会话列表区
@@ -76,6 +77,6 @@ export function useMessages<T = DecryptedMessage[]>(
          */
         hasFetchedLatest: state.hasFetchedLatest,
         isFetchingNextPage: state.isLoadingMore,
-        fetchNextPage: useCallback(() => api && sessionId ? fetchOlderMessages(api, sessionId) : Promise.resolve(), [api, sessionId]),
+        fetchNextPage: useCallback((signal?: AbortSignal) => api && sessionId ? fetchOlderMessages(api, sessionId, signal) : Promise.resolve(), [api, sessionId]),
     }
 }

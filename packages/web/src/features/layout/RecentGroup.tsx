@@ -23,7 +23,7 @@ import { useRecentSessions } from '@/core/data/hooks/queries/useRecentSessions'
 import type { Session } from '@/core/data/api/types'
 import type { DropdownItem } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
 import {
-    GroupContainer, SectionTitleRow, SectionTitle, SectionChevron,
+    GroupContainer, SectionTitleRow, SidebarDisclosure, SectionTitle, SectionChevron,
     SessionListWrapper, SessionListInner,
 } from './sidebarWorkspaces.styles'
 import { SessionRowsList } from './SessionRowsList'
@@ -69,22 +69,17 @@ export function RecentGroup({
         },
     ]), [t, assignPendingSessionId, onAssign])
 
-    // 展开即撑开：空分区展开时展示「暂无会话」占位，加载中展示骨架
-    const wrapperExpanded = expanded
-
     return (
         <GroupContainer>
-            <SectionTitleRow
-                role="button"
-                aria-expanded={expanded}
-                onClick={toggleExpanded}
-            >
-                <SectionChevron $token={token} $expanded={expanded}>
-                    <ChevronRight size={12} />
-                </SectionChevron>
-                <SectionTitle $token={token}>{t('nav.recent')}</SectionTitle>
+            <SectionTitleRow>
+                <SidebarDisclosure type="button" aria-expanded={expanded} onClick={toggleExpanded}>
+                    <SectionChevron $token={token} $expanded={expanded}>
+                        <ChevronRight size={12} />
+                    </SectionChevron>
+                    <SectionTitle $token={token}>{t('nav.recent')}</SectionTitle>
+                </SidebarDisclosure>
             </SectionTitleRow>
-            <SessionListWrapper $expanded={wrapperExpanded}>
+            <SessionListWrapper $expanded={expanded} inert={!expanded}>
                 <SessionListInner>
                     <SessionRowsList
                         {...shared}

@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronRight, Pin } from 'lucide-react'
 import { usePinnedSessions } from '@/core/data/hooks/queries/usePinnedSessions'
 import {
-    GroupContainer, SectionTitleRow, SectionTitle, SectionChevron,
+    GroupContainer, SectionTitleRow, SidebarDisclosure, SectionTitle, SectionChevron,
     SessionListWrapper, SessionListInner,
 } from './sidebarWorkspaces.styles'
 import { SessionRowsList } from './SessionRowsList'
@@ -46,23 +46,18 @@ export function PinnedGroup({ activeSessionId, ...shared }: SessionListSharedPro
         showMore, collapse,
     } = usePinnedSessions(activeSessionId, true)
 
-    // 展开即撑开：空分区展开时展示「暂无会话」占位，加载中展示骨架
-    const wrapperExpanded = expanded
-
     return (
         <GroupContainer>
-            <SectionTitleRow
-                role="button"
-                aria-expanded={expanded}
-                onClick={toggleExpanded}
-            >
-                <SectionChevron $token={token} $expanded={expanded}>
-                    <ChevronRight size={12} />
-                </SectionChevron>
-                <SectionTitle $token={token}>{t('nav.pinned')}</SectionTitle>
-                <Pin size={12} style={{ color: token.colorTextQuaternary, flexShrink: 0 }} />
+            <SectionTitleRow>
+                <SidebarDisclosure type="button" aria-expanded={expanded} onClick={toggleExpanded}>
+                    <SectionChevron $token={token} $expanded={expanded}>
+                        <ChevronRight size={12} />
+                    </SectionChevron>
+                    <SectionTitle $token={token}>{t('nav.pinned')}</SectionTitle>
+                    <Pin size={12} style={{ color: token.colorTextQuaternary, flexShrink: 0 }} />
+                </SidebarDisclosure>
             </SectionTitleRow>
-            <SessionListWrapper $expanded={wrapperExpanded}>
+            <SessionListWrapper $expanded={expanded} inert={!expanded}>
                 <SessionListInner>
                     <SessionRowsList
                         {...shared}

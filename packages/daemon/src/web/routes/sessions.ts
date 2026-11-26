@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey, VIZ_FRAGMENT_MAX_BYTES } from '@mobi/shared'
+import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
 import { validateHomeDirPath } from '@mobi/shared/pathSecurity'
 import { buildHostMetadata } from '@mobi/node-core/hostMetadata'
 import { MAX_UPLOAD_BYTES } from '@mobi/shared/upload'
@@ -31,8 +31,7 @@ import type { WebAppDeps } from '../appDeps'
 import { toSummaryWithLiveState } from '../utils/sessionSummary'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
 import { fileMetaHttpStatus, serveFileContent, type FileContentReader } from './serveFileContent'
-import { serveVizDocument } from './serveVizDocument'
-import { validateVizFragment } from '../vizRuntime/assembleVizDocument'
+import { serveVizDocument, tryRenderVizFragment } from './serveVizDocument'
 
 /** PATCH /sessions/:id 通用 body：重命名 / 归入工作区 / 置顶共用一个端点，至少携带一项 */
 const patchSessionSchema = z.object({
@@ -1154,32 +1153,10 @@ export function createSessionsRoutes(
         if (c.req.query('viz') === '1') {
             return serveVizDocument(c, reader, absPath)
         }
-        // fragment 自动升档（2026-11-23 用户报 inspector 预览裸样式）：viz fragment 是
-        // 依赖注入样式的「半成品文档」（.card 等语义类 + --viz-* token 全部来自组装注入），
-        // 从气泡 inline 之外的入口（inspector 预览/复制链接直开）打开时无人声明 viz=1，
-        // 裸渲染连布局都塌。「是 fragment 还是完整文档」由内容单点裁决（validateVizFragment，
-        // 与显式 viz=1 同一份判定）——≤1MB 的 text/html 先读全文探测，命中即按组装档返回，
-        // 一切渲染入口自动一致。完整文档校验不过 → 原样走下方流式（自带样式，无需注入）；
-        // download=1 仍取原始字节；超限 fragment 只能裸渲染（viz 上限外，inline 侧已有
-        // 422 档兜底）。
-        if (!download) {
-            const probeMeta = await reader.readFileMeta(absPath)
-            if (
-                probeMeta.success
-                && probeMeta.meta.mime === 'text/html'
-                && probeMeta.meta.size <= VIZ_FRAGMENT_MAX_BYTES
-            ) {
-                const probeRange = await reader.readFileRange(absPath, 0, probeMeta.meta.size)
-                if (probeRange.success && probeRange.chunk) {
-                    const content = new TextDecoder('utf-8', { fatal: false }).decode(probeRange.chunk)
-                    if (validateVizFragment(content, probeRange.chunk.byteLength).ok) {
-                        return serveVizDocument(c, reader, absPath)
-                    }
-                }
-            }
-        }
         return serveFileContent(c, reader, absPath, {
             download,
+            // 普通预览也装配 viz 片段；范围请求与下载仍使用原始字节。
+            renderSmallHtml: bytes => tryRenderVizFragment(bytes, absPath),
             extraHeaders: { 'x-content-type-options': 'nosniff' },
             // HTML 文档的 CSP 已下沉 serveFileContent 按 mime 恒注（通道无关，capability 面
             // 注释在其定义处）。本通道（sandbox iframe 预览）的 iframe 语义：

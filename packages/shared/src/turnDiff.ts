@@ -108,8 +108,8 @@ export const GIT_REVIEW_RPC = {
 // ─── 审查重写 v2 协议（DiffTarget 统一模型，六方法）──────────────────────────
 //
 // 数据链：patch 主通道 + 全文对懒拉（pierre loadDiffFiles hydration）。
-// 陈旧性：overview 返回 targetGeneration（刷新版本号），web 缓存键携带它防
-// 「总览展示与点击之间有新轮完成」的错位（替代旧 turnIndex 特判的通用化）。
+// 上一轮由 overview 的 turnIndex 钉在实际归档；targetGeneration 只负责缓存刷新，
+// 同轮内工作区变化也会换代，不能拿它当轮次身份。
 
 /** 审查目标（五档收敛的统一寻址）：turn = 快照链两树；worktree = 三工作区档；
  *  commit = 任意提交对（本轮协议预留，first-parent 语义由 CLI resolver 决定） */
@@ -154,6 +154,8 @@ export const ReviewOverviewSchema = z.object({
         unstaged: ReviewScopeSummarySchema.nullable(),
         staged: ReviewScopeSummarySchema.nullable(),
     }),
+    /** 上一轮统计读取的封口归档轮次；无归档或旧响应不含此字段。 */
+    turnIndex: z.number().int().positive().optional(),
     /** 总览统计超过内联上限时打标（明细仍可拉，UI 降级提示） */
     truncated: z.boolean(),
     /** 总览刷新版本：任何影响档位数据的会话事件自增；web 缓存键携带防陈旧 */

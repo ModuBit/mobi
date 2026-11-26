@@ -36,6 +36,12 @@ export interface BubbleListChatHandle {
     stopFollow: () => void
 }
 
+/** 上次离开的视口及当时已拉取的历史边界。游标用于找回被数据窗口裁掉的锚点。 */
+export interface SavedChatReadingPosition {
+    anchors: ChatReadingPosition
+    oldestSeq: number | null
+}
+
 interface BubbleListChatProps {
     items: ChatBubbleItem[]
     /** 是否还有更旧的历史页（驱动「滚到顶加载」与 fill 级联） */
@@ -44,17 +50,22 @@ interface BubbleListChatProps {
     isFetchingNextPage: boolean
     /** 首页历史仍在拉取（SSE 先到的内容已可看）：顶部渲染历史加载行 */
     historyLoading?: boolean
-    /** 加载更旧历史（对接 fetchNextPage） */
-    onLoadMore: () => void
+    /** 当前数据窗口的历史分页游标；不同于下方 DOM 窗口的起点。 */
+    oldestSeq?: number | null
+    /** 加载更旧历史；自动恢复持有可取消请求，手动上滚不传 signal。 */
+    onLoadMore: (signal?: AbortSignal) => Promise<void> | void
     /** 阅读状态变化：true 表示用户在上滚看历史（驱动「滚到底」按钮 + 窗口裁剪暂停） */
     onReadingChange?: (reading: boolean) => void
     /** 上一次离开时的阅读位置，仅在列表首挂载时使用。 */
-    initialPosition?: ChatReadingPosition
+    initialPosition?: SavedChatReadingPosition
     onLeavePosition?: (position: ChatReadingPosition | null) => void
 }
 
 /** 滚到顶部多少像素内触发历史加载 */
 const HISTORY_PREFETCH_DISTANCE = 200
+/** 自动恢复的等待上限（含首拉/在途请求），不重试失败或没有推进游标的页。 */
+const HISTORY_RESTORE_TIMEOUT_MS = 5_000
+const HISTORY_RESTORE_MAX_PAGES = 32
 
 /**
  * fill 级联判据：内容是否未撑满视口（几何语义）。
@@ -97,7 +108,7 @@ function isViewportUnfilled(scrollBox: HTMLElement): boolean {
  * 独立管理视口，与手动 restore 时序冲突），改由 useChatViewport + 本组件自管。
  */
 export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatProps>(function BubbleListChat(
-    { items, hasNextPage, isFetchingNextPage, historyLoading = false, onLoadMore, onReadingChange, initialPosition, onLeavePosition },
+    { items, hasNextPage, isFetchingNextPage, historyLoading = false, oldestSeq = null, onLoadMore, onReadingChange, initialPosition, onLeavePosition },
     ref,
 ) {
     // 外层容器 ref：用 querySelector 找 Bubble.List 内部 scrollBox，不依赖 BubbleListRef.scrollBoxNativeElement
@@ -130,11 +141,26 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
     // 结算窗口结束经 onSettled 回调本组件的 handleScroll（见下方 ref 接线，
     // 避免模块与 handleScroll 的循环定义）。
     const handleScrollRef = useRef<() => void>(() => {})
-    // undefined = 已落位，null = 首次按贴底打开，数组 = 恢复阅读锚点。
-    const pendingPosition = useRef<ChatReadingPosition | null | undefined>(initialPosition ?? null)
+    const [pendingPosition, setPendingPosition] = useState(initialPosition)
+    const pendingPositionRef = useRef(pendingPosition)
+    pendingPositionRef.current = pendingPosition
+    const needsInitialPin = useRef(!initialPosition)
+    const matchingAnchorIndex = useMemo(() => {
+        if (!pendingPosition) return -1
+        const savedKeys = new Set(pendingPosition.anchors.map(({ key }) => key))
+        const indexes = new Map<string, number>()
+        items.forEach(({ key }, index) => {
+            if (savedKeys.has(key)) indexes.set(key, index)
+        })
+        const anchor = pendingPosition.anchors.find(({ key }) => indexes.has(key))
+        return anchor ? indexes.get(anchor.key) ?? -1 : -1
+    }, [items, pendingPosition])
+    const isLatestWindow = useCallback(() => !pendingPositionRef.current && (windowStartRef.current === null
+        || windowStartRef.current + EXPAND_WINDOW >= itemsLengthRef.current), [])
     const viewport = useChatViewport(items.length > 0, {
         onSettled: () => handleScrollRef.current(),
         initiallyReading: !!initialPosition,
+        isLatestWindow,
     })
     const { attach, reading, stopFollow, scrollToBottom, notifyLayoutChanged, captureViewportNow,
         isSettling, readPosition, restorePosition } = viewport
@@ -161,19 +187,70 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
         onReadingChange?.(reading)
     }, [reading, onReadingChange])
 
-    // 列表首帧恢复阅读现场；首拉未回时不把「锚点未到」误当成「锚点已删」。
-    useLayoutEffect(() => {
-        const saved = pendingPosition.current
-        if (saved === undefined || items.length === 0 || !scrollBoxRef.current) return
-        const restored = saved ? restorePosition(saved) : false
-        if (saved && !restored && historyLoading) return
-        pendingPosition.current = undefined
-        if (!restored) scrollToBottom('auto')
-    }, [items, historyLoading, restorePosition, scrollToBottom])
+    const [restoreExpired, setRestoreExpired] = useState(false)
+    const [lastRestorePage, setLastRestorePage] = useState<{ cursor: number; count: number }>()
+    const restorePageInFlight = useRef(false)
+    // 同一视口可能跨页：先找到的次选锚点不能抢在仍可补回的首选锚点之前。
+    const primaryAnchorMissing = pendingPosition && items[matchingAnchorIndex]?.key !== pendingPosition.anchors[0]?.key
+    const canPageForAnchor = primaryAnchorMissing && !restoreExpired && !historyLoading
+        && hasNextPage && oldestSeq !== null && pendingPosition.oldestSeq !== null && oldestSeq > pendingPosition.oldestSeq
+        && (!lastRestorePage || (oldestSeq < lastRestorePage.cursor && lastRestorePage.count < HISTORY_RESTORE_MAX_PAGES))
+    const waitingForAnchor = primaryAnchorMissing && !restoreExpired
+        && (historyLoading || isFetchingNextPage || restorePageInFlight.current || canPageForAnchor)
+    const anchorIndex = waitingForAnchor ? -1 : matchingAnchorIndex
 
-    // layout cleanup 时节点仍在，可同步取得最后一帧；不用每个滚动事件写状态。
+    const restoreController = useRef<AbortController | null>(null)
+    useEffect(() => {
+        if (!pendingPosition) return
+        const controller = new AbortController()
+        restoreController.current = controller
+        const timer = setTimeout(() => setRestoreExpired(true), HISTORY_RESTORE_TIMEOUT_MS)
+        return () => {
+            clearTimeout(timer)
+            restoreController.current = null
+            restorePageInFlight.current = false
+            controller.abort()
+        }
+    }, [pendingPosition])
+
+    // 沿当前窗口的游标补齐连续历史。不能直接跳老游标合并一页：那会在窗口中制造缺口。
+    useEffect(() => {
+        const controller = restoreController.current
+        if (!controller || !canPageForAnchor || oldestSeq === null || isFetchingNextPage || restorePageInFlight.current) return
+        restorePageInFlight.current = true
+        const complete = () => {
+            if (restoreController.current !== controller) return
+            restorePageInFlight.current = false
+            setLastRestorePage(previous => ({ cursor: oldestSeq, count: (previous?.count ?? 0) + 1 }))
+        }
+        void Promise.resolve(onLoadMoreRef.current(controller.signal)).then(complete, complete)
+    }, [canPageForAnchor, oldestSeq, isFetchingNextPage, lastRestorePage])
+
+    // 匹配到存活锚点后在同一帧复位；等待期间只显示历史占位。
+    useLayoutEffect(() => {
+        if (!scrollBoxRef.current) return
+        if (pendingPosition) {
+            if (anchorIndex !== -1 && restorePosition(pendingPosition.anchors)) {
+                setPendingPosition(undefined)
+                return
+            }
+            if (waitingForAnchor) return
+            // 原历史范围内没有存活锚点，或补页无法继续且没有可用次选项。先提交末尾窗口，再钉底。
+            needsInitialPin.current = true
+            setPendingPosition(undefined)
+            return
+        }
+        if (needsInitialPin.current && items.length > 0) {
+            needsInitialPin.current = false
+            scrollToBottom('auto')
+            captureViewportNow()
+        }
+    }, [pendingPosition, anchorIndex, waitingForAnchor,
+        items.length, windowTick, restorePosition, scrollToBottom, captureViewportNow])
+
+    // layout cleanup 时节点和未裁剪的窗口仍在；若中途离开，不能用占位帧覆盖原记录。
     useLayoutEffect(() => () => {
-        if (!onLeavePosition || pendingPosition.current !== undefined) return
+        if (!onLeavePosition || pendingPositionRef.current) return
         const position = readPosition()
         if (position !== undefined) onLeavePosition(position)
     }, [onLeavePosition, readPosition])
@@ -182,7 +259,7 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
     // 贴底跟随与锚点快照归 chatViewport 模块（自己的 scroll 监听 + RO），此处只管
     // 「向上加载」相关，不写 scrollTop。
     const handleScroll = useCallback(() => {
-        if (isSettling() || pendingPosition.current) return
+        if (isSettling() || pendingPositionRef.current) return
         const scrollBox = scrollBoxRef.current
         if (!scrollBox) return
         const { scrollTop } = scrollBox
@@ -245,13 +322,13 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
     // items 变化（加载完成 / window prepend / 加载行增删 / 首拉历史到位）→ 结算式锚点补偿。
     // 内容层高度变化（流式增量等）由 chatViewport 内部 RO 自动接住，无需在此转发。
     useLayoutEffect(() => {
-        notifyLayoutChanged()
-    }, [items.length, isFetchingNextPage, windowTick, historyLoading, notifyLayoutChanged])
+        if (!pendingPosition) notifyLayoutChanged()
+    }, [items.length, isFetchingNextPage, windowTick, historyLoading, pendingPosition, notifyLayoutChanged])
 
     // fill 级联：未溢出视口且仍有历史则连续拉页；溢出后停 fill（不钉底，见内注释）。
     useEffect(() => {
         const scrollBox = scrollBoxRef.current
-        if (!scrollBox) return
+        if (!scrollBox || pendingPositionRef.current) return
         // rewind 截断后内容不足视口：主动启动 fill 补足（清除行不产生 scroll 事件，
         // startReached 路径不会自然触发；判据与 handleScroll 的 fill 分支一致，见 isViewportUnfilled）
         if (!isFillingRef.current
@@ -274,20 +351,19 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
         }
     }, [items.length, isFetchingNextPage])
 
-    const cancelInitialPosition = useCallback(() => {
-        pendingPosition.current = undefined
-    }, [])
-
     useImperativeHandle(ref, (): BubbleListChatHandle => ({
         scrollToBottom: (behavior) => {
-            cancelInitialPosition()
-            scrollToBottom(behavior)
+            if (isLatestWindow()) {
+                scrollToBottom(behavior)
+                return
+            }
+            // 滑动窗口不含真正的尾部：提交末尾窗口后才定位，不能对旧窗口做 smooth。
+            needsInitialPin.current = true
+            setPendingPosition(undefined)
+            setWindowTick(v => v + 1)
         },
-        stopFollow: () => {
-            cancelInitialPosition()
-            stopFollow()
-        },
-    }), [cancelInitialPosition, scrollToBottom, stopFollow])
+        stopFollow,
+    }), [isLatestWindow, scrollToBottom, stopFollow])
 
     // renderItems：window slice + 顶部 loading。
     //
@@ -300,16 +376,17 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
     // 以免给 400-800 个 windowed item 造新对象击穿 reconcileBubbleItems 的结构化共享）。
     const renderItems = useMemo<ChatBubbleItem[]>(() => {
         let windowed: ChatBubbleItem[]
-        const saved = pendingPosition.current
-        if (saved) {
+        if (pendingPosition && anchorIndex === -1) {
+            // 不先绘制错误的历史/最新窗口，避免分页期间一帧跳底/跳顶。
+            return [{ key: '__restoring-position__', role: 'system', content: <HistoryLoadingRow /> }]
+        }
+        if (pendingPosition) {
             // 先把锚点装进 DOM 再测量；旧锚点也服从原窗口上限，不渲染整段历史。
-            const indexes = new Map(items.map(({ key }, index) => [key, index]))
-            const anchorIndex = saved.map(({ key }) => indexes.get(key)).find((index) => index !== undefined)
-            windowStartRef.current = anchorIndex !== undefined && anchorIndex < items.length - VISIBLE_WINDOW
+            windowStartRef.current = anchorIndex < items.length - VISIBLE_WINDOW
                 ? Math.max(0, Math.min(anchorIndex - Math.floor(EXPAND_WINDOW / 2), items.length - EXPAND_WINDOW))
                 : null
         }
-        if (!reading) {
+        if (!reading || needsInitialPin.current) {
             // 贴末尾：最新 VISIBLE_WINDOW
             windowStartRef.current = null
             windowSizeRef.current = VISIBLE_WINDOW
@@ -344,7 +421,7 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
             })
         }
         return topRows.length > 0 ? [...topRows, ...windowed] : windowed
-    }, [items, reading, isFetchingNextPage, windowTick, historyLoading])
+    }, [items, reading, isFetchingNextPage, windowTick, historyLoading, pendingPosition, anchorIndex])
 
     return (
         <div ref={scrollContainerRef} style={{ height: '100%' }}>

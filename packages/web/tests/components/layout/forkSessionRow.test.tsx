@@ -24,6 +24,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { RouterContextProvider } from '@tanstack/react-router'
+import { makeSessionRouter } from '../../helpers/makeSessionRouter'
 import type { Session } from '@/core/data/api/types'
 
 // i18n mock：fork 徽标相关 key 做真实插值，其余透传 key（对齐既有测试惯例）
@@ -42,11 +44,6 @@ vi.mock('react-i18next', async (importOriginal) => {
         }),
     }
 })
-
-vi.mock('@tanstack/react-router', () => ({
-    useNavigate: () => vi.fn(),
-    useParams: () => ({}),
-}))
 
 // ============ useMobiApi mock（必须返回稳定引用，否则 effect 无限循环 OOM——工作区已知坑） ============
 
@@ -98,9 +95,19 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     } as Session
 }
 
-function renderRow(ui: React.ReactElement): ReturnType<typeof render> {
+function renderRow(ui: React.ReactElement) {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>)
+    const router = makeSessionRouter()
+    return {
+        ...render(ui, {
+            wrapper: ({ children }) => (
+                <QueryClientProvider client={queryClient}>
+                    <RouterContextProvider router={router}>{children}</RouterContextProvider>
+                </QueryClientProvider>
+            ),
+        }),
+        router,
+    }
 }
 
 describe('resolveForkSessionState（纯函数）', () => {
@@ -164,6 +171,15 @@ describe('SessionRow fork 行', () => {
         link.focus()
         expect(link).toHaveFocus()
         expect(link.contains(screen.getByRole('button', { name: 'common.more' }))).toBe(false)
+    })
+
+    it('会话链接用相同地址导航，不把点击交给外层整行', () => {
+        const onClick = vi.fn()
+        const { router } = renderRow(<SessionRow {...baseProps} session={makeSession()} onClick={onClick} />)
+        const link = screen.getByRole('link', { name: '父会话 · 分叉' })
+        fireEvent.click(link)
+        expect(router.history.location.pathname).toBe(link.getAttribute('href'))
+        expect(onClick).not.toHaveBeenCalled()
     })
 
     it('重命名态 ↔ 正常态切换不因 hooks 数量变化崩溃（hooks 必须全部位于早退之前）', () => {

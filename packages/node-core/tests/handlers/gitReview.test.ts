@@ -78,6 +78,7 @@ describe('GitReviewReader v2 六方法（真 git 集成）', () => {
         expect(overview.isGitRepository).toBe(true)
         expect(overview.unavailableScopes).toEqual({ turn: false, uncommitted: false, unstaged: false, staged: false, commit: false })
         expect(overview.scopes.turn).toEqual({ fileCount: 0, additions: 0, deletions: 0 })
+        expect(overview.turnIndex).toBeUndefined()
         expect(overview.scopes.uncommitted).toEqual({ fileCount: 0, additions: 0, deletions: 0 })
         const generationBefore = overview.targetGeneration
 
@@ -169,6 +170,7 @@ describe('GitReviewReader v2 六方法（真 git 集成）', () => {
         expect(overview.isGitRepository).toBe(false)
         expect(overview.unavailableScopes).toEqual({ turn: false, uncommitted: true, unstaged: true, staged: true, commit: true })
         expect(overview.scopes.turn).toEqual({ fileCount: 1, additions: 1, deletions: 0 })
+        expect(overview.turnIndex).toBe(1)
 
         const files = ReviewFilesResultSchema.parse(await reader.files(sid, { kind: 'turn' }))
         expect(files.files).toHaveLength(1)
@@ -259,6 +261,7 @@ describe('GitReviewReader turn 档（归档直读，真 git 集成）', () => {
         const overview = ReviewOverviewSchema.parse(await reader.overview(sid))
         // 封口档只有 a.ts +1；b.ts 的工作区改动属于 uncommitted 档
         expect(overview.scopes.turn).toEqual({ fileCount: 1, additions: 1, deletions: 0 })
+        expect(overview.turnIndex).toBe(7)
         expect(overview.scopes.uncommitted!.fileCount).toBeGreaterThanOrEqual(1)
     })
 
@@ -312,19 +315,29 @@ describe('GitReviewReader turn 档（归档直读，真 git 集成）', () => {
         await expect(reader.patch(sid, target, '/etc/passwd')).rejects.toThrow(/Invalid path/)
     })
 
-    it('generation 撞刻不自锁：同毫秒两次封口且 dirty 未变，键仍严格前进', async () => {
+    it('已解析的上一轮被同毫秒新归档替换：新总览换身份；旧请求不能读同名文件的新轮数据', async () => {
         const { ReviewOverviewSchema } = await import('@mobi/shared')
         const { FileTurnArchiveStore } = await import('@mobi/node-core/git/turnArchiveStore')
         // 独立 sid 的滚动单条归档：同 sealedAt 连封两轮（公式值不前进的碰撞场景）
         const raceSid = 'race-session'
         const archive = new FileTurnArchiveStore(getTurnArchivePath(v3Dir, raceSid))
         const sameMs = 1_700_000_099_999
-        await archive.seal({ turnIndex: 1, baseTurnIndex: null, sealedAt: sameMs, files: [] })
+        const path = join(v3Dir, 'a.ts')
+        const file = { path, kind: 'modify' as const, additions: 1, deletions: 0, writeCount: 1, toolNames: ['Edit'], patch: '+first', oversizedPatch: false }
+        await archive.seal({ turnIndex: 1, baseTurnIndex: null, sealedAt: sameMs, files: [file] })
         const reader = new GitReviewReader(v3Dir)
-        const g1 = ReviewOverviewSchema.parse(await reader.overview(raceSid)).targetGeneration
-        await archive.seal({ turnIndex: 2, baseTurnIndex: 1, sealedAt: sameMs, files: [] })
-        const g2 = ReviewOverviewSchema.parse(await reader.overview(raceSid)).targetGeneration
-        expect(g2).toBeGreaterThan(g1)
+        const before = ReviewOverviewSchema.parse(await reader.overview(raceSid))
+        expect(before.turnIndex).toBe(1)
+        const previous = { kind: 'turn', turnIndex: before.turnIndex } as const
+
+        await archive.seal({ turnIndex: 2, baseTurnIndex: 1, sealedAt: sameMs, files: [{ ...file, patch: '+second' }] })
+        const after = ReviewOverviewSchema.parse(await reader.overview(raceSid))
+        expect(after.turnIndex).toBe(2)
+        expect(after.targetGeneration).toBeGreaterThan(before.targetGeneration)
+        expect(after.scopes.turn).toEqual(before.scopes.turn)
+        await expect(reader.files(raceSid, previous)).rejects.toThrow(/not found/)
+        await expect(reader.patch(raceSid, previous, path)).rejects.toThrow(/not found/)
+        await expect(reader.contents(raceSid, previous, path)).rejects.toThrow(/not found/)
         await rm(getTurnArchivePath(v3Dir, raceSid), { force: true })
     })
 })

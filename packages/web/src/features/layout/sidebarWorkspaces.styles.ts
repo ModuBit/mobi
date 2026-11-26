@@ -46,8 +46,31 @@ export const SectionTitleRow = styled.div`
     .section-extra {
         visibility: hidden;
     }
-    &:hover .section-extra {
+    &:hover .section-extra, &:focus-within .section-extra {
         visibility: visible;
+    }
+`
+
+// 折叠按钮与新建/更多操作并列，避免把可焦点化操作嵌进按钮。
+export const SidebarDisclosure = styled.button`
+    display: flex;
+    align-items: center;
+    align-self: stretch;
+    flex: 1;
+    gap: inherit;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: inherit;
+    cursor: inherit;
+
+    &:focus-visible {
+        outline: 2px solid var(--mobi-ink);
+        outline-offset: 2px;
     }
 `
 
@@ -61,7 +84,7 @@ export const SectionChevron = styled.span<{ $expanded: boolean; $token: SidebarT
 `
 
 // 分区标题
-export const SectionTitle = styled.div<{ $token: SidebarToken }>`
+export const SectionTitle = styled.span<{ $token: SidebarToken }>`
     flex: 1;
     font-size: 13px;
     font-weight: 500;

@@ -276,6 +276,8 @@ describe('GET /api/sessions/:id/serve-file/* fragment 自动升档', () => {
     // （显式 viz=1）的入口（inspector 预览/复制链接直开）没人声明档位，裸渲染样式尽失
     // （.card/.nav-pills 等语义类与 --viz-* token 全靠组装注入）。2026-11-23 用户报。
     const FRAGMENT = new TextEncoder().encode('<div id="root"><nav class="nav-pills">tab</nav></div>')
+    const fragmentReads: Array<[number, number]> = []
+    beforeEach(() => { fragmentReads.length = 0 })
     const fragmentEngine = {
         resolveSessionAccess: (_id: string, _ns: string) => ({
             ok: true as const,
@@ -287,10 +289,10 @@ describe('GET /api/sessions/:id/serve-file/* fragment 自动升档', () => {
                 success: true,
                 meta: { mime: 'text/html', size: FRAGMENT.byteLength, etag: '5-1' },
             }),
-            readFileRange: async (_s: string, _p: string, offset: number, length: number) => ({
-                success: true,
-                chunk: FRAGMENT.subarray(offset, offset + length),
-            }),
+            readFileRange: async (_s: string, _p: string, offset: number, length: number) => {
+                fragmentReads.push([offset, length])
+                return { success: true, chunk: FRAGMENT.subarray(offset, offset + length) }
+            },
         },
     } as unknown as SyncEngine
 
@@ -310,6 +312,23 @@ describe('GET /api/sessions/:id/serve-file/* fragment 自动升档', () => {
             expect(body).toContain('--viz-bg')
             // fragment 原文完整嵌入组装文档
             expect(body).toContain('<div id="root"><nav class="nav-pills">tab</nav></div>')
+            expect(fragmentReads).toEqual([[0, FRAGMENT.byteLength]])
+        } finally {
+            setup.cleanup()
+        }
+    })
+
+    test('fragment 的 Range 请求按原始文件返回指定字节，不做全文探测', async () => {
+        const setup = await setupTestApp(fragmentEngine)
+        try {
+            const token = await getAuthToken(setup.app)
+            const res = await setup.app.request('/api/sessions/s1/serve-file/index.html', {
+                headers: { Authorization: `Bearer ${token}`, Range: 'bytes=0-3' },
+            })
+            expect(res.status).toBe(206)
+            expect(res.headers.get('content-range')).toBe(`bytes 0-3/${FRAGMENT.byteLength}`)
+            expect(await res.text()).toBe('<div')
+            expect(fragmentReads).toEqual([[0, 4]])
         } finally {
             setup.cleanup()
         }

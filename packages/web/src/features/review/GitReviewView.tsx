@@ -26,14 +26,14 @@
  * RowDiff（行内 diff 区）、DiffTreePanel（右侧文件树）。本文件只留视图主体与文件行头。
  */
 
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { App, Collapse, Empty, Flex, Spin } from 'antd'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton } from '@/ui/base/interactive/IconButton'
 import { useTranslation } from 'react-i18next'
 import { CheckCheck, ChevronsDownUp, ChevronDown, Columns2, Copy, ExternalLink, FileQuestion, FolderTree, MoreHorizontal, RefreshCw, WrapText } from 'lucide-react'
-import { type DiffTarget, type ReviewFileEntry } from '@mobi/shared'
+import { type DiffTarget, type ReviewFileEntry, type ReviewOverview } from '@mobi/shared'
 import { useWorkspaceStore, type ReviewExpansion } from '@/core/data/stores/workspaceStore'
 import { useUiStore, resolveTheme } from '@/core/data/stores/uiStore'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
@@ -74,6 +74,15 @@ const TARGET_OPTIONS = (
         { target: { kind: 'worktree', area: 'staged' }, labelKey: 'review.scope.staged' },
     ] as Array<{ target: DiffTarget; labelKey: string }>
 ).map((o) => ({ ...o, key: serializeTargetKey(o.target) }))
+
+function resolveReviewTarget(target: DiffTarget, overview: ReviewOverview | undefined): DiffTarget | null {
+    if (!overview || isTargetUnavailable(overview, target)) return null
+    if (target.kind !== 'turn') return target
+    // 菜单里的「上一轮」是滚动别名：清单与 diff 必须一起钉在总览解析的封口轮，
+    // 不能在两次请求间默默切到刚封口的新轮。缺身份时不退回裸 turn 请求。
+    const turnIndex = target.turnIndex ?? overview.turnIndex
+    return turnIndex === undefined ? null : { kind: 'turn', turnIndex }
+}
 
 /**
  * 「已提交」子菜单的滚动加载哨兵：列表滚到底（哨兵进入滚动容器视口）即翻页。
@@ -235,15 +244,24 @@ export const GitReviewView = memo(function GitReviewView({
     const running = deps.useSessionRunning(sessionId)
     const commits = deps.useReviewCommits(sessionId)
     const initGit = deps.useReviewInit(sessionId)
-    // 多开的文件与目标一起保存；同路径出现在其它档位时不自动展开。
     const targetKey = serializeTargetKey(target)
+    const resolvedTarget = resolveReviewTarget(target, overview.error || overview.isLoading ? undefined : overview.data)
+    const resolvedTargetKey = resolvedTarget && serializeTargetKey(resolvedTarget)
+    const version = overview.data?.targetGeneration ?? ''
+    // 清单和 diff 共用解析后的目标；缓存版本变化不改变同一轮的展开身份。
+    const filesResult = deps.useReviewFiles(sessionId, resolvedTarget, version)
+    const filesError = resolvedTarget && filesResult.error
+    const scopeData = resolvedTarget && !filesError ? filesResult.data : undefined
+    const canPersistExpansion = !!scopeData && !filesResult.isLoading
     const [expansionState, setExpansionState] = useState<ReviewExpansion | null>(null)
     const expansion = expansionProp === undefined ? expansionState : expansionProp
     const changeExpansion = onExpansionChange ?? setExpansionState
-    const expandedPaths = expansion?.targetKey === targetKey ? expansion.paths : NO_EXPANDED_PATHS
+    const expandedPaths = resolvedTargetKey && expansion?.targetKey === resolvedTargetKey ? expansion.paths : NO_EXPANDED_PATHS
     const setExpandedPaths = useCallback((paths: string[]) => {
-        changeExpansion(paths.length ? { targetKey, paths } : null)
-    }, [changeExpansion, targetKey])
+        if (!resolvedTargetKey || !canPersistExpansion) return
+        if (paths.length) changeExpansion({ targetKey: resolvedTargetKey, paths })
+        else if (expansion?.targetKey === resolvedTargetKey) changeExpansion(null)
+    }, [canPersistExpansion, changeExpansion, expansion?.targetKey, resolvedTargetKey])
     /** 展开行 patch 查询 pending 集合（RowDiff 上报；行头 loading 指示的来源） */
     const [pendingPaths, setPendingPaths] = useState<ReadonlySet<string>>(() => new Set())
     const reportPending = useCallback((path: string, pending: boolean) => {
@@ -299,21 +317,25 @@ export const GitReviewView = memo(function GitReviewView({
         wasRunningRef.current = isRunning
     }, [running, overview])
 
-    // 文件明细随总览的数据版本（targetGeneration）换缓存键：总览刷新 → 明细自动重查
-    const filesResult = deps.useReviewFiles(sessionId, isTargetUnavailable(overview.data, target) ? null : target, overview.data?.targetGeneration ?? '')
-    const scopeData = filesResult.data ?? null
     const files = scopeData?.files ?? []
-    // 换档、文件消失或不再可展开时清理；切回旧清单不会让已失效的展开状态复活。
+    const diffablePaths = useMemo(() => {
+        const paths = new Set<string>()
+        for (const file of scopeData?.files ?? []) {
+            if (isDiffable(file)) paths.add(file.path)
+        }
+        return paths
+    }, [scopeData?.files])
+    // 只用已确认目标的清单整理存档；总览或明细暂缺时不清，也不把旧轮路径套给新轮。
     useEffect(() => {
-        if (!expansion) return
-        if (expansion.targetKey !== targetKey) {
+        if (!expansion || !resolvedTargetKey || !canPersistExpansion || overview.isFetching) return
+        if (expansion.targetKey !== resolvedTargetKey) {
             changeExpansion(null)
             return
         }
-        if (!scopeData) return
-        const visible = expandedPaths.filter((p) => files.some((f) => f.path === p && isDiffable(f)))
-        if (visible.length !== expandedPaths.length) setExpandedPaths(visible)
-    }, [changeExpansion, expandedPaths, expansion, files, scopeData, setExpandedPaths, targetKey])
+        if (expandedPaths.some((path) => !diffablePaths.has(path))) {
+            setExpandedPaths(expandedPaths.filter((path) => diffablePaths.has(path)))
+        }
+    }, [canPersistExpansion, changeExpansion, diffablePaths, expandedPaths, expansion, overview.isFetching, resolvedTargetKey, setExpandedPaths])
 
     // 「上一轮」无快照链（会话无轮次变更消息）→ 禁用该档（空态文案诚实，不装死数据）
     const lastTurnMissing = overview.data?.scopes.turn === null
@@ -321,14 +343,13 @@ export const GitReviewView = memo(function GitReviewView({
     /** 树点文件 → 主列表展开该行（与清单同闸：非文本条目不展开），返回是否真的展开。
      *  桌面分栏与移动弹层两个树入口共用；移动端按返回值决定是否收起弹层 */
     const handleTreeOpenFile = useCallback((path: string): boolean => {
-        const entry = files.find((f) => f.path === path)
-        if (!entry || !isDiffable(entry)) return false
+        if (!diffablePaths.has(path)) return false
         // 已展开无动画立即定位；新展开等 Collapse 动画结束再滚
         const already = expandedPaths.includes(path)
         if (!already) setExpandedPaths([...expandedPaths, path])
         revealRow(path, already ? 0 : COLLAPSE_SETTLE_DELAY_MS)
         return true
-    }, [files, expandedPaths, revealRow, setExpandedPaths])
+    }, [diffablePaths, expandedPaths, revealRow, setExpandedPaths])
     // 非 git 目录：git 系档禁用/隐藏，commit 选择器一并隐藏（仅 turn 可用）
     const isGitRepo = overview.data?.isGitRepository !== false
 
@@ -361,13 +382,6 @@ export const GitReviewView = memo(function GitReviewView({
             </Flex>
         )
     }
-    if (filesResult.error) {
-        return (
-            <Flex data-testid="git-review-view" align="center" justify="center" style={{ height: '100%' }}>
-                <Empty image={<FileQuestion size={36} color="var(--ant-color-text-quaternary)" />} description={<span style={{ fontSize: 12 }}>{filesResult.error}</span>} />
-            </Flex>
-        )
-    }
     // 逐档可用性（非 git 目录 turn 档仍可用——工具层降级源；git 系档诚实空态 + 一键 init）
     if (isTargetUnavailable(overview.data, target)) {
         if (overview.data?.isGitRepository === false) {
@@ -384,10 +398,17 @@ export const GitReviewView = memo(function GitReviewView({
         )
     }
 
+    // 清单请求若遇到滚动归档换轮会失败；错误留在内容区，保留上方的刷新入口。
     // 清单提为局部 ReactNode：桌面进 RatioSplitLayout 左栏，移动/窄屏满宽直渲染（同一份 JSX）
-    const listNode = (
+    const listNode = filesError ? (
+        <Flex align="center" justify="center" style={{ height: '100%' }}>
+            <Empty image={<FileQuestion size={36} color="var(--ant-color-text-quaternary)" />} description={<span style={{ fontSize: 12 }}>{filesError}</span>} />
+        </Flex>
+    ) : (
         <Flex vertical style={{ height: '100%', overflowY: 'auto' }}>
             <Collapse
+                // 折叠组件会保留已展开过的面板；换目标时一起卸载，避免同名行提前拉新 diff。
+                key={JSON.stringify([sessionId, resolvedTargetKey])}
                 className="review-collapse"
                 ghost
                 size="small"
@@ -395,24 +416,21 @@ export const GitReviewView = memo(function GitReviewView({
                 // 自带展开图标关闭——箭头画在行尾（hover 显现，随开合旋转）
                 expandIcon={() => null}
                 activeKey={expandedPaths}
-                onChange={(keys) => setExpandedPaths(keys.map(String).filter((k) => {
-                    // 非文本类条目不可展开：把点按产生的 key 滤掉（web 端拦截，CLI 有兜底闸）
-                    const entry = files.find((f) => f.path === k)
-                    return entry !== undefined && isDiffable(entry)
-                }))}
+                // 非文本条目不展开，和树入口、恢复状态共用同一份清单判断。
+                onChange={(keys) => setExpandedPaths(keys.map(String).filter((path) => diffablePaths.has(path)))}
                 // 面板体懒加载语义：rc-collapse 未展开过的面板不渲染 children——
                 // RowDiff（diff 查询）展开才挂载，与「单击懒加载展开」一致
                 items={files.map((file) => ({
                     key: file.path,
                     label: <FileRowHeader sessionId={sessionId} file={file} expanded={expandedPaths.includes(file.path)} pending={pendingPaths.has(file.path)} />,
                     // 只有文本类条目才有 children（不可展开项永远不会出现在 activeKey）
-                    children: scopeData && isDiffable(file) && (
+                    children: resolvedTarget && isDiffable(file) && (
                         <div data-testid="review-file-diff" style={{ flex: 1, minWidth: 0, display: 'flex' }}>
                             <RowDiff
                                 sessionId={sessionId}
-                                target={target}
+                                target={resolvedTarget}
                                 entry={file}
-                                version={overview.data?.targetGeneration ?? ''}
+                                version={version}
                                 deps={deps}
                                 wrap={wrap}
                                 layout={layout}

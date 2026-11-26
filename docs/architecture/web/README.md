@@ -273,7 +273,7 @@ packages/web/src/
 │   ├── layout/                 布局
 │   │   ├── MainLayout.tsx / MobileMenu.tsx / PageHeader.tsx / navConfig.ts
 │   │   ├── SidebarWorkspaces.tsx / MobileWorkspaceList.tsx / AssignWorkspaceModal.tsx
-│   │   └── UpdatePrompt.tsx / NotificationPermissionGate.tsx
+│   │   └── UpdatePrompt.tsx / NotificationPermissionGate.tsx / useReadyNotification.ts
 │   ├── login/                  登录页角色带
 │   │   ├── CharacterBand.tsx / EyeBall.tsx
 │   │   └── useCharacterAnimation.ts / useMouseLook.ts
@@ -423,6 +423,17 @@ sequenceDiagram
 - 失效操作通过批处理（16ms 防抖）合并，避免高频事件导致多次 API 请求；列表失效分 `sessions` / `workspaceViews`（workspaces / workspaceSessions / recentSessions 三个 key）等 scope 批量执行
 - `workspace-removed` 后名下会话已被 daemon 解绑进「最近」，与 `session-*` 共用 `workspaceViews` 批失效
 - **sessions 单一数据源**：`useWorkspaceSessions` / `useRecentSessions` 的 queryFn 把分页会话 upsert 进全局 sessions 缓存（`mergeSessions`），列表只持 sessionIds——列表数据永远是全局缓存的视图而非独立副本
+
+### 通知与权限引导
+
+- `SSEProvider` 分派前后台通知：前台审批进入审批信箱，卡片有 `requestId` 时只认 `session.agentState.requests` 中的原请求；原请求消失便收起。普通完成提醒由 `App` 注入的 `useReadyNotification` 展示。审批在顶栏下、完成在底部，分开堆叠。系统通知和降级路径仍由 SSE 层处理。
+- 点击前台通知跳转时，若移动菜单仍在场，等其离场后再执行；切到桌面而直接卸载菜单时，当场结算已登记的导航，不等离场回调。
+- `ChatContainer` 发现已成功完成的非空回合后，`NotificationPermissionGate` 才可在输入区上方提示。浏览器权限仍为 `default` 且未跳过时才显示，用户点按后才发起授权；关闭浏览器提示不等于主动跳过，仍可重试。引导不查询 daemon 的订阅状态；通知设置页仍读取订阅状态。
+
+### 阅读与审查状态
+
+- 切换会话时保存可见消息锚点、视口相对偏移以及已加载的最旧历史游标。锚点被数据窗口裁掉时，返回后沿分页游标补回连续历史再定位；锚点消失或补拉无进展、超过 32 页或等待 5 秒时，退回最新消息。
+- 审查的「上一轮」只恢复同一封口轮次的展开状态。总览返回实际 `turnIndex` 后才读取该轮文件；不同轮次即使修改同一路径也不继承展开状态。
 
 ### 消息渲染管线
 

@@ -23,7 +23,6 @@ import { queryKeys } from '@/core/lib/queryKeys'
 import { useTranslation } from 'react-i18next'
 import { useNotify } from '@/core/data/hooks/useNotify'
 import { useMobiApi } from '@/core/data/api/client'
-import { App } from 'antd'
 import { resetPermissionPrompt } from '@/core/notifications/permissionPrompt'
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import type { Session, SyncEvent, DecryptedMessage, UserContentBlock } from '@mobi/shared'
@@ -253,16 +252,18 @@ type PendingInvalidations = {
     sessionIds: Set<string>
 }
 
+export type ReadyNotification = { key: string; title: string; body: string; url: string }
+
 /**
  * SSE Provider：全局管理唯一的 SSE 连接
  * 负责连接生命周期、事件处理和缓存更新
  */
-export function SSEProvider({ children, navigateAfterMenu }: {
+export function SSEProvider({ children, onReadyNotification }: {
     children: ReactNode
-    navigateAfterMenu?: (go: () => void) => void
+    onReadyNotification?: (notification: ReadyNotification) => void
 }) {
-    const navigateAfterMenuRef = useRef(navigateAfterMenu)
-    navigateAfterMenuRef.current = navigateAfterMenu
+    const onReadyNotificationRef = useRef(onReadyNotification)
+    onReadyNotificationRef.current = onReadyNotification
     const { authenticated, logout } = useAuthStore()
     const queryClient = useQueryClient()
     const clientRef = useRef<SSEClient | null>(null)
@@ -279,9 +280,6 @@ export function SSEProvider({ children, navigateAfterMenu }: {
     apiRef.current = api
     const queryClientRef = useRef(queryClient)
     queryClientRef.current = queryClient
-    const { notification } = App.useApp()
-    const notificationRef = useRef(notification)
-    notificationRef.current = notification
     const markUnread = useNotificationBadgeStore((s) => s.markUnread)
     const markUnreadRef = useRef(markUnread)
     markUnreadRef.current = markUnread
@@ -566,40 +564,19 @@ export function SSEProvider({ children, navigateAfterMenu }: {
                 // 后台系统通知用固定 tag 聚合(见 system-notification 分支),避免堆积触发 Chrome 反垃圾
                 const notifyKey = `${kind}-${sessionId}-${++toastSeq}`
 
-                // 普通完成提醒不抢读屏播报；独立成组，避开头部导航和审批通知。
-                const showReadyToast = () => notificationRef.current.info({
-                    key: notifyKey,
-                    title,
-                    description: body,
-                    duration: 6,
-                    role: 'status',
-                    className: 'mobi-ready-notice',
-                    placement: 'top',
-                    onClick: () => {
-                        const openSession = () => {
-                            notificationRef.current.destroy(notifyKey)
-                            void navigateRef.current({ to: url })
-                        }
-                        // 与审批共用「菜单离场 → 路由」交接；重开菜单取消时保留提醒。
-                        if (navigateAfterMenuRef.current) navigateAfterMenuRef.current(openSession)
-                        else openSession()
-                    },
-                })
-                // 审批类通知交给 ApprovalNotificationHost：卡片里就地渲染审批 UI，
-                // 用户不必先跳进会话。请求本体仍从 session.agentState.requests 读取，
-                // 这里只投递「指向哪条请求」的信箱条目（core 不引 features，见 store 注释）
-                const enqueueApprovalNotification = () => useApprovalNotificationStore.getState().push({
-                    key: notifyKey,
-                    sessionId,
-                    requestId: requestId ?? null,
-                    title,
-                    body,
-                    url,
-                })
-                /** 前台展示形态的唯一分派点：审批类弹可操作卡片，其余纯文本 toast */
                 const presentToast = () => {
-                    if (kind === 'permission') enqueueApprovalNotification()
-                    else showReadyToast()
+                    if (kind === 'permission') {
+                        // 请求本体仍由卡片从 session.agentState.requests 读取。
+                        useApprovalNotificationStore.getState().push({
+                            key: notifyKey,
+                            sessionId,
+                            requestId: requestId ?? null,
+                            body,
+                            url,
+                        })
+                    } else {
+                        onReadyNotificationRef.current?.({ key: notifyKey, title, body, url })
+                    }
                 }
 
                 if (action === 'system-notification') {
@@ -656,8 +633,7 @@ export function SSEProvider({ children, navigateAfterMenu }: {
     useEffect(() => {
         if (!authenticated) {
             clearAllBadgesRef.current()
-            // 重置 permission/subscribed/error + 引导 flag:SPA 内 logout→login 不刷新页面,
-            // 不重置则新用户继承上一用户状态/不再获得首次引导
+            // 清理换号后的运行态；持久化的站点级引导选择不随登出撤销。
             useNotificationStore.getState().reset()
             resetPermissionPrompt()
             // 清空状态反馈基线，避免换号继承上一用户会话快照造成误响/漏响

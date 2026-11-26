@@ -30,7 +30,6 @@ export type ApprovalNotificationItem = {
     sessionId: string
     /** 触发本次通知的审批请求 id；老 daemon / 非审批链路缺省时为 null，卡片回退到首条待审批 */
     requestId: string | null
-    title: string
     body: string
     url: string
 }

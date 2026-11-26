@@ -140,7 +140,7 @@ sequenceDiagram
 
 **触发**：SDK 调用 Bash、Edit、Write 等需要授权的工具。
 
-**Web UI**：`PermissionFooter` — 提供 Allow（本次）、Allow for Session（本会话）、Allow All Edits、Deny 按钮，另有「带原因拒绝」入口（展开 textarea 输入原因，走 `denyWithFeedback` 带 reason；对齐 Claude Code CLI 的 reject-with-feedback）。
+**Web UI**：`PermissionFooter` — 提供「允许本次」、按 SDK 建议展示的授权范围和拒绝操作。文件编辑类工具的主操作「允许本次」不传权限模式；只有在次级入口明确选择「自动接受文件编辑」才传 `mode: 'acceptEdits'`。另有「带原因拒绝」入口（展开 textarea 输入原因，走 `denyWithFeedback` 带 reason；对齐 Claude Code CLI 的 reject-with-feedback）。
 
 **SDK 0.3.268 审批 hint**（cli `handleToolCall` 透传到 `sdkHints`，web 据此调整弹窗形态）：
 - `suppressAlwaysAllowRule: true` → 隐藏全部持久档（suggestion 档 / fallback 字面档 / Edit「全部允许」），只留「允许本次」+ 拒绝——该规则会超出本 ask 的授权范围

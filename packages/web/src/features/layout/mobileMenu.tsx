@@ -84,14 +84,6 @@ export function MobileMenuDrawer() {
     const takeMenuNavigation = useUiStore((s) => s.takeMenuNavigation)
     const setMenuSheetPresent = useUiStore((s) => s.setMenuSheetPresent)
 
-    // sheet 在场标记：开后置真；关闭时**不清**——滑出动画期间 sheet 仍在场，收尾归 onExited。
-    // 它决定「登记导航时还有没有离场事件可等」（见 requestMenuNavigation）
-    useEffect(() => {
-        if (mobileMenuOpen) setMenuSheetPresent(true)
-    }, [mobileMenuOpen, setMenuSheetPresent])
-    // 布局卸载（如切到桌面宽度）时不留「在场」假象：否则下一次导航会干等一个永不触发的离场
-    useEffect(() => () => setMenuSheetPresent(false), [setMenuSheetPresent])
-
     /** 抽屉完全离场（组件保证已从 DOM 移除、那一帧也已画出去）：此刻才提交路由。
      *  目标会话页的首次渲染是主线程长任务（真机实测数秒），抢在它前面导航会把还在滑出的
      *  抽屉冻在半空（见 useMenuNavigate 的模块注释）。帧对齐与兜底由 BottomSheet 兑现，
@@ -99,6 +91,23 @@ export function MobileMenuDrawer() {
     const handleExited = useCallback(() => {
         setMenuSheetPresent(false)
         takeMenuNavigation()?.()
+    }, [setMenuSheetPresent, takeMenuNavigation])
+
+    useEffect(() => {
+        if (!isMobile) {
+            // 切到桌面直接卸载 sheet，不会触发 onExited；此时已没有动画要等。
+            if (mobileMenuOpen) setMobileMenuOpen(false)
+            handleExited()
+        } else if (mobileMenuOpen) {
+            // 滑出期间仍在场，正常关闭由 onExited 收尾。
+            setMenuSheetPresent(true)
+        }
+    }, [isMobile, mobileMenuOpen, setMobileMenuOpen, setMenuSheetPresent, handleExited])
+
+    useEffect(() => () => {
+        // 整个导航宿主卸载（例如登出）时不再提交旧导航。
+        setMenuSheetPresent(false)
+        takeMenuNavigation()
     }, [setMenuSheetPresent, takeMenuNavigation])
 
     // 关闭菜单

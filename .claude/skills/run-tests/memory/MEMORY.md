@@ -60,6 +60,8 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [文件树动效验证](file-tree-motion-verify.md) — 停靠树开关 / switcher 弹簧（含 hover 圆点盖图标的坑）/ 选中与悬停滑移 rect 采样；持引用与 inset 宽度两坑
 - [列表滑移底色验证](list-glide-verify.md) — 侧栏会话列表造多行（Store 种会话）/ hover 与选中两层 GlidingHighlight 的 top 弹簧采样 / 复用件 GlideLayer+useGlideHighlight 的覆盖范围（导航/移动端/antd 树/选项列表）/ pointerleave 合成事件测不出
 - [Bubble 布局类验证](bubble-layout-classes-verify.md) — 去 `.ant-bubble :has()` 后的显式类回归：工具气泡 80% 最小宽 / 事件对齐 / spacer 44 / artifact 与 turn-diff 全宽；一次 prompt 造齐四场景
+- [用户气泡 content 宽度](bubble-user-content-width.md) — header 附件层拉宽 body 致短文字右侧空白（无 min-width）；修复=BUBBLE_ROLES.user.styles.content.alignSelf:flex-end；纯文本复现不了须带附件层；running 时 composer 提交不可靠改走 API（2026-11-23）
+- [viz fragment 自动升档](viz-fragment-autoupgrade.md) — viz 产物离开气泡 inline 即裸渲染（inspector/直开样式全丢）；修复=daemon serve-file 按内容 validateVizFragment 自动升档；mock 素材须区分完整文档/裸 fragment（'hello' 本身就是 fragment）（2026-11-23）
 - [Map 组件验证](map-verify.md) — 高德三档：设置页 Tag/落盘、无 key 降级 URI 链接、静态图代理假 key 502→fallback 端到端、交互档需真 key 不伪造
 - [openui 档位验证](openui-profile-verify.md) — 名录/签名分层对比探针脚本 / regenerate 免重启 / transcript 三层结构与 skill 示例 fence 坑
 - [治理 E2E](governance-e2e.md) — Governor/warm-on-open 真机 recipe：cap=8、pause 态只能逐出造（dormant=stop）、SSE+snapshot-resync 触发 warm、日志双写点坑（daemonLogger→daemon.log / console→pid 文件）、spawn 直登无心跳
@@ -86,3 +88,4 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [Sender @ 文件引用验证](composer-file-mention-verify.md) — 目录下钻 / 点路径正文逐字删 / 原样 wire / 与消息比字体和下划线，浅色反色气泡不比 RGB（2026-11-18）
 - [mermaid 渲染验证](mermaid-render-verify.md) — seed mermaid fence 消息 + naturalWidth/父链宽双探针 / 2026-11-20 双 bug 已修：裸 br XML 非法 + width=100% 气泡塌 0（2026-11-20）
 - [浮层 mask 统一走查](mask-unify-verify.md) — mask.css 单源+六类浮层入口探针 / **antd css-injs 两级类 (0,2,0) 压不住裸 html 前缀，必须容器前缀 (0,2,1)** / ClearStateButton Drawer 仅移动端 / dormant seed 发消息复活成 spawn 新行 / 真实上传 user 消息 wire 是 blocks 直出非 CLI raw（2026-11-22）
+- [MCP 管理页验证](mcp-page-verify.md) — 假 needs-auth server 造法（自包含 OAuth 拓扑+/register 500）/ D→C 降级链路探针 / needs-auth vs failed 判定差异 / 行动作钮在展开详情区（兄弟节点）（2026-11-23）

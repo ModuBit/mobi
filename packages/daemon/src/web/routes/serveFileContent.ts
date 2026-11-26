@@ -17,7 +17,7 @@
 import type { Context } from 'hono'
 import { stream } from 'hono/streaming'
 import { basename } from 'node:path'
-import { RPC_BINARY_CHUNK_SIZE } from '@mobi/shared'
+import { RPC_BINARY_CHUNK_SIZE, VIZ_FRAGMENT_MAX_BYTES } from '@mobi/shared'
 import type { ReadFileMetaResponse, RpcReadFileRangeResponse } from '@mobi/shared/fileMeta'
 import { daemonLogger } from '../../logger'
 
@@ -70,6 +70,8 @@ interface ServeOptions {
     download?: boolean
     /** 额外响应头（serve-file 用于追加 x-content-type-options: nosniff） */
     extraHeaders?: Record<string, string>
+    /** 只对完整、非下载的 HTML 请求尝试组装；校验未命中则原样返回同一份字节。 */
+    renderSmallHtml?: (bytes: Uint8Array) => Response | undefined
 }
 
 /**
@@ -104,7 +106,18 @@ export async function serveFileContent(
     }
     const { mime, size, etag } = meta.meta
 
-    // 协商缓存：etag 命中直接返回空体
+    const rangeHeader = c.req.header('range')
+    let buffered: Uint8Array | undefined
+    if (opts.renderSmallHtml && !opts.download && rangeHeader === undefined && mime === 'text/html' && size > 0 && size <= VIZ_FRAGMENT_MAX_BYTES) {
+        const range = await reader.readFileRange(absPath, 0, size)
+        if (range.success && range.chunk?.byteLength === size) {
+            const rendered = opts.renderSmallHtml(range.chunk)
+            if (rendered) return rendered
+            buffered = range.chunk
+        }
+    }
+
+    // 原始文件的 ETag 不能为组装后文档返回 304。
     if (c.req.header('if-none-match') === etag) {
         return new Response(null, { status: 304, headers: { etag } })
     }
@@ -116,7 +129,6 @@ export async function serveFileContent(
     let start = 0
     let end = size - 1
     let isRange = false
-    const rangeHeader = c.req.header('range')
     if (rangeHeader) {
         const m = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader)
         const firstPos = m?.[1]
@@ -184,6 +196,10 @@ export async function serveFileContent(
     // 背压失效——靠循环内 s.aborted/s.closed 检查兜底，避免空转把剩余文件全量拉进内存丢弃。
     const CHUNK = RPC_BINARY_CHUNK_SIZE
     return stream(c, async (s) => {
+        if (buffered) {
+            await s.write(buffered)
+            return
+        }
         let offset = start
         while (offset <= end) {
             // 客户端断开（abort/close）及时停止

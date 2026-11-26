@@ -189,10 +189,13 @@ export interface ChatViewportOptions {
     /** 结算窗口结束：消费方可重新判定是否继续加载（模块不承载加载策略） */
     onSettled?: () => void
     initiallyReading?: boolean
+    /** DOM 若只包含旧窗口，窗口底部不能恢复对最新消息的跟随。 */
+    isLatestWindow?: () => boolean
 }
 
 export function useChatViewport(enabled: boolean, options: ChatViewportOptions = {}): ChatViewport {
-    const { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing } = useStickToBottom(enabled, !options.initiallyReading)
+    const { isLatestWindow } = options
+    const { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing } = useStickToBottom(enabled, !options.initiallyReading, isLatestWindow)
     // following 同步到 ref：RO 分派回调读最新值，不重建 observer
     const followingRef = useRef(following)
     followingRef.current = following
@@ -223,13 +226,14 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
     const readPosition = useCallback((): ChatReadingPosition | null | undefined => {
         const scroller = scrollerElRef.current
         if (!scroller || scroller.clientHeight === 0) return undefined
-        if (followingRef.current || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1) return null
+        if (isLatestWindow?.() !== false
+            && (followingRef.current || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1)) return null
         const boxTop = scroller.getBoundingClientRect().top
         const anchors = captureAnchors(scroller).anchors
             .filter(({ key }) => !key.startsWith('__'))
             .map(({ key, top }) => ({ key, offset: top - boxTop }))
         return anchors.length > 0 ? anchors : undefined
-    }, [])
+    }, [isLatestWindow])
 
     const restorePosition = useCallback((position: ChatReadingPosition): boolean => {
         const scroller = scrollerElRef.current

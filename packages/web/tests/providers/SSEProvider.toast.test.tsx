@@ -89,12 +89,12 @@ import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
 import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
 import { useUiStore } from '@/core/data/stores/uiStore'
-import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
+import { useReadyNotification } from '@/features/layout/useReadyNotification'
 import { SSEProvider } from '@/core/providers/SSEProvider'
 
-function ProviderWithMenuNavigation({ children }: { children: React.ReactNode }) {
-    const navigateAfterMenu = useMenuNavigate()
-    return <SSEProvider navigateAfterMenu={navigateAfterMenu}>{children}</SSEProvider>
+function ProviderWithNotifications({ children }: { children: React.ReactNode }) {
+    const onReadyNotification = useReadyNotification()
+    return <SSEProvider onReadyNotification={onReadyNotification}>{children}</SSEProvider>
 }
 
 async function renderProvider() {
@@ -103,7 +103,7 @@ async function renderProvider() {
         <QueryClientProvider client={qc}>
             <ConfigProvider>
                 <AntdApp>
-                    <ProviderWithMenuNavigation><div /></ProviderWithMenuNavigation>
+                    <ProviderWithNotifications><div /></ProviderWithNotifications>
                 </AntdApp>
             </ConfigProvider>
         </QueryClientProvider>
@@ -156,7 +156,7 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
     it('普通完成提醒独立成组，以非打断式状态播报', async () => {
         await renderProvider()
         sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
-        expect(notifyInfoSpy).toHaveBeenCalledWith(expect.objectContaining({ role: 'status', placement: 'top' }))
+        expect(notifyInfoSpy).toHaveBeenCalledWith(expect.objectContaining({ role: 'status', placement: 'bottom' }))
     })
 
     it('移动菜单仍在场时，点击完成提醒先离场，再移除提醒并进入目标会话', async () => {

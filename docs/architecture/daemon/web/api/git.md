@@ -109,6 +109,10 @@ GET /api/sessions/:id/directory?path=src
 }
 ```
 
+### 审查上一轮
+
+`GET /api/sessions/:id/git-review/overview` 返回审查总览。若已有封口归档，`turnIndex` 是 `scopes.turn` 所对应的实际轮次；未有封口归档则省略。前端以该轮次隔离展开状态，后续文件清单、patch、全文查询均沿用已有的显式 `turnIndex` 参数。滚动归档只保留最新轮；若在两次请求之间换轮，旧轮次请求不会转而读取新轮次。
+
 ## 流程
 
 ```mermaid

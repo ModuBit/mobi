@@ -47,7 +47,6 @@ const ITEM = {
     key: 'permission-s1-1',
     sessionId: 's1',
     requestId: 'r1',
-    title: 'Permission Request',
     body: 'Demo (Bash)',
     url: '/sessions/s1',
 }
@@ -76,17 +75,26 @@ describe('ApprovalNotificationHost', () => {
         cleanup()
     })
 
-    it('信箱新增审批条目 → 弹出常驻通知（duration 0，跳转按钮在标题行）', async () => {
-        renderHost()
+    it.each([false, true])('在双端使用审批顶部组（宽屏匹配=%s），常驻且保留会话跳转入口', (wide) => {
+        const defaultMatchMedia = window.matchMedia
+        const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+            ...defaultMatchMedia(query),
+            matches: wide && query === '(min-width: 768px)',
+        }))
+        try {
+            renderHost()
+            act(() => useApprovalNotificationStore.getState().push(ITEM))
 
-        act(() => useApprovalNotificationStore.getState().push(ITEM))
-
-        expect(notifyOpenSpy).toHaveBeenCalledTimes(1)
-        const call = notifyOpenSpy.mock.calls[0][0]
-        expect(call.key).toBe(ITEM.key)
-        expect(call.duration).toBe(0)
-        expect(call.title).toBeTruthy()
-        expect(call.description).toBeTruthy()
+            expect(notifyOpenSpy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+                key: ITEM.key,
+                duration: 0,
+                placement: 'top',
+                title: expect.anything(),
+                description: expect.anything(),
+            }))
+        } finally {
+            matchMedia.mockRestore()
+        }
     })
 
     it('条目被移除（处理完 / 登出）→ 收起对应通知', async () => {

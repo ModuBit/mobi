@@ -325,7 +325,8 @@ export function SkillDetailSheet({ skill, pluginSkill, scope, open, onClose, onT
                                     : t('settings.skills.deleteConfirmUntracked')}
                                 // 内层确认钮与外层 label 同词（卸载）：外「卸载」内「删除」读起来像两个动作
                                 confirmLabel={t('settings.skills.detail.delete')}
-                                pendingLabel={t('common.loading')}
+                                // 等待态文案跟随动作（与「更新中…」同理）：卸载进行中读「卸载中…」，不是通用「加载中」
+                                pendingLabel={t('settings.skills.detail.deleting')}
                                 /* 三操作互斥：启停/更新执行中禁入口（自身 pending 由 morph 内管） */
                                 disabled={toggling || updating}
                                 onConfirm={onDelete}

@@ -1,5 +1,5 @@
 ---
-last_verified: 2026-11-24
+last_verified: 2026-11-25
 ---
 
 # Skills 管理页验证（skill-mgmt 票 08 + 详情 sheet 迭代）
@@ -52,7 +52,8 @@ UI 侧：`[data-skill-name="x"] [role="switch"]` 点击后断言 aria-checked + 
 - 头部：名 + 描述 + 开关；`when_to_use` 等元数据行「有才显示」（e2e-meta 富字段 vs e2e-alpha 裸字段对照）
 - 正文：SKILL.md 全量 Markdown（sheet 本体滚动，无限高内滚）
 - 卸载：ConfirmMorph **就地确认两击**（armed → 删除钮），**不是 modal.confirm**；6s confirmTimeout，工具调用往返超时会让 armed 回 idle——一气呵成单脚本内两击。生产无 data-testid，按文本定位（卸载 → 「将直接删除…」armed prompt → data-autofocus 删除钮）
-- 三层断言：DOM 行消失 + API 列表不含 + 磁盘目录消失
+- 三层断言：DOM 行消失 + 该工作区 API 列表不含 + Claude Code 条目消失。
+- **跨 agent 卸载隔离**：只在隔离工作区造样本；让 `.claude/skills/<name>` 和 `.cursor/skills/<name>` 同时链接到 `.agents/skills/<name>`，并在项目的 `skills-lock.json` 登记。选该工作区后两次点「卸载」；断言只移除了 Claude Code 链接（用 `lstat` 或 `test -L`，不能只靠 `exists`），Cursor 链接仍能读同一个 `SKILL.md`，lock 的 SHA-256 前后相同。
 
 ## 安装/更新（真实 npx skills）
 

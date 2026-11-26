@@ -50,7 +50,6 @@ const ITEM = {
     key: 'permission-s1-1',
     sessionId: 's1',
     requestId: 'r1',
-    title: 'Permission Request',
     body: 'Demo (Bash)',
     url: '/sessions/s1',
 }
@@ -89,12 +88,39 @@ describe('ApprovalNotificationCard', () => {
         expect(screen.getByTestId('permission-footer')).toBeInTheDocument()
     })
 
-    it('请求已在别处处理（session 已加载但请求不在）→ 自动收起通知', () => {
-        sessionState.data = sessionWith({})
+    it('指定请求处理完后收起；即使同一会话还有待批请求，也不展示另一条', () => {
+        const r1 = { tool: 'Bash', arguments: { command: 'ls' } }
+        const r2 = { tool: 'AskUserQuestion', arguments: { questions: [] } }
+        sessionState.data = sessionWith({ r2, r1 })
         const onResolved = vi.fn()
-        render(<ApprovalNotificationCard item={ITEM} onResolved={onResolved} onOpen={vi.fn()} />)
+        const onOpen = vi.fn()
+        const { rerender } = render(<ApprovalNotificationCard item={ITEM} onResolved={onResolved} onOpen={onOpen} />)
 
-        expect(onResolved).toHaveBeenCalled()
+        expect(screen.getByTestId('permission-footer')).toBeInTheDocument()
+        expect(screen.queryByTestId('ask-footer')).not.toBeInTheDocument()
+        expect(onResolved).not.toHaveBeenCalled()
+
+        sessionState.data = sessionWith({ r2 })
+        rerender(<ApprovalNotificationCard item={ITEM} onResolved={onResolved} onOpen={onOpen} />)
+
+        expect(screen.queryByTestId('ask-footer')).not.toBeInTheDocument()
+        expect(onResolved).toHaveBeenCalledTimes(1)
+    })
+
+    it('无会话缓存时保留通知和跳转入口，详情到达后才显示确切的审批', () => {
+        const onResolved = vi.fn()
+        const onOpen = vi.fn()
+        const { rerender } = render(<ApprovalNotificationCard item={ITEM} onResolved={onResolved} onOpen={onOpen} />)
+
+        expect(onResolved).not.toHaveBeenCalled()
+        expect(screen.queryByTestId('permission-footer')).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'notification.openSession' })).toBeInTheDocument()
+
+        sessionState.data = sessionWith({ r1: { tool: 'Bash', arguments: { command: 'ls' } } })
+        rerender(<ApprovalNotificationCard item={ITEM} onResolved={onResolved} onOpen={onOpen} />)
+
+        expect(screen.getByTestId('permission-footer')).toBeInTheDocument()
+        expect(onResolved).not.toHaveBeenCalled()
     })
 
     it('elicitation（与会话上下文强绑定）→ 不在通知里重造表单，指引进会话', () => {

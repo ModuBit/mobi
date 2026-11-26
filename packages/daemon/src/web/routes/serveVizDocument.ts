@@ -47,6 +47,16 @@ function vizResponse(body: string, status: 200 | 422 = 200): Response {
     })
 }
 
+function renderVizFragment(fragment: string, absPath: string): Response {
+    return vizResponse(assembleVizDocument(fragment, basename(absPath, '.html')))
+}
+
+/** 自动升档只处理有效片段，完整文档继续使用普通文件响应。 */
+export function tryRenderVizFragment(bytes: Uint8Array, absPath: string): Response | undefined {
+    const fragment = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+    return validateVizFragment(fragment, bytes.byteLength).ok ? renderVizFragment(fragment, absPath) : undefined
+}
+
 export async function serveVizDocument(c: Context, reader: FileContentReader, absPath: string): Promise<Response> {
     const meta = await reader.readFileMeta(absPath)
     if (!meta.success) {
@@ -76,5 +86,5 @@ export async function serveVizDocument(c: Context, reader: FileContentReader, ab
         return vizResponse(vizFragmentErrorDocument(fullValidation.error), 422)
     }
 
-    return vizResponse(assembleVizDocument(fragment, basename(absPath, '.html')))
+    return renderVizFragment(fragment, absPath)
 }

@@ -308,8 +308,8 @@ export function createMobiApi() {
 
         // Messages
         messages: {
-            list: (sessionId: string, params?: { beforeSeq?: number; limit?: number }) =>
-                client.get<MessagesResponse>(`/api/sessions/${sessionId}/messages`, { params }),
+            list: (sessionId: string, params?: { beforeSeq?: number; limit?: number }, opts?: { signal?: AbortSignal }) =>
+                client.get<MessagesResponse>(`/api/sessions/${sessionId}/messages`, { params, signal: opts?.signal }),
             // content 三形态（string / 单 block / block 数组），daemon 端统一走 UserMessageContentSchema；
             // sentFrom = UI 回灌来源（shared UiMessageOrigin 单一来源，票 03/06），缺省由
             // daemon 归 'webapp'——开放字符串会让客户端可伪造 'cli'，破坏跨会话判定借道；

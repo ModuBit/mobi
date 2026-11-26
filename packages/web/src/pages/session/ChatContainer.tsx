@@ -39,8 +39,7 @@ import { QUOTE_FLASH_CLASS, QUOTE_FLASH_MS, QUOTE_FRAGMENT_HIGHLIGHT, locateQuot
 import { copyTextToClipboard } from '@/core/utils/clipboard'
 import { reduceChatBlocks, normalizeDecryptedMessage, reconcileChatBlocks, type ChatBlock, type ChatBlocksById } from '@/domain/chat'
 import { buildChatBubbleItems } from '@/features/chat/buildBubbleItems'
-import { BubbleListChat, type BubbleListChatHandle, type ChatBubbleItem } from '@/features/chat/BubbleListChat'
-import type { ChatReadingPosition } from '@/features/chat/useChatViewport'
+import { BubbleListChat, type BubbleListChatHandle, type ChatBubbleItem, type SavedChatReadingPosition } from '@/features/chat/BubbleListChat'
 import { reconcileBubbleItems, type BubbleItemsCache } from '@/features/chat/reconcileBubbleItems'
 import { filterBlocksForPagination } from '@/features/chat/filterBlocksForPagination'
 import { NotificationPermissionGate } from '@/features/layout/NotificationPermissionGate'
@@ -85,7 +84,7 @@ import { useForegroundTasksStore } from '@/core/data/stores/foregroundTasksStore
 import { useBackgroundTasksStore, useBackgroundTasks } from '@/core/data/stores/backgroundTasksStore'
 import { useRewindStore, useRewindProgress, useRewindCompletion } from '@/core/data/stores/rewindStore'
 import { useComposerBackfillStore, useComposerBackfillRequest } from '@/core/data/stores/composerBackfillStore'
-import { reconcileLatestMessages, setHistoryReading } from '@/core/data/stores/messageWindowStore'
+import { getMessageWindowState, reconcileLatestMessages, setHistoryReading } from '@/core/data/stores/messageWindowStore'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { useChatBlocksByIdStore } from '@/core/data/stores/chatBlocksByIdStore'
 import { useTeamAgentsStore } from '@/core/data/stores/teamAgentsStore'
@@ -235,14 +234,15 @@ const chatScrollStyles = css`
 /** 聊天内容区最大宽度：超宽屏时限宽居中，避免用户/AI 气泡分列两端过于割裂；小屏自动 100% */
 export const CHAT_MAX_WIDTH = 1200
 
-/** 页面内切换保留最近的阅读现场；只记消息锚点，不跨设备或浏览器标签同步。 */
+/** 页面内切换保留最近的阅读现场；不跨设备或浏览器标签同步。 */
 const MAX_SAVED_READING_POSITIONS = 32
-const sessionReadingPositions = new Map<string, ChatReadingPosition>()
+const sessionReadingPositions = new Map<string, SavedChatReadingPosition>()
 
-function saveSessionReadingPosition(sessionId: string, position: ChatReadingPosition | null): void {
+function saveSessionReadingPosition(sessionId: string, anchors: SavedChatReadingPosition['anchors'] | null): void {
     sessionReadingPositions.delete(sessionId)
-    if (!position) return
-    sessionReadingPositions.set(sessionId, position)
+    if (!anchors) return
+    // 离场裁剪前记录数据窗口曾覆盖到哪儿。气泡可能合并/拆分，key 不是服务端分页游标。
+    sessionReadingPositions.set(sessionId, { anchors, oldestSeq: getMessageWindowState(sessionId).oldestSeq })
     if (sessionReadingPositions.size > MAX_SAVED_READING_POSITIONS) {
         const oldest = sessionReadingPositions.keys().next().value
         if (oldest !== undefined) sessionReadingPositions.delete(oldest)
@@ -301,6 +301,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         fetchNextPage,
         hasNextPage,
         isFetchingNextPage,
+        oldestSeq,
     } = useMessages(sessionId)
     const { data: session } = useSession(sessionId)
     const sendMutation = useSendMessage(sessionId, session?.running ?? false)
@@ -309,8 +310,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // 错误卡片的「切换模型」需要备选清单（与 composer 同源：SDK init 上报，缺省用内置回退表）
     const { data: errorSdkMetadata } = useSDKMetadata(sessionId)
     const chatListRef = useRef<BubbleListChatHandle>(null)
-    const rememberReadingPosition = useCallback((position: ChatReadingPosition | null) => {
-        saveSessionReadingPosition(sessionId, position)
+    const rememberReadingPosition = useCallback((anchors: SavedChatReadingPosition['anchors'] | null) => {
+        saveSessionReadingPosition(sessionId, anchors)
     }, [sessionId])
     const [showScrollBottom, setShowScrollBottom] = useState(false)
     // ── 画板（气泡 sketch 图重编辑入口，spec D3/D4）──
@@ -415,7 +416,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         return { ...raw, blocks, byId }
     }, [messages, session?.agentState])
 
-    const hasCompletedReply = useMemo(() => rawBlocks.some(block => {
+    const hasCompletedReply = useCallback(() => rawBlocks.some(block => {
         if (block.kind !== 'agent-event' || block.event.type !== 'turn-result' || block.event.error) return false
         const { numTurns } = block.event
         return typeof numTurns === 'number' && numTurns > 0
@@ -1688,11 +1689,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                         items={bubbleItems}
                         hasNextPage={hasNextPage}
                         isFetchingNextPage={isFetchingNextPage}
-                        onLoadMore={() => {
-                            // hasNextPage / isFetchingNextPage 双防御：BubbleListChat 内部已按 ref 检查，
-                            // 此处再短路避免无意义的下一页查找 promise + 通知
-                            if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
-                        }}
+                        oldestSeq={oldestSeq}
+                        onLoadMore={fetchNextPage}
                         onReadingChange={handleReadingChange}
                         initialPosition={sessionReadingPositions.get(sessionId)}
                         onLeavePosition={rememberReadingPosition}
@@ -1807,7 +1805,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         {/* composer stacking（z 102）高于画板浮层（z 101）：开合为滑沉消隐（不发生
             穿越位移），z 序只为维持 stacking 阶梯（见 sketchLayout）；全屏形态浮层升 103 */}
         <div style={{ position: 'relative', zIndex: SKETCH_Z_COMPOSER }}>
-            <NotificationPermissionGate eligible={hasFetchedLatest && hasCompletedReply} />
+            <NotificationPermissionGate messagesReady={hasFetchedLatest} hasCompletedReply={hasCompletedReply} />
             <ChatComposer
                 ref={composerHandleRef}
                 onQuoteLocate={handleQuoteLocate}

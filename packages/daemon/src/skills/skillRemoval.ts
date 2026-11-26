@@ -14,57 +14,60 @@
  * limitations under the License.
  */
 
-/**
- * untracked skill 的本地删除（不涉及 skills CLI——tracked 路径已全部收敛到
- * skillInventoryClient 的编程 API）。
- *
- * untracked 是 mobi 自管文件：symlink 行只删链接（真身归 CLI 语义或用户自管），
- * 真目录整体删除。删除前二次校验目标确为 skill 根下的直接子项（防 TOCTOU /
- * 路径注入误删；realpath 比对）。
- */
 import { existsSync, lstatSync, realpathSync, rmSync, unlinkSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { SkillInfo } from '@mobi/shared'
 import { daemonLogger } from '../logger'
 import type { SkillScanRoots } from './skillScanner'
 import { scopeView, type SkillScope } from './skillScope'
 
-/** untracked 路径删除结果：refused = 目标校验失败（不动文件系统） */
-export type UntrackedRemoveResult = { ok: true } | { ok: false; error: string }
+type RemovalResult = { ok: true } | { ok: false; status: 409 | 500; error: string }
 
 /**
- * untracked 路径：直接删 agent 目录条目。
- * 目标校验：行携带的 SKILL.md 路径，其父目录必须恰为 skill 根的直接子项——
- * 与扫描器发现的根一致（personal → claudeConfigDir/skills；project → <ws>/.claude/skills），
- * 不一致说明行数据与磁盘已漂移（TOCTOU），拒绝执行。
- * 目录名不要求等于 frontmatter name：CC 不强制该同形约定（dir 名与 name 可不同，
- * 扫描器照常列出且可删），realpath 比对才是防误删的真正边界。
+ * 只卸载扫描命中的 Claude Code 条目，不按 frontmatter 名在各 agent 根内重新寻址。
+ * skills.removeSkills 即使限定 claude-code，未探测到其它 agent 安装时仍会删除
+ * 共享真身和登记；lock 不记录安装归属，所以 tracked/untracked 都只操作本地条目。
  */
-export function removeUntrackedSkill(
-    skill: SkillInfo,
-    roots: SkillScanRoots,
+export function removeClaudeSkill(
+    skill: Pick<SkillInfo, 'path'>,
+    roots: Pick<SkillScanRoots, 'claudeConfigDir' | 'userLockPath'>,
     scope: SkillScope,
-): UntrackedRemoveResult {
-    const expectedRoot = scopeView(roots, scope).skillRoot
-
+): RemovalResult {
+    const root = scopeView(roots, scope).skillRoot
     const dir = dirname(skill.path)
-    // realpath 两侧再比对：防 skill 根自身是链接时的绕过
-    if (!existsSync(dir) || !existsSync(expectedRoot)) {
-        return { ok: false, error: `Skill directory no longer exists: ${dir}` }
-    }
-    if (realpathSync(dirname(dir)) !== realpathSync(expectedRoot)) {
-        return { ok: false, error: `Refusing to delete outside skill root: ${dir}` }
+    if (dirname(dir) !== root) {
+        return { ok: false, status: 409, error: 'Skill is not a direct child of the Claude Code skill root' }
     }
 
-    const stat = lstatSync(dir)
-    if (stat.isSymbolicLink()) {
-        // symlink 行只删链接——中央仓真身归 CLI 语义（tracked）或用户自管
-        unlinkSync(dir)
-    } else if (stat.isDirectory()) {
-        rmSync(dir, { recursive: true, force: true })
-    } else {
-        return { ok: false, error: `Not a skill directory: ${dir}` }
+    try {
+        // 根本身或其配置目录为链接时，无法确认操作只影响 Claude Code。单项链接不受影响。
+        const rootStat = lstatSync(root, { throwIfNoEntry: false })
+        const configStat = lstatSync(dirname(root), { throwIfNoEntry: false })
+        if (rootStat?.isSymbolicLink() || configStat?.isSymbolicLink()) {
+            return { ok: false, status: 409, error: 'Cannot uninstall from a symlinked Claude Code skill root' }
+        }
+
+        // 全局配置可直接设到 .agents，项目共享仓也可能反向链接到 .claude/skills。
+        // 比较实际根目录，避免把同一目录误认成两份独立安装。
+        const sharedRoot = scope.kind === 'global'
+            ? join(dirname(roots.userLockPath), 'skills')
+            : join(scope.path, '.agents', 'skills')
+        if (existsSync(sharedRoot) && realpathSync(sharedRoot) === realpathSync(root)) {
+            return { ok: false, status: 409, error: 'Cannot uninstall from the shared agent skill root' }
+        }
+
+        const stat = lstatSync(dir, { throwIfNoEntry: false })
+        if (stat?.isSymbolicLink()) {
+            unlinkSync(dir)
+        } else if (stat?.isDirectory()) {
+            rmSync(dir, { recursive: true })
+        } else {
+            return { ok: false, status: 409, error: 'Skill directory no longer exists' }
+        }
+        daemonLogger.info(`[skills] Claude Code 卸载：${dir}`)
+        return { ok: true }
+    } catch (error) {
+        daemonLogger.warn(`[skills] Claude Code 卸载失败（${dir}）：${String(error)}`)
+        return { ok: false, status: 500, error: 'Failed to uninstall the Claude Code skill' }
     }
-    daemonLogger.info(`[skills] untracked 删除：${dir}`)
-    return { ok: true }
 }

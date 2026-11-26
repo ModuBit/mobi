@@ -130,9 +130,9 @@ export function ApprovalNotificationHost({ navigateAfterMenu }: ApprovalNotifica
                 ),
                 // 审批卡片不该自己倒计时消失：处理完（或请求消失）才收
                 duration: 0,
-                // 移动端占满可用宽度并贴顶（右上角浮层在窄屏上会压住内容、也不好够到关闭钮）；
-                // PC 保持 420 的卡片宽度，内容再长由卡片自己限高内滚
-                placement: isMobile ? 'top' : 'topRight',
+                // 双端固定在审批顶部组：移动端居中，桌面端由 CSS 靠右；完成提醒不进这个栈。
+                placement: 'top',
+                className: 'mobi-approval-notice',
                 style: isMobile
                     ? { width: 'calc(100vw - 24px)', padding: `${token.paddingMD}px ${paddingX}px` }
                     : { width: 420, maxWidth: 'calc(100vw - 32px)', padding: `${token.paddingMD}px ${paddingX}px` },

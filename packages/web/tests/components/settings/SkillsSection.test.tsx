@@ -60,12 +60,14 @@ vi.mock('react-i18next', () => ({
 // （自有测试也须关超时才能测）——此处以双击等价件替身，保留「两击确认」行为断言；
 // ConfirmMorph 自身契约由 tests/ui/base/ConfirmMorph.test.tsx 守护
 vi.mock('@/ui/base/interactive/confirm-morph/ConfirmMorph', () => ({
-    ConfirmMorph: function ConfirmMorphStub({ label, prompt, onOpen, onConfirm, disabled }: { label: string; prompt?: unknown; onOpen?: () => Promise<unknown>; onConfirm?: () => unknown; disabled?: boolean }) {
+    ConfirmMorph: function ConfirmMorphStub({ label, prompt, onOpen, onConfirm, disabled, pendingLabel }: { label: string; prompt?: unknown; onOpen?: () => Promise<unknown>; onConfirm?: () => unknown; disabled?: boolean; pendingLabel?: string }) {
         const [armed, setArmed] = useState(false)
         return (
             <button
                 type="button"
                 data-testid="confirm-morph"
+                /* 等待态文案透出：替身不画 pending 面，调用方传了什么词由这里断言 */
+                data-pending-label={pendingLabel}
                 title={typeof prompt === 'string' ? prompt : undefined}
                 disabled={disabled}
                 onClick={() => {
@@ -441,6 +443,14 @@ describe('SkillsSection（票 04：删除——详情 sheet 内 ConfirmMorph 就
         // alpha（personal，deletable）→ sheet 内有 ConfirmMorph
         fireEvent.click(screen.getByText('alpha'))
         await screen.findByText('settings.skills.detail.delete')
+    })
+
+    it('卸载钮等待态文案跟随动作：「卸载中」（不是通用「加载中」）', async () => {
+        setup()
+
+        fireEvent.click(screen.getByText('alpha'))
+        const uninstall = await screen.findByText('settings.skills.detail.delete')
+        expect(uninstall.getAttribute('data-pending-label')).toBe('settings.skills.detail.deleting')
     })
 
     it('untracked 卸载：两击确认后发起删除 + 成功 toast', async () => {

@@ -37,7 +37,7 @@ import { WorkspaceFormModal } from '@/ui/shared/WorkspaceFormModal'
 import { AssignWorkspaceModal } from '@/features/layout/AssignWorkspaceModal'
 import type { Session, Workspace } from '@/core/data/api/types'
 import {
-    Container, SectionTitleRow, SectionTitle, SectionChevron, SectionActionButton,
+    Container, SectionTitleRow, SidebarDisclosure, SectionTitle, SectionChevron, SectionActionButton,
     SessionListWrapper, SessionListInner,
 } from './sidebarWorkspaces.styles'
 import { WorkspaceGroup } from './WorkspaceGroup'
@@ -260,15 +260,13 @@ export function SidebarWorkspaces() {
             {/* 「置顶」分区：跨工作区/游离的置顶会话，三个平级分区之首 */}
             <PinnedGroup {...sharedProps} />
 
-            <SectionTitleRow
-                role="button"
-                aria-expanded={workspacesExpanded}
-                onClick={toggleWorkspacesExpanded}
-            >
-                <SectionChevron $token={token} $expanded={workspacesExpanded}>
-                    <ChevronRight size={12} />
-                </SectionChevron>
-                <SectionTitle $token={token}>{t('nav.workspaces')}</SectionTitle>
+            <SectionTitleRow>
+                <SidebarDisclosure type="button" aria-expanded={workspacesExpanded} onClick={toggleWorkspacesExpanded}>
+                    <SectionChevron $token={token} $expanded={workspacesExpanded}>
+                        <ChevronRight size={12} />
+                    </SectionChevron>
+                    <SectionTitle $token={token}>{t('nav.workspaces')}</SectionTitle>
+                </SidebarDisclosure>
                 <SectionActionButton
                     $token={token}
                     className="section-extra"
@@ -278,7 +276,7 @@ export function SidebarWorkspaces() {
                     <Plus size={12} />
                 </SectionActionButton>
             </SectionTitleRow>
-            <SessionListWrapper $expanded={workspacesExpanded}>
+            <SessionListWrapper $expanded={workspacesExpanded} inert={!workspacesExpanded}>
                 <SessionListInner>
                     {visibleWorkspaces.map(workspace => (
                         <WorkspaceGroup
