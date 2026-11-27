@@ -1,5 +1,10 @@
 {
   "siteTitle": "MOBI | Vibe Coding Anywhere",
+  "openuiTabs": {
+    "label": "Tabs",
+    "left": "Scroll tabs left",
+    "right": "Scroll tabs right"
+  },
   "common": {
     "loading": "Loading...",
     "awaitingConfirm": "Waiting for confirmation",

@@ -18,7 +18,7 @@ import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FC
 import { MentionDirectoryIcon } from '@/ui/shared/MentionDirectoryIcon'
 import type { Config as DOMPurifyConfig } from 'dompurify'
 import { MOBI_URI_SCHEME } from '@mobi/shared'
-import { XMarkdown, type ComponentProps, type XMarkdownProps } from '@ant-design/x-markdown'
+import type { ComponentProps, XMarkdownProps } from '@ant-design/x-markdown'
 import Latex, { containsLatex, ensureKatexLoaded } from '@/ui/base/markdown/latexPlugin'
 import slashCommand from '@/ui/base/markdown/slashCommandPlugin'
 import mention from '@/ui/base/markdown/mentionPlugin'
@@ -27,7 +27,6 @@ import { directiveExtension, mobiXmlExtension } from '@/ui/base/markdown/directi
 import { truncateIncompleteMarkerTails } from '@/domain/chat/directives'
 import { SlashCommandTag } from '@/ui/shared/SlashCommandTag'
 import { MobiDirective } from '@/ui/shared/quoteDirectiveComponents'
-import { isXMarkdownDebugEnabled } from '@/core/lib/xMarkdownDebug'
 import { useStreamingContent } from '@/ui/shared/useStreamingContent'
 import { INCOMPLETE_COMPONENTS } from '@/ui/base/markdown/markdownIncomplete'
 import { ActionLink } from '@/ui/shared/ActionLink'
@@ -37,8 +36,7 @@ import { MermaidDiagram } from '@/ui/base/markdown/MermaidDiagram'
 import { OpenUIBlock } from '@/ui/openui/OpenUIBlock'
 import { parseFenceIndexToken } from '@/ui/openui/fenceIndex'
 import { FootnoteContext, FootnoteRef, FootnoteSources } from '@/ui/base/markdown/footnoteComponents'
-// 必须排在 '@ant-design/x-markdown' 导入之后（同名 keyframes 后定义者胜，见文件内注释）
-import './markdownOverride.css'
+import { MarkdownSurface, markdownCodeLanguage } from './MarkdownSurface'
 
 /** 流式渲染选项类型（从 XMarkdownProps 推断，因 x-markdown 未顶层导出） */
 type StreamingOption = NonNullable<XMarkdownProps['streaming']>
@@ -149,6 +147,21 @@ const ExternalLink: FC<ComponentProps<{ href?: string }>> = (    { href, childre
     )
 }
 
+function isOpenUILanguage(language?: string): boolean {
+    return language === 'openui' || language === 'openui-lang'
+}
+
+/** 交互围栏不是代码容器；移除 pre 这一层，避免内部文档的行内代码继承块代码规则。 */
+const MarkdownPre: FC<ComponentProps> = ({ children, domNode, className, streamStatus, lang, block, class: _parsedClass, style, ...attributes }) => {
+    if ('children' in domNode && domNode.children.some(node =>
+        node.type === 'tag' && node.name === 'code' && node.attribs['data-block'] === 'true' &&
+        isOpenUILanguage(markdownCodeLanguage(node.attribs['data-lang'], node.attribs.class)),
+    )) {
+        return <div className="openui-fence">{children}</div>
+    }
+    return <pre {...attributes} className={className || undefined} style={typeof style === 'object' ? style : undefined}>{children}</pre>
+}
+
 /** 默认的 code 渲染：块级走 CodeHighlighter（未指定 lang 时自动检测），行内保持原生 <code> */
 const DefaultCode: FC<ComponentProps> = ({ block, lang, className, children, streamStatus }) => {
     if (typeof children !== 'string') return null
@@ -157,10 +170,7 @@ const DefaultCode: FC<ComponentProps> = ({ block, lang, className, children, str
         return <code className={className}>{children}</code>
     }
 
-    // info string 可能含额外参数（如 "ts twoslash"），仅取首个 token 作语言
-    const explicit = (lang ?? '').split(/\s+/)[0]
-        || className?.match(/language-([^\s]+)/)?.[1]
-        || undefined
+    const explicit = markdownCodeLanguage(lang, className)
 
     // mermaid 图：渲染为 mermaid 图（而非代码高亮），与编辑器一致
     if (explicit === 'mermaid') {
@@ -170,7 +180,7 @@ const DefaultCode: FC<ComponentProps> = ({ block, lang, className, children, str
     // openui 交互 UI（Intelligent UI Native 层）：渲染为 react-ui 官方组件库，
     // 流式状态随所在代码块（x-markdown 按块级 memo 传递 streamStatus）。
     // 标签双收：官方 inlineMode prompt 教的是 openui-lang，mobi 历史口径是 openui
-    if (explicit === 'openui' || explicit === 'openui-lang') {
+    if (isOpenUILanguage(explicit)) {
         // fence 身份序号（状态持久化票 01）：annotateOpenuiFences 注入的 token，anchor 下钻用；
         // 无 token（非 TextBlock 路径）传 null，renderer 退回 block 级锚点
         return <OpenUIBlock code={children} streaming={streamStatus === 'loading'} fenceIndex={parseFenceIndexToken(lang)} />
@@ -272,6 +282,7 @@ export const Markdown = memo(function Markdown({
             code: passive ? PassiveCode : DefaultCode,
             a: passive ? PassiveLink : ExternalLink,
             ...(!passive && {
+                pre: MarkdownPre,
                 'footnote-ref': FootnoteRef,
                 'mobi-directive': MobiDirective,
                 'slash-command': SlashCommandBadge,
@@ -282,11 +293,6 @@ export const Markdown = memo(function Markdown({
             ...(components ?? {}),
         }),
         [components, passive],
-    )
-
-    const mergedClassName = useMemo(
-        () => ['x-markdown', className].filter(Boolean).join(' '),
-        [className],
     )
 
     // 始终用 hook 输出：hook 内部区分历史全显 / 流式逐字 / 流式结束后继续逐字到收敛，
@@ -336,19 +342,18 @@ export const Markdown = memo(function Markdown({
                 原生形态——结构在流式全程恒定，不存在双段拆分/归一时的结构翻转
                 （结构翻转会触发整块重淡入 = 闪烁，也会引入跨容器间距断裂）。
                 全量 re-parse 的成本控制由 useStreamingContent 的长度自适应节流承担 */}
-            <div className={mergedClassName} style={{ maxWidth: '100%', ...style }}>
-                <XMarkdown
-                    {...rest}
-                    content={cleanContent}
-                    streaming={streamingOption}
-                    components={mergedComponents}
-                    paragraphTag={paragraphTag}
-                    config={mergedConfig}
-                    dompurifyConfig={passive ? PASSIVE_DOMPURIFY_CONFIG : DOMPURIFY_CONFIG}
-                    debug={isXMarkdownDebugEnabled()}
-                />
-                {!passive && footnotes.length > 0 && <FootnoteSources footnotes={footnotes} />}
-            </div>
+            <MarkdownSurface
+                {...rest}
+                className={className}
+                style={style}
+                content={cleanContent}
+                streaming={streamingOption}
+                components={mergedComponents}
+                paragraphTag={paragraphTag}
+                config={mergedConfig}
+                dompurifyConfig={passive ? PASSIVE_DOMPURIFY_CONFIG : DOMPURIFY_CONFIG}
+                after={!passive && footnotes.length > 0 && <FootnoteSources footnotes={footnotes} />}
+            />
         </FootnoteContext.Provider>
     )
 })

@@ -14,66 +14,30 @@
  * limitations under the License.
  */
 
-import { createContext, useContext, useEffect, useMemo } from 'react'
-import { parseStructuredRules, useFormValidation, useIsStreaming, useStateField, type ComponentRenderProps } from '@openuidev/react-lang'
+import type { ComponentRenderProps } from '@openuidev/react-lang'
 import { openuiLibrary } from '@openuidev/react-ui'
 import { Input, TextArea } from '@/ui/base/interactive/input/Input'
-
-interface TextFieldLabel {
-    label: string
-    hint?: string
-}
-const TextFieldLabelContext = createContext<TextFieldLabel | null>(null)
-const originalFormControl = openuiLibrary.components.FormControl
-
-function OpenUIFormControl(ctx: ComponentRenderProps) {
-    const { props, renderNode } = ctx
-    const input = props.input as { type?: string; typeName?: string } | undefined
-    if (input?.type !== 'element' || (input.typeName !== 'Input' && input.typeName !== 'TextArea')) {
-        const Original = originalFormControl.component as typeof OpenUIFormControl
-        return <Original {...ctx} />
-    }
-    // 文字控件自己生成 DOM id，避免把同名表单字段当作全页面唯一的 id。
-    return (
-        <TextFieldLabelContext.Provider value={{ label: props.label as string, hint: props.hint as string | undefined }}>
-            {renderNode(props.input)}
-        </TextFieldLabelContext.Provider>
-    )
-}
+import { useOpenUIField } from './formFields'
 
 function useTextFieldProps(props: ComponentRenderProps['props']) {
-    const label = useContext(TextFieldLabelContext)
-    const validation = useFormValidation()
-    const streaming = useIsStreaming()
-    const field = useStateField(props.name as string, props.value)
-    const { name, value, setValue } = field
-    const rules = useMemo(() => parseStructuredRules(props.rules), [props.rules])
-    const hasRules = rules.length > 0
-    const error = validation?.errors[name]
-
-    useEffect(() => {
-        if (streaming || !hasRules || !validation) return
-        validation.registerField(name, rules, () => value)
-        return () => validation.unregisterField(name)
-    }, [streaming, validation, name, value, rules, hasRules])
-
+    const field = useOpenUIField(props)
     return {
         className: 'openui-mobi-control',
-        label: label?.label,
-        description: error ? undefined : label?.hint,
-        error,
-        'aria-required': (props.rules as { required?: boolean } | undefined)?.required || undefined,
-        name,
-        value: value == null ? '' : String(value),
+        label: field.label,
+        description: field.description,
+        error: field.error,
+        'aria-required': field.required || undefined,
+        name: field.name,
+        value: field.value == null ? '' : String(field.value),
         placeholder: (props.placeholder as string | undefined) ?? '',
-        disabled: streaming,
-        onFocus: () => validation?.clearFieldError(name),
+        disabled: field.disabled,
+        onFocus: field.clearError,
         onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-            setValue(event.currentTarget.value)
-            if (hasRules) validation?.clearFieldError(name)
+            field.setValue(event.currentTarget.value)
+            field.clearError()
         },
         onBlur: (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-            if (hasRules) validation?.validateField(name, event.currentTarget.value, rules)
+            field.validate(event.currentTarget.value)
         },
     }
 }
@@ -89,7 +53,6 @@ function OpenUITextArea({ props }: ComponentRenderProps) {
 }
 
 export const openuiTextFields = [
-    { ...originalFormControl, component: OpenUIFormControl },
     { ...openuiLibrary.components.Input, component: OpenUIInput },
     { ...openuiLibrary.components.TextArea, component: OpenUITextArea },
 ]

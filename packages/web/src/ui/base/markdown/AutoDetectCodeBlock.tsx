@@ -106,6 +106,7 @@ const AutoDetectCodeBlock: FC<{ code: string; explicitLang?: string }> = ({ code
     // class 走 markdown.css 的 code-block-header 规则（与代码区同底色融为一体）
     return (
         <CodeHighlighter
+            className="mobi-code-block"
             lang={resolvedLang}
             prismLightMode={true}
             highlightProps={{ style: isDark ? ONE_DARK_THEME : ONE_LIGHT_THEME }}

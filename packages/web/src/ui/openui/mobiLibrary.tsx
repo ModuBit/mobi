@@ -26,9 +26,13 @@ import { openuiLibrary } from '@openuidev/react-ui'
 import { openuiFunctions } from '@mobi/shared'
 import { Button, type ButtonSize, type ButtonVariant } from '@/ui/base/interactive/button/Button'
 import { chartComponent } from './chartComponent'
+import { openuiContentAdapters } from './contentAdapters'
+import { openuiFormControl } from './formFields'
 import { htmlViewComponent } from './htmlViewComponent'
 import { mapComponent } from './mapComponent'
 import { openuiModal } from './modal'
+import { openuiMultiChoiceFields } from './multiChoiceFields'
+import { openuiSelectionFields } from './selectionFields'
 import { svgComponents } from './svgComponents'
 import { openuiTextFields } from './textFields'
 
@@ -114,7 +118,7 @@ const mobiButton = { ...originalButton, component: OpenUIButton }
  *  仍报 Unknown function（票 02 E2E 实锤）。 */
 export const mobiLibrary: Library = openuiLibrary.extend!({
     components: {
-        override: [mobiButton, openuiModal, ...openuiTextFields],
+        override: [mobiButton, openuiModal, openuiFormControl, ...openuiTextFields, ...openuiSelectionFields, ...openuiMultiChoiceFields, ...openuiContentAdapters],
         add: [chartComponent, mapComponent, ...svgComponents, htmlViewComponent],
     },
     functions: { add: openuiFunctions },

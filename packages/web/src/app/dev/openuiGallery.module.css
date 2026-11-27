@@ -43,7 +43,22 @@
     margin: 0;
 }
 
-.nativeFields { display: grid; gap: var(--space-4); }
+.nativeFields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+.nativeContent { gap: var(--space-3); }
+.nativeRadio { display: grid; gap: var(--space-2); }
+.nativeRadio > :first-child { font-size: var(--text-sm); font-weight: 500; }
+.nativeSwitches { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
+.nativeSwitchRow { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.nativeSwitchRow > div { display: grid; gap: 2px; }
+.nativeSwitchRow label { font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); cursor: pointer; }
+.nativeSwitchRow > div > span { font-size: var(--text-xs); line-height: var(--leading-body); color: var(--text-muted); }
+.nativeChecks { display: grid; gap: var(--space-1); }
+.nativeMultiChoice .note { font-size: var(--text-xs); line-height: var(--leading-body); color: var(--text-muted); }
+.nativeChip { min-height: var(--control-height-md); min-width: var(--control-height-md); }
+@media (pointer: coarse) {
+    .nativeMultiChoice { --control-height-md: var(--control-height-lg); }
+    .nativeSwitchRow > button { min-width: var(--control-height-lg); justify-content: center; }
+}
 
 .actions {
     display: flex;
@@ -69,6 +84,7 @@
 
 .lane {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     min-width: 0;
     align-content: start;
     gap: 12px;

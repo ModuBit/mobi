@@ -17,6 +17,8 @@
 /* uiarc 字段族共享的消息动效类（fieldMessageShared.tsx 配套；原 input / password-field 各持一份）。 */
 
 .messageSlot { display: block; overflow: hidden; }
+/* ResizeObserver 不测量非替换 inline 元素；被观察的正文必须有自己的盒。 */
+.messageSlot > span { display: block; }
 .words { position: relative; display: block; }
 .word { display: inline-block; white-space: pre; }
 /* One column per character of a count. Tabular digits keep columns equal, so only a gained or lost digit changes the width. */

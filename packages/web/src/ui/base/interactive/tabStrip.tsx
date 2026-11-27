@@ -80,7 +80,8 @@ import {
     type ReactNode,
 } from 'react'
 import styled from '@emotion/styled'
-import { X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { IconButton } from './IconButton'
 import { LayoutGroup, motion, useReducedMotion, type Transition } from 'motion/react'
 import { spring } from '@/ui/base/motion/presets'
 import { nextFocusAfterClose, resolveTabNavKey } from './tabStripNavigation'
@@ -165,6 +166,22 @@ const Viewport = styled.div`
             black calc(100% - ${EDGE_FADE_WIDTH}px),
             transparent
         );
+    }
+`
+
+/* 滚动按钮占渐隐区，不进入布局；显隐不改变滚动范围。 */
+const ScrollButton = styled(IconButton)<{ $side: 'left' | 'right' }>`
+    position: absolute;
+    top: 50%;
+    ${(p) => p.$side}: 2px;
+    transform: translateY(-50%);
+    z-index: 1;
+    /* 键盘滚到端点时暂留控件和焦点，离开后才消隐；不能把焦点退回 body。 */
+    &[aria-disabled='true'] {
+        cursor: default;
+    }
+    &[aria-disabled='true']:not(:focus) {
+        visibility: hidden;
     }
 `
 
@@ -397,6 +414,10 @@ export interface TabStripListProps {
     /** 外壳吃满行内余量（页签仍自然宽、左对齐，右段由轨道底色填着），检查器页签条用；
      *  缺省按内容宽（内联场景：控件多大就多大）。两种形态与右端槽位之间都留 `TRACK_TO_EXTRA_GAP` */
     fill?: boolean
+    /** 可选的两端滚动按钮与文字；不传时沿用原有拖动和渐隐提示。 */
+    overflowLabels?: { left: string; right: string }
+    /** 已有端点循环契约的消费方可保留；默认方向键到边缘就停。 */
+    wrapNavigation?: boolean
     children: ReactNode
     /** 外层行（页签条整条）的样式：内边距、安全区一类归这里 */
     style?: CSSProperties
@@ -410,7 +431,7 @@ function isShortSegmentedGroup(children: ReactNode): boolean {
     )
 }
 
-export function TabStripList({ ariaLabel, extra, fill = false, children, style }: TabStripListProps) {
+export function TabStripList({ ariaLabel, extra, fill = false, overflowLabels, wrapNavigation, children, style }: TabStripListProps) {
     const { value: selectedValue, setValue } = useTabStripContext('TabStripList')
     const listRef = useRef<HTMLDivElement | null>(null)
     const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -495,12 +516,16 @@ export function TabStripList({ ariaLabel, extra, fill = false, children, style }
         }
     }
 
+    const scrollTrack = (direction: -1 | 1) => {
+        viewportRef.current?.scrollBy?.({ left: direction * 120, behavior: reduced ? 'instant' : 'smooth' })
+    }
+
     const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
         const tabs = collectTabs(listRef.current)
         // 焦点在关闭按钮上时算作它所在的那个 tab——否则方向键在这一格失灵
         const current = tabs.findIndex((t) => t.el === document.activeElement || t.el.contains(document.activeElement))
         if (current < 0) return
-        const target = resolveTabNavKey(event.key, current, tabs)
+        const target = resolveTabNavKey(event.key, current, tabs, wrapNavigation)
         if (target === null) return
         event.preventDefault()
         tabs[target].el.focus()
@@ -543,6 +568,23 @@ export function TabStripList({ ariaLabel, extra, fill = false, children, style }
                             {children}
                         </TabList>
                     </Viewport>
+                    {overflowLabels && (['left', 'right'] as const).map(side => (
+                        <ScrollButton
+                            key={side}
+                            $side={side}
+                            type="button"
+                            size={28}
+                            circle
+                            variant="default"
+                            aria-label={overflowLabels[side]}
+                            aria-disabled={!edges[side] || undefined}
+                            tabIndex={edges[side] ? 0 : -1}
+                            icon={side === 'left' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
+                            // 鼠标/触屏只是浏览轨道，不抢页签焦点；键盘仍可 Tab 到按钮。
+                            onMouseDown={event => event.preventDefault()}
+                            onClick={() => { if (edges[side]) scrollTrack(side === 'left' ? -1 : 1) }}
+                        />
+                    ))}
                 </Shell>
             </TabStripListContext.Provider>
             {/* extra 恒占行的右端，且**不参与压缩**（flex:none）——行有余量时自动外边距把它推到最右，

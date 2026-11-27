@@ -33,7 +33,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-const source = readFileSync(join(__dirname, '../../src/ui/base/markdown/Markdown.tsx'), 'utf-8')
+const source = readFileSync(join(__dirname, '../../src/ui/base/markdown/MarkdownSurface.tsx'), 'utf-8')
 
 describe('Markdown fade-in 覆盖的导入顺序契约', () => {
     it('markdownOverride.css 在 @ant-design/x-markdown 之后导入', () => {

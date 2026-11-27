@@ -52,6 +52,10 @@ first = Button("Open from first", Action([@Set($open, true)]))
 second = Button("Open from second", Action([@Set($open, true)]))
 modal = Modal("Review", $open, [Form("inside", Buttons([Button("Close review", Action([@Set($open, false)]))]), [FormControl("Details", TextArea("details", "More information", 3), "Optional details")])])`
 
+const CHOICE_SAMPLE = `root = Stack([Form("choices", Buttons([Button("Save choices", Action([@ToAssistant("Save choices")]))]), [scope, approval])])
+scope = FormControl("Scope", Select("scope", [SelectItem("session", "Current session"), SelectItem("workspace", "Whole workspace")], "Choose scope", {required: true}), "Where to apply")
+approval = FormControl("Approval", RadioGroup("approval", [RadioItem("Manual", "Ask each time", "manual"), RadioItem("Automatic", "Use policy", "auto")], "manual"), "How to approve")`
+
 const fenced = (body: string) => '```openui\n' + body + '\n```'
 
 /** 渲染带 provider 的 fenced 表单，返回 sendMessage spy */
@@ -174,6 +178,150 @@ second = Form("second", Buttons([Button("Save second", Action([@ToAssistant("Sav
         await waitFor(() => expect(second).toHaveFocus())
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
         expect(send).not.toHaveBeenCalled()
+    })
+})
+
+describe('下拉和单选沿用 OpenUI 表单协议', () => {
+    afterEach(() => {
+        cleanup()
+        useOpenUIActionStore.getState().clearAll()
+    })
+
+    it('字段有可读的标签和提示，空提交报错，选择后按原字段名提交值', async () => {
+        const send = renderWithProvider(false, CHOICE_SAMPLE)
+        const select = await screen.findByRole('combobox', { name: 'Scope' })
+        const group = screen.getByRole('radiogroup', { name: 'Approval' })
+        expect(select).toHaveAccessibleDescription('Where to apply')
+        expect(group).toHaveAccessibleDescription('How to approve')
+        expect(within(group).getByRole('radio', { name: 'Manual' })).toBeChecked()
+        const save = screen.getByRole('button', { name: 'Save choices' })
+        fireEvent.click(save)
+        expect(select).toHaveAttribute('aria-invalid', 'true')
+        expect(select).toHaveAccessibleDescription('This field is required')
+        expect(send).not.toHaveBeenCalled()
+
+        fireEvent.keyDown(select, { key: 'Enter' })
+        fireEvent.click(await screen.findByRole('option', { name: 'Whole workspace' }))
+        const automatic = within(group).getByRole('radio', { name: 'Automatic' })
+        expect(automatic).toHaveAccessibleDescription('Use policy')
+        fireEvent.click(automatic)
+        expect(automatic).toBeChecked()
+        expect(select).not.toHaveAttribute('aria-invalid', 'true')
+        fireEvent.click(save)
+        expect(send).toHaveBeenCalledOnce()
+        expect(send.mock.calls[0]?.[1].formState).toMatchObject({
+            choices: { scope: { value: 'workspace' }, approval: { value: 'auto' } },
+        })
+    })
+
+    it('流式期间不允许打开下拉或改变单选', async () => {
+        render(<OpenUIRenderer code={CHOICE_SAMPLE} streaming />)
+        const select = await screen.findByRole('combobox', { name: 'Scope' })
+        const group = screen.getByRole('radiogroup', { name: 'Approval' })
+        expect(select).toBeDisabled()
+        fireEvent.keyDown(select, { key: 'Enter' })
+        expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+        const auto = within(group).getByRole('radio', { name: 'Automatic' })
+        fireEvent.click(auto)
+        expect(auto).not.toBeChecked()
+    })
+
+    it('快照中的已选值优先于占位和历史单选默认值', async () => {
+        useOpenUIActionStore.getState().applyDerived(new Map([['choice-fence', {
+            phase: 'done', formState: { choices: { scope: { value: 'workspace' }, approval: { value: 'auto' } } },
+        }]]))
+        render(<OpenUIAnchorProvider anchor="choice-fence"><OpenUIRenderer code={CHOICE_SAMPLE} streaming={false} /></OpenUIAnchorProvider>)
+        expect(await screen.findByRole('combobox', { name: 'Scope' })).toHaveTextContent('Whole workspace')
+        expect(screen.getByRole('radio', { name: 'Automatic' })).toBeChecked()
+    })
+})
+
+const MULTI_SAMPLE = `root = Stack([Form("preferences", Buttons([Button("Save choices", Action([@ToAssistant("Save choices")]))]), [checks, tags]), toggles, submit])
+$prefs = {email: false}
+checks = FormControl("Channels", CheckBoxGroup("channels", [CheckBoxItem("Desktop", "Foreground alerts", "desktop", true), CheckBoxItem("Mobile", "Phone alerts", "mobile", false)]), "Choose notification channels")
+tags = FormControl("Topics", Chips("topics", "multiple", [ChipItem("ui", "Interface"), ChipItem("api", "API", Icon("code")), ChipItem("locked", "Unavailable", null, true)], {required: true}, ["ui"]), "Choose topics")
+toggles = SwitchGroup("delivery", [SwitchItem("Email", "Daily digest", "email", true), SwitchItem("Push", "Immediate alerts", "push", true)], "sunk", $prefs)
+submit = Button("Save delivery", Action([@ToAssistant("Save delivery")]))`
+
+describe('开关与多选的历史 DSL 行为', () => {
+    afterEach(() => { cleanup(); useOpenUIActionStore.getState().clearAll() })
+
+    it('开关以 $ 绑定值优先，切换保留其他选项与说明', async () => {
+        const send = renderWithProvider(false, MULTI_SAMPLE)
+        const email = await screen.findByRole('switch', { name: 'Email' })
+        const push = screen.getByRole('switch', { name: 'Push' })
+        expect(email).toHaveAccessibleDescription('Daily digest')
+        expect(email).not.toBeChecked()
+        expect(push).toBeChecked()
+        fireEvent.click(email)
+        fireEvent.click(push)
+        expect(email).toBeChecked()
+        expect(push).not.toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'Save delivery' }))
+        expect(send.mock.calls[0]?.[1].formState).toMatchObject({ $prefs: { email: true, push: false } })
+    })
+
+    it('复选框提交布尔对象；标签多选保留默认项、禁用项和数组值', async () => {
+        const send = renderWithProvider(false, MULTI_SAMPLE)
+        const checkGroup = await screen.findByRole('group', { name: 'Channels' })
+        const desktop = within(checkGroup).getByRole('checkbox', { name: 'Desktop' })
+        const mobile = within(checkGroup).getByRole('checkbox', { name: 'Mobile' })
+        expect(checkGroup).toHaveAccessibleDescription('Choose notification channels')
+        expect(mobile).toHaveAccessibleDescription('Phone alerts')
+        expect(desktop).toBeChecked()
+        fireEvent.click(mobile)
+        const topics = screen.getByRole('listbox', { name: 'Topics' })
+        const ui = within(topics).getByRole('option', { name: 'Interface', selected: true })
+        const api = within(topics).getByRole('option', { name: 'API', selected: false })
+        expect(within(topics).getByRole('option', { name: 'Unavailable' })).toBeDisabled()
+        ui.focus()
+        fireEvent.keyDown(ui, { key: 'End' })
+        expect(api).toHaveFocus()
+        expect(api).toHaveAttribute('aria-selected', 'false')
+        const save = screen.getByRole('button', { name: 'Save choices' })
+        fireEvent.click(save)
+        expect(send.mock.calls[0]?.[1].formState.preferences).toMatchObject({
+            channels: { value: { desktop: true, mobile: true } }, topics: { value: ['ui'] },
+        })
+        send.mockClear()
+        fireEvent.click(ui)
+        fireEvent.click(save)
+        expect(send).not.toHaveBeenCalled()
+        expect(topics).toHaveAttribute('aria-invalid', 'true')
+        expect(topics).toHaveAccessibleDescription('This field is required')
+        fireEvent.click(within(topics).getByRole('option', { name: 'API' }))
+        fireEvent.click(save)
+        expect(send.mock.calls[0]?.[1].formState.preferences.topics.value).toEqual(['api'])
+    })
+
+    it('单选标签只存字符串，取消选择后默认项不会重新出现', async () => {
+        const send = renderWithProvider(false, MULTI_SAMPLE.replace('"topics", "multiple"', '"topics", "single"'))
+        const group = await screen.findByRole('listbox', { name: 'Topics' })
+        const ui = within(group).getByRole('option', { name: 'Interface', selected: true })
+        const api = within(group).getByRole('option', { name: 'API' })
+        const save = screen.getByRole('button', { name: 'Save choices' })
+        fireEvent.click(api)
+        fireEvent.click(save)
+        expect(send.mock.calls[0]?.[1].formState.preferences.topics.value).toBe('api')
+        send.mockClear()
+        fireEvent.click(api)
+        expect(ui).toHaveAttribute('aria-selected', 'false')
+        expect(api).toHaveAttribute('aria-selected', 'false')
+        fireEvent.click(save)
+        expect(send).not.toHaveBeenCalled()
+    })
+
+    it('流式期间这些选择不能交互；快照中的 false 和空数组不会被默认值覆盖', async () => {
+        useOpenUIActionStore.getState().applyDerived(new Map([['multi-fence', {
+            phase: 'done', formState: { preferences: { channels: { value: { desktop: false } }, topics: { value: [] } } },
+        }]]))
+        const { rerender } = render(<OpenUIAnchorProvider anchor="multi-fence"><OpenUIRenderer code={MULTI_SAMPLE} streaming /></OpenUIAnchorProvider>)
+        expect(await screen.findByRole('switch', { name: 'Email' })).toBeDisabled()
+        expect(screen.getByRole('checkbox', { name: 'Desktop' })).toBeDisabled()
+        expect(screen.getByRole('option', { name: 'API' })).toBeDisabled()
+        rerender(<OpenUIAnchorProvider anchor="multi-fence"><OpenUIRenderer code={MULTI_SAMPLE} streaming={false} /></OpenUIAnchorProvider>)
+        expect(screen.getByRole('checkbox', { name: 'Desktop' })).not.toBeChecked()
+        expect(within(screen.getByRole('listbox', { name: 'Topics' })).queryAllByRole('option', { selected: true })).toEqual([])
     })
 })
 

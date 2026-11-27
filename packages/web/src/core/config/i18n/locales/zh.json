@@ -1,5 +1,10 @@
 {
   "siteTitle": "MOBI | 随时随地 Vibe Coding",
+  "openuiTabs": {
+    "label": "页签",
+    "left": "向左滚动页签",
+    "right": "向右滚动页签"
+  },
   "common": {
     "loading": "加载中...",
     "awaitingConfirm": "等待确认",

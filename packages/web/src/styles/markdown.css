@@ -244,30 +244,29 @@ html[data-theme='dark'] .slash-command-badge {
     display: none;
 }
 
-/* 代码块（自定义 header，见 AutoDetectCodeBlock）：常驻紧凑一条——左 </> glyph +
-   语言展示名，右复制按钮；root 按主题双档给底色（与 prism pre 同 token），header
-   与代码区融为一体。attribute selector 规避 antd X 的 prefixCls 差异（ant- / ant-x-）。 */
-.x-markdown [class*="codeHighlighter"]:not([class*="header"]) {
+/* 代码块与代码区共用双档底色；样式跟随基础件本身，直接渲染或出现在弹层里也不需要 Markdown 父容器。 */
+.mobi-code-block, .mobi-code-block [class*="codeHighlighter-code"] {
     background: var(--ant-color-fill-quaternary);
     border-radius: var(--radius-control-sm);
     overflow: hidden;
 }
 
-html[data-theme='dark'] .x-markdown [class*="codeHighlighter"]:not([class*="header"]) {
+html[data-theme='dark'] :is(.mobi-code-block, .mobi-code-block [class*="codeHighlighter-code"]) {
     background: var(--ant-color-bg-elevated);
 }
 
-.x-markdown .code-block-header {
+.mobi-code-block .code-block-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 10px 14px 4px;
 }
 
-.x-markdown .code-block-header-lang {
+.mobi-code-block .code-block-header-lang {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    font-family: var(--font-body);
     font-size: 12px;
     font-weight: 600;
     color: var(--ant-color-text-secondary);

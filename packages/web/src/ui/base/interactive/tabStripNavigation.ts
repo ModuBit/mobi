@@ -28,15 +28,15 @@ export interface TabNavEntry {
 
 /**
  * 方向键 / Home / End → 目标索引；无处可去（已在端点、目标侧全是 disabled、不认识的键）返回 null。
- * **端点不循环**：末项按右键停在原地，比绕回首项更符合「一连串页签」的空间直觉。
+ * 默认端点不循环；已有端点循环契约的消费方可显式保留该行为。
  */
-export function resolveTabNavKey(key: string, current: number, tabs: readonly TabNavEntry[]): number | null {
+export function resolveTabNavKey(key: string, current: number, tabs: readonly TabNavEntry[], wrap = false): number | null {
     if (current < 0 || current >= tabs.length) return null
     switch (key) {
         case 'ArrowRight':
-            return firstEnabled(tabs, current + 1, 1)
+            return firstEnabled(tabs, current + 1, 1) ?? (wrap ? firstEnabled(tabs, 0, 1) : null)
         case 'ArrowLeft':
-            return firstEnabled(tabs, current - 1, -1)
+            return firstEnabled(tabs, current - 1, -1) ?? (wrap ? firstEnabled(tabs, tabs.length - 1, -1) : null)
         case 'Home':
             return firstEnabled(tabs, 0, 1)
         case 'End':

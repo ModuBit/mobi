@@ -25,15 +25,18 @@
 // ⑧className/style 挂组件根（field）——布局尺寸从根上给，消费方无需包裹 div
 // ⑨footer/borderless 曾为 EnvironmentBar 迁移而加，该消费方转投 Combobox 后已裁撤
 //   （弹层 footer 与 borderless 触发器的活实现见 combobox/）
+// ⑩表单错误和三档密度；菜单打开时领层号，允许放进 Dialog / BottomSheet
 "use client";
 
-import { forwardRef, useEffect, useId, useState } from "react";
+import { forwardRef, useEffect, useId, useRef, useState } from "react";
 import type { ComponentPropsWithoutRef, CSSProperties, ForwardedRef, ReactElement, RefAttributes } from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
 import { Check, ChevronDown, ChevronUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { FieldMessage } from "@/ui/base/interactive/fieldMessageShared";
+import { useOpenOverlayLayer } from "@/ui/base/layout/overlayLayer";
 import { motionTokens } from "@/ui/base/motion/motionTokens";
 import { GlidingHighlight } from "@/ui/base/motion/GlidingHighlight";
 import styles from "./select.module.css";
@@ -42,6 +45,8 @@ import styles from "./select.module.css";
 export interface SelectProps<T extends string = string> extends Omit<ComponentPropsWithoutRef<typeof SelectPrimitive.Root>, "children" | "value" | "defaultValue" | "onValueChange"> {
   label?: string;
   description?: string;
+  error?: string;
+  size?: "sm" | "md" | "lg";
   placeholder?: string;
   id?: string;
   /** 挂组件根（field）的类名与样式——布局尺寸从根上给，消费方无需包裹 div */
@@ -72,7 +77,7 @@ const valueFade: Variants = { enter: { opacity: 0 }, center: { opacity: 1, y: 0,
 
 // 泛型组件 + forwardRef：外层 cast 保留 T 推断（forwardRef 本身无法带泛型参数）
 export const Select = forwardRef(function SelectInner<T extends string>(
-  { label, description, placeholder, options, id, className, style, disabled, allowClear, ariaLabel, onValueChange, onClear, ...rootProps }: SelectProps<T>,
+  { label, description, error, size = "md", placeholder, options, id, className, style, disabled, allowClear, ariaLabel, onValueChange, onClear, open: controlledOpen, defaultOpen, onOpenChange, ...rootProps }: SelectProps<T>,
   ref: ForwardedRef<HTMLButtonElement>,
 ) {
   const { t } = useTranslation();
@@ -80,7 +85,14 @@ export const Select = forwardRef(function SelectInner<T extends string>(
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const hintId = description ? `${controlId}-description` : undefined;
+  const errorId = error ? `${controlId}-error` : undefined;
   const reduceMotion = useReducedMotion();
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(defaultOpen ?? false);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const openLayer = useOpenOverlayLayer(open);
+  const layer = useRef<number | undefined>(undefined);
+  // 退场动画期间也保留原层号，避免菜单关到一半掉到所属面板后面。
+  if (openLayer !== undefined) layer.current = openLayer;
   const [uncontrolledValue, setUncontrolledValue] = useState<string>(rootProps.defaultValue ?? "");
   // viewport 用回调 ref 存 state（Radix Viewport 不收 onFocusIn 这类事件 prop，原生监听挂它）
   const [viewportEl, setViewportEl] = useState<HTMLDivElement | null>(null);
@@ -111,16 +123,21 @@ export const Select = forwardRef(function SelectInner<T extends string>(
 
   return (
     <div className={[styles.field, className].filter(Boolean).join(" ")} style={style}>
-      {label && <label htmlFor={controlId}>{label}</label>}
+      {label && <label htmlFor={controlId}>{label}{rootProps.required && <span className={styles.required} aria-hidden="true"> *</span>}</label>}
       {/* Root 恒受控化：值恒由镜像 state 驱动（"" 是 Radix 认可的清空态，占位正常显示）。
           非受控 clear 若只改本地 state，Radix 内部值还停在旧值——重选同一项因值未变不再回调 */}
-      <SelectPrimitive.Root {...rootProps} value={currentValue} disabled={disabled} onValueChange={(next) => { setUncontrolledValue(next); onValueChange?.(next as T); }}>
+      <SelectPrimitive.Root {...rootProps} open={open} onOpenChange={(next) => {
+        setUncontrolledOpen(next);
+        onOpenChange?.(next);
+      }} value={currentValue} disabled={disabled} onValueChange={(next) => { setUncontrolledValue(next); onValueChange?.(next as T); }}>
         <div className={styles.triggerWrap}>
           <SelectPrimitive.Trigger
             ref={ref}
             id={controlId}
             aria-label={ariaLabel}
-            aria-describedby={hintId}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={errorId ?? hintId}
+            data-size={size}
             className={[styles.trigger, showClear ? styles.hasClear : ""].filter(Boolean).join(" ")}
           >
             {/* Radix 为辅助技术保留真实值；下方的可见文案在值之间做动画。 */}
@@ -143,7 +160,7 @@ export const Select = forwardRef(function SelectInner<T extends string>(
           )}
         </div>
         <SelectPrimitive.Portal>
-          <SelectPrimitive.Content className={styles.content} position="popper" sideOffset={4} collisionPadding={12}>
+          <SelectPrimitive.Content className={styles.content} style={{ zIndex: layer.current }} position="popper" sideOffset={4} collisionPadding={12}>
             <SelectPrimitive.ScrollUpButton className={styles.scrollButton}>
               <ChevronUp size={16} strokeWidth={1.75} aria-hidden="true" />
             </SelectPrimitive.ScrollUpButton>
@@ -164,7 +181,8 @@ export const Select = forwardRef(function SelectInner<T extends string>(
           </SelectPrimitive.Content>
         </SelectPrimitive.Portal>
       </SelectPrimitive.Root>
-      {description && <span id={hintId} className={styles.hint}>{description}</span>}
+      {description && !error && <span id={hintId} className={styles.hint}>{description}</span>}
+      <FieldMessage id={errorId} text={error} className={styles.error} alert />
     </div>
   );
 }) as <T extends string = string>(props: SelectProps<T> & RefAttributes<HTMLButtonElement>) => ReactElement | null;

@@ -19,7 +19,11 @@ export const reviewBody = '预览这次设置调整。保存以后，新开的�
 export const reviewNote = '仅影响新会话 · Workspace / Settings'
 
 // 使用内联静态素材，避免开发检阅台发出图片请求。
-const image = JSON.stringify('data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="160" viewBox="0 0 360 160"><rect width="360" height="160" fill="#284e48"/><path d="M0 145 84 65l42 30L211 20l149 140H0" fill="#7bb4a2"/><circle cx="275" cy="44" r="24" fill="#f2d593"/></svg>'))
+export const galleryImage = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="160" viewBox="0 0 360 160"><rect width="360" height="160" fill="#284e48"/><path d="M0 145 84 65l42 30L211 20l149 140H0" fill="#7bb4a2"/><circle cx="275" cy="44" r="24" fill="#f2d593"/></svg>')
+const image = JSON.stringify(galleryImage)
+export const galleryCode = "const workspace = 'demo'"
+export const galleryDocument = '### 阅读现场\n\n一段 **正文**，含 `config.ts` 和列表。\n\n- 检查影响范围\n- 回到当前会话'
+export const galleryTabs = ['变更概要', '改动细节', '原始配置', '影响范围', '兼容性检查', '验收记录', '后续操作']
 
 export const openuiGalleryNonVisual = {
     Slice: '旧版饼图参数，组件自身不出画面；当前饼图签名使用标签和数值数组。',
@@ -53,31 +57,49 @@ marks = TagBlock(["工作区", "已保存"])
 tags = Stack([Tag("通过", Icon("check"), "sm", "success"), Tag("待处理", Icon("clock"), "sm", "warning")], "row")`,
     },
     {
+        id: 'content-adapters',
+        label: '页签、正文、代码与图片',
+        source: `root = Stack([tabs, article, code, image])
+tabs = Tabs([${galleryTabs.map((label, index) => `TabItem("${index}", ${JSON.stringify(label)}, [TextContent(${JSON.stringify(`正在查看：${label}。`)})])`).join(', ')}])
+article = MarkDownRenderer(${JSON.stringify(galleryDocument)}, "clear")
+code = CodeBlock("typescript", ${JSON.stringify(galleryCode)})
+image = Image("山形插图", ${image})`,
+    },
+    {
         id: 'forms',
         label: '表单与选择',
-        source: `root = Stack([form, notifications, Label("必填项在提交时验证")])
-form = Form("settings", Buttons([Button("保存配置", Action([@ToAssistant("保存配置")]))]), [nameField, note, route, date, slider, checks, radios, chips, cards])
+        source: `root = Stack([form, Label("必填项在提交时验证")])
+form = Form("settings", Buttons([Button("保存配置", Action([@ToAssistant("保存配置")]))]), [nameField, note, route, radios, date, slider, cards])
 nameField = FormControl("名称", Input("name", "例如：默认设置", "text", {required: true}), "这是必填项")
 note = FormControl("说明", TextArea("note", "写下变更原因", 3))
 route = FormControl("范围", Select("scope", [SelectItem("session", "会话"), SelectItem("workspace", "工作区")], "选择范围"))
 date = FormControl("日期", DatePicker("date", "single"))
 slider = FormControl("并发", Slider("limit", "discrete", 1, 5, 1, [3]))
-checks = FormControl("通知", CheckBoxGroup("checks", [CheckBoxItem("完成时提醒", "适用于后台会话", "ready", true)]))
 radios = FormControl("审批", RadioGroup("approval", [RadioItem("手动", "每次询问", "manual"), RadioItem("自动", "按现有策略", "auto")], "manual"))
-chips = FormControl("标签", Chips("tags", "multiple", [ChipItem("ui", "界面"), ChipItem("runtime", "运行时", null, true)]))
-cards = FormControl("布局", OptionCards("layout", "single", [OptionCard("dense", "紧凑", "展示更多会话"), OptionCard("wide", "宽松", "保留更多留白")]))
-notifications = SwitchGroup("notifications", [SwitchItem("完成提醒", "仅在后台时提醒", "done", true)], "card")`,
+cards = FormControl("布局", OptionCards("layout", "single", [OptionCard("dense", "紧凑", "展示更多会话"), OptionCard("wide", "宽松", "保留更多留白")]))`,
+    },
+    {
+        id: 'multi-choice',
+        label: '开关与多选',
+        source: `root = Stack([notifications, form])
+notifications = SwitchGroup("notifications", [SwitchItem("完成提醒", "仅在后台时提醒", "done", true), SwitchItem("每日摘要", "汇总当天活动", "digest", false)], "card")
+form = Form("preferences", Buttons([Button("保存偏好", Action([@ToAssistant("保存偏好")]))]), [checks, chips])
+checks = FormControl("提醒渠道", CheckBoxGroup("channels", [CheckBoxItem("桌面", "浏览器内提醒", "desktop", true), CheckBoxItem("移动端", "在手机上接收提醒", "mobile", false)]), "可同时选择多个渠道")
+chips = FormControl("关注主题", Chips("topics", "multiple", [ChipItem("ui", "界面"), ChipItem("api", "接口", Icon("code")), ChipItem("runtime", "运行时", null, true)], {required: true}, ["ui"]), "至少选一个主题")`,
     },
     {
         id: 'navigation',
         label: '切换、展开与弹层',
-        source: `root = Stack([Stack([Button("打开确认面板", Action([@Set($show, true)]))], "row"), tabs, accordion, steps, slider, modal])
+        source: `root = Stack([Stack([Button("打开确认面板", Action([@Set($show, true)])), Button("在面板里选范围", Action([@Set($showScope, true)]), "secondary")], "row", "s", "center", "start", true), tabs, accordion, steps, slider, modal, scopeModal])
 $show = false
+$showScope = false
 tabs = Tabs([TabItem("summary", "概要", [TextContent("正在查看变更概要。")]), TabItem("detail", "详情", [TextContent("正在查看改动细节。")])])
 accordion = Accordion([AccordionItem("review", "审查范围", [TextContent("只影响默认配置。")])])
 steps = Steps([StepsItem("查看", "先阅读影响范围"), StepsItem("决策", "再确定是否保存")])
 slider = Carousel([[Card([TextContent("第一张 · 会话")])], [Card([TextContent("第二张 · 工作区")])]])
-modal = Modal("保存配置", $show, [TextContent("关闭后应能继续操作原页面。"), Buttons([Button("返回", Action([@Set($show, false)]), "secondary")])])`,
+modal = Modal("保存配置", $show, [TextContent("关闭后应能继续操作原页面。"), Buttons([Button("返回", Action([@Set($show, false)]), "secondary")])])
+scopeModal = Modal("设置范围", $showScope, [scopeForm])
+scopeForm = Form("scopePreview", Buttons([Button("完成选择", Action([@Set($showScope, false)]))]), [FormControl("面板内的范围", Select("scope", [SelectItem("session", "当前会话"), SelectItem("workspace", "整个工作区")], "选择范围"))])`,
     },
     {
         id: 'cards',

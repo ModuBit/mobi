@@ -15,17 +15,25 @@
  */
 
 import { useRef, useState } from 'react'
+import { Code } from 'lucide-react'
 import { useUiStore } from '@/core/data/stores/uiStore'
 import { TextBlock } from '@/features/chat/blocks/TextBlock'
 import { SettingGroupCard } from '@/features/settings/blocks/SettingGroupCard'
+import { AppImage } from '@/ui/base/display/AppImage'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { Input, TextArea } from '@/ui/base/interactive/input/Input'
+import { Select } from '@/ui/base/interactive/select/Select'
 import { TabStrip, TabStripList, TabStripPanel, TabStripTab } from '@/ui/base/interactive/tabStrip'
+import AutoDetectCodeBlock from '@/ui/base/markdown/AutoDetectCodeBlock'
+import { Markdown } from '@/ui/base/markdown/Markdown'
+import { Checkbox } from '@/ui/shadcn/checkbox/checkbox'
+import { RadioCards } from '@/ui/shadcn/radio-cards/radio-cards'
+import { Switch } from '@/ui/shadcn/switch/switch'
 import { OpenUIAnchorProvider, UiSendProvider, type UiSendMessage } from '@/ui/openui/actionContext'
 import { actionStateKey } from '@/ui/openui/actionState'
 import { useOpenUIActionStore } from '@/ui/openui/actionStore'
-import { openuiGalleryExamples, openuiGalleryNonVisual, reviewBody, reviewNote, reviewTitle } from './openuiGalleryExamples'
+import { galleryCode, galleryDocument, galleryImage, galleryTabs, openuiGalleryExamples, openuiGalleryNonVisual, reviewBody, reviewNote, reviewTitle } from './openuiGalleryExamples'
 import styles from './openuiGallery.module.css'
 
 function NativeSpecimens({ onAction }: { onAction: (label: string) => void }) {
@@ -55,13 +63,79 @@ function NativeSpecimens({ onAction }: { onAction: (label: string) => void }) {
 }
 
 function NativeFormSpecimens() {
+    const [approval, setApproval] = useState('manual')
     return (
         <div className={styles.nativeFields}>
             <Input label="名称" placeholder="例如：默认设置" description="这是必填项" aria-required />
             <TextArea label="说明" placeholder="写下变更原因" rows={3} />
-            <p className={styles.note}>对照 OpenUI 的前两个字段。其他选择控件仍展示当前实现。</p>
+            <Select label="范围" placeholder="选择范围" options={[
+                { value: 'session', label: '会话' }, { value: 'workspace', label: '工作区' },
+            ]} />
+            <div className={styles.nativeRadio}>
+                <div id="gallery-native-approval">审批</div>
+                <RadioCards layout="list" aria-labelledby="gallery-native-approval" value={approval} onValueChange={setApproval} options={[
+                    { value: 'manual', label: '手动', description: '每次询问' },
+                    { value: 'auto', label: '自动', description: '按现有策略' },
+                ]} />
+            </div>
+            <p className={styles.note}>对照 OpenUI 的前四个字段。日期、滑杆和选项卡片仍展示当前实现。</p>
         </div>
     )
+}
+
+function NativeMultiChoiceSpecimens() {
+    const [topics, setTopics] = useState(['ui'])
+    return <div className={`${styles.nativeFields} ${styles.nativeMultiChoice}`}>
+        <SettingGroupCard>
+            <div className={styles.nativeSwitches}>
+                <div className={styles.nativeSwitchRow}>
+                    <div><label htmlFor="gallery-done">完成提醒</label><span>仅在后台时提醒</span></div>
+                    <Switch id="gallery-done" defaultChecked />
+                </div>
+                <div className={styles.nativeSwitchRow}>
+                    <div><label htmlFor="gallery-digest">每日摘要</label><span>汇总当天活动</span></div>
+                    <Switch id="gallery-digest" />
+                </div>
+            </div>
+        </SettingGroupCard>
+        <div className={styles.nativeRadio}>
+            <div>提醒渠道</div>
+            <div className={styles.nativeChecks}>
+                <Checkbox defaultChecked label="桌面" description="浏览器内提醒" />
+                <Checkbox label="移动端" description="在手机上接收提醒" />
+            </div>
+            <p className={styles.note}>可同时选择多个渠道</p>
+        </div>
+        <div className={styles.nativeRadio}>
+            <div>关注主题</div>
+            <div className={styles.actions}>
+                {(['ui', 'api', 'runtime'] as const).map(topic => {
+                    const selected = topics.includes(topic)
+                    return <Button className={styles.nativeChip} key={topic} size="sm" variant={selected ? 'primary' : 'secondary'}
+                        aria-pressed={selected} disabled={topic === 'runtime'} onClick={() => setTopics(old => selected ? old.filter(item => item !== topic) : [...old, topic])}>
+                        {topic === 'api' ? <Code size={14} aria-hidden="true" /> : null}
+                        {{ ui: '界面', api: '接口', runtime: '运行时' }[topic]}
+                    </Button>
+                })}
+            </div>
+            <p className={styles.note}>至少选一个主题</p>
+        </div>
+    </div>
+}
+
+function NativeContentSpecimens() {
+    const [active, setActive] = useState(galleryTabs[galleryTabs.length - 1])
+    return <div className={`${styles.nativeFields} ${styles.nativeContent}`}>
+        <TabStrip value={active} onValueChange={setActive}>
+            <TabStripList ariaLabel="原生页签" wrapNavigation overflowLabels={{ left: '向左滚动页签', right: '向右滚动页签' }}>
+                {galleryTabs.map(label => <TabStripTab key={label} value={label}>{label}</TabStripTab>)}
+            </TabStripList>
+            {galleryTabs.map(label => <TabStripPanel key={label} value={label} style={{ paddingBlockStart: 'var(--space-2)' }}>正在查看：{label}。</TabStripPanel>)}
+        </TabStrip>
+        <div className={styles.chatProse}><Markdown content={galleryDocument} /></div>
+        <AutoDetectCodeBlock code={galleryCode} explicitLang="typescript" />
+        <AppImage src={galleryImage} alt="山形插图" preview={false} width="100%" style={{ aspectRatio: '3 / 2', objectFit: 'cover' }} />
+    </div>
 }
 
 function NativeDialogSpecimen() {
@@ -119,7 +193,7 @@ export default function OpenUIGallery() {
                 </TabStripList>
                 {openuiGalleryExamples.map(example => {
                     const source = `\`\`\`openui-lang\n${example.source}\n\`\`\``
-                    const compare = example.id === 'specimens' || example.id === 'forms' || example.id === 'navigation'
+                    const compare = example.id === 'specimens' || example.id === 'forms' || example.id === 'multi-choice' || example.id === 'navigation' || example.id === 'content-adapters'
                     return (
                         <TabStripPanel key={example.id} value={example.id}>
                             <div className={compare ? styles.comparison : styles.specimen}>
@@ -128,7 +202,9 @@ export default function OpenUIGallery() {
                                         <h2>01 / Mobi 原生对照</h2>
                                         {example.id === 'specimens' && <NativeSpecimens onAction={text => setReceipt({ text })} />}
                                         {example.id === 'forms' && <NativeFormSpecimens />}
+                                        {example.id === 'multi-choice' && <NativeMultiChoiceSpecimens />}
                                         {example.id === 'navigation' && <NativeDialogSpecimen />}
+                                        {example.id === 'content-adapters' && <NativeContentSpecimens />}
                                     </section>
                                 )}
                                 <section className={styles.lane} aria-label="OpenUI 实际渲染">

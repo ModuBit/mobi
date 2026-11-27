@@ -31,6 +31,9 @@
 | `src/domain/chat/reducer.ts` | 消息归约（NormalizedMessage[] → ChatBlock[]） |
 | `src/domain/chat/types.ts` | NormalizedMessage / ChatBlock 类型定义 |
 | `src/features/chat/tool-card/knownTools.tsx` | 工具卡片注册 |
+| `src/ui/openui/mobiLibrary.tsx` | OpenUI 组件装配；表单字段与内容适配见 [OpenUI 渲染层](../../docs/architecture/web/openui.md) |
+| `src/ui/openui/contentAdapters.tsx` | 页签、正文、代码、单图的基础件适配；只替换渲染器，不改签名 |
+| `src/ui/base/markdown/MarkdownSurface.tsx` | 聊天和嵌套正文共用的 XMarkdown 与样式入口；`MarkdownDocument.tsx` 不加载宿主扩展 |
 | `src/core/lib/queryKeys.ts` | 查询缓存 Key |
 | `src/core/lib/fileAttachments.ts` | 文件附件类型与上传校验（分桶/MIME 投影单一来源 bucketCompletedAttachments） |
 | `src/core/lib/composerDrafts.ts` | per-session 草稿持久化（分段结构 text/files/images/quotes，sessionStorage，旧格式兼容读取） |

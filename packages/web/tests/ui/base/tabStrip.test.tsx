@@ -98,6 +98,29 @@ describe('TabStrip 受控与键盘', () => {
         expect(document.activeElement).toBe(tab('A'))
     })
 
+    it('滚动按钮到端点时不卸载当前键盘焦点，也不切换选中页签', () => {
+        const onChange = vi.fn()
+        const { container } = render(
+            <TabStrip value="a" onValueChange={onChange}>
+                <TabStripList ariaLabel="面板页签" overflowLabels={{ left: '向左滚动', right: '向右滚动' }}>
+                    <TabStripTab value="a">A</TabStripTab>
+                    <TabStripTab value="b">B</TabStripTab>
+                </TabStripList>
+            </TabStrip>,
+        )
+        const viewport = container.querySelector<HTMLElement>('[data-dragging]')!
+        Object.defineProperties(viewport, { scrollWidth: { value: 200 }, clientWidth: { value: 100 } })
+        fireEvent.scroll(viewport)
+        const right = screen.getByRole('button', { name: '向右滚动' })
+        right.focus()
+        viewport.scrollLeft = 100
+        fireEvent.scroll(viewport)
+        expect(right).toHaveFocus()
+        expect(right).toHaveAttribute('aria-disabled', 'true')
+        expect(screen.getByRole('button', { name: '向左滚动' })).toBeEnabled()
+        expect(onChange).not.toHaveBeenCalled()
+    })
+
     it('disabled 的 tab 被方向键跳过', () => {
         function Harness() {
             const [value, setValue] = useState('a')

@@ -14,7 +14,10 @@
  * limitations under the License.
  */
 
-/* Markdown 把围栏包在 <pre> 中；交互 UI 不是代码，不能继承它的等宽字体和空白处理。 */
+/* 交互围栏占用与代码围栏相同的段间距，但不再把界面嵌到 pre 的排版作用域。 */
+.x-markdown .openui-fence { min-width: 0; margin: var(--margin-pre); }
+.x-markdown .openui-fence:first-child { margin-block-start: 0; }
+.x-markdown .openui-fence:last-child { margin-block-end: 0; }
 .openui-block, .openui-block-loading {
     font-family: var(--font-body);
     white-space: normal;
@@ -127,6 +130,29 @@
 .openui-block .openui-mobi-control {
     font-family: var(--font-body);
 }
+
+/* DSL 外壳只负责布局：页签视觉、Markdown 排版、图片本体均交给 Mobi 基础件。 */
+.openui-block .openui-tabs-adapter { min-width: 0; max-width: 100%; }
+.openui-block .openui-tabs-adapter-panel { padding-block-start: var(--space-2); }
+.openui-block .openui-markdown-adapter { min-width: 0; font-family: var(--font-chat); }
+.openui-block .openui-image-adapter {
+    width: 100%;
+    min-width: 0;
+    aspect-ratio: 3 / 2;
+    position: relative;
+    overflow: hidden;
+}
+.openui-block .openui-image-adapter > * { position: absolute; inset: 0; }
+
+.openui-block .openui-radio-field {
+    display: grid;
+    min-width: 0;
+    gap: var(--space-2);
+}
+.openui-block .openui-radio-field-label { font-size: var(--text-sm); font-weight: 500; }
+.openui-block .openui-radio-field-message { color: var(--text-muted); font-size: var(--text-xs); }
+.openui-block .openui-radio-field-label > span,
+.openui-block .openui-radio-field-message[role="alert"] { color: var(--danger); }
 
 .openui-block.openui-adaptive-dialog-body {
     display: flex;
