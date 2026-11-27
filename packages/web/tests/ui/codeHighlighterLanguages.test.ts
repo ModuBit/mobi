@@ -21,7 +21,9 @@
  */
 
 import { describe, it, expect } from 'vitest'
+import prismLoaders from 'react-syntax-highlighter/dist/esm/async-languages/prism'
 import { REGISTERED_LANGUAGE_NAMES } from '@/ui/base/markdown/codeHighlighterLanguages'
+import { PRISM_LANGUAGE_NAMES_BY_LOADER } from '@/ui/base/markdown/prismLanguageAliases'
 import { DETECTABLE_PRISM_LANGUAGES, FALLBACK_LANGUAGE } from '@/core/utils/codeLanguageDetect'
 
 describe('codeHighlighterLanguages 注册表对账', () => {
@@ -32,5 +34,15 @@ describe('codeHighlighterLanguages 注册表对账', () => {
 
     it('检测兜底语言（clike）已注册', () => {
         expect(REGISTERED_LANGUAGE_NAMES.has(FALLBACK_LANGUAGE)).toBe(true)
+    })
+
+    it('显式语言名和别名与安装的上游语法元数据一致', async () => {
+        const expected: Record<string, readonly string[]> = {}
+        await Promise.all(Object.entries(prismLoaders).map(([key, load]) =>
+            load((_, { displayName, aliases }) => {
+                if (displayName !== key || aliases.length) expected[key] = [displayName, ...aliases]
+            }),
+        ))
+        expect(PRISM_LANGUAGE_NAMES_BY_LOADER).toEqual(expected)
     })
 })

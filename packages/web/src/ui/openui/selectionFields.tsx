@@ -20,7 +20,7 @@ import { openuiLibrary } from '@openuidev/react-ui'
 import { FieldMessage } from '@/ui/base/interactive/fieldMessageShared'
 import { Select } from '@/ui/base/interactive/select/Select'
 import { RadioCards } from '@/ui/shadcn/radio-cards/radio-cards'
-import { useOpenUIField } from './formFields'
+import { useOpenUIChoiceField, useOpenUIField } from './formFields'
 
 interface ChoiceItem {
     props: { value: string; label: string; description?: string }
@@ -51,11 +51,11 @@ function OpenUISelect({ props }: ComponentRenderProps) {
 }
 
 function OpenUIRadioGroup({ props }: ComponentRenderProps) {
-    const { name, value, setValue, disabled, label, description, error, required, validate } = useOpenUIField(props)
     const id = useId()
     const options = choiceItems(props.items)
-    // 历史 defaultValue 是展示兜底；不要主动写入状态而覆盖恢复的快照或 $ 绑定。
-    const selected = typeof value === 'string' ? value : (props.defaultValue as string | undefined) ?? null
+    const defaultValue = options.find(item => item.value === props.defaultValue)?.value
+    const { name, value, setValue, disabled, label, description, error, required, validate } = useOpenUIChoiceField(props, 'RadioGroup', defaultValue)
+    const selected = typeof value === 'string' ? value : null
     const message = error ?? description
     if (!options.length && !label) return null
     return (

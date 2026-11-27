@@ -15,18 +15,12 @@
  */
 
 /**
- * 代码高亮语言子集注册（PrismLight 按需注册模式）。
- *
- * 背景：antdx CodeHighlighter 的 prismLightMode=false（全量 Prism）使
- * react-syntax-highlighter 整包（609KB：全量语言定义 + 所有变体）保持可达，
- * 与静态需要的 PrismLight 合并进同一个关键路径 chunk——性能基线（perf/基线.md
- * 爬山方向 #2）实测为 ready 路径最大热点。
- *
- * 改用 light 模式后只有这里静态注册的语言会着色；清单 = codeLanguageDetect
- * 的 hljs 候选语言全集 + prism 兜底四件套（markup/css/clike/js）+ jsx/tsx。
- * 未注册的语言（冷门显式 lang）降级为素码渲染，不再加载 609KB 全量包。
+ * 检测语言、兜底四件套、jsx/tsx 与 diff 同步注册，保持常用代码块的首帧着色。
+ * 其他显式语言走上游的字面量 import 清单；不走 Ant Design X 无法被 Vite
+ * 分析的变量深导入，也不引入全量 Prism。
  */
-import { PrismLight } from 'react-syntax-highlighter'
+import PrismLight from 'react-syntax-highlighter/dist/esm/prism-light'
+import prismLoaders from 'react-syntax-highlighter/dist/esm/async-languages/prism'
 import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash'
 import c from 'react-syntax-highlighter/dist/esm/languages/prism/c'
 import clike from 'react-syntax-highlighter/dist/esm/languages/prism/clike'
@@ -59,6 +53,7 @@ import swift from 'react-syntax-highlighter/dist/esm/languages/prism/swift'
 import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx'
 import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript'
 import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml'
+import { PRISM_LANGUAGE_NAMES_BY_LOADER } from './prismLanguageAliases'
 
 const LANGUAGES: Record<string, Parameters<typeof PrismLight.registerLanguage>[1]> = {
     markup, css, clike, javascript, typescript, jsx, tsx,
@@ -72,5 +67,40 @@ for (const [name, language] of Object.entries(LANGUAGES)) {
     PrismLight.registerLanguage(name, language)
 }
 
-/** 已注册语言名集合（对账测试消费：codeLanguageDetect 的候选集必须 ⊆ 此集合，防静默降级素码） */
+/** 同步注册的语言名，供语言检测候选的对账测试消费。 */
 export const REGISTERED_LANGUAGE_NAMES: ReadonlySet<string> = new Set(Object.keys(LANGUAGES))
+
+const PRISM_LOADERS_BY_LANGUAGE = new Map(
+    Object.entries(prismLoaders).flatMap(([key, load]) =>
+        (PRISM_LANGUAGE_NAMES_BY_LOADER[key] ?? [key]).map(name => [name, { key, load }] as const),
+    ),
+)
+const ready = new Set(REGISTERED_LANGUAGE_NAMES)
+const pending = new Map<string, Promise<boolean>>()
+const ALREADY_LOADED = Promise.resolve(true)
+
+/** 没有语法（未知、未加载或加载失败）时，不探测代码内容，直接显示原文。 */
+export function getExplicitPrismLanguage(language: string): string {
+    const entry = PRISM_LOADERS_BY_LANGUAGE.get(language)
+    return entry && ready.has(entry.key) ? language : 'text'
+}
+
+/** 别名与本名共用一次注册；失败保留素码，下次挂载仍可重试。 */
+export function loadExplicitPrismLanguage(language: string): Promise<boolean> | undefined {
+    const entry = PRISM_LOADERS_BY_LANGUAGE.get(language)
+    if (!entry) return
+    // 另一代码块可能在本块渲染后、effect 执行前注册完成；也要通知本块重新渲染。
+    if (ready.has(entry.key)) return ALREADY_LOADED
+    const { key, load } = entry
+    const existing = pending.get(key)
+    if (existing) return existing
+    const request = load(PrismLight.registerLanguage).then(
+        () => {
+            ready.add(key)
+            return true
+        },
+        () => false,
+    ).finally(() => pending.delete(key))
+    pending.set(key, request)
+    return request
+}

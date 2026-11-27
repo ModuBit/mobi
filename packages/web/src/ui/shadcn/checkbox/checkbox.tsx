@@ -38,6 +38,9 @@ export const Checkbox = forwardRef<ElementRef<typeof CheckboxPrimitive.Root>, Ch
 ) {
   const generatedId = useId();
   const controlId = id ?? generatedId;
+  const labelId = `${controlId}-label`;
+  const descriptionId = description ? `${controlId}-description` : undefined;
+  const describedBy = [props["aria-describedby"], descriptionId].filter(Boolean).join(" ") || undefined;
   const reduced = useReducedMotion();
   const [internal, setInternal] = useState<CheckboxPrimitive.CheckedState>(defaultChecked ?? false);
   const state = checked ?? internal;
@@ -45,7 +48,7 @@ export const Checkbox = forwardRef<ElementRef<typeof CheckboxPrimitive.Root>, Ch
   const change = (next: CheckboxPrimitive.CheckedState) => { if (checked === undefined) setInternal(next); onCheckedChange?.(next); };
   const fade: Transition = { duration: on ? motionTokens.duration.instant : motionTokens.duration.fast, ease: [...motionTokens.ease.standard] };
   return <div className={styles.field}>
-    <CheckboxPrimitive.Root {...props} id={controlId} ref={ref} checked={state} onCheckedChange={change} className={[styles.box, className].filter(Boolean).join(" ")} aria-describedby={description ? `${controlId}-description` : undefined} aria-label={props["aria-label"] ?? (label ? undefined : "Checkbox")}>
+    <CheckboxPrimitive.Root {...props} id={controlId} ref={ref} checked={state} onCheckedChange={change} className={[styles.box, className].filter(Boolean).join(" ")} aria-describedby={describedBy} aria-label={props["aria-label"] ?? (label ? undefined : "Checkbox")} aria-labelledby={props["aria-labelledby"] ?? (label && !props["aria-label"] ? labelId : undefined)}>
       <span className={styles.visual} aria-hidden="true">
         <motion.span className={styles.fill} initial={false} animate={{ opacity: on ? 1 : 0, scale: on ? 1 : .6 }} transition={reduced ? { duration: 0 } : { scale: motionTokens.spring.snappy, opacity: fade }} />
         <svg className={styles.mark} viewBox="0 0 18 18" fill="none" focusable="false">
@@ -53,7 +56,10 @@ export const Checkbox = forwardRef<ElementRef<typeof CheckboxPrimitive.Root>, Ch
         </svg>
       </span>
     </CheckboxPrimitive.Root>
-    {label || description ? <div className={styles.copy}>{label ? <label htmlFor={controlId}>{label}</label> : null}{description ? <span id={`${controlId}-description`}>{description}</span> : null}</div> : null}
+    {label || description ? <label className={styles.copy} htmlFor={controlId}>
+      {label ? <span className={styles.title} id={labelId}>{label}</span> : null}
+      {description ? <span className={styles.description} id={descriptionId}>{description}</span> : null}
+    </label> : null}
   </div>;
 });
 

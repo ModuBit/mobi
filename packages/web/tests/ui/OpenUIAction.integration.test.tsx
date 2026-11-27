@@ -98,6 +98,13 @@ describe('回路②：openui Button → send-message 回灌', () => {
         expect(text).toContain('林墨墨')
     })
 
+    it('单行字段保留禁用浏览器自动填充的提示', async () => {
+        renderWithProvider(false, FORM_SAMPLE.replace('"Your name", "text"', '"Your name", "email"'))
+        const input = await screen.findByPlaceholderText('Your name')
+        expect(input).toHaveAttribute('type', 'email')
+        expect(input).toHaveAttribute('autocomplete', 'off')
+    })
+
     it('操作按钮不触发浏览器原生表单提交', async () => {
         renderWithProvider()
         await ready()
@@ -226,6 +233,29 @@ describe('下拉和单选沿用 OpenUI 表单协议', () => {
         expect(auto).not.toBeChecked()
     })
 
+    it('必填单选不改默认值也能直接提交', async () => {
+        const source = CHOICE_SAMPLE.replace('[scope, approval]', '[approval]').replace('"manual"), "How to approve"', '"manual", {required: true}), "How to approve"')
+        const send = renderWithProvider(false, source)
+        expect(await screen.findByRole('radio', { name: 'Manual' })).toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'Save choices' }))
+        expect(send).toHaveBeenCalledOnce()
+        expect(send.mock.calls[0]?.[1].formState).toMatchObject({ choices: { approval: { value: 'manual' } } })
+    })
+
+    it('快照显式清空单选时不重新补默认项', async () => {
+        useOpenUIActionStore.getState().applyDerived(new Map([['choice-fence', {
+            phase: 'done', formState: { choices: { scope: { value: 'workspace' }, approval: { value: '' } } },
+        }]]))
+        const send = vi.fn()
+        render(<UiSendProvider sendMessage={send}><OpenUIAnchorProvider anchor="choice-fence">
+            <OpenUIRenderer code={CHOICE_SAMPLE.replace('"manual"), "How to approve"', '"manual", {required: true}), "How to approve"')} streaming={false} />
+        </OpenUIAnchorProvider></UiSendProvider>)
+        expect(await screen.findByRole('radio', { name: 'Manual' })).not.toBeChecked()
+        fireEvent.click(screen.getByRole('button', { name: 'Save choices' }))
+        expect(send).not.toHaveBeenCalled()
+        expect(screen.getByRole('radiogroup', { name: 'Approval' })).toHaveAccessibleDescription('This field is required')
+    })
+
     it('快照中的已选值优先于占位和历史单选默认值', async () => {
         useOpenUIActionStore.getState().applyDerived(new Map([['choice-fence', {
             phase: 'done', formState: { choices: { scope: { value: 'workspace' }, approval: { value: 'auto' } } },
@@ -261,6 +291,24 @@ describe('开关与多选的历史 DSL 行为', () => {
         expect(send.mock.calls[0]?.[1].formState).toMatchObject({ $prefs: { email: true, push: false } })
     })
 
+    it('必填复选可直接提交默认项；取消后不会重新补选', async () => {
+        const source = MULTI_SAMPLE.replace('false)]), "Choose notification channels"', 'false)], {required: true}), "Choose notification channels"')
+        const send = renderWithProvider(false, source)
+        const desktop = await screen.findByRole('checkbox', { name: 'Desktop' })
+        const save = screen.getByRole('button', { name: 'Save choices' })
+        expect(desktop).toBeChecked()
+        fireEvent.click(save)
+        expect(send).toHaveBeenCalledOnce()
+        expect(send.mock.calls[0]?.[1].formState.preferences.channels.value).toEqual({ desktop: true, mobile: false })
+        send.mockClear()
+
+        fireEvent.click(desktop)
+        expect(desktop).not.toBeChecked()
+        fireEvent.click(save)
+        expect(send).not.toHaveBeenCalled()
+        expect(screen.getByRole('group', { name: 'Channels' })).toHaveAccessibleDescription('At least one option is required')
+    })
+
     it('复选框提交布尔对象；标签多选保留默认项、禁用项和数组值', async () => {
         const send = renderWithProvider(false, MULTI_SAMPLE)
         const checkGroup = await screen.findByRole('group', { name: 'Channels' })
@@ -269,7 +317,12 @@ describe('开关与多选的历史 DSL 行为', () => {
         expect(checkGroup).toHaveAccessibleDescription('Choose notification channels')
         expect(mobile).toHaveAccessibleDescription('Phone alerts')
         expect(desktop).toBeChecked()
+        fireEvent.click(within(checkGroup).getByText('Phone alerts'))
+        expect(mobile).toBeChecked()
         fireEvent.click(mobile)
+        expect(mobile).not.toBeChecked()
+        fireEvent.click(within(checkGroup).getByText('Mobile'))
+        expect(mobile).toBeChecked()
         const topics = screen.getByRole('listbox', { name: 'Topics' })
         const ui = within(topics).getByRole('option', { name: 'Interface', selected: true })
         const api = within(topics).getByRole('option', { name: 'API', selected: false })
@@ -318,6 +371,8 @@ describe('开关与多选的历史 DSL 行为', () => {
         const { rerender } = render(<OpenUIAnchorProvider anchor="multi-fence"><OpenUIRenderer code={MULTI_SAMPLE} streaming /></OpenUIAnchorProvider>)
         expect(await screen.findByRole('switch', { name: 'Email' })).toBeDisabled()
         expect(screen.getByRole('checkbox', { name: 'Desktop' })).toBeDisabled()
+        fireEvent.click(screen.getByText('Phone alerts'))
+        expect(screen.getByRole('checkbox', { name: 'Mobile' })).not.toBeChecked()
         expect(screen.getByRole('option', { name: 'API' })).toBeDisabled()
         rerender(<OpenUIAnchorProvider anchor="multi-fence"><OpenUIRenderer code={MULTI_SAMPLE} streaming={false} /></OpenUIAnchorProvider>)
         expect(screen.getByRole('checkbox', { name: 'Desktop' })).not.toBeChecked()

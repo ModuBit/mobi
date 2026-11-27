@@ -19,6 +19,7 @@ TextBlock ──annotateOpenuiFences()──▶ Markdown
 - **GFM 围栏扫描**：非 openui 外层围栏整体透传（其内部出现的 openui 样行只是示例文本，不注解不编号）；闭栏反引号数须 ≥ 开栏（内容里的短反引号行不是闭栏）。
 - **围栏容器**：交互围栏用块容器而不是 `<pre>`，避免嵌套正文的行内代码被上游 `pre code` 样式误判为块代码。普通代码仍走 `<pre>`；围栏序号、流式状态和动作锚点不变。
 - **嵌套 Markdown**：`MarkDownRenderer` 与聊天共用 `MarkdownSurface`（XMarkdown 和样式），但走独立的 `MarkdownDocument` 策略。原始 HTML 按文本显示，普通链接和图片照常；不启用宿主动作、Mermaid 或嵌套 OpenUI 围栏，也不会改变插件被动预览的资源限制。
+- **代码着色**：`CodeBlock` 和 Markdown 围栏共用 `AutoDetectCodeBlock`。PrismLight 同步注册常用语法，其余已知显式语言及别名按需加载；加载中、失败或未知语言显示原文。未知显式语言不交给自动检测，不把全量 Prism 加回首包。
 - **dev 坑**：`OpenUIBlock` 模块顶层预置 `Symbol.for('openui.devtools.autoMount')`——react-lang 在 development 下会向 body 注入第三方调试挂件，必须在懒 chunk 加载前置位阻断。
 
 ## 三条交互回路
@@ -63,13 +64,13 @@ graph LR
 | `openui/bindingParser.ts` | fence 源码 → 操作绑定表（AST 主 seam，parser schema 取 mobiLibrary 与渲染同源）；产出 setTargets/stateVars/actions/forms |
 | `openui/snapshotInjection.ts` | 表单快照 → initialState 键映射（两代形状：0.x `$` 平铺走 bindingDefaults、1.0 formName 嵌套走 store.set）；多快照逐条解析后合并 |
 | `openui/fenceIndex.ts` | fence 身份 token 注解/反解（GFM 围栏扫描） |
-| `openui/mobiLibrary.tsx` | 派生上游库；Button 改用 Mobi Button，保留表单校验、流式禁用与动作身份；挂载字段、弹层、内容适配、@函数与自定义组件 |
-| `openui/contentAdapters.tsx` | 保留签名，仅替换 `Tabs` → TabStrip、`CodeBlock` → AutoDetectCodeBlock、`MarkDownRenderer` → MarkdownDocument、`Image` → AppImage。流增长自动跟页签直到用户选择，端点循环和显式滚动按钮仅在调用方启用；单图保留 3:2、填充裁切、坏图占位与无预览行为 |
-| `openui/formFields.tsx` | 原生字段共用的 FormControl 适配、react-lang 状态绑定和校验注册；DOM 用独立 ID 关联标签与提示，未迁移的控件仍交给上游 FormControl |
-| `openui/textFields.tsx` | Input、TextArea 复用 Mobi 文字字段外壳，保留改值清错和失焦校验 |
+| `openui/mobiLibrary.tsx` | 派生上游库；Button 复用 Mobi Button，长文案可换行，保留表单校验、流式禁用与动作身份；挂载字段、弹层、内容适配、@函数与自定义组件 |
+| `openui/contentAdapters.tsx` | 保留签名，仅替换 `Tabs` → TabStrip、`CodeBlock` → AutoDetectCodeBlock、`MarkDownRenderer` → MarkdownDocument、`Image` → AppImage。流增长自动跟页签直到用户选择，端点循环和滚动按钮只在调用方启用；页签和面板共用安全的 DOM ID 编码；单图保留 3:2、填充裁切、坏图占位与无预览行为 |
+| `openui/formFields.tsx` | 原生字段共用的 FormControl 适配、react-lang 状态绑定和校验注册；未迁移字段仍交给上游。默认单选/复选在封口后补入未初始化的本地字段，校验和提交复用有效值，不覆写已有快照或 `$` 绑定 |
+| `openui/textFields.tsx` | Input、TextArea 复用 Mobi 文字字段外壳，保留改值清错和失焦校验；Input 传 `autocomplete="off"` |
 | `openui/selectionFields.tsx` | Select 复用 Mobi 下拉，RadioGroup 复用带描述的 RadioCards 列表；保留签名、选项值和快照回注，下拉浮层按打开顺序领号 |
-| `openui/multiChoiceFields.tsx` | SwitchGroup 和 CheckBoxGroup 复用 Mobi Switch／Checkbox，按项名读写布尔对象；Chips 用 Mobi Button 平铺点选，单选写字符串、多选写数组，显式清空不重新套默认值。标签、提示与错误关联到组，不改变 DSL 签名 |
-| `openui/modal.tsx` | Modal 使用 AdaptiveDialog（桌面 Dialog／移动 BottomSheet），保留原开合绑定；围栏记录实际触发器，关闭后归还焦点，不改变滚动位置 |
+| `openui/multiChoiceFields.tsx` | SwitchGroup 和 CheckBoxGroup 复用 Mobi Switch／Checkbox，按项名读写布尔对象，复选说明可点击；Chips 用 Mobi Button 平铺点选，长文案单行省略，单选写字符串、多选写数组，显式清空不重新套默认值。标签、提示与错误关联到组，不改变 DSL 签名 |
+| `openui/modal.tsx` | Modal 使用 AdaptiveDialog（桌面 Dialog／移动 BottomSheet），保留原开合绑定；两端共用浮层层号分配器。围栏记录实际触发器，关闭后归还焦点，不改变滚动位置 |
 | `openui/chartComponent.tsx` | Chart 组件实现（bar/line/area/pie/donut/scatter）：行式数据 → 内联 SVG，分类色取 `--mobi-chart-N`（tokens.ts 双档单源） |
 | `openui/mapComponent.tsx` | Map 组件实现（高德三档）：JS API key → 交互地图（loader + 覆盖物）、仅 Web 服务 key → `<img>` 走 daemon `/api/map/static` 代理、都没配 → URI 链接降级；配置读模块级缓存 `mapSettingsCache` |
 | `core/data/mapSettingsCache.ts` | 地图设置模块级缓存（30s + in-flight 去重）：openui 渲染器裸渲染不保证有 QueryClient |
@@ -80,7 +81,7 @@ graph LR
 
 ## 组件检阅台
 
-开发环境登录后访问 `/__openui-gallery`（生产构建不注册此路由）。样例走会话的 `TextBlock → Markdown → OpenUIBlock`，对照侧挂载真实 Mobi 组件。页内动作只生成本地回执，可模拟完成和失败，不发送聊天消息。通过 `openuiGallery.test.ts` 检查所有样例无解析错误、已注册组件至少被一个样例从根节点实际引用；不出画面的旧版 `Slice` 单列例外。
+开发环境登录后访问 `/__openui-gallery`（生产构建不注册此路由）。样例走会话的 `TextBlock → Markdown → OpenUIBlock`，对照侧挂载真实 Mobi 组件。页内动作不发送聊天消息：无状态变量的动作在生成本地回执后立即允许再点；命名动作可模拟完成和失败，切样例或丢弃未结算回执时该动作可重试。`openuiGalleryActions.test.tsx` 覆盖连续动作和切样例重试；`openuiGallery.test.ts` 检查样例无解析错误、已注册组件至少被一个样例从根节点引用，不出画面的旧版 `Slice` 单列例外。
 
 验收从默认页开始：桌面并排、移动端上下，浅色和深色分别比较正文的字体/字号/行高/字重、卡片的底色/描边/内衬/圆角、主次按钮的尺寸和焦点。「表单与选择」对照单行、多行、下拉与单选；「开关与多选」对照开关组、复选框和标签，验证空选报错、键盘跳过禁用项和回执中的数组／布尔对象。日期、滑杆和选项卡片仍用上游实现。「切换、展开与弹层」对照桌面 Dialog 和移动 BottomSheet，等待退场后验证焦点还给原触发器，并走查面板内下拉选项不被遮挡。「页签、正文、代码与图片」对照四个共用基础件：核对窄宽下滚动可达、方向键循环和焦点保留，比较正文与行内代码排版、代码块复制、单图裁切与无预览。再从「完整消息」走一遍空表单校验、提交、回执和重试。检阅台用于对比，不替代真实会话中的历史渲染和状态恢复验收。
 

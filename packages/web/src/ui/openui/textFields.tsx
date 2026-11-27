@@ -44,7 +44,7 @@ function useTextFieldProps(props: ComponentRenderProps['props']) {
 
 function OpenUIInput({ props }: ComponentRenderProps) {
     const field = useTextFieldProps(props)
-    return <Input {...field} type={(props.type as string | undefined) || 'text'} />
+    return <Input {...field} type={(props.type as string | undefined) || 'text'} autoComplete="off" />
 }
 
 function OpenUITextArea({ props }: ComponentRenderProps) {

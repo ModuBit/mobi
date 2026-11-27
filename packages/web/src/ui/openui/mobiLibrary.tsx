@@ -79,6 +79,7 @@ function OpenUIButton({ props, statementId }: ComponentRenderProps) {
     return (
         <Button
             className="openui-mobi-control"
+            labelOverflow="wrap"
             type="button"
             variant={buttonVariants[variant] ?? 'primary'}
             size={buttonSizes[props.size as string] ?? 'md'}

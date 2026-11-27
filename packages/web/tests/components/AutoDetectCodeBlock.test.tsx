@@ -35,23 +35,32 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 
 afterEach(cleanup)
 
-describe('AutoDetectCodeBlock（light 高亮）', () => {
-    it('显式语言命中注册表 → 渲染 token 着色', async () => {
+describe('AutoDetectCodeBlock（PrismLight 高亮）', () => {
+    it.each(['javascript', 'js'])('常用显式语言 %s 首帧即着色', (language) => {
         const { container } = render(
-            <AutoDetectCodeBlock code={'const a = 1'} explicitLang="javascript" />,
+            <AutoDetectCodeBlock code="const a = 1" explicitLang={language} />,
             { wrapper },
         )
-        // antdx light 模式经 lazy/Suspense 异步切换，等 token 出现
-        await waitFor(() => {
-            expect(container.querySelectorAll('span.token').length).toBeGreaterThan(0)
-        })
+        expect(container.querySelector('code .token')).toHaveTextContent('const')
     })
 
-    it('未注册的冷门语言降级素码（不抛错、代码文本完整）', () => {
-        const { container } = render(
-            <AutoDetectCodeBlock code={'λ f. f x'} explicitLang="haskell" />,
-            { wrapper },
-        )
-        expect(container.textContent).toContain('λ f. f x')
+    it.each(['hs', 'haskell'])('按需着色历史 Haskell 语言名 %s', async (language) => {
+        const code = 'module Main where\nmain = putStrLn "hello"'
+        const { container } = render(<AutoDetectCodeBlock code={code} explicitLang={language} />, { wrapper })
+        const pre = container.querySelector('pre')
+        expect(pre?.textContent).toBe(code)
+        await waitFor(() => {
+            const colored = Array.from(container.querySelectorAll('code .token[style*="color"]'), token => token.textContent)
+            expect(colored).toEqual(expect.arrayContaining(['module', 'where', '"hello"']))
+        })
+        expect(container.querySelector('pre')).toBe(pre)
+        expect(pre?.textContent).toBe(code)
+    })
+
+    it.each(['text', 'not-a-prism-language', 'constructor'])('显式语言 %s 不可着色时保留纯文本', (language) => {
+        const code = 'const a = 1'
+        const { container } = render(<AutoDetectCodeBlock code={code} explicitLang={language} />, { wrapper })
+        expect(container.querySelector('pre code')?.textContent).toBe(code)
+        expect(container.querySelector('code .token')).toBeNull()
     })
 })

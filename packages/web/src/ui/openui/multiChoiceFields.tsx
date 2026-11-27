@@ -21,7 +21,7 @@ import { Button } from '@/ui/base/interactive/button/Button'
 import { FieldMessage } from '@/ui/base/interactive/fieldMessageShared'
 import { Checkbox } from '@/ui/shadcn/checkbox/checkbox'
 import { Switch } from '@/ui/shadcn/switch/switch'
-import { useOpenUIField, useOpenUIFieldValidation } from './formFields'
+import { useOpenUIChoiceField, useOpenUIFieldValidation } from './formFields'
 import styles from './multiChoiceFields.module.css'
 
 function itemProps<T>(items: unknown): T[] {
@@ -109,8 +109,9 @@ function GroupField({ name, label, description, error, required, disabled, multi
 }
 
 function OpenUICheckBoxGroup({ props }: ComponentRenderProps) {
-    const { value, setValue, validate, ...field } = useOpenUIField(props)
     const items = itemProps<ToggleItem>(props.items)
+    const defaultValue = items.some(item => item.defaultChecked) ? checkedByName(items, undefined) : undefined
+    const { value, setValue, validate, ...field } = useOpenUIChoiceField(props, 'CheckBoxGroup', defaultValue)
     if (!items.length && !field.label) return null
     const checked = checkedByName(items, value)
     return <GroupField {...field}>
@@ -165,7 +166,7 @@ function OpenUIChips({ props, renderNode }: ComponentRenderProps) {
         {itemProps<ChipItem>(props.items).filter(item => item.value).map(item => {
             const on = selected.includes(item.value)
             return <Button key={item.value} role="option" aria-selected={on} type="button" size="sm" variant={on ? 'primary' : 'secondary'}
-                className={styles.chip} disabled={field.disabled || item.disabled} onClick={() => toggle(item.value)}>
+                labelOverflow="truncate" className={styles.chip} disabled={field.disabled || item.disabled} onClick={() => toggle(item.value)}>
                 {item.icon ? <span aria-hidden="true">{renderNode(item.icon)}</span> : null}{item.label}
             </Button>
         })}

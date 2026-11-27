@@ -21,7 +21,8 @@
             "localMods": [
                 "Apache 版权头",
                 "motion-tokens import 接线（上游 lib/motion-tokens → @/ui/base/motion/motionTokens 单源）",
-                "visual 方块圆角 → var(--radius-icon)（档位重映射：贴近上游 5px 观感的最近档）"
+                "visual 方块圆角 → var(--radius-icon)（档位重映射：贴近上游 5px 观感的最近档）",
+                "标题、说明整项点击区使用原生 label；aria-labelledby 单独指向标题，说明走 aria-describedby"
             ],
             "note": "antd Checkbox 已全站清零且 eslint 禁新增。消费点：OptionRow multi 模式 mark（纯视觉 aria-hidden，点击穿透到行 div；完成态选中色局部覆盖 --control-on/--control-glyph 为成功色）"
         },
@@ -70,6 +71,7 @@
                 "Apache 版权头",
                 "motion-tokens import 接线（上游 lib/motion-tokens → @/ui/base/motion/motionTokens 单源）",
                 "css z-index 50/51 → var(--mobi-z-overlay)/+1（本仓 antd 弹层从 1000 起，生态默认会被埋）",
+                "DialogContent 接受浮层基准号，遮罩与面板分别使用基准与基准 + 1；AdaptiveDialog 桌面档与 BottomSheet 共用分配器",
                 "cssVars 补 --space-6(24px)/--space-8(32px) 两档"
             ],
             "note": "antd Modal 的桌面档替代实现（居中模态 + 标题/说明文字切换动效 + 内置关闭钮）。端别自适应入口是 ui/base/interactive/adaptiveDialog 的 AdaptiveDialog：PC 用本组件，移动端切 BottomSheet。antd Modal 已全站清零且 eslint 禁新增；命令式确认收为「hook 返回 confirmNode + 调用方渲染」。消费点见 docs/conventions/web.md 投影表"

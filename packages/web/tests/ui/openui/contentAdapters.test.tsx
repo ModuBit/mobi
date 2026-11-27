@@ -44,7 +44,25 @@ describe('OpenUI 内容复用 Mobi 基础件', () => {
         rerender(<OpenUIRenderer code={code('First', 'Second grows')} streaming={false} />)
         expect(overview).toHaveAttribute('aria-selected', 'true')
         expect(screen.queryByText('Second grows')).not.toBeInTheDocument()
-        expect(overview.closest('[data-tab-strip-row]')).toBeInTheDocument()
+    })
+
+    it('孤立代理项的页签仍各自关联面板，不影响同围栏的正文', async () => {
+        const source = `root = Stack([tabs, TextContent("Sibling content")])
+tabs = Tabs([a, b])
+a = TabItem(${JSON.stringify('\ud800')}, "First tab", [TextContent("First panel")])
+b = TabItem(${JSON.stringify('\ud801')}, "Second tab", [TextContent("Second panel")])`
+        render(<OpenUIRenderer code={source} streaming={false} />)
+        expect(await screen.findByText('Sibling content')).toBeInTheDocument()
+        const first = screen.getByRole('tab', { name: 'First tab' })
+        const second = screen.getByRole('tab', { name: 'Second tab' })
+        expect(first.id).not.toBe(second.id)
+        for (const [tab, name, text] of [[first, 'First tab', 'First panel'], [second, 'Second tab', 'Second panel']] as const) {
+            fireEvent.click(tab)
+            const panel = screen.getByRole('tabpanel', { name })
+            expect(panel).toHaveTextContent(text)
+            expect(tab).toHaveAttribute('aria-controls', panel.id)
+            expect(panel).toHaveAttribute('aria-labelledby', tab.id)
+        }
     })
 
     it('Markdown 保留普通图片、链接、文本和代码，但不注册嵌套的 OpenUI 控件或宿主动作', async () => {
@@ -99,6 +117,6 @@ describe('OpenUI 内容复用 Mobi 基础件', () => {
         const header = container.querySelector('.code-block-header')
         expect(header).toBeInTheDocument()
         expect(within(header as HTMLElement).getByRole('button')).toBeInTheDocument()
-        expect(screen.getByText('verbatim sample', { selector: 'code' })).toBeInTheDocument()
+        expect(container.querySelector('code')).toHaveTextContent('verbatim sample')
     })
 })

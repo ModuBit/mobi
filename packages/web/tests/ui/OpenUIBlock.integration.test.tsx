@@ -18,7 +18,7 @@
  * fenced ```openui → react-ui 渲染闭环规格（票 01）：
  * - openui fence 经 Markdown 的 code 分流进 OpenUIBlock，懒加载 chunk 落地后
  *   渲染官方 react-ui 组件（TextContent/表格/表单各覆盖）；
- * - 未知 lang 回落现状代码块（向后兼容）；
+ * - 非 OpenUI 围栏仍走代码块（向后兼容）；
  * - 流式期间半截源码宽松渲染（悬空引用占位，不抛错）；
  * - 封口后结构化错误降级显示（块不移除）。
  */
@@ -68,12 +68,12 @@ describe('fenced openui 渲染闭环', () => {
         expect(container.querySelector('.openui-block')).toBeInTheDocument()
     })
 
-    it('未知 lang 回落现状代码块（向后兼容）', async () => {
+    it('非 OpenUI 围栏仍走代码块并保留原文', () => {
         streamingDisplayState.current = '```ts\nconst a = 1\n```'
-        const { container } = render(<Markdown content={'```ts\nconst a = 1\n```'} />)
+        const { container } = render(<Markdown content={streamingDisplayState.current} />)
 
-        // AutoDetectCodeBlock 异步高亮，等 code 元素出现
-        await screen.findByText(/const a = 1/)
+        // 已知语言和纯文本都要保留原文，不依赖语法 token 的 DOM 拆分方式。
+        expect(container.querySelector('code')).toHaveTextContent('const a = 1')
         expect(container.querySelector('.openui-block')).toBeNull()
     })
 

@@ -15,7 +15,7 @@
  */
 
 import { createContext, useContext, useEffect, useMemo } from 'react'
-import { parseStructuredRules, useFormValidation, useIsStreaming, useStateField, type ComponentRenderProps } from '@openuidev/react-lang'
+import { parseStructuredRules, useFormName, useFormValidation, useIsStreaming, useSetDefaultValue, useStateField, type ComponentRenderProps } from '@openuidev/react-lang'
 import { openuiLibrary } from '@openuidev/react-ui'
 
 interface FieldLabel {
@@ -73,4 +73,15 @@ export function useOpenUIFieldValidation(name: string, rawRules: unknown, value:
 export function useOpenUIField(props: ComponentRenderProps['props']) {
     const field = useStateField(props.name as string, props.value)
     return { ...field, ...useOpenUIFieldValidation(field.name, props.rules, field.value) }
+}
+
+/** 默认选择在封口后写入 react-lang 本地表单，提交快照与校验才能读到同一份值。 */
+export function useOpenUIChoiceField(props: ComponentRenderProps['props'], componentType: 'RadioGroup' | 'CheckBoxGroup', defaultValue: unknown) {
+    const field = useStateField(props.name as string, props.value)
+    const formName = useFormName()
+    // 已有值（含空字符串、全 false 对象）与 $ 绑定都不能被表单默认值覆盖。
+    const localDefault = field.isReactive ? undefined : defaultValue
+    useSetDefaultValue({ formName, componentType, name: field.name, existingValue: field.value, defaultValue: localDefault })
+    const value = field.value === undefined ? localDefault : field.value
+    return { ...field, ...useOpenUIFieldValidation(field.name, props.rules, value), value }
 }

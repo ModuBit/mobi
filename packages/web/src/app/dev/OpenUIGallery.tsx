@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Code } from 'lucide-react'
 import { useUiStore } from '@/core/data/stores/uiStore'
 import { TextBlock } from '@/features/chat/blocks/TextBlock'
@@ -162,11 +162,18 @@ export default function OpenUIGallery() {
     const [receipt, setReceipt] = useState<{ text: string; key?: string } | null>(null)
     const theme = useUiStore(state => state.theme)
     const setTheme = useUiStore(state => state.setTheme)
-    const onPreviewAction: UiSendMessage = (text, options) => {
-        setReceipt({
-            text,
-            key: options?.anchor && options.stateVar ? actionStateKey(options.anchor, options.stateVar) : undefined,
-        })
+    const pendingKey = receipt?.key
+    useEffect(() => () => {
+        // 回执被替换、切换样例或离开检阅台时，未结算的模拟动作仍应可重试。
+        const store = useOpenUIActionStore.getState()
+        if (pendingKey && store.phases.get(pendingKey) === 'running') store.setPhase(pendingKey, 'failed')
+    }, [pendingKey])
+
+    const onPreviewAction: UiSendMessage = (text, { anchor, stateVar }) => {
+        const key = anchor !== undefined ? actionStateKey(anchor, stateVar ?? null) : undefined
+        // 普通动作没有模拟终态：生成本地回执即完成，立即释放块级去重。
+        if (key !== undefined && !stateVar) useOpenUIActionStore.getState().setPhase(key, 'idle')
+        setReceipt({ text, key: stateVar ? key : undefined })
     }
     const settle = (phase: 'done' | 'failed') => {
         if (!receipt?.key) return

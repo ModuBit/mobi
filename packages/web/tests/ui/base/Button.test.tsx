@@ -21,7 +21,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, cleanup, fireEvent, screen } from '@testing-library/react'
+import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { createRef, type FormEvent } from 'react'
 import { Button } from '@/ui/base/interactive/button/Button'
 
@@ -116,6 +116,46 @@ describe('uiarc Button 行为契约', () => {
             </Button>,
         )
         expect(screen.getByTestId('icon')).toBeInTheDocument()
+    })
+
+    it('换行模式保留完整文案和可访问名称，更新文案后仍支持原生禁用', () => {
+        const chinese = '查看本次审查中所有尚未解决的文件与对应的修改建议'
+        const english = 'ReviewAllUnresolvedFilesAndTheirSuggestedChanges'
+        const onClick = vi.fn()
+        const { rerender } = render(<Button labelOverflow="wrap" onClick={onClick}>{chinese}</Button>)
+        const button = screen.getByRole('button', { name: chinese })
+        expect(button).toHaveTextContent(chinese)
+        expect(button).not.toHaveAttribute('labeloverflow')
+        fireEvent.click(button)
+        expect(onClick).toHaveBeenCalledOnce()
+
+        rerender(<Button labelOverflow="wrap" disabled onClick={onClick}>{english}</Button>)
+        expect(screen.getByRole('button', { name: english })).toBe(button)
+        expect(button).toHaveTextContent(english)
+        expect(button).toBeDisabled()
+        fireEvent.click(button)
+        expect(onClick).toHaveBeenCalledOnce()
+    })
+
+    it('省略模式只处理可见文案，不损失可访问名称或前置图标的 loading 语义', async () => {
+        const label = 'PendingReviewWithAnUnusuallyLongContinuousOptionName'
+        const chip = (loading: boolean) => (
+            <Button type="button" role="option" aria-selected="true" labelOverflow="truncate" loading={loading}>
+                <svg data-testid="icon"><title>装饰图标</title></svg>
+                {label}
+            </Button>
+        )
+        const { rerender } = render(chip(false))
+        const option = screen.getByRole('option', { name: label, selected: true })
+        expect(option).toHaveTextContent(label)
+        expect(option).not.toHaveAttribute('labeloverflow')
+        expect(screen.getByTestId('icon')).toBeInTheDocument()
+
+        rerender(chip(true))
+        expect(screen.getByRole('option', { name: label, selected: true })).toBe(option)
+        expect(option).toHaveAttribute('aria-busy', 'true')
+        expect(option).toHaveAttribute('aria-disabled', 'true')
+        await waitFor(() => expect(screen.queryByTestId('icon')).not.toBeInTheDocument())
     })
 
     it('variant/size 落 className，默认 primary/md', () => {

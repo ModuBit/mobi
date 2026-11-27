@@ -39,6 +39,8 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   loading?: boolean;
   /** 占满容器宽度（antd block 的等价 prop，替代散落的 style={{ width: '100%' }}） */
   block?: boolean;
+  /** 宽度受限时让文案换行或单行省略；不传则保留原有布局和宽度 morph。 */
+  labelOverflow?: "wrap" | "truncate";
   /** 不做按压缩放或变形；点击、颜色与触觉反馈照常。 */
   static?: boolean;
   /** 危险语义色：ghost 底红字（原 antd text danger 的落位，替代散落的 colorError 内联） */
@@ -51,6 +53,8 @@ const press: TargetAndTransition = {
   transition: { duration: motionTokens.duration.instant, ease: [...motionTokens.ease.standard] },
 };
 const pressRest = { "--button-press": 0 };
+// 响应式文案由 CSS 决定宽度；观察已钳制的内容再反写槽宽会锁住回宽。
+const noWidthMeasurement = { current: null };
 
 /**
  * 拆出 children 的前置 icon（首个非空白节点是元素即视为 icon，即「icon+文案内联」形态）。
@@ -77,14 +81,14 @@ function LabelPhase({ children, icon, reduced, ref }: { children: ReactNode; ico
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant = "primary", size = "md", loading = false, block = false, static: staticPress = false, danger = false, disabled, children, onClick,
+  { className, variant = "primary", size = "md", loading = false, block = false, labelOverflow, static: staticPress = false, danger = false, disabled, children, onClick,
     style: { background, backgroundColor, borderColor, boxShadow, ...style } = {}, ...props },
   ref,
 ) {
   const reduceMotion = useReducedMotion() ?? false;
   const contentRef = useRef<HTMLSpanElement>(null);
   const key = labelKey(children);
-  const width = useMorphWidth(contentRef, key, reduceMotion);
+  const width = useMorphWidth(labelOverflow ? noWidthMeasurement : contentRef, key, reduceMotion);
   // Radix asChild 带入浮层锚点标记。锚点保留纯颜色反馈，不播放按压动效。
   const popup = props["aria-haspopup"];
   const anchorsLayer = (popup !== undefined && popup !== false && popup !== "false") || props.role === "combobox" || (props as Record<string, unknown>)["data-state"] !== undefined;
@@ -93,7 +97,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   const labelNode = split ? split.rest : children;
   const inert = disabled || loading || props["aria-disabled"] === true || props["aria-disabled"] === "true";
   const canPress = !staticPress && !reduceMotion && !anchorsLayer && !inert;
-  const classes = [styles.button, styles[variant], styles[size], block && styles.block, danger && styles.dangerTone, className].filter(Boolean).join(" ");
+  const overflowClass = labelOverflow === "wrap" ? styles.labelWrap : labelOverflow === "truncate" ? styles.labelTruncate : undefined;
+  const classes = [styles.button, styles[variant], styles[size], block && styles.block, danger && styles.dangerTone, overflowClass, className].filter(Boolean).join(" ");
 
   return (
     <motion.button
@@ -117,7 +122,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       {/* 只缩放装饰面与文案。底色等绘制覆盖随面走；尺寸、布局、事件和 ref 仍属原生按钮。 */}
       <span className={styles.surface} data-button-surface aria-hidden="true" style={{ background, backgroundColor, borderColor, boxShadow, borderRadius: style.borderRadius }} />
       <span className={styles.content}>
-        <motion.span className={styles.labelSlot} style={{ width }}>
+        <motion.span className={styles.labelSlot} style={{ width: labelOverflow ? "auto" : width }}>
           <span ref={contentRef} className={styles.labelContent}>
             {split ? (
               // 前置 icon 独立占位，loading 时 spinner 原位换 icon，不并排

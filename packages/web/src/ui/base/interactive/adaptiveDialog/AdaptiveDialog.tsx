@@ -28,6 +28,7 @@ import type { ReactNode, RefObject } from 'react'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { Dialog, DialogContent } from '@/ui/shadcn/dialog/dialog'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
+import { useOpenOverlayLayer } from '@/ui/base/layout/overlayLayer'
 import styles from './adaptiveDialog.module.css'
 
 export interface AdaptiveDialogProps {
@@ -51,6 +52,8 @@ export interface AdaptiveDialogProps {
 
 export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose, className }: AdaptiveDialogProps) {
     const isMobile = useIsMobile()
+    // 两档共用层号分配器；移动端由 BottomSheet 自己领号，不在适配层重复领取。
+    const desktopLayer = useOpenOverlayLayer(open && !isMobile)
 
     if (isMobile) {
         return (
@@ -78,6 +81,7 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width,
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent
                 title={title}
+                layerZ={desktopLayer}
                 className={className}
                 onCloseAutoFocus={returnFocusRef ? (event) => {
                     const trigger = returnFocusRef.current

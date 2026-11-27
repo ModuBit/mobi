@@ -77,3 +77,19 @@
 .primary.sm { --button-half-height: calc(var(--control-height-sm) / 2); }
 .primary.lg { --button-half-height: calc(var(--control-height-lg) / 2); }
 .primary > .surface { border-radius: calc(var(--button-half-height) + var(--button-press, 0) * (var(--radius-control-sm) - var(--button-half-height))); }
+
+/* 自适应宽度从按钮传到文案，不能在动画槽或图标一层被固有宽度截断。 */
+.button:is(.labelWrap, .labelTruncate),
+.button:is(.labelWrap, .labelTruncate) :is(.content, .labelSlot, .labelContent, .labelPhase) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.button:is(.labelWrap, .labelTruncate) { box-sizing: border-box; }
+.button:is(.labelWrap, .labelTruncate) .iconSlot { flex: none; }
+/* popLayout 的退场文案保留旧尺寸，限住其横向绘制，不影响按钮焦点环或纵向进出。 */
+.button:is(.labelWrap, .labelTruncate) .labelSlot { clip-path: inset(-50% 0); }
+.button:is(.labelWrap, .labelTruncate) .labelPhase { display: block; }
+
+.labelWrap { padding-block: var(--space-1); }
+.labelWrap .labelPhase { text-align: center; white-space: normal; overflow-wrap: anywhere; }
+.labelTruncate .labelPhase { text-align: start; overflow: hidden; text-overflow: ellipsis; }

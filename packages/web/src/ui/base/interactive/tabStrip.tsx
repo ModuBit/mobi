@@ -600,6 +600,11 @@ export function TabStripList({ ariaLabel, extra, fill = false, overflowLabels, w
     )
 }
 
+/** 按 UTF-16 码元编码，保留孤立代理项的区别，也不会像 URI 编码那样抛错。 */
+function encodeTabValue(value: string): string {
+    return value.split('').map(unit => unit.charCodeAt(0).toString(16).padStart(4, '0')).join('')
+}
+
 export interface TabStripTabProps {
     value: string
     children: ReactNode
@@ -620,7 +625,7 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
     const { value: selectedValue, setValue, baseId } = useTabStripContext('TabStripTab')
     const { notifyClosed, segmented } = useTabStripListContext('TabStripTab')
     const selected = selectedValue === value
-    const encoded = encodeURIComponent(value)
+    const encoded = encodeTabValue(value)
     const reduced = useReducedMotion() ?? false
 
     return (
@@ -700,7 +705,7 @@ export function TabStripPanel({ value, children, keepMounted, className, style }
     // 内容挂不挂载（keepMounted）与外壳显不显示（只看选没选中）是两件事，别混成一个判断
     const mounted = selected || (keepMounted && everSelected)
 
-    const encoded = encodeURIComponent(value)
+    const encoded = encodeTabValue(value)
     return (
         <PanelDiv
             role="tabpanel"

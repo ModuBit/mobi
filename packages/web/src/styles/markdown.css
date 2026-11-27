@@ -237,22 +237,34 @@ html[data-theme='dark'] .slash-command-badge {
     white-space: nowrap;
 }
 
-/* 代码块语言标签：自动检测不准时会显示错误语言（如 fallback 的 clike），
-   隐藏语言标签更干净；复制按钮是兄弟元素，不受影响。
-   attribute selector 规避 antd X 的 prefixCls 前缀差异（ant- / ant-x-）。 */
-.x-markdown [class*="codeHighlighter-header-title"] {
-    display: none;
-}
-
 /* 代码块与代码区共用双档底色；样式跟随基础件本身，直接渲染或出现在弹层里也不需要 Markdown 父容器。 */
-.mobi-code-block, .mobi-code-block [class*="codeHighlighter-code"] {
+.mobi-code-block, .mobi-code-block .code-block-body {
     background: var(--ant-color-fill-quaternary);
     border-radius: var(--radius-control-sm);
     overflow: hidden;
 }
 
-html[data-theme='dark'] :is(.mobi-code-block, .mobi-code-block [class*="codeHighlighter-code"]) {
+html[data-theme='dark'] :is(.mobi-code-block, .mobi-code-block .code-block-body) {
     background: var(--ant-color-bg-elevated);
+}
+
+/* 保留原代码区描边与排版；横向滚动仍由 PrismLight 的 pre 承载。 */
+.mobi-code-block .code-block-body {
+    border: 1px solid var(--ant-color-border-secondary);
+    border-top: 0;
+}
+
+.mobi-code-block .code-block-body :is(pre, code) {
+    white-space: pre;
+    font-size: var(--ant-font-size);
+    font-family: var(--ant-font-family-code);
+    line-height: 2;
+    border-radius: 0;
+    border: none;
+}
+
+.mobi-code-block .code-block-body pre {
+    min-width: 100%;
 }
 
 .mobi-code-block .code-block-header {

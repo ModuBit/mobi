@@ -18,12 +18,12 @@ import { useEffect, useRef } from 'react'
 import { Z_OVERLAY } from '@/core/config/theme/cssVars'
 
 /**
- * 移动端弹层层号：**后领的更大 = 后打开的压在先打开的上面**（不分来源）。
+ * 弹层层号：**后领的更大 = 后打开的压在先打开的上面**（不分桌面 / 移动、组件来源）。
  *
  * antd 弹层 z 从 1000 起、shadcn 系弹层整体高过它（基线 = cssVars.ts 的 --mobi-z-overlay
- * 1080，D6）。但两族各自自增会互相盖：菜单（BottomSheet，1080）里长按会话弹出的操作菜单
- * （antd Drawer，1000）就压在菜单**下面**——真机「二级退到后面去了」。故凡是可能叠在别的
- * 移动浮层之上的底部浮层都从这里领号：谁后打开谁在上，与来源无关。
+ * 1080，D6）。但各用固定层号会互相盖：移动端操作菜单（antd Drawer，1000）压在父菜单
+ * （BottomSheet，1080）下面；桌面上旧对话框的面板（1081）也会压在新对话框的遮罩（1080）上面。
+ * 可能叠开的浮层从这里领号：谁后打开谁在上，与来源无关。
  *
  * **号在打开时领，不在挂载时领**：常驻挂载、按 `open` 开合的 antd Drawer / Modal 若在挂载时
  * 领号，关掉再开会继续用旧号，被后打开的浮层压住（真机：菜单关掉再开，里面的操作菜单又跑到
@@ -82,12 +82,10 @@ export function retainOverlayLayer(): () => void {
 }
 
 /**
- * 按 `open` 领号的弹层 z（antd 弹层的 `zIndex` 传它）。
+ * 按 `open` 领号的弹层基准 z：双层结构以此为遮罩层号，面板用基准 + 1。
  *
- * 关闭期间返回 undefined（交回 antd 默认值，不参与层序）；每次打开重新领——
- * 见文件头「号在打开时领」。用 ref 在渲染期赋值而不是 useEffect：`open` 翻转的那一帧
- * 就得带上正确层号，晚一帧（effect 在 paint 之后）会先以 antd 默认 z 露一帧，压在
- * 底下的浮层后面闪一下。
+ * 关闭期间返回 undefined；每次打开重新领——见文件头「号在打开时领」。用 ref 在渲染期赋值
+ * 而不是 useEffect：`open` 翻转的那一帧就得带上正确层号，晚一帧会在底下的浮层后面闪一下。
  */
 export function useOpenOverlayLayer(open: boolean): number | undefined {
     const layer = useRef<number | undefined>(undefined)
