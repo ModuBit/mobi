@@ -532,8 +532,12 @@ export function ArchivedSessionsPage() {
             const results = toBatchResults(response.data.results)
             const okIds = results.filter(r => r.ok).map(r => r.sessionId)
             // 离场编排单源在 evictSession（详情 remove + 列表维度失效）；删除场景不再走
-            // invalidateSessionViews——那套详情失效语义是「会话仍在但身份变更」
-            await evictSession(queryClient, okIds)
+            // invalidateSessionViews——那套详情失效语义是「会话仍在但身份变更」。
+            // 转后台执行：evictSession 等全部活跃查询重拉落定（axios 无超时无上界），
+            // 不持 batchRunning 锁（同桌面删除弹窗锁死实锤）；结果告知不等它
+            void evictSession(queryClient, okIds).catch(() => {
+                // 清理失败只影响缓存新鲜度，SSE 对账兜底
+            })
             const okCount = okIds.length
             if (okCount === results.length) {
                 notification.success({

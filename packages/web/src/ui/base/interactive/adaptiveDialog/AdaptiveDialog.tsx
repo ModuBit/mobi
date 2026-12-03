@@ -46,11 +46,13 @@ export interface AdaptiveDialogProps {
     returnFocusRef?: RefObject<HTMLElement | null>
     /** 移动端在固定头部显示关闭钮，不必滚到内容末尾 */
     showMobileClose?: boolean
+    /** 隐藏右上角关闭钮（PC 的 X；移动端压过 showMobileClose）——有明确取消钮的确认框用，避免双关闭入口。 */
+    hideClose?: boolean
     /** 仅针对调用场景定制面板外观；两端都挂在 portal 的面板根上。 */
     className?: string
 }
 
-export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose, className }: AdaptiveDialogProps) {
+export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose, hideClose, className }: AdaptiveDialogProps) {
     const isMobile = useIsMobile()
     // 两档共用层号分配器；移动端由 BottomSheet 自己领号，不在适配层重复领取。
     const desktopLayer = useOpenOverlayLayer(open && !isMobile)
@@ -62,7 +64,7 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width,
                 onClose={() => onOpenChange(false)}
                 title={title}
                 peek={false}
-                showClose={showMobileClose}
+                showClose={showMobileClose && !hideClose}
                 className={className}
                 onExited={returnFocusRef ? () => {
                     // 退出期间如果用户已聚焦别的控件，不抢回焦点。
@@ -82,6 +84,7 @@ export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width,
             <DialogContent
                 title={title}
                 layerZ={desktopLayer}
+                hideClose={hideClose}
                 className={className}
                 onCloseAutoFocus={returnFocusRef ? (event) => {
                     const trigger = returnFocusRef.current

@@ -49,6 +49,8 @@ export interface DialogContentProps extends ComponentPropsWithoutRef<typeof Dial
   description?: string;
   /** 浮层基准号：遮罩用本号，面板用下一号。 */
   layerZ?: number;
+  /** 不渲染右上角关闭钮（仍可 Escape / 遮罩 / footer 取消关闭）——有明确取消钮的确认框用，避免双关闭入口。 */
+  hideClose?: boolean;
   children: ReactNode;
 }
 
@@ -63,7 +65,7 @@ function SwapText({ text }: { text: string }) {
   </AnimatePresence>;
 }
 
-export function DialogContent({ title, description, children, className, layerZ, style, onPointerDownOutside, ...props }: DialogContentProps) {
+export function DialogContent({ title, description, children, className, layerZ, style, onPointerDownOutside, hideClose, ...props }: DialogContentProps) {
   const open = useContext(OpenContext);
   const reduced = useReducedMotion();
   // When the open state last changed. Radix waits for the click before treating a press as outside, and a press on the trigger
@@ -79,7 +81,7 @@ export function DialogContent({ title, description, children, className, layerZ,
   const overlayStyle = layerZ === undefined ? undefined : { zIndex: layerZ };
   const contentStyle = layerZ === undefined ? style : { ...style, zIndex: layerZ + 1 };
   const inner = <>
-    <div className={styles.header}><div><DialogPrimitive.Title className={styles.title}><SwapText text={title}/></DialogPrimitive.Title>{description ? <DialogPrimitive.Description className={styles.description}><SwapText text={description}/></DialogPrimitive.Description> : null}</div><DialogPrimitive.Close className={styles.close} aria-label="Close dialog"><X size={16} strokeWidth={1.75} aria-hidden="true"/></DialogPrimitive.Close></div>
+    <div className={styles.header}><div><DialogPrimitive.Title className={styles.title}><SwapText text={title}/></DialogPrimitive.Title>{description ? <DialogPrimitive.Description className={styles.description}><SwapText text={description}/></DialogPrimitive.Description> : null}</div>{hideClose ? null : <DialogPrimitive.Close className={styles.close} aria-label="Close dialog"><X size={16} strokeWidth={1.75} aria-hidden="true"/></DialogPrimitive.Close>}</div>
     <div className={styles.body}>{children}</div>
   </>;
   // Under a bare Radix root the open state is unknown here, so CSS keyframes keyed off data-state animate the layers instead.

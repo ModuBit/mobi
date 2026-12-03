@@ -30,7 +30,8 @@ import type { Session } from '@/core/data/api/types'
 /**
  * 删除会话动作流（桌面侧栏 / 归档页共用；移动端 ActionSheet 因「就地确认」形态不同，
  * 不走此 hook）。确认 → 删除 → 结果告知（保留 worktree / transcript 未删）→
- * 缓存清理 → 当前会话被删时导航离开。
+ * 当前会话被删时导航离开；缓存清理在结果落定后转后台——evictSession 会等全部
+ * 活跃查询重拉落定（axios 无超时，无上界），不得持有 UI 锁（2026-12-03 弹窗锁死实锤）。
  *
  * 返回 `{ confirmDelete, confirmNode }`：确认框走自管自适应壳（PC 居中 Dialog /
  * 移动端底部 sheet），`confirmNode` 由调用方渲染；删除中锁住关闭，结果反馈仍走
@@ -52,9 +53,11 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
 
     const handleConfirm = useCallback(async () => {
         if (!target) return
+        // 入口快照：后台清理引用的是发起删除时的会话，与后续 UI 状态解耦
+        const session = target
         setDeleting(true)
         try {
-            const deleted = await api.sessions.delete(target.id)
+            const deleted = await api.sessions.delete(session.id)
             if (deleted.data.retainedWorktree) {
                 notifyRetainedWorktree({
                     notification,
@@ -75,10 +78,16 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
             } else if (!deleted.data.retainedWorktree) {
                 messageApi.success(t('common.success'))
             }
-            await evictSession(queryClient, [target.id])
-            if (activeSessionId === target.id) {
+            // 用户可见结果至此落定：先离场，缓存清理降为后台事务。evictSession 里的
+            // invalidateQueries 会等全部活跃查询重拉落定，而 axios 无超时——任一条重拉
+            // 停滞即整体挂起（2026-12-03 生产实锤：删除成功 toast 已出，弹窗却因
+            // deleting 锁未释放而永远关不掉）。导航也前置：不再排在无界的缓存收敛之后
+            if (activeSessionId === session.id) {
                 navigate({ to: '/sessions' })
             }
+            void evictSession(queryClient, [session.id]).catch(() => {
+                // 清理失败只影响缓存新鲜度，SSE 对账兜底；不干扰已完成的删除结果
+            })
         } catch (error) {
             // gate 阻塞（daemon 删除前自动休眠被挡）→ 逐项原因文案；其余通用错误
             messageApi.error(deleteBlockedText(error, t) ?? t('common.error'))
@@ -94,6 +103,7 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
             onOpenChange={(next) => { if (!next && !deleting) setTarget(null) }}
             title={t('session.actions.deleteConfirmTitle')}
             width={440}
+            hideClose
             body={<p style={{ margin: 0 }}>{t('session.actions.deleteConfirmContent')}</p>}
             footer={(
                 <>

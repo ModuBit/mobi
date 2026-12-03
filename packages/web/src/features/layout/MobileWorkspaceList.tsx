@@ -282,11 +282,15 @@ export function MobileWorkspaceList() {
             } else if (!deleted.data.retainedWorktree) {
                 messageApi.success(t('common.success'))
             }
-            await evictSession(queryClient, [sessionId])
+            // 结果落定即关 sheet + 离场；缓存清理转后台（evictSession 会等全部活跃查询
+            // 重拉落定，axios 无超时无上界——不得持有 loading 锁，同桌面弹窗锁死实锤）
             setActionSessionId(null)
             if (activeSessionId === sessionId) {
                 navigateFromMenu(() => navigate({ to: '/sessions' }))
             }
+            void evictSession(queryClient, [sessionId]).catch(() => {
+                // 清理失败只影响缓存新鲜度，SSE 对账兜底
+            })
         } catch (error) {
             // gate 阻塞（daemon 删除前自动休眠被挡）→ 逐项原因文案；其余保持静默（原行为）
             const text = deleteBlockedText(error, t)

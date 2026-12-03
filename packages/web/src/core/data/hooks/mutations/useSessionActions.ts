@@ -200,8 +200,10 @@ export function useSessionActions(sessionId: string | null): {
         },
         onSuccess: async () => {
             if (!sessionId) return
-            // 删除离场清理（evictSession 收口：缓存移除 + 资源清理 + 视图失效）
-            await evictSession(queryClient, [sessionId])
+            // 删除离场清理（evictSession 收口：缓存移除 + 资源清理 + 视图失效）。
+            // 后台执行：evictSession 等全部活跃查询重拉落定（无上界），mutation 的
+            // isPending 不为它兜底（同桌面删除弹窗锁死实锤）
+            void evictSession(queryClient, [sessionId]).catch(() => {})
         },
     })
 
