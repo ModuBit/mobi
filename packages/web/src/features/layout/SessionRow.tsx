@@ -126,23 +126,26 @@ export function SessionRow({
     const inactive = !session.active
 
     return (
-        <SessionItem
-            $token={token}
-            /* 触觉委托命中声明（无 tabIndex/键盘处理的 div 不假宣告 role=button——
-               屏幕阅读器会告知「可聚焦按钮」却无法聚焦） */
-            data-haptic=""
-            data-glide-row
-            data-glide-active={active || undefined}
-            onClick={onClick}
+        /* 标题 tooltip 锚 = 整行外层块盒（wrapperStyle 真盒包住 SessionItem）：
+           行内 hover 布局变化（时间戳显隐 + 操作按钮组伸缩 ≈60px）发生在盒**内**，
+           锚矩形绝对恒定——锚放行内 flex 位时（上一版），退场瞬间 hover 态撤销、
+           锚宽跳变，Popper 在退场动画期间按新锚重定位，tooltip 会横向跳动。
+           操作区单独拦 pointer 传播：悬停按钮时弹的是按钮自身提示，不叠行标题。 */
+        <AppTooltip
+            title={displayName}
+            mouseEnterDelay={0.5}
+            placement="right"
+            wrapperStyle={{ display: 'block' }}
+            shouldSkipTarget={t => t instanceof Element && t.closest('.session-actions') !== null}
         >
-            {/* 标题 tooltip 锚定整行主区：wrapperStyle 给 wrapper 真盒（接管 Link 的 flex 位，
-                Link 在内铺满）——contents 无盒时定位锚走 Range 文本联合矩形，随各行截断宽度
-                漂移（placement="right" 的 tooltip 左缘参差的根因）；真盒矩形恒定，锚不再漂 */}
-            <AppTooltip
-                title={displayName}
-                mouseEnterDelay={0.5}
-                placement="right"
-                wrapperStyle={{ display: 'flex', flex: '1 1 auto', minWidth: 0, alignSelf: 'stretch' }}
+            <SessionItem
+                $token={token}
+                /* 触觉委托命中声明（无 tabIndex/键盘处理的 div 不假宣告 role=button——
+                   屏幕阅读器会告知「可聚焦按钮」却无法聚焦） */
+                data-haptic=""
+                data-glide-row
+                data-glide-active={active || undefined}
+                onClick={onClick}
             >
                 <SessionRouteLink
                     to="/sessions/$sessionId"
@@ -163,32 +166,32 @@ export function SessionRow({
                     )}
                     {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
                 </SessionRouteLink>
-            </AppTooltip>
-            <TimeLabel $token={token} className="session-time">{relativeTime}</TimeLabel>
-            <SessionActions className="session-actions">
-                {/* 次要按钮（重命名 / 置顶）：仍按 hover 显隐；「更多」是菜单锚点必须常驻，
-                    详见 sidebarWorkspaces.styles.ts 的 .session-actions 注释 */}
-                <ActionButton className="session-action-secondary" $token={token} title={t('session.actions.rename')} onClick={(e) => { e.stopPropagation(); onRename() }}>
-                    <EditOutlined style={{ fontSize: 11 }} />
-                </ActionButton>
-                <ActionButton
-                    className="session-action-secondary"
-                    $token={token}
-                    disabled={pinLoading}
-                    title={session.pinned ? t('session.actions.unpin') : t('session.actions.pin')}
-                    onClick={(e) => { e.stopPropagation(); onTogglePin() }}
-                >
-                    {session.pinned ? <PinOff size={11} /> : <Pin size={11} />}
-                </ActionButton>
-                <DropdownMenu
-                    trigger={
-                        <ActionButton $token={token} aria-label={t('common.more')} title={t('common.more')} onClick={(e) => e.stopPropagation()}>
-                            <MoreOutlined style={{ fontSize: 11 }} />
-                        </ActionButton>
-                    }
-                    items={menuItems}
-                />
-            </SessionActions>
-        </SessionItem>
+                <TimeLabel $token={token} className="session-time">{relativeTime}</TimeLabel>
+                <SessionActions className="session-actions">
+                    {/* 次要按钮（重命名 / 置顶）：仍按 hover 显隐；「更多」是菜单锚点必须常驻，
+                        详见 sidebarWorkspaces.styles.ts 的 .session-actions 注释 */}
+                    <ActionButton className="session-action-secondary" $token={token} title={t('session.actions.rename')} onClick={(e) => { e.stopPropagation(); onRename() }}>
+                        <EditOutlined style={{ fontSize: 11 }} />
+                    </ActionButton>
+                    <ActionButton
+                        className="session-action-secondary"
+                        $token={token}
+                        disabled={pinLoading}
+                        title={session.pinned ? t('session.actions.unpin') : t('session.actions.pin')}
+                        onClick={(e) => { e.stopPropagation(); onTogglePin() }}
+                    >
+                        {session.pinned ? <PinOff size={11} /> : <Pin size={11} />}
+                    </ActionButton>
+                    <DropdownMenu
+                        trigger={
+                            <ActionButton $token={token} aria-label={t('common.more')} title={t('common.more')} onClick={(e) => e.stopPropagation()}>
+                                <MoreOutlined style={{ fontSize: 11 }} />
+                            </ActionButton>
+                        }
+                        items={menuItems}
+                    />
+                </SessionActions>
+            </SessionItem>
+        </AppTooltip>
     )
 }

@@ -60,6 +60,13 @@ export interface AppTooltipProps {
      * （侧栏会话行 tooltip 左缘漂移的根因）。给 wrapper 真盒（如 flex:1 撑满行）
      * 后 getBoundingClientRect 非零，Radix 直接以 wrapper 矩形定位，锚恒定。
      */
+    /**
+     * 豁免区判定：pointerenter 的 target 命中时不开 tooltip，且若已开（从主区移过来）
+     * 立即关闭。pointerenter 是子树语义——进入 wrapper 内任何子元素都会在 wrapper 上
+     * 触发 enter（各祖先独立派发，无法用 stopPropagation 拦截），行内操作区这类
+     * 「有自己的提示语义」的子树要用它豁免（先例：侧栏会话行锚定整行）。
+     */
+    shouldSkipTarget?: (target: EventTarget | null) => boolean
     wrapperStyle?: CSSProperties
 }
 
@@ -102,6 +109,7 @@ export function AppTooltip(props: AppTooltipProps) {
         mouseEnterDelay,
         open: controlledOpen,
         onOpenChange,
+        shouldSkipTarget,
         wrapperStyle,
     } = props
 
@@ -171,6 +179,12 @@ export function AppTooltip(props: AppTooltipProps) {
     // mouse / pen → hover（保留 mouseEnterDelay 延迟，防误触）
     const handlePointerEnter = (e: PointerEvent) => {
         if (isControlled || !isHoverInput(e)) return
+        if (shouldSkipTarget?.(e.target)) {
+            // 豁免区（如行内操作按钮）：pending 的延迟打开取消；已开的（从主区移入）立即关
+            if (hoverTimer.current) { clearTimeout(hoverTimer.current); hoverTimer.current = undefined }
+            if (!isControlled) setInternalOpen(false)
+            return
+        }
         if (hoverTimer.current) clearTimeout(hoverTimer.current)
         hoverTimer.current = setTimeout(() => {
             openInputType.current = 'mouse'
@@ -190,6 +204,7 @@ export function AppTooltip(props: AppTooltipProps) {
     // touch → long-press（mouse/pen 走 hover，这里 return）
     const handlePointerDown = (e: PointerEvent) => {
         if (isControlled || e.pointerType !== 'touch') return
+        if (shouldSkipTarget?.(e.target)) return
         longPressedRef.current = false
         if (holdTimer.current) clearTimeout(holdTimer.current)
         holdTimer.current = setTimeout(() => {
