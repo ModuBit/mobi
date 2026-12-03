@@ -53,6 +53,14 @@ export interface AppTooltipProps {
     /** 受控打开态；传了则不接管 hover / long-press 分流 */
     open?: boolean
     onOpenChange?: (open: boolean) => void
+    /**
+     * 覆盖 wrapper 的布局样式（默认 display:contents 无盒）。
+     * 「锚定整行/整块」场景必备：contents 无盒时定位锚走 Range 内容联合矩形——
+     * 那是**文本几何**，不含盒内空白区，标题截断宽度不同的行会得到参差的锚
+     * （侧栏会话行 tooltip 左缘漂移的根因）。给 wrapper 真盒（如 flex:1 撑满行）
+     * 后 getBoundingClientRect 非零，Radix 直接以 wrapper 矩形定位，锚恒定。
+     */
+    wrapperStyle?: CSSProperties
 }
 
 /**
@@ -94,6 +102,7 @@ export function AppTooltip(props: AppTooltipProps) {
         mouseEnterDelay,
         open: controlledOpen,
         onOpenChange,
+        wrapperStyle,
     } = props
 
     const [internalOpen, setInternalOpen] = useState(false)
@@ -229,6 +238,7 @@ export function AppTooltip(props: AppTooltipProps) {
                     // 抑制触屏 long-press 期间系统的选区/长按菜单
                     WebkitTouchCallout: 'none',
                     userSelect: 'none',
+                    ...wrapperStyle,
                 } as CSSProperties}
             >
                 {children}

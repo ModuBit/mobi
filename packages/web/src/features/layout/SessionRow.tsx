@@ -135,27 +135,35 @@ export function SessionRow({
             data-glide-active={active || undefined}
             onClick={onClick}
         >
-            <SessionRouteLink
-                to="/sessions/$sessionId"
-                params={{ sessionId: session.id }}
-                activeOptions={{ exact: true, includeSearch: false }}
-                aria-label={displayName}
-                aria-current={active ? 'page' : undefined}
-                data-session-link
-                onClick={(e) => e.stopPropagation()}
+            {/* 标题 tooltip 锚定整行主区：wrapperStyle 给 wrapper 真盒（接管 Link 的 flex 位，
+                Link 在内铺满）——contents 无盒时定位锚走 Range 文本联合矩形，随各行截断宽度
+                漂移（placement="right" 的 tooltip 左缘参差的根因）；真盒矩形恒定，锚不再漂 */}
+            <AppTooltip
+                title={displayName}
+                mouseEnterDelay={0.5}
+                placement="right"
+                wrapperStyle={{ display: 'flex', flex: '1 1 auto', minWidth: 0, alignSelf: 'stretch' }}
             >
-                <SessionStatusDot session={session} />
-                <AppTooltip title={displayName} mouseEnterDelay={0.5} placement="right">
+                <SessionRouteLink
+                    to="/sessions/$sessionId"
+                    params={{ sessionId: session.id }}
+                    activeOptions={{ exact: true, includeSearch: false }}
+                    aria-label={displayName}
+                    aria-current={active ? 'page' : undefined}
+                    data-session-link
+                    onClick={(e) => e.stopPropagation()}
+                >
+                    <SessionStatusDot session={session} />
                     <SessionName $inactive={inactive}>{displayName}</SessionName>
-                </AppTooltip>
-                {(forkState.isPendingActivation || forkState.isActivationFailed) && (
-                    <ForkStateBadge
-                        variant={forkState.isActivationFailed ? 'error' : 'pending'}
-                        errorText={forkState.errorText}
-                    />
-                )}
-                {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
-            </SessionRouteLink>
+                    {(forkState.isPendingActivation || forkState.isActivationFailed) && (
+                        <ForkStateBadge
+                            variant={forkState.isActivationFailed ? 'error' : 'pending'}
+                            errorText={forkState.errorText}
+                        />
+                    )}
+                    {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
+                </SessionRouteLink>
+            </AppTooltip>
             <TimeLabel $token={token} className="session-time">{relativeTime}</TimeLabel>
             <SessionActions className="session-actions">
                 {/* 次要按钮（重命名 / 置顶）：仍按 hover 显隐；「更多」是菜单锚点必须常驻，
