@@ -3,7 +3,7 @@ name: retention-verify
 description: 会话保留期（归档/删除/豁免）全链路验收：spawn/messages body schema、UI 归档链路、409 门、archived 页、深链接状态页、批量删除门槛、transcript 真删+墓碑断言
 metadata:
   type: recipe
-  last_verified: 2026-11-03
+  last_verified: 2026-12-03
 ---
 
 # 会话保留期验证
@@ -79,3 +79,23 @@ curl -b jar .../api/sessions/<sid> -o /dev/null -w '%{http_code}'   # → 404
 - 会话删除时 CLI 若还在跑，transcript 闸保留（transcriptRetainedReason 返回）；本验收用 dormant 会话
   （回复完成后 CLI 已退）走的是真删路径。
 - 多选与页面级 DELETE 门槛未单独真机走（同一 Modal/batchConfirmExpected 组件，单测覆盖）——需要时照组级 recipe 换按钮即可。
+
+## 删除弹窗锁死复现（2026-12-03 修复验收）
+
+**病灶与修法**：前端删除流的 `deleting` 锁曾覆盖到 `evictSession`（invalidateQueries 等全部活跃
+查询重拉落定，axios 无超时无上界）——任一条重拉停滞 → `finally` 不执行 → 弹窗三条关闭路径全锁死
+（生产实锤：在线会话删除成功 toast 已出，弹窗永远关不掉；移动端 sheet 同构）。修复=结果落定即
+解锁+导航，evict 转后台 `void …catch()`；四处调用方（useSessionDelete / MobileWorkspaceList /
+ArchivedSessionsPage 批删 / useSessionActions mutation）已统一。**注意移动端对 active 会话本来
+就禁用删除**（`disabled={actionSession.active}`），此 bug 只在桌面可复现。
+
+**确定性复现/验收 recipe**（E2E 环境）：
+1. spawn 在线会话（不发消息保持 active），桌面打开该会话页；
+2. `evaluate_script` patch XMLHttpRequest：`open` 记 url，`send` 命中 `/api/sessions/pinned` 直接
+   return（请求发出永无响应）——精确定位 evictSession 的 await 链；
+3. 行「更多」→删除→确认（Radix 菜单走完整 pointer 序列）；
+4. 修复前断言：DELETE 200 + toast 出 + 弹窗在 DOM、取消 disabled、确认 aria-busy=true、X/Escape
+   无效（主面板停在已删会话的失败/骨架态，因 navigate 也排在 evict 后）；修复后断言：同样注入下
+   弹窗消失 + 导航到 /sessions/new + 无 aria-busy 残留。
+5. 移动端验同构修复：会话先 dormant（POST /api/sessions/:id/dormant，空闲休眠等不来），patch 后
+   菜单 drawer → 行更多 → sheet 删除 → 就地确认 → sheet 应关闭并导航。
