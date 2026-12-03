@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
 import { RewindConfirmView, type RewindDryRunResult } from './RewindConfirmView'
 import { ForkConfirmView } from './ForkConfirmView'
-import { copyTextToClipboard } from '@/core/utils/clipboard'
+import { copyTextToClipboard, markdownToClipboardHtml } from '@/core/utils/clipboard'
 
 /** 长按选中的消息（canRewind 与 PC footer 判据同源——canRewindMessage；canFork 同源——canForkMessage） */
 export interface MessageActionTarget {
@@ -98,7 +98,9 @@ export function MessageActionsDrawer({
 
     const handleCopy = async () => {
         if (!target) return
-        await copyTextToClipboard(target.text)
+        // 双格式剪贴板（与 PC footer 复制同语义：html 槽保样式，对齐划词复制）
+        const html = target.text.trim() ? markdownToClipboardHtml(target.text) : undefined
+        await copyTextToClipboard(target.text, html)
         onClose()
     }
 

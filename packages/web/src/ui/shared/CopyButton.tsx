@@ -30,15 +30,18 @@ import { CopyButton as ArcCopyButton } from '@/ui/base/interactive/copy-button/C
 
 interface CopyButtonProps {
     text: string
+    /** 富文本槽（消息 markdown 原文的 HTML 序列化）；缺省 = 纯文本复制 */
+    html?: string
     className?: string
 }
 
-export function CopyButton({ text, className }: CopyButtonProps) {
+export function CopyButton({ text, html, className }: CopyButtonProps) {
     const { t } = useTranslation()
 
     return (
         <ArcCopyButton
             value={text}
+            html={html}
             label={t('chat.copy')}
             copiedLabel={t('chat.copied')}
             failedLabel={t('chat.copyFailed')}

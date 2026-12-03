@@ -26,6 +26,8 @@ import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-libra
 import { CopyButton } from '@/ui/shared/CopyButton'
 
 const writeTextSpy = vi.hoisted(() => vi.fn<(text: string) => Promise<void>>())
+const writeSpy = vi.hoisted(() => vi.fn<(items: unknown[]) => Promise<void>>())
+const clipboardItems = vi.hoisted(() => [] as Array<Record<string, Blob>>)
 
 vi.mock('react-i18next', async (orig) => {
     const actual = await orig()
@@ -37,7 +39,7 @@ vi.mock('react-i18next', async (orig) => {
 
 beforeEach(() => {
     Object.defineProperty(navigator, 'clipboard', {
-        value: { writeText: writeTextSpy },
+        value: { writeText: writeTextSpy, write: writeSpy },
         configurable: true,
         writable: true,
     })
@@ -46,6 +48,9 @@ beforeEach(() => {
 afterEach(() => {
     cleanup()
     writeTextSpy.mockReset()
+    writeSpy.mockReset()
+    clipboardItems.length = 0
+    vi.unstubAllGlobals()
     vi.useRealTimers()
 })
 
@@ -72,6 +77,26 @@ describe('CopyButton 适配壳', () => {
         await waitFor(() => {
             expect(screen.getByRole('status').textContent).toBe('chat.copy: chat.copyFailed')
         })
+    })
+
+    it('传 html → 双格式剪贴板（plain+html 两槽）——消息复制保样式的外部契约', async () => {
+        writeSpy.mockResolvedValue(undefined)
+        vi.stubGlobal('ClipboardItem', class {
+            constructor(public entries: Record<string, Blob>) {
+                clipboardItems.push(entries)
+            }
+        })
+        render(<CopyButton text="`code`" html="<p><code>code</code></p>" />)
+
+        fireEvent.click(screen.getByRole('button', { name: 'chat.copy' }))
+
+        await waitFor(() => {
+            expect(writeSpy).toHaveBeenCalledTimes(1)
+            expect(writeTextSpy).not.toHaveBeenCalled()
+        })
+        expect(clipboardItems).toHaveLength(1)
+        expect(await clipboardItems[0]!['text/plain']!.text()).toBe('`code`')
+        expect(await clipboardItems[0]!['text/html']!.text()).toBe('<p><code>code</code></p>')
     })
 
     it('反馈 2s 后复位（status 区清空）', async () => {

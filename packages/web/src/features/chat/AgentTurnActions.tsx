@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { useMemo } from 'react'
 import { Split } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/ui/shared/CopyButton'
@@ -21,6 +22,7 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Popover } from '@/ui/base/interactive/popover/Popover'
 import { ForkConfirmView } from './ForkConfirmView'
+import { markdownToClipboardHtml } from '@/core/utils/clipboard'
 
 export interface AgentTurnActionsProps {
     /** 消息原文（复制用） */
@@ -56,12 +58,14 @@ export function AgentTurnActions({
 }: AgentTurnActionsProps) {
     const { t } = useTranslation()
     const forkActive = !!forkOpen
+    // 复制走双格式剪贴板（与 UserMessageFooter 同语义：html 槽保样式，对齐划词复制）
+    const copyHtml = useMemo(() => (text.trim() ? markdownToClipboardHtml(text) : undefined), [text])
 
     return (
         // paddingLeft 与概要文字保持呼吸间距（actions 贴 flex 行尾，无它则紧贴时间戳）
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, paddingLeft: 12 }}>
             <span className="msg-copy-btn">
-                <CopyButton text={text} />
+                <CopyButton text={text} html={copyHtml} />
             </span>
             {showFork && (
                 <span className="msg-copy-btn">

@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-// uiarc 源码组件（shadcn 模型，进项目即归我们维护）；升级 add --overwrite 会冲掉本头
-// 与下方本地修改，需按 registry.json localMods 登记恢复。
-// 本地修改：copy 走 copyTextToClipboard（保留 execCommand 降级——非安全上下文/旧内核）。
+// uiarc 源码组件，2026-10-15 起全量自管（src/ui/base/interactive/，脱离 registry）。
+// 本地修改：copy 走 copyTextToClipboard（保留 execCommand 降级），并透传可选 html
+// （富文本槽——消息复制按浏览器原生语义写双格式，见 clipboard.ts 头注）。
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -45,10 +45,10 @@ export function useCopyFeedback(duration = COPY_FEEDBACK_RESET_MS) {
     if (timeout.current) clearTimeout(timeout.current);
   }, []);
 
-  const copy = useCallback(async (value: string, key = "default") => {
+  const copy = useCallback(async (value: string, key = "default", html?: string) => {
     if (timeout.current) clearTimeout(timeout.current);
     setActiveKey(key);
-    const ok = await copyTextToClipboard(value);
+    const ok = await copyTextToClipboard(value, html);
     // 复制结果本身不可见，轻震确认「已在剪贴板」（失败不震，错误态由图标呈现）
     if (ok) hapticTap();
     setState(ok ? "copied" : "error");

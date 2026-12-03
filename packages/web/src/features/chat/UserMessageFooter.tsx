@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { useMemo } from 'react'
 import { Undo2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { CopyButton } from '@/ui/shared/CopyButton'
@@ -22,6 +23,7 @@ import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Popover } from '@/ui/base/interactive/popover/Popover'
 import { RewindConfirmView, type RewindDryRunResult } from './RewindConfirmView'
 import { formatMessageTime } from '@/core/utils/timeFormat'
+import { markdownToClipboardHtml } from '@/core/utils/clipboard'
 
 export interface UserMessageFooterProps {
     /** 消息原文（复制用） */
@@ -63,6 +65,9 @@ export function UserMessageFooter({
 }: UserMessageFooterProps) {
     const { t } = useTranslation()
     const rewindActive = canRewind && !!rewindOpen
+    // 复制走双格式剪贴板（text/plain=原文 + text/html=富文本槽）：粘贴进 Tiptap sender 时
+    // 读 html 槽保住 inline code 等样式——与划词复制（浏览器原生恒带 html 槽）行为对齐
+    const copyHtml = useMemo(() => (text.trim() ? markdownToClipboardHtml(text) : undefined), [text])
 
     if (hideActions) {
         return (
@@ -75,7 +80,7 @@ export function UserMessageFooter({
     return (
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <span className="msg-copy-btn">
-                <CopyButton text={text} />
+                <CopyButton text={text} html={copyHtml} />
             </span>
             {canRewind && (
                 <span className="msg-copy-btn">

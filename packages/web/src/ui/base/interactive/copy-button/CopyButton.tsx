@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-// uiarc 源码组件（shadcn 模型，进项目即归我们维护）；升级 add --overwrite 会冲掉本头
-// 与下方本地修改，需按 registry.json localMods 登记恢复。
+// uiarc 源码组件，2026-10-15 起全量自管（src/ui/base/interactive/，脱离 registry）。
 // 本地修改：新增 copiedLabel/failedLabel props（上游硬编码英文 "Copied"/"Failed"/
-// "Could not copy"，违反 i18n 纪律——调用方传译文案，默认值保上游语义）。
+// "Could not copy"，违反 i18n 纪律——调用方传译文案，默认值保上游语义）；
+// 新增 html prop 透传 useCopyFeedback.copy（富文本槽，消息复制双格式剪贴板）。
 "use client";
 
 import { useState } from "react";
@@ -29,6 +29,8 @@ import styles from "./copy-button.module.css";
 
 export interface CopyButtonProps {
   value: string;
+  /** 富文本槽（text/html，与 value 同一内容的 HTML 序列化）；缺省 = 纯文本复制 */
+  html?: string;
   label?: string;
   /** 复制成功文案（icon 形态无可见文案，仅进 aria-live；上游默认 "Copied"） */
   copiedLabel?: string;
@@ -98,7 +100,7 @@ function MorphText({ text, reduced }: { text: string; reduced: boolean }) {
   </motion.span>;
 }
 
-export function CopyButton({ value, label = "Copy", copiedLabel = "Copied", failedLabel = "Failed", className, iconOnly = false, variant = "outline", disabled }: CopyButtonProps) {
+export function CopyButton({ value, html, label = "Copy", copiedLabel = "Copied", failedLabel = "Failed", className, iconOnly = false, variant = "outline", disabled }: CopyButtonProps) {
   const { state, copy } = useCopyFeedback();
   const reduced = useReducedMotion() ?? false;
   const text = state === "copied" ? copiedLabel : state === "error" ? failedLabel : label;
@@ -106,7 +108,7 @@ export function CopyButton({ value, label = "Copy", copiedLabel = "Copied", fail
   return <><button
     type="button"
     className={[styles.button, iconOnly && styles.iconOnly, variant === "plain" && styles.plain, className].filter(Boolean).join(" ")}
-    onClick={() => void copy(value)}
+    onClick={() => void copy(value, "default", html)}
     aria-label={label}
     data-copy-state={state}
     disabled={disabled}
