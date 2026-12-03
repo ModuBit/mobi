@@ -776,8 +776,10 @@ export function ChatComposer(props: ChatComposerProps) {
                 />
 
                 {/* 原 Sender footer → 参数条：+（附件）与 send 两端固定，中间可横向拖动滚动
-                   （ResponsiveActionBar 的溢出收纳在参数条上退役，见 ToolStrip 组件注释） */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px var(--composer-rail, 20px) 12px' }}>
+                   （ResponsiveActionBar 的溢出收纳在参数条上退役，见 ToolStrip 组件注释）
+                   顶衬 0：与编辑器的隔缝由输入区 12px 底衬独供（曾 4px 叠成 16px，
+                   白卡内组间距统一 12px 节奏，见 composerSurface.styles） */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0 var(--composer-rail, 20px) 12px' }}>
                     {/* 附件面板：文件/拍照（移动端）/画板聚合入口（Codex 风格富面板）——左端固定锚 */}
                     <AttachPanel
                         disabled={controlsDisabled || hasPendingPermission}

@@ -21,8 +21,12 @@ const HintWrapper = styled.div<{ $visible: boolean }>`
     overflow: hidden;
     max-height: ${({ $visible }) => ($visible ? '60px' : '0')};
     opacity: ${({ $visible }) => ($visible ? 1 : 0)};
-    padding-top: ${({ $visible }) => ($visible ? '6px' : '0')};
-    padding-bottom: ${({ $visible }) => ($visible ? '6px' : '0')};
+    /* 垂直衬只给顶部 12px（对齐 COMPOSER_CARD_HEADER_INSET 的卡顶基准——曾只有 6px，
+       描述文字顶在圆弧上）；底部留白归输入区的 12px 顶衬独供（曾 6+12 叠出 18px 隔缝，
+       与卡顶 6px 一小一大撞在一起，即「hint 行与正文忽远忽近」的根因）。
+       白卡内组间距由此统一为单一节奏 12px，见 composerSurface.styles。 */
+    padding-top: ${({ $visible }) => ($visible ? '12px' : '0')};
+    padding-bottom: ${({ $visible }) => ($visible ? '0' : '0')};
     transition: max-height 0.2s ease, opacity 0.2s ease, padding 0.2s ease;
 `
 
