@@ -1,9 +1,9 @@
 ---
 name: composer-rich-paste-verify
-description: composer 富文本粘贴 E2E——合成 ClipboardEvent 验证文件/长文本转附件、Markdown 块转换、行内标记原样、URL autolink
+description: composer 富文本粘贴 E2E——合成 ClipboardEvent 验证文件/长文本转附件、Markdown 块转换、行内标记原样、URL autolink；复制按钮双格式剪贴板的真机捕获法（主 world hook 注入）
 metadata:
   type: recipe
-  last_verified: 2026-11-12
+  last_verified: 2026-12-03
 ---
 
 # composer 富文本粘贴验证
@@ -63,3 +63,14 @@ curl -sf "http://localhost:2224/api/sessions/$SID/messages" -b /tmp/e2e-cookies.
 - 直接用 `ed.commands.setContent(...)` 造富文本时尾部会多一个空 paragraph（TrailingNode），断言 wire 用 trimEnd
 - **E2E 会话的 CLI 沙箱拒绝写 `/tmp`**（`Operation not permitted`，2026-11-12 实测）：要验证 bash 真的执行/写文件，路径放 `~/workspace/demo` 下；`/tmp` 只适合写宿主侧 cookie/临时脚本
 - 发送后 session 可能进入「意图确认」/流式态（发送键变 `停止`），此时 Enter 不提交，先点 `跳过并提交` 或等 turn 结束再发下一条
+
+## 复制按钮双格式剪贴板验证（2026-12-03）
+
+消息复制按钮已改为双格式写入（`clipboard.ts` copyTextToClipboard(plain, html)——html 槽让 sender 粘贴保样式，对齐划词复制）。验证三层：
+
+1. **写入侧（单测锁）**：clipboard.test.ts 断言 write 收到 plain+html 两 Blob。E2E 真机补证用**主 world hook**：
+   - ⚠️ MCP evaluate_script 跑在 **isolated world**——直接改 `navigator.clipboard.write` 页面看不到（window 也不共享），spy 恒空
+   - 正确做法：evaluate 里插 `<script>`（主 world）hook write，把 `await blob.text()` 结果写 `document.documentElement.dataset.clipSpy`（DOM 跨 world 共享），再读回
+   - `window.__clipCaptures` 是**累积数组**：多次点击按序 push，断言取对下标
+2. **`navigator.clipboard.read()` 直接读系统剪贴板会撞权限弹窗**（evaluate 挂起到 protocolTimeout）——别用，走 hook
+3. **消费端**：合成 paste 双槽（DataTransfer setData 两格式）→ 断言 `.ProseMirror` 里 `code`/`strong` 数量、无裸反引号。受信 MCP click 对 hover 显形的 `.msg-copy-btn` 按钮 press 不触发 onClick（指针到位、按钮显形但 state 不翻）——合成 `.click()` 触发正常（复制无手感语义，允许）
