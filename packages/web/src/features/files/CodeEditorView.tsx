@@ -50,6 +50,10 @@ interface Props {
     /** 只读态：不可输入但渲染效果与编辑态完全一致（离线查看 / 无写权限文件） */
     readOnly?: boolean
     onChange: (text: string) => void
+    /** 行号定位（mobi:// file/open 带 line）：选中该行 + 视口居中滚动。揭示完成后回调
+     *  onLineRevealed（消费方据此清除 tab 的 pendingLine，consume-once 不重跳） */
+    revealLine?: number
+    onLineRevealed?: () => void
 }
 
 /**
@@ -61,7 +65,7 @@ interface Props {
  * - 外部 text 变化（OCC reload）→ dispatch changes 同步，仅当与当前内容不同
  * - onChange 用 ref 持有，避免 docChanged 触发时闭包 stale
  */
-export function CodeEditorView({ text, filePath, wrap, readOnly = false, onChange }: Props) {
+export function CodeEditorView({ text, filePath, wrap, readOnly = false, onChange, revealLine, onLineRevealed }: Props) {
     const host = useRef<HTMLDivElement>(null)
     const view = useRef<EditorView | null>(null)
     const langComp = useRef(new Compartment())
@@ -73,6 +77,8 @@ export function CodeEditorView({ text, filePath, wrap, readOnly = false, onChang
     // onChange 用 ref，避免 docChanged 闭包 stale + 避免 editor 重建
     const onChangeRef = useRef(onChange)
     onChangeRef.current = onChange
+    const onLineRevealedRef = useRef(onLineRevealed)
+    onLineRevealedRef.current = onLineRevealed
     // 外部 text 同步（dispatch）期间置 true，阻断 updateListener 回灌 onChange 致循环
     const syncingRef = useRef(false)
 
@@ -121,6 +127,25 @@ export function CodeEditorView({ text, filePath, wrap, readOnly = false, onChang
             syncingRef.current = false
         }
     }, [text])
+
+    // 行号定位：选中所指行 + 视口居中滚动 + focus（highlightActiveLine 在扩展里，
+    // 选中即有当前行高亮，无需临时装饰）。依赖 text：内容迟于挂载到达（draft 回填）
+    // 时随同步重试。doc 还空着且目标行 >1 = 内容未就绪，等下一次 text 落定再跳；
+    // 行号超界钳到末行（比静默不跳诚实）。成功即回调 onLineRevealed 消费掉（consume-once）
+    useEffect(() => {
+        if (revealLine === undefined) return
+        const v = view.current
+        if (!v) return
+        if (v.state.doc.length === 0 && revealLine > 1) return
+        const target = Math.min(Math.max(1, revealLine), v.state.doc.lines)
+        const pos = v.state.doc.line(target).from
+        v.dispatch({
+            selection: { anchor: pos },
+            effects: EditorView.scrollIntoView(pos, { y: 'center' }),
+        })
+        v.focus()
+        onLineRevealedRef.current?.()
+    }, [revealLine, text])
 
     // wrap 切换
     useEffect(() => {

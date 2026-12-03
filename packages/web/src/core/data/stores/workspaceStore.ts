@@ -36,6 +36,10 @@ export interface InspectorTabEntry {
     terminalSeq?: number
     /** mode='terminal'：自定义名（双击重命名）；空则显示"终端 N" */
     title?: string
+    /** mode='file'：待定位行号（mobi:// file/open 五形态携带 / ui-command 透传）。
+     *  consume-once：FileContentView 揭示（滚动+当前行高亮）后经 consumeFileTabPendingLine
+     *  清除——重开同文件不带 line 不重跳；切文件时随 openFileInTab 一并清空 */
+    pendingLine?: number
     /**
      * 该 tab 的视图状态（切走再切回恢复）。挂 tab 上：closeTab 自动清；新类型只需扩字段。
      * 通用 scrollRatio（所有可滚动类型共用）+ 按需扩展（scale 仅可缩放类型如 PDF）。
@@ -88,18 +92,27 @@ export interface SessionInspectorState {
  */
 /** 同 filePath 的 file tab 去重激活（openFileInTab / openFileTab 共用规则）：
  * 已开未激活 → 切激活；已激活 → 返回原 state 短路（后续转换分支不得执行，否则
- * viewState 被误清）；未开 → 返回 null 表示继续走打开分支。改动只此一处。 */
+ * viewState 被误清）；未开 → 返回 null 表示继续走打开分支。改动只此一处。
+ * line：带行号的重开刷新 pendingLine（同文件再次定位）；不带保持原值。 */
 function dedupeToActiveFileTab(
     state: WorkspaceState,
     sessionId: string,
     cur: SessionInspectorState,
     filePath: string,
+    line?: number,
 ): WorkspaceState | { sessions: Map<string, SessionInspectorState> } | null {
     const existed = cur.tabs.find((t) => t.mode === 'file' && t.filePath === filePath)
     if (!existed) return null
-    if (cur.activeTabId === existed.id) return state
+    const patched = line === undefined || existed.pendingLine === line
+        ? existed
+        : { ...existed, pendingLine: line }
+    if (cur.activeTabId === existed.id && patched === existed) return state
     const next = new Map(state.sessions)
-    next.set(sessionId, { ...cur, activeTabId: existed.id })
+    next.set(sessionId, {
+        ...cur,
+        tabs: patched === existed ? cur.tabs : cur.tabs.map((t) => (t.id === existed.id ? patched : t)),
+        activeTabId: existed.id,
+    })
     return { sessions: next }
 }
 
@@ -131,7 +144,9 @@ interface WorkspaceState {
      * 同 filePath 已开的 file tab → 切激活（去重）；否则优先就地转换已有 tree tab，
      * 无 tree tab 才新建 file tab 并激活。
      */
-    openFileTab: (sessionId: string, filePath: string, fileName: string) => void
+    openFileTab: (sessionId: string, filePath: string, fileName: string, line?: number) => void
+    /** 行定位已消费（编辑器揭示完成）→ 清 pendingLine；tab 非文件态或无待定位行时 no-op */
+    consumeFileTabPendingLine: (sessionId: string, tabId: string) => void
     /** 「终端」动作：新建一个终端 tab 并激活；返回新 tab id */
     openTerminalTab: (sessionId: string) => string
     /** 重命名终端 tab（title 去空白后为空则回退默认"终端 N"） */
@@ -216,40 +231,49 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
             // 转换：把 tabId 指向的 tab 转为 file（tree→file 或 file→换文件）。
             // 关键：换文件时必须清旧 viewState——viewState 属于上一个文件的内容（缩放/滚动），
             // 同 tab 切到新文件（含 pdf↔pdf、pdf↔非pdf、非pdf↔非pdf）旧值已失效，
-            // 残留会导致新文件继承旧文件的缩放/滚动位置。
+            // 残留会导致新文件继承旧文件的缩放/滚动位置。pendingLine 同理：旧文件的
+            // 待定位行对新文件无意义，切文件即清（行定位只属于触发它的那个文件）。
             const tabs = cur.tabs.map((t) =>
-                t.id === tabId ? { ...t, mode: 'file' as const, filePath, fileName, viewState: undefined } : t,
+                t.id === tabId ? { ...t, mode: 'file' as const, filePath, fileName, viewState: undefined, pendingLine: undefined } : t,
             )
             const next = new Map(state.sessions)
             next.set(sessionId, { ...cur, tabs, activeTabId: tabId })
             return { sessions: next }
         }),
 
-    openFileTab: (sessionId, filePath, fileName) =>
+    openFileTab: (sessionId, filePath, fileName, line) =>
         set((state) => {
             const cur = state.sessions.get(sessionId) ?? DEFAULT_INSPECTOR_STATE
-            // 去重：同 filePath 已存在 → 切激活
-            const deduped = dedupeToActiveFileTab(state, sessionId, cur, filePath)
+            // 去重：同 filePath 已存在 → 切激活并刷新待定位行（line 语义见 dedupeToActiveFileTab）
+            const deduped = dedupeToActiveFileTab(state, sessionId, cur, filePath, line)
             if (deduped) return deduped
             // 优先就地转换已有 tree tab（保留其位置）；无 tree tab 才新建
             const treeTab = cur.tabs.find((t) => t.mode === 'tree')
+            const fileFields = {
+                mode: 'file' as const,
+                filePath,
+                fileName,
+                viewState: undefined,
+                ...(line !== undefined && { pendingLine: line }),
+            }
             const tabs = treeTab
-                ? cur.tabs.map((t) =>
-                      t.id === treeTab.id
-                          ? { ...t, mode: 'file' as const, filePath, fileName, viewState: undefined }
-                          : t,
-                  )
-                : [
-                      ...cur.tabs,
-                      {
-                          id: uuid(),
-                          mode: 'file' as const,
-                          filePath,
-                          fileName,
-                      },
-                  ]
+                ? cur.tabs.map((t) => (t.id === treeTab.id ? { ...t, ...fileFields } : t))
+                : [...cur.tabs, { id: uuid(), ...fileFields }]
             const next = new Map(state.sessions)
             next.set(sessionId, { ...cur, tabs, activeTabId: treeTab?.id ?? tabs[tabs.length - 1].id })
+            return { sessions: next }
+        }),
+
+    consumeFileTabPendingLine: (sessionId, tabId) =>
+        set((state) => {
+            const cur = state.sessions.get(sessionId)
+            const tab = cur?.tabs.find((t) => t.id === tabId)
+            if (!cur || !tab || tab.mode !== 'file' || tab.pendingLine === undefined) return state
+            const next = new Map(state.sessions)
+            next.set(sessionId, {
+                ...cur,
+                tabs: cur.tabs.map((t) => (t.id === tabId ? { ...t, pendingLine: undefined } : t)),
+            })
             return { sessions: next }
         }),
 
@@ -380,7 +404,8 @@ export function ingestUiCommandEvent(event: SyncEvent): boolean {
     const workspace = useWorkspaceStore.getState()
     const payload = event.action.payload
     if (payload.type === 'file') {
-        workspace.openFileTab(event.sessionId, payload.path, basename(payload.path))
+        // line：open_in_mobi target 的可选定位行（shared OpenInMobiTargetSchema），透传给 tab
+        workspace.openFileTab(event.sessionId, payload.path, basename(payload.path), payload.line)
     } else if (payload.type === 'terminal') {
         workspace.openTerminalTab(event.sessionId)
     } else {

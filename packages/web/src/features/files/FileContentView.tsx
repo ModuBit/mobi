@@ -71,6 +71,17 @@ export default function FileContentView({ sessionId, tabId, filePath }: FileCont
         openFileInTab(sessionId, tabId, fp, fn)
     }, [openFileInTab, sessionId, tabId])
 
+    // 行号定位（mobi:// file/open 带 line / ui-command 透传）：读本 tab 的待定位行，
+    // 揭示完成后 consume-once（重开不带 line 不重跳）
+    const pendingLine = useWorkspaceStore((s) => {
+        const tab = s.sessions.get(sessionId)?.tabs.find((t) => t.id === tabId)
+        return tab?.mode === 'file' ? tab.pendingLine : undefined
+    })
+    const consumeFileTabPendingLine = useWorkspaceStore((s) => s.consumeFileTabPendingLine)
+    const handleLineRevealed = useCallback(() => {
+        consumeFileTabPendingLine(sessionId, tabId)
+    }, [consumeFileTabPendingLine, sessionId, tabId])
+
     // 编辑器状态机：ready+editable 时启用；非 ready 传占位（hooks 无条件调用，内部 draft=null 短路）
     const isReady = state.status === 'ready'
     const editor = useFileEditor(
@@ -169,7 +180,7 @@ export default function FileContentView({ sessionId, tabId, filePath }: FileCont
                     : editor.dirty ? 'dirty' : 'saved'
 
     // 内容体：移动/桌面两支渲染同一份（桌面仅多包一层分栏左 pane）
-    const body = renderBody(state, sessionId, tabId, filePath, t, editor)
+    const body = renderBody(state, sessionId, tabId, filePath, t, editor, pendingLine, handleLineRevealed)
 
     return (
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
@@ -230,6 +241,8 @@ function renderBody(
     filePath: string,
     t: TFunction,
     editor: FileEditorState,
+    pendingLine: number | undefined,
+    onLineRevealed: () => void,
 ) {
     switch (state.status) {
         case 'meta-loading':
@@ -246,7 +259,7 @@ function renderBody(
             // content 拉回但 file 为空（如 304 无 body），非「未选文件」
             return <Empty description={t('files.fileEmpty')} style={{ marginTop: 40 }} />
         case 'ready':
-            return renderReady(state, sessionId, tabId, filePath, t, editor)
+            return renderReady(state, sessionId, tabId, filePath, t, editor, pendingLine, onLineRevealed)
     }
 }
 
@@ -258,6 +271,8 @@ function renderReady(
     filePath: string,
     t: TFunction,
     editor: FileEditorState,
+    pendingLine: number | undefined,
+    onLineRevealed: () => void,
 ) {
     switch (state.kind.kind) {
         case 'pdf':
@@ -280,10 +295,12 @@ function renderReady(
             // - view=source → 源码编辑器（CodeMirror，所见即 md 源码）
             // - view=render（默认）→ tiptap WYSIWYG
             // readOnly = !editable（离线或无写权限）；两视图共用同一份 draft，切换不丢内容
+            // 行定位只在 source 分支（WYSIWYG 无法映射源码行号）；pendingLine 未消费则
+            // 留在 tab 上，用户切到 source 视图时揭示
             if (state.view === 'source') {
                 return (
                     <Suspense fallback={<div style={{ textAlign: 'center', padding: 40 }}><Spin /></div>}>
-                        <CodeEditorView text={editor.draft} filePath={filePath} wrap={state.wrap} readOnly={!state.editable} onChange={editor.update} />
+                        <CodeEditorView text={editor.draft} filePath={filePath} wrap={state.wrap} readOnly={!state.editable} onChange={editor.update} revealLine={pendingLine} onLineRevealed={onLineRevealed} />
                     </Suspense>
                 )
             }
@@ -298,7 +315,7 @@ function renderReady(
             // 一律 CodeMirror：只读（!editable）与编辑态同一渲染器，效果一致
             return (
                 <Suspense fallback={<div style={{ textAlign: 'center', padding: 40 }}><Spin /></div>}>
-                    <CodeEditorView text={editor.draft} filePath={filePath} wrap={state.wrap} readOnly={!state.editable} onChange={editor.update} />
+                    <CodeEditorView text={editor.draft} filePath={filePath} wrap={state.wrap} readOnly={!state.editable} onChange={editor.update} revealLine={pendingLine} onLineRevealed={onLineRevealed} />
                 </Suspense>
             )
     }

@@ -115,9 +115,9 @@ describe('产物声明渲染（:mobi-artifact 管线集成）', () => {
         renderDirective(':mobi-artifact{path="/tmp/page.html" mode="card"}')
         const card = await screen.findByTestId('artifact-card')
 
-        // 整卡点击 → 检查器（openFileTab），非路由跳转
+        // 整卡点击 → 检查器（openFileTab），非路由跳转（第 4 参 = 行号定位槽位，卡片无 line 为 undefined）
         fireEvent.click(card)
-        expect(openFileTabSpy).toHaveBeenCalledWith('s-1', '/tmp/page.html', 'page.html')
+        expect(openFileTabSpy).toHaveBeenCalledWith('s-1', '/tmp/page.html', 'page.html', undefined)
         openFileTabSpy.mockClear()
 
         // 「打开方式」标签点击 → 同一默认动作，且不冒泡整卡造成双触发

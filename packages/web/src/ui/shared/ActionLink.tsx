@@ -55,8 +55,9 @@ const ACTION_EXECUTORS: {
         if (!sessionId) return
         const store = useWorkspaceStore.getState()
         // 两步语义：打开文件 tab（expand !== false 时再检测并展开 inspector，
-        // 默认抢屏；expand=false 只静默更新 tab，供「后台准备」类场景）
-        store.openFileTab(sessionId, params.path, params.name ?? params.path.split('/').pop() ?? params.path)
+        // 默认抢屏；expand=false 只静默更新 tab，供「后台准备」类场景）。
+        // line：行号定位（五形态见 shared ACTION_REGISTRY），编辑器揭示后 consume-once
+        store.openFileTab(sessionId, params.path, params.name ?? params.path.split('/').pop() ?? params.path, params.line)
         if (params.expand) store.setExpanded(sessionId, true)
     },
 }

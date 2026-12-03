@@ -115,6 +115,41 @@ describe('file/open：解析与构造（ADR 0003 二期）', () => {
         const parsed = parseActionUri('mobi://file/open?path=src%2Fa.ts')
         expect((parsed as { params: { line?: number } }).params.line).toBeUndefined()
     })
+
+    describe('行号五形态（:N / :LN / &line= / #N / #LN）', () => {
+        it.each([
+            ['query 键 line=N', 'mobi://file/open?path=src%2Fa.ts&line=516', 516],
+            ['query 键 line=LN（容忍 GitHub 风格 L 前缀）', 'mobi://file/open?path=src%2Fa.ts&line=L516', 516],
+            ['fragment #N', 'mobi://file/open?path=src%2Fa.ts#516', 516],
+            ['fragment #LN', 'mobi://file/open?path=src%2Fa.ts#L516', 516],
+            ['fragment #l516（L 前缀大小写不敏感）', 'mobi://file/open?path=src%2Fa.ts#l516', 516],
+            ['path 后缀 :LN', 'mobi://file/open?path=src%2Fa.ts%3AL516', 516],
+            ['path 后缀 :N（既有形态回归）', 'mobi://file/open?path=src%2Fa.ts%3A72', 72],
+        ])('%s', (_name, uri, expected) => {
+            const parsed = parseActionUri(uri)
+            expect(parsed).toMatchObject({ key: 'file/open', params: { path: 'src/a.ts', line: expected } })
+        })
+
+        it('优先级：path 后缀 > query > fragment（URI 出现顺序即优先级）', () => {
+            const suffixWins = parseActionUri('mobi://file/open?path=src%2Fa.ts%3A10&line=20#30')
+            expect((suffixWins as { params: { line: number } }).params.line).toBe(10)
+            const queryWins = parseActionUri('mobi://file/open?path=src%2Fa.ts&line=20#30')
+            expect((queryWins as { params: { line: number } }).params.line).toBe(20)
+        })
+
+        it('非法行号容错：query/fragment 非数字当无行号，文件照开不拒识', () => {
+            const badQuery = parseActionUri('mobi://file/open?path=src%2Fa.ts&line=abc')
+            expect((badQuery as { params: { line?: number } }).params.line).toBeUndefined()
+            const badFrag = parseActionUri('mobi://file/open?path=src%2Fa.ts#abc')
+            expect((badFrag as { params: { line?: number } }).params.line).toBeUndefined()
+        })
+
+        it('buildActionUri 带 line：序列化为 query 键，解析回读一致', () => {
+            const uri = buildActionUri('file/open', { path: 'src/a.ts', line: 20 })
+            expect(uri).toBe('mobi://file/open?path=src%2Fa.ts&line=20')
+            expect(parseActionUri(uri)).toMatchObject({ key: 'file/open', params: { path: 'src/a.ts', line: 20 } })
+        })
+    })
 })
 
 describe('refBlockToActionText：存量 ref 迁移（ADR 0003）', () => {
