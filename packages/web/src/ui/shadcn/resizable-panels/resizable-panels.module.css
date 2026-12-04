@@ -1,0 +1,115 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * uiarc resizable-panels 上游 css 原样快照（2026-12-04，registry item resizable-panels.json）。
+ * 下方「上游原样」区块逐字等于上游；所有本地修改收口于文末「本地覆盖（localMods）」独立区块：
+ *  - .group 移除 container-type: inline-size（会建立 position: fixed 包含块与 stacking context，
+ *    导致 WCO 模式下主内容区就地渲染的 fixed 浮层整体下移标题栏高度）
+ *  - .panel[data-free] .content / [data-collapsed] 的 min-width 改读锁宽变量 --panel-lock-width（缺省回落上游 --panel-min）；
+ *    .group[data-resizing] 期间恢复上游语义，保证拖拽调宽时内容跟手排版
+ *  - .handle[data-visibility="interactive"] 展开态默认透明，避免与相邻面板描边叠成 2px，交互态（hover/active/focus-visible）显现
+ *  - .handle[data-collapsed][data-restore-disabled] 禁用收起态指针命中区（配合 restoreTab=false）
+ *  - .panel[data-pinned] 钉宽（ResizablePanel.pinWidth）：静止且展开时恒为目标像素宽，窗口缩放由其余面板吸收，
+ *    放不下时让位、拉宽恢复——同一次布局内算出，不依赖 JS 校正
+ */
+
+/* ================= 上游原样（逐字保留，便于对照升级） ================= */
+
+/* Panes share the width through flex-grow factors, so the layout is right on the server and stays proportional as the group resizes. */
+/* A size container, so each pane's floor can scale with the group when it is too narrow for every minimum (see --panel-min). */
+.group { display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; }
+.group[data-resizing] { cursor: col-resize; user-select: none; -webkit-user-select: none; }
+/* Content ignores the pointer while a divider moves, so hover states never flicker underneath it. */
+.group[data-resizing] .content { pointer-events: none; }
+
+/* CSS enforces each pane's limits until an interaction frees it; JS hands them back once the pane settles inside them. */
+.panel { position: relative; display: flex; min-width: var(--panel-min); max-width: var(--panel-max); min-height: 0; flex: 0 1 0px; overflow: hidden; }
+.panel[data-anchor="end"] { justify-content: flex-end; }
+.panel[data-free], .panel[data-collapsed] { min-width: 0; max-width: none; }
+.content { display: flex; width: 100%; flex: none; flex-direction: column; min-height: 0; }
+.panel[data-free] .content, .panel[data-collapsed] .content { min-width: var(--panel-min); }
+
+/* The divider is a one pixel line with a 13px grab area, and a grip that forms while it is hovered, focused, or dragged. */
+.handle { position: relative; z-index: 2; flex: 0 0 1px; background: var(--border); cursor: col-resize; touch-action: none; outline: none; -webkit-tap-highlight-color: transparent; transition: background-color var(--duration-fast) var(--ease-standard); }
+.handle::before { position: absolute; inset: 0 -6px; content: ""; }
+.handle[data-collapsed] { background: transparent; cursor: pointer; }
+.grip { position: absolute; top: 50%; left: 50%; width: 4px; height: 32px; border-radius: var(--radius-pill); background: var(--border-strong); opacity: 0; pointer-events: none; transform: translate(-50%, -50%) scaleY(.6); transition: opacity var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard), transform var(--duration-spring) var(--ease-spring); }
+@media (hover: hover) and (pointer: fine) {
+  .handle:not([data-collapsed]):hover { background: var(--border-strong); }
+  .handle:not([data-collapsed]):hover .grip { opacity: 1; transform: translate(-50%, -50%) scaleY(1); }
+  .handle[data-collapsed]:hover .restore { border-color: var(--border-strong); color: var(--foreground); }
+}
+.handle[data-active] { background: var(--border-strong); }
+.handle[data-active] .grip { background: var(--foreground); opacity: 1; transform: translate(-50%, -50%) scaleY(1); }
+.handle:focus-visible:not([data-collapsed]) .grip { opacity: 1; transform: translate(-50%, -50%) scaleY(1); }
+.handle[data-collapsed]:focus-visible .restore { border-color: var(--border-strong); color: var(--foreground); }
+
+/* Once a neighbour is hidden, a tab on the divider points the way it will come back. */
+.restore { position: absolute; top: 50%; display: grid; width: 18px; height: 40px; margin-top: -20px; place-items: center; border: 1px solid var(--border); border-radius: var(--radius-pill); background: var(--surface); box-shadow: var(--shadow-resting); color: var(--text-secondary); pointer-events: none; transition: border-color var(--duration-fast) var(--ease-standard), color var(--duration-fast) var(--ease-standard); }
+.restore[data-side="before"] { left: 5px; transform-origin: 0 50%; }
+.restore[data-side="after"] { right: 5px; transform-origin: 100% 50%; }
+.handle[data-collapsed]::before { inset: 0 -30px; }
+.handle[data-collapsed="before"]::before { left: 0; }
+.handle[data-collapsed="after"]::before { right: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .handle, .grip, .restore { transition: none; }
+}
+
+/* ================= 本地覆盖（localMods） ================= */
+
+/* 去掉 container-type：避免成为 position: fixed 后代的包含块与新 stacking context */
+.group { container-type: normal; }
+
+/* 贴左锚定 + 收起/展开动画期锁宽裁剪（不挤窄内容） */
+.panel[data-anchor="start"] { justify-content: flex-start; }
+.panel[data-free] .content,
+.panel[data-collapsed] .content {
+  min-width: var(--panel-lock-width, var(--panel-min));
+}
+/* 拖拽调宽期间内容必须跟手排版：锁宽让位于面板下限（上游语义） */
+.group[data-resizing] .panel[data-free] .content {
+  min-width: var(--panel-min);
+}
+/* 交互显现分隔线：展开态默认透明，仅在 hover / 拖拽 / 键盘聚焦时显示高亮线 */
+.handle[data-visibility="interactive"]:not([data-collapsed]) {
+  background: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  .handle[data-visibility="interactive"]:not([data-collapsed]):hover {
+    background: var(--border-strong);
+  }
+}
+.handle[data-visibility="interactive"][data-active],
+.handle[data-visibility="interactive"]:focus-visible:not([data-collapsed]) {
+  background: var(--border-strong);
+}
+
+/* restoreTab=false：收起态左缘不占宽、不拦截点击或触控 */
+.handle[data-collapsed][data-restore-disabled] {
+  flex-basis: 0;
+  pointer-events: none;
+  cursor: default;
+}
+.handle[data-collapsed][data-restore-disabled]::before {
+  pointer-events: none;
+}
+
+/* 钉宽面板（pinWidth，仅静止且展开时带 data-pinned）：宽度 = clamp(下限, min(目标宽, 100% - 其余面板下限与分隔线), 上限)。
+   flex-grow 置 0 是必须的——否则它会按份额分走剩余空间；!important 用于压过 motion 写入的内联 flex-grow */
+.panel[data-pinned] {
+  flex-grow: 0 !important;
+  flex-basis: clamp(var(--panel-min), min(var(--panel-pin-width), calc(100% - var(--panel-pin-rest))), var(--panel-max));
+}
