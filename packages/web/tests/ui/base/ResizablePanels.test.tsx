@@ -487,4 +487,183 @@ describe('ResizablePanels', () => {
         expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-before,\s*6px[^}]*\}/)
         expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-after,\s*6px[^}]*\}/)
     })
+
+    it('拖拽中途指针捕获丢失（lostpointercapture）或 setPointerCapture 抛错：立刻复位 data-resizing 不锁死页面', async () => {
+        const onResizeCommit = vi.fn()
+        const { container, panelA } = renderPair({ onResizeCommit })
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 240, 100)
+        dispatchPointer(handle, 'pointermove', 310, 200)
+        expect(container.querySelector('[data-resizing="true"]')).not.toBeNull()
+
+        // 模拟隐藏 / 窗口失焦触发 lostpointercapture（无 pointerup/pointercancel）
+        dispatchPointer(handle, 'lostpointercapture', 310, 260)
+        await flushMotionFrame()
+        expect(container.querySelector('[data-resizing="true"]')).toBeNull()
+        expect(onResizeCommit).not.toHaveBeenCalled()
+        // 后续键盘调节仍可用（未锁死）
+        fireEvent.keyDown(handle, { key: 'ArrowRight' })
+        await flushMotionFrame()
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(256, 1)
+
+        // setPointerCapture 抛错时不残留 data-resizing，也不阻断后续交互
+        Object.defineProperty(handle, 'setPointerCapture', {
+            configurable: true,
+            value: () => {
+                throw new DOMException('Invalid pointer', 'NotFoundError')
+            },
+        })
+        expect(() => dispatchPointer(handle, 'pointerdown', 256, 400)).not.toThrow()
+        expect(container.querySelector('[data-resizing="true"]')).toBeNull()
+        fireEvent.keyDown(handle, { key: 'ArrowRight' })
+        await flushMotionFrame()
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(272, 1)
+    })
+
+    it('右侧（after）面板声明 pinWidth 时，从收起态拖回与键盘 ArrowLeft 展开都精确回到右侧目标宽', async () => {
+        const onResizeCommit = vi.fn()
+        const renderRightPinned = () => {
+            const result = render(
+                <ResizablePanels label="右钉宽分栏" restoreTab onResizeCommit={onResizeCommit}>
+                    <ResizablePanel id="left" label="主区" defaultSize={900} minSize={360}>
+                        <div>主区</div>
+                    </ResizablePanel>
+                    <ResizablePanel
+                        id="right"
+                        label="辅助栏"
+                        defaultSize={300}
+                        minSize={200}
+                        maxSize={480}
+                        collapsible
+                        defaultCollapsed
+                        pinWidth={300}
+                    >
+                        <div>辅助栏</div>
+                    </ResizablePanel>
+                </ResizablePanels>,
+            )
+            const left = result.container.querySelector('#left') as HTMLElement
+            const right = result.container.querySelector('#right') as HTMLElement
+            const rects = mockPanelRects(left, right, 1200, 0)
+            observer.fire()
+            rects.useLiveFlex()
+            rects.setWidths(1200, 0)
+            return { ...result, left, right }
+        }
+
+        // 键盘 ArrowLeft 走出收起态：左侧 900、右侧 300
+        const byKey = renderRightPinned()
+        const keyHandle = screen.getByRole('separator', { name: '主区' })
+        fireEvent.keyDown(keyHandle, { key: 'ArrowLeft' })
+        await flushMotionFrame()
+        expect(Number.parseFloat(byKey.left.style.flexGrow)).toBeCloseTo(900, 1)
+        expect(Number.parseFloat(byKey.right.style.flexGrow)).toBeCloseTo(300, 1)
+        expect(onResizeCommit).not.toHaveBeenCalled()
+        cleanup()
+
+        // 从收起态向左拖回松手：同样回到右侧 pinWidth=300（左侧 900），不是停在松手处
+        const byDrag = renderRightPinned()
+        const dragHandle = screen.getByRole('separator', { name: '主区' })
+        dispatchPointer(dragHandle, 'pointerdown', 1200, 100)
+        dispatchPointer(dragHandle, 'pointermove', 800, 200)
+        dispatchPointer(dragHandle, 'pointerup', 800, 300)
+        await flushMotionFrame()
+        expect(Number.parseFloat(byDrag.left.style.flexGrow)).toBeCloseTo(900, 1)
+        expect(Number.parseFloat(byDrag.right.style.flexGrow)).toBeCloseTo(300, 1)
+        expect(onResizeCommit).not.toHaveBeenCalled()
+    })
+
+    it('自定义 onReset：双击同步解除收起态、窄容器不挤破相邻面板 minSize，且收起态 restoreTab=false 时拦截双击', async () => {
+        // 场景一：收起态（restoreTab=true）双击 → 解除 collapsed 并同步回调
+        const onCollapsedChange = vi.fn()
+        const onReset = vi.fn(() => [240, null] as (number | null)[])
+        const first = renderPair({ restoreTab: true, onCollapsedChange, onReset }, { defaultCollapsed: true, pinWidth: 240 })
+        const handle1 = screen.getByRole('separator', { name: '侧边栏' })
+        fireEvent.doubleClick(handle1)
+        await flushMotionFrame()
+        expect(first.panelA).not.toHaveAttribute('data-collapsed')
+        expect(first.panelA).toHaveAttribute('data-pinned', 'true')
+        expect(onCollapsedChange).toHaveBeenCalledWith([false, false])
+        cleanup()
+
+        // 场景二：窄容器（总宽 700、面板 B minSize=360）+ onReset=[400, null] → 面板 B 保底 360、面板 A 让位至 340
+        const onResizeCommit = vi.fn()
+        const second = renderPair({ onResizeCommit, onReset: () => [400, null] })
+        second.rects.setWidths(240, 460)
+        observer.fire()
+        const handle2 = screen.getByRole('separator', { name: '侧边栏' })
+        fireEvent.doubleClick(handle2)
+        await flushMotionFrame()
+        expect(Number.parseFloat(second.panelB.style.flexGrow)).toBeCloseTo(360, 1)
+        expect(Number.parseFloat(second.panelA.style.flexGrow)).toBeCloseTo(340, 1)
+        cleanup()
+
+        // 场景三：restoreTab=false 收起态双击被守卫拦截
+        const onResetGuarded = vi.fn(() => [240, null] as (number | null)[])
+        const third = renderPair({ restoreTab: false, onReset: onResetGuarded }, { defaultCollapsed: true })
+        const disabledHandle = third.container.querySelector('[data-restore-disabled]') as HTMLElement
+        fireEvent.doubleClick(disabledHandle)
+        expect(onResetGuarded).not.toHaveBeenCalled()
+        expect(third.panelA).toHaveAttribute('data-collapsed', 'true')
+    })
+
+    it('仅声明 pinWidth 而省略 maxSize 时 CSS 钉宽仍用合法长度上限，且 3 栏中已收起面板不计入 --panel-pin-rest', () => {
+        const css = readFileSync(
+            join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
+            'utf8',
+        )
+        // clamp 第三参必须使用钉宽专用上限变量（默认 100%），绝不能拼接 --panel-max（无上限时为 none 导致整条声明作废）
+        expect(css).not.toMatch(/\.panel\[data-pinned\][\s\S]*?clamp\([^)]*var\(--panel-max\)/)
+
+        const { container } = render(
+            <ResizablePanels label="三栏分栏">
+                <ResizablePanel id="nav" label="导航" defaultSize={240} minSize={180} pinWidth={300}>
+                    <div>导航</div>
+                </ResizablePanel>
+                <ResizablePanel id="main" label="正文" defaultSize={600} minSize={360}>
+                    <div>正文</div>
+                </ResizablePanel>
+                <ResizablePanel id="extra" label="附栏" defaultSize={240} minSize={200} collapsible defaultCollapsed>
+                    <div>附栏</div>
+                </ResizablePanel>
+            </ResizablePanels>,
+        )
+        const nav = container.querySelector('#nav') as HTMLElement
+        expect(nav).toHaveAttribute('data-pinned', 'true')
+        expect(nav.style.getPropertyValue('--panel-max')).toBe('none')
+        expect(nav.style.getPropertyValue('--panel-pin-max')).toBe('100%')
+        // 已收起的 extra（min=200）不应计入 nav 的让位保留空间：只保留 main(360) + 2 条分隔线 = 362px
+        expect(nav.style.getPropertyValue('--panel-pin-rest')).toBe('362px')
+    })
+
+    it('窄窗临时让位时按 ArrowRight/End 或向右拖入阻力区松手不覆盖目标宽；显式拖窄仍正常上报', async () => {
+        const onResizeCommit = vi.fn()
+        // 目标宽 480，但在总宽 767 容器中让位至 407（767 - 360 = 407）
+        const { rects } = renderPair({ onResizeCommit }, { pinWidth: 480 })
+        rects.setWidths(407, 360)
+        observer.fire()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        // 按 ArrowRight / End 尝试加宽（实际被窄窗上限 407 钳死，零位移）→ 不覆盖 480
+        fireEvent.keyDown(handle, { key: 'ArrowRight' })
+        fireEvent.keyDown(handle, { key: 'End' })
+        await flushMotionFrame()
+        expect(onResizeCommit).not.toHaveBeenCalled()
+
+        // 向右拖入阻力区（407 → 520）再松手弹回 407 → 不覆盖 480
+        dispatchPointer(handle, 'pointerdown', 407, 100)
+        dispatchPointer(handle, 'pointermove', 520, 200)
+        dispatchPointer(handle, 'pointerup', 520, 300)
+        await flushMotionFrame()
+        expect(onResizeCommit).not.toHaveBeenCalled()
+
+        // 显式向左拖窄（407 → 300）→ 是一次真实调窄，正常上报 300
+        dispatchPointer(handle, 'pointerdown', 407, 400)
+        dispatchPointer(handle, 'pointermove', 300, 500)
+        dispatchPointer(handle, 'pointerup', 300, 600)
+        await flushMotionFrame()
+        expect(onResizeCommit).toHaveBeenCalledTimes(1)
+        expect(onResizeCommit.mock.calls[0]?.[0]?.[0]).toBeCloseTo(300, 1)
+    })
 })

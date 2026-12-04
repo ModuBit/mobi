@@ -1,6 +1,6 @@
 ---
 name: sidebar-resize-verify
-description: 桌面侧栏可调宽受信 CDP 验法——慢拖/甩动/rAF 零布局读取采样/tooltip 穿透/偏置抓手×滚动条/WCO 划词浮层与 seed 坑
+description: 桌面侧栏可调宽受信 CDP 验法——慢拖/甩动/rAF 零布局读取采样/tooltip 穿透/偏置抓手×滚动条/WCO 划词浮层与 seed 坑；code-review 修复复验（捕获收回/同帧按键/动画中途抓取/像素级四边探针/旧代码对照）
 metadata:
   type: recipe
   last_verified: 2026-12-04
@@ -23,6 +23,16 @@ metadata:
 2. **偏置抓手 × 侧栏 overlay 滚动条**：1440×600 短视口下点「展开显示」让会话列表溢出；在列表区 y 扫 `dx ∈ [-8, -5, -3, -2, -1, 0.5, 5, 10, 11, 13]`——应仅 `[-1, 10]` 命中分隔线，`x-2..x-8` 放行滚动条；在 `sr - 3` 派发 `mouseWheel(deltaY: 160)` 断言 `scrollTop > 0`；分别从 `sr - 0.5` 与 `sr + 10` 起拖均能正常调宽，且 `localStorage['mobi-ui'].state.sidebarWidth` 为整数（`clampSidebarWidth` 取整）。
 3. **WCO 38px 顶栏模拟下 fixed 划词浮层**：在承载 `Layout` 的外层 `100dvh` flex-column 容器首位插入 `height: 38px; flex: none` 占位条后，**必须重新测量目标段落文字坐标**（不要假设 y 恒 +38——此前点「添加到对话」会改变 composer 高度引发重排），再用受信划词断言 `[data-testid="quote-selection-popover"]` 与 `[data-quote-layer="comment"]` 均为 `position: fixed` 且 `gapAboveSel` 与普通模式误差 `0px`。
 
+## code-review 修复的受信复验（2026-12-04）
+
+驱动库形态：`launch()` 起 `--headless=new --remote-debugging-port=9411` + 临时 `--user-data-dir`，按 PID 清理；`send` 等 15s 超时，`post` 不等回包。
+
+- **捕获被收回（真实 lostpointercapture）**：Chrome 在捕获元素变 `display:none`（拖拽中途切移动端视口 / 进设置接管）时**不收回**指针捕获——隐藏后的 pointerup 仍投递给分隔线、正常收尾，新旧代码都不锁死，这个场景验不到 `lostpointercapture` 处理器。要触发浏览器原生事件：按住拖拽中页内调 `handle.releasePointerCapture(pointerId)`（pointerId 在 document 捕获阶段的 pointerdown 监听里记）；`lostpointercapture` **延迟到下一个指针事件**才派发，随后把指针移到内容区再松手。旧代码表现：`data-resizing` 卡 `"true"`、内容区 `pointer-events: none`、面板冻在中途宽，直到再次按住分隔线才被顺带解开。
+- **同输入批次时序（move 后同帧按键）**：两条 `Input.dispatch*` 用 `post` 连发，Chrome 在同一输入批次依次派发、其间不跑动画帧；rAF 计数器在 document 捕获阶段给两个事件打点，`frames` 相等即证明同帧。Escape 停追赶弹簧靠它复现：旧代码随后 1s 内层 `flex-grow` 198→0、侧栏内容 opacity→0（面板被 CSS 钉宽钉住、内容却整块消失）。
+- **展开动画中途抓取分隔线**：读宽再按下有 ~30ms 往返，尾段前每毫秒走 0.5px 必然落空（落点进了侧栏面板，`activeElement` 不是分隔线）。确定性打法：展开动画终点固定 240 且无过冲，等 `style.flexGrow > 236 && 锁宽仍在` 后直接按 x=245——命中区 `[w−1, w+11]` 恒覆盖该点；按下前 `elementFromPoint` 核对命中 separator。键盘路径（无 `data-resizing`，旧锁宽真正可见的缺陷）在 Chrome 下到不了（点击按钮会夺焦点），用 `handle.focus()` 代替 Safari / Firefox(mac) 的焦点保留，再发受信按键。
+- **像素级四边探针**：`Page.captureScreenshot` 的 PNG 用 `node:zlib` 手解（IHDR 的 bitDepth 在偏移 8、colorType 在 9、interlace 在 12），窗口四边第 0/1 像素 vs 沿法线向内 6px 逐点比对；参考色必须取空白处（x=30 会落在导航图标上）。设置接管 1px 细线暗色是 `#131316` vs `#1a1a1e`、亮色 `#f0f0f4` vs `#f9f9fb`——目检截图容易漏，像素比对零容差。
+- **旧代码对照（证明探针能红）**：`cp` 备份 → python 精确替换（`assert count == 1`）→ 等 HMR ~2s → 跑探针 → `cp` 还原 → `diff -q` 确认逐字一致；整体回退用 `git show HEAD:path > path`。禁 `git stash`（共享工作区）。
+
 ## 坑
 
 - **工作区会话默认折叠（只显前 5 条）**：Store 种 21 条会话后侧栏不会立刻出滚动条，需先点击「展开显示」按钮展开全部行。
@@ -30,3 +40,6 @@ metadata:
 - **CDP `send` 加 15s 超时**：页面整页跳转销毁执行上下文时 `Runtime.evaluate` 可能永不回包导致脚本挂起。
 - **`evalJs` 不要返回 DOM 节点**：`window.__node = document.querySelector(...)` 在 `returnByValue: true` 下报 `Object reference chain is too long`，末尾加 `; true`。
 - **AppSidebar 移动端自然卸载**：切 `<768px` 时 `AppSidebar` 内部原有 `if (isMobile) return null`，所以节点复用断言要分开测——设置全屏接管往返断言 `[data-perf-region="sidebar"]` + `#app-content > *` 同实例；移动端往返断言 `#app-sidebar` 面板 + `#app-content > *` 同实例且 `sidebarWidth`/`sidebarExpanded` 不丢。
+- **登录提交按钮文案随界面语言**：E2E 环境默认中文「连接」（`/connect/i` 匹配不到会卡在登录）；输入框是 `#token`。
+- **收起态分隔线不带 `role="separator"`**（`restoreTab=false` 摘掉无障碍角色）：定位用 `#app-sidebar` 的下一个兄弟节点。
+- **整页 reload 后 1.8s 内容区可能仍在加载 chunk**：走查截图等 ≥4s 或等加载态消失，否则截到的是占位 spinner。

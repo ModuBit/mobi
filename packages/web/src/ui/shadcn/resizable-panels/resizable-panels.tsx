@@ -23,6 +23,13 @@
 // ⑥ ResizablePanel 支持 anchor 覆写与收起/展开动画期锁宽裁剪（--panel-lock-width）；移除对 container-type/cqw 的依赖；setPointerCapture 可选链防护
 // ⑦ ResizablePanel.pinWidth 钉宽：静止且展开时由 CSS 恒定目标像素宽（窗口缩放由其余面板吸收、放不下让位、拉宽恢复）。
 //    随之：恢复类操作回到目标宽；钉宽分栏回到交互时按屏幕重读尺寸；分隔线 aria 读数以屏幕为准
+// ⑧ 交互收尾与钉宽换算的鲁棒性修订：
+//    - 指针捕获：setPointerCapture 抛错即不启动拖拽；捕获丢失（lostpointercapture）按取消收尾，不残留 data-resizing
+//    - 新交互接管时旧动画的锁宽让位（键盘 / 双击立即，指针拖到首次移动），内容跟随新宽度而不是落定再突跳；
+//      拖拽中 Escape 先停在途追赶弹簧再回位；组件卸载时停止在途弹簧并作废在途回调
+//    - 从收起态恢复按钉宽所在侧换算（左 / 右钉宽面板都回到各自目标宽）；窄窗临时让位态下顶到临时上限不算调宽，
+//      不上报 onResizeCommit（不覆盖目标宽）；自定义 onReset 重置会解除收起态，并为弹性槽与相邻面板下限预留空间，
+//      restoreTab=false 时收起态双击不重置
 "use client";
 
 import { Children, Fragment, isValidElement, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -183,8 +190,17 @@ export function ResizablePanels({
   const maxOf = (index: number) => configs[index]?.maxSize ?? Infinity;
   // 钉宽分栏（任一面板声明 pinWidth）：静止且展开时像素布局归 CSS，内部尺寸可能与屏幕脱节——见 begin 与下方 aria 读数同步
   const pinned = configs.some(config => config.pinWidth !== undefined);
-  /** 钉宽面板让位时其余面板必须占住的宽度：相邻面板下限之和 + 分隔线（每条 1px），对应 CSS 的 calc(100% - var(--panel-pin-rest)) */
-  const pinRestOf = (index: number) => configs.reduce((sum, _, other) => other === index ? sum : sum + minOf(other), 0) + (count - 1);
+  /** 钉宽面板让位时其余未收起面板必须占住的宽度：相邻未收起面板下限之和 + 分隔线（每条 1px），对应 CSS 的 calc(100% - var(--panel-pin-rest)) */
+  const pinRestOf = (index: number) => configs.reduce((sum, _, other) => other === index || collapsed[other] ? sum : sum + minOf(other), 0) + (count - 1);
+
+  // 卸载清理：停止组件自己启动的全部在途弹簧并作废 token。motion-dom 目前会在 MotionValue 最后一个 change 监听
+  // 退订后的下一帧隐式停掉该值上的动画（组件自身的监听随卸载退订），但那是库的内部行为、不属于公开契约——
+  // 自己启动的动画由自己收尾，保证已卸载后不会再到 commit / onLayoutChange
+  useEffect(() => () => {
+    token.current += 1;
+    running.current.forEach(controls => controls.stop());
+    running.current = [];
+  }, []);
 
   // Content fades as a pane is squeezed below its minimum, so a collapsing pane dissolves rather than crushes.
   const minKey = configs.map((_, index) => minOf(index)).join();
@@ -255,13 +271,25 @@ export function ResizablePanels({
     }));
   }
 
-  /** Starts an interaction: stops anything in flight and makes sure the sizes are the px widths on screen, so nothing moves. */
-  function begin(involved: number[]) {
+  /** 清除涉及面板上残留的旧动画锁宽（collapse / restore / restoreTo 随后按需重新上锁） */
+  function releaseLocks(involved: number[]) {
+    setLockedWidths(current => current.some((value, index) => value !== null && involved.includes(index))
+      ? current.map((value, index) => involved.includes(index) ? null : value)
+      : current);
+  }
+
+  /**
+   * Starts an interaction: stops anything in flight and makes sure the sizes are the px widths on screen, so nothing moves.
+   * 旧动画的锁宽同时让位：键盘调节、双击重置随即改写面板宽，内容必须跟随，而不是被旧锁宽撑到落定再突跳。
+   * 指针交互传 keepLocks，拖到首次移动才让位（见 onPointerMove）
+   */
+  function begin(involved: number[], keepLocks = false) {
     token.current += 1;
     // 钉宽分栏的例外：静止时（无在途弹簧）屏幕宽度归 CSS，钉宽 / 让位 / 窗口缩放都可能已让它脱离内部尺寸，回到交互一律按屏幕重读
     const gliding = sizes.some(size => size.isAnimating());
     running.current.forEach(controls => controls.stop());
     running.current = [];
+    if (!keepLocks) releaseLocks(involved);
     // Only a group resize (or the first interaction) can put the sizes out of step with the screen; otherwise they are the truth,
     // even before a jump has painted.
     if (stale.current || (pinned && !gliding)) {
@@ -300,6 +328,34 @@ export function ResizablePanels({
   /** 用户显式调宽落定：把各面板目标像素宽报给调用方（收起/恢复/撤销不属于调宽，不报） */
   function reportResize(targets: (number | null)[]) {
     callbacksRef.current.onResizeCommit?.(targets.map((target, index) => target ?? sizes[index]!.get()));
+  }
+
+  /**
+   * 判定本次展开态调节是否应当上报为「更新目标宽度」：
+   * 1. 无有效位移（例如已在上限再按 ArrowRight / End）不重复上报；
+   * 2. 钉宽面板因窄窗处于临时让位态（可用上限小于目标宽 pinWidth），用户试图加宽或向右拖入阻力区后
+   *    落回临时上限时，不能把让位宽度写回去覆盖用户的目标宽；但显式拖窄/按窄仍正常上报。
+   */
+  function shouldReportResize(handle: number, startA: number, finalA: number, rawA: number, pair: number, lo: number, hi: number) {
+    if (Math.abs(finalA - startA) < .5) return false;
+    const pinBefore = configs[handle]?.pinWidth;
+    if (pinBefore !== undefined && hi < pinBefore - .5 && finalA >= hi - .5 && rawA >= hi - .5) return false;
+    const pinAfter = configs[handle + 1]?.pinWidth;
+    if (pinAfter !== undefined && pair - lo < pinAfter - .5 && finalA <= lo + .5 && rawA <= lo + .5) return false;
+    return true;
+  }
+
+  /** 计算从收起态恢复时分隔线的目标位置（左面板宽）：声明了 pinWidth 的面板按对应侧换算，未声明回落 fallback */
+  function restoreBoundaryForSide(handle: number, side: Mode, pair: number, lo: number, hi: number, fallback: number) {
+    if (side === "before") {
+      const pin = configs[handle]?.pinWidth;
+      return pin !== undefined ? clamp(pin, lo, hi) : fallback;
+    }
+    if (side === "after") {
+      const pin = configs[handle + 1]?.pinWidth;
+      return pin !== undefined ? clamp(pair - pin, lo, hi) : fallback;
+    }
+    return fallback;
   }
 
   function limits(handle: number, a: number, b: number) {
@@ -341,9 +397,13 @@ export function ResizablePanels({
     const mode = modeOf(handle);
     if (mode !== "open" && !restoreTab) return;
     if (drag.current || (event.pointerType === "mouse" && event.button !== 0)) return;
-    const values = begin([handle, handle + 1]);
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      return;
+    }
+    const values = begin([handle, handle + 1], true);
     const { pair, lo, hi } = limits(handle, values[handle]!, values[handle + 1]!);
-    event.currentTarget.setPointerCapture?.(event.pointerId);
     drag.current = { handle, pointer: event.pointerId, startX: event.clientX, a0: values[handle]!, b0: values[handle + 1]!, pair, lo, hi, mode, startMode: mode, moved: false, catching: false, samples: [[event.timeStamp, event.clientX]] };
   }
 
@@ -351,7 +411,14 @@ export function ResizablePanels({
     const current = drag.current;
     if (!current || current.pointer !== event.pointerId) return;
     const dx = event.clientX - current.startX;
-    if (!current.moved) { if (Math.abs(dx) < 2) return; current.moved = true; setResizing(current.handle); }
+    if (!current.moved) {
+      if (Math.abs(dx) < 2) return;
+      current.moved = true;
+      // 拖拽真正开始（与 data-resizing 同一时刻）旧动画的锁宽才让位：按下未移动期间内容保持动画里的裁剪态，
+      // 单击（按下即松开）不会先把内容挤到中途宽度、松手又弹回
+      releaseLocks([current.handle, current.handle + 1]);
+      setResizing(current.handle);
+    }
     const next = resolve(current.handle, current.a0 + dx, current.pair, current.lo, current.hi);
     if (next.mode !== current.mode) {
       current.mode = next.mode;
@@ -380,16 +447,19 @@ export function ResizablePanels({
     const flung = resolve(handle, raw + project(velocity), pair, lo, hi);
     // A flick toward an edge collapses; a flick back out restores. Otherwise the divider stays where it was let go, inside its limits.
     const mode = cancelled ? current.startMode : flung.mode !== "open" ? flung.mode : "open";
-    // 钉宽面板从收起态拖回：松手后回到目标宽，而不是停在松手处（否则落定即被钉宽拽走）
-    const target = configs[handle]?.pinWidth;
-    const settle = target !== undefined && current.startMode !== "open" ? clamp(target, lo, hi) : clamp(raw, lo, hi);
+    // 钉宽面板从收起态拖回（左/右侧各自按对应面板换算）：松手后回到目标宽，而不是停在松手处
+    const settle = current.startMode !== "open"
+      ? restoreBoundaryForSide(handle, current.startMode, pair, lo, hi, clamp(raw, lo, hi))
+      : clamp(raw, lo, hi);
     const size = mode === "before" ? 0 : mode === "after" ? pair : cancelled ? current.a0 : settle;
     if (!cancelled) remember(handle, current.a0, current.b0, mode);
     applyCollapsed(nextCollapsedPair(handle, mode), true);
     const targets = sizes.map((_, index) => index === handle ? size : index === handle + 1 ? pair - size : null);
     glide(targets);
-    // 从展开态拖拽、落定仍在展开态 = 一次显式调宽；收起、拖回恢复、取消都不算
-    if (!cancelled && mode === "open" && current.startMode === "open") reportResize(targets);
+    // 从展开态拖拽、落定仍在展开态且不属于窄窗让位顶上限 = 一次显式调宽；收起、拖回恢复、取消都不算
+    if (!cancelled && mode === "open" && current.startMode === "open" && shouldReportResize(handle, current.a0, size, raw, pair, lo, hi)) {
+      reportResize(targets);
+    }
   }
 
   function restore(handle: number, side: Mode, targetWidthPx?: number, notify = true) {
@@ -415,22 +485,44 @@ export function ResizablePanels({
   }
 
   /** Resets to the default shares, fitted to the current width so every pane respects its limits. */
-  function reset() {
+  function reset(handle: number) {
+    if (modeOf(handle) !== "open" && !restoreTab) return;
     const values = begin(configs.map((_, index) => index));
     const total = values.reduce((sum, value) => sum + value, 0);
     const custom = callbacksRef.current.onReset?.();
     if (custom && custom.length === count) {
+      // 为所有弹性槽（null）预留最小宽度之和，防止固定像素槽在窄容器里挤破相邻面板的 minSize
+      const flexMinSum = custom.reduce<number>((sum, value, index) => value === null ? sum + minOf(index) : sum, 0);
+      const targets = custom.map(() => 0);
+      const frozen = custom.map(value => value !== null);
       let fixed = 0;
-      const flexIndices: number[] = [];
-      const targets = custom.map((value, index) => {
-        if (value === null) { flexIndices.push(index); return 0; }
-        const bounded = clamp(value, minOf(index), maxOf(index));
+      let remainingFixedMin = custom.reduce<number>((sum, value, index) => value !== null && value > 0 ? sum + minOf(index) : sum, 0);
+      custom.forEach((value, index) => {
+        if (value === null) return;
+        if (value <= 0 && configs[index]?.collapsible) { targets[index] = 0; return; }
+        const ownMin = minOf(index);
+        remainingFixedMin -= ownMin;
+        const maxAllowed = Math.max(ownMin, Math.min(maxOf(index), total - fixed - flexMinSum - remainingFixedMin));
+        const bounded = clamp(value, ownMin, maxAllowed);
+        targets[index] = bounded;
         fixed += bounded;
-        return bounded;
       });
-      const rest = Math.max(0, total - fixed);
-      const each = flexIndices.length ? rest / flexIndices.length : 0;
-      flexIndices.forEach(index => { targets[index] = each; });
+      // 弹性槽按 [minOf, maxOf] 迭代收敛分配剩余宽度
+      for (let pass = 0; pass < count; pass++) {
+        const allocated = targets.reduce((sum, value, index) => frozen[index] ? sum + value : sum, 0);
+        const flexCount = frozen.filter(isFrozen => !isFrozen).length;
+        if (!flexCount) break;
+        let violated = false;
+        const each = Math.max(0, total - allocated) / flexCount;
+        targets.forEach((_, index) => {
+          if (frozen[index]) return;
+          const bounded = clamp(each, minOf(index), maxOf(index));
+          targets[index] = each;
+          if (bounded !== each) { targets[index] = bounded; frozen[index] = true; violated = true; }
+        });
+        if (!violated) break;
+      }
+      applyCollapsed(targets.map((width, index) => Boolean(configs[index]?.collapsible && width <= .5)), true);
       glide(targets);
       reportResize(targets);
       return;
@@ -478,6 +570,10 @@ export function ResizablePanels({
       event.preventDefault();
       drag.current = null;
       setResizing(null);
+      // 先停掉拖拽期 moveBoundary 可能挂着的追赶弹簧，防止当前位置恰好接近 a0 时 glide 同步 commit 后旧弹簧继续拉偏面板
+      token.current += 1;
+      running.current.forEach(controls => controls.stop());
+      running.current = [];
       applyCollapsed(nextCollapsedPair(handle, current.startMode), true);
       glide(sizes.map((_, index) => index === handle ? current.a0 : index === handle + 1 ? current.b0 : null));
       return;
@@ -500,17 +596,17 @@ export function ResizablePanels({
     const a = heading ? clamp(heading[handle]!, 0, pair) : values[handle]!, step = event.shiftKey ? BIG_STEP : STEP;
     const { lo, hi } = limits(handle, a, pair - a);
     // Arrows walk out of a collapsed pane at its minimum, and past a limit into collapse when the pane allows it.
-    // 钉宽面板是例外：走出收起态直接回到目标宽
-    const walkOut = (pane: number, edge: number) => configs[pane]?.pinWidth === undefined ? edge : clamp(configs[pane].pinWidth!, lo, hi);
-    if (event.key === "ArrowLeft" && mode === "after") return restoreTo(handle, walkOut(handle + 1, hi), pair);
-    if (event.key === "ArrowRight" && mode === "before") return restoreTo(handle, walkOut(handle, lo), pair);
+    // 钉宽面板是例外：走出收起态按对应侧直接回到目标宽
+    if (event.key === "ArrowLeft" && mode === "after") return restoreTo(handle, restoreBoundaryForSide(handle, "after", pair, lo, hi, hi), pair);
+    if (event.key === "ArrowRight" && mode === "before") return restoreTo(handle, restoreBoundaryForSide(handle, "before", pair, lo, hi, lo), pair);
     if (event.key === "ArrowLeft" && a <= lo + .5 && canCollapseBefore && mode === "open") return collapse(handle, "before", true);
     if (event.key === "ArrowRight" && a >= hi - .5 && canCollapseAfter && mode === "open") return collapse(handle, "after", true);
     if (mode !== "open") return;
-    const size = event.key === "Home" ? lo : event.key === "End" ? hi : clamp(a + (event.key === "ArrowLeft" ? -step : step), lo, hi);
+    const raw = event.key === "Home" ? lo : event.key === "End" ? hi : a + (event.key === "ArrowLeft" ? -step : step);
+    const size = clamp(raw, lo, hi);
     const targets = sizes.map((_, index) => index === handle ? size : index === handle + 1 ? pair - size : null);
     glide(targets, event.key.startsWith("Arrow") ? motionTokens.spring.snappy : motionTokens.spring.smooth);
-    reportResize(targets);
+    if (shouldReportResize(handle, a, size, raw, pair, lo, hi)) reportResize(targets);
   }
 
   /** 键盘把面板从收起态走出：展开到边界宽，属于恢复而非调宽，不报 onResizeCommit */
@@ -528,7 +624,7 @@ export function ResizablePanels({
       {index > 0 && <Handle before={configs[index - 1]!} after={config} share={shares[index - 1]!} available={available} limits={available ? limits(index - 1, shares[index - 1]! / 100 * available, shares[index]! / 100 * available) : null}
         mode={collapsed[index - 1] ? "before" : collapsed[index] ? "after" : "open"} active={resizing === index - 1} reduced={reduced} restoreTab={restoreTab} dividerVisibility={dividerVisibility} className={handleClassName}
         onPointerDown={event => onPointerDown(index - 1, event)} onPointerMove={onPointerMove} onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
-        onKeyDown={event => onKeyDown(index - 1, event)} onDoubleClick={reset} />}
+        onLostPointerCapture={event => finish(event, true)} onKeyDown={event => onKeyDown(index - 1, event)} onDoubleClick={() => reset(index - 1)} />}
       <Pane config={config} size={sizes[index]!} fade={fades[index]!} collapsed={collapsed[index]!} free={free[index]!} lockedWidth={lockedWidths[index] ?? null}
         pin={config.pinWidth === undefined ? null : { width: config.pinWidth, rest: pinRestOf(index) }}
         anchor={config.anchor ?? (index === 0 && count > 1 ? "end" : "start")} effectiveMin={minOf(index)} available={available} minTotal={minTotal} gaps={count - 1} paneRef={node => { panelRefs.current[index] = node; }} />
@@ -547,7 +643,7 @@ function Pane({ config, size, fade, collapsed, free, lockedWidth, pin, anchor, e
     flexGrow: grow,
     "--panel-min": panelMin,
     "--panel-max": config.maxSize ? `${config.maxSize}px` : "none",
-    ...(pin ? { "--panel-pin-width": `${pin.width}px`, "--panel-pin-rest": `${pin.rest}px` } : {}),
+    ...(pin ? { "--panel-pin-width": `${pin.width}px`, "--panel-pin-rest": `${pin.rest}px`, "--panel-pin-max": config.maxSize ? `${config.maxSize}px` : "100%" } : {}),
     ...(lockedWidth !== null ? { "--panel-lock-width": `${lockedWidth}px` } : {}),
   } as unknown as CSSProperties;
   return <motion.div ref={paneRef} id={config.id} className={[styles.panel, config.className].filter(Boolean).join(" ")} style={style} data-collapsed={collapsed || undefined} data-free={free || undefined} data-pinned={pinned || undefined} data-anchor={anchor}>
@@ -559,11 +655,11 @@ type HandleProps = {
   before: ResizablePanelProps; after: ResizablePanelProps; share: number; available: number; limits: { lo: number; hi: number } | null; mode: Mode; active: boolean; reduced: boolean;
   restoreTab: boolean; dividerVisibility: "always" | "interactive"; className?: string;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void; onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void; onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
-  onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void; onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void; onDoubleClick: () => void;
+  onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void; onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => void; onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void; onDoubleClick: () => void;
 };
 
 /** A one pixel divider with a wider grab area. It shows a grip while hovered or dragged, and a restore tab once a neighbouring pane is hidden. */
-function Handle({ before, after, share, available, limits, mode, active, reduced, restoreTab, dividerVisibility, className, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onKeyDown, onDoubleClick }: HandleProps) {
+function Handle({ before, after, share, available, limits, mode, active, reduced, restoreTab, dividerVisibility, className, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture, onKeyDown, onDoubleClick }: HandleProps) {
   const now = Math.round(share);
   const min = limits && available ? Math.round(limits.lo / available * 100) : 0;
   const max = limits && available ? Math.round(limits.hi / available * 100) : 100;
@@ -575,7 +671,7 @@ function Handle({ before, after, share, available, limits, mode, active, reduced
     aria-valuetext={restoreDisabled ? undefined : (hidden ? `${hidden} hidden, press Enter to show` : `${now}%`)}
     className={[styles.handle, className].filter(Boolean).join(" ")} data-collapsed={mode === "open" ? undefined : mode} data-active={active || undefined}
     data-visibility={dividerVisibility} data-restore-disabled={restoreDisabled || undefined}
-    onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
+    onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel} onLostPointerCapture={onLostPointerCapture} onKeyDown={onKeyDown} onDoubleClick={onDoubleClick}>
     <span className={styles.grip} aria-hidden="true" />
     <AnimatePresence initial={false}>
       {mode !== "open" && restoreTab && <motion.span key={mode} className={styles.restore} data-side={mode} aria-hidden="true" initial={reduced ? { opacity: 0 } : tabIn} animate={tabRest} exit={reduced ? { opacity: 0, transition: { duration: motionTokens.duration.instant } } : tabOut} transition={reduced ? { duration: motionTokens.duration.instant } : tabEnter}>

@@ -92,4 +92,4 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [浮层 mask 统一走查](mask-unify-verify.md) — mask.css 单源+六类浮层入口探针 / **antd css-injs 两级类 (0,2,0) 压不住裸 html 前缀，必须容器前缀 (0,2,1)** / ClearStateButton Drawer 仅移动端 / dormant seed 发消息复活成 spawn 新行 / 真实上传 user 消息 wire 是 blocks 直出非 CLI raw（2026-11-22）
 - [MCP 管理页验证](mcp-page-verify.md) — 假 needs-auth server 造法（自包含 OAuth 拓扑+/register 500）/ D→C 降级链路探针 / needs-auth vs failed 判定差异 / 行动作钮在展开详情区（兄弟节点）（2026-11-23）
 - [行定位验证](line-reveal-verify.md) — file/open 五形态（:N/:LN/&line=/#N/#LN）E2E：气泡链接点击 → .cm-activeLine 对账 sed 实际行（heredoc 漏行坑：注释标签≠实际位置）（2026-12-03）
-- [侧边栏拖拽调宽验证](sidebar-resize-verify.md) — 独立 headless Chrome + CDP 受信慢拖/甩动/双击/Tab 聚焦；rAF 零布局读取；过渡态断言等 ≥320ms；tooltip 穿透/偏置抓手×滚动条/WCO 划词浮层三探针；seed 默认工作区折叠+agent 行须带非空 localId 坑（2026-12-04）
+- [侧边栏拖拽调宽验证](sidebar-resize-verify.md) — 独立 headless Chrome + CDP 受信慢拖/甩动/双击/Tab 聚焦；rAF 零布局读取；过渡态断言等 ≥320ms；tooltip 穿透/偏置抓手×滚动条/WCO 划词浮层三探针；seed 默认工作区折叠+agent 行须带非空 localId 坑；**code-review 修复复验**：releasePointerCapture 触发真实 lostpointercapture（Chrome 对 display:none 不收回捕获）/ post 连发造同帧 move+按键 / 展开动画中途抓取按 x=245 / PNG 手解像素级四边探针 / 备份-补丁-还原做旧代码对照（2026-12-04）

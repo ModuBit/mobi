@@ -81,7 +81,7 @@ import {
     Outlet,
 } from '@tanstack/react-router'
 
-const observer = stubResizableObserver()
+let observer: ReturnType<typeof stubResizableObserver>
 
 /** 内存路由渲染 MainLayout（mount 异步，findBy* 等待 commit）；返回 router 供导航 */
 async function renderLayout(path: string) {
@@ -138,6 +138,8 @@ beforeEach(() => {
     localStorage.removeItem('mobi-ui')
     // 路由的滚动恢复会调 window.scrollTo，jsdom 未实现（只刷「Not implemented」噪声）
     vi.stubGlobal('scrollTo', vi.fn())
+    // 每个用例前重新挂载可控 ResizeObserver 桩（afterEach 的 unstubAllGlobals 会还原全局桩）
+    observer = stubResizableObserver()
     viewport.mobile = false
     mounts.sidebar = 0
     mounts.workspace = 0
@@ -258,16 +260,21 @@ describe('MainLayout 侧边栏分栏（桌面端）', () => {
         expect(screen.queryByRole('separator')).toBeNull()
     })
 
-    it('固定像素接线契约：窗口尺寸变化不写目标宽度', async () => {
+    it('固定像素接线契约：窗口尺寸变化通知分栏重算读数，但不写目标宽度', async () => {
         await mountWorkspace()
-        const rects = armGeometry()
+        const rects = armGeometry(240, 720)
+        observer.fire()
+        expect(separator()).toHaveAttribute('aria-valuenow', '25')
+
         const writes = vi.fn()
         const unsubscribe = useUiStore.subscribe((state, previous) => {
             if (state.sidebarWidth !== previous.sidebarWidth) writes()
         })
 
+        // 窗口缩窄：分隔线读数应随屏幕同步到 300 / (300 + 500) = 38%，证明 ResizeObserver 桩确已触发当前实例
         rects.setWidths(300, 500)
         observer.fire()
+        expect(separator()).toHaveAttribute('aria-valuenow', '38')
         expect(writes).not.toHaveBeenCalled()
         expect(useUiStore.getState().sidebarWidth).toBe(240)
         expect(pinWidth()).toBe('240px')
@@ -312,7 +319,7 @@ describe('MainLayout 移动端与设置路由族分支', () => {
         expect(content()).toHaveAttribute('data-framed', 'true')
     })
 
-    it('设置路由族：主侧栏让位（隐藏但保挂载），内容区交由设置全屏接管（无取景框）', async () => {
+    it('设置路由族：主侧栏让位（隐藏但保挂载），内容区交由设置全屏接管（无取景框、无 1px 外框细边）', async () => {
         await renderLayout('/settings/notifications')
         await screen.findByTestId('settings-page')
         expect(isDisplayed(sidebarPane())).toBe(false)
@@ -321,6 +328,10 @@ describe('MainLayout 移动端与设置路由族分支', () => {
         // 侧边栏只是隐藏：AppSidebar 实例仍在文档中（零卸载，返回时零 refetch）
         expect(screen.getByTestId('app-sidebar')).toBeTruthy()
         expect(content()).not.toHaveAttribute('data-framed')
+        expect(content().style.borderLeft).toBe('')
+        expect(content().style.borderTop).toBe('')
+        expect(content().style.borderBottom).toBe('')
+        expect(content().style.borderRight).toBe('')
     })
 
     it('进出设置全屏接管：侧边栏实例不重挂，返回后恢复钉宽与取景框', async () => {

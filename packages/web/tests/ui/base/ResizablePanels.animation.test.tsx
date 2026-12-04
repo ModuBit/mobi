@@ -17,14 +17,32 @@
 import { createRef } from 'react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MotionGlobalConfig, processFrame } from 'motion/react'
+import type { AnimationPlaybackControls, MotionValue } from 'motion/react'
 import {
     ResizablePanel,
     ResizablePanels,
     type ResizablePanelsHandle,
 } from '@/ui/shadcn/resizable-panels/resizable-panels'
 import { dispatchPointer, stubResizableObserver } from '../../helpers/resizablePanels'
+
+/**
+ * 记录组件经 motion 公共 animate() 启动动画时传入的目标（MotionValue）。纯透传、不改动画行为——
+ * 卸载用例需要拿到组件内部的 MotionValue，才能在其上挂保活监听
+ */
+const animatedTargets = vi.hoisted(() => [] as unknown[])
+vi.mock('motion/react', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('motion/react')>()
+    const start = actual.animate as unknown as (...args: unknown[]) => AnimationPlaybackControls
+    return {
+        ...actual,
+        animate: (...args: unknown[]) => {
+            animatedTargets.push(args[0])
+            return start(...args)
+        },
+    }
+})
 
 /**
  * 动画期契约（不 mock reduced-motion）：验证真实弹簧动画进行中，锁宽确实让内容「贴左不挤窄」。
@@ -68,6 +86,7 @@ function renderAnimated() {
     return { ...result, ref, panelA, panelB }
 }
 
+// 单调递增时钟：motion 内部帧管线全局记录上次时间戳，跨用例重置回 0 会导致新动画 delta<=0 或延迟起跑
 let clock = 0
 
 /** 逐帧推进 motion 帧管线：每帧 16ms，可累积推进 count 帧 */
@@ -89,8 +108,8 @@ async function pumpUntil(done: () => boolean, maxFrames = 600) {
 }
 
 beforeEach(() => {
-    clock = 0
     MotionGlobalConfig.useManualTiming = true
+    animatedTargets.length = 0
 })
 
 afterAll(() => {
@@ -178,5 +197,143 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         // 松手落定同样不锁：此刻面板就停在拖后的宽度，锁到拖前宽度会让内容横跳
         expect(panelA.style.getPropertyValue('--panel-lock-width')).toBe('')
         expect(panelA).toHaveAttribute('data-pinned', 'true')
+    })
+
+    it('展开动画中途被按键 Home 打断：立刻清除旧动画遗留的 --panel-lock-width', async () => {
+        const { ref, panelA } = renderAnimated()
+        const lockWidth = () => panelA.style.getPropertyValue('--panel-lock-width')
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        // 先完全收起
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await pumpUntil(() => lockWidth() === '')
+
+        // 展开到 400px（中途锁宽 400px）
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await pumpFrames(3)
+        expect(lockWidth()).toBe('400px')
+
+        // 动画中途按 Home 跳到 200px：不应残留上次展开的 400px 锁宽
+        fireEvent.keyDown(handle, { key: 'Home' })
+        expect(lockWidth()).toBe('')
+        await pumpUntil(() => Math.abs(Number.parseFloat(panelA.style.flexGrow) - 200) < 0.5)
+        expect(lockWidth()).toBe('')
+    })
+
+    /** 先收起再展开，停在展开动画后段（面板已过 300px、尚未到 400px，锁宽 400px）——太早截停的话向左一拖就越过收起线 */
+    async function pauseMidRestore() {
+        const { ref, panelA } = renderAnimated()
+        const lockWidth = () => panelA.style.getPropertyValue('--panel-lock-width')
+        const widthOf = () => Number.parseFloat(panelA.style.flexGrow)
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await pumpUntil(() => lockWidth() === '')
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await pumpUntil(() => widthOf() > 300 && widthOf() < 400)
+        expect(lockWidth()).toBe('400px')
+        return { panelA, lockWidth, caught: widthOf() }
+    }
+
+    it('展开动画中途按住分隔线并拖动：拖动一开始（data-resizing 同刻）锁宽清除，面板从截停处跟手', async () => {
+        const { panelA, lockWidth, caught } = await pauseMidRestore()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        // 按下未移动：动画被截停，锁宽保留
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        expect(lockWidth()).toBe('400px')
+
+        // 首次移动：锁宽立刻清除，内容从此跟随面板宽，而不是等落定再突跳
+        dispatchPointer(handle, 'pointermove', 340, 200)
+        expect(lockWidth()).toBe('')
+        expect(document.querySelector('[data-resizing="true"]')).not.toBeNull()
+        await pumpFrames(2)
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(caught - 60, 1)
+        expect(lockWidth()).toBe('')
+    })
+
+    it('展开动画中途单击分隔线（按下即松开）：锁宽保留到落定才统一释放，不闪一帧挤窄的内容', async () => {
+        const { panelA, lockWidth, caught } = await pauseMidRestore()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        expect(lockWidth()).toBe('400px')
+        dispatchPointer(handle, 'pointerup', 400, 150)
+        // 松手即落定：锁宽释放、钉宽接管
+        expect(lockWidth()).toBe('')
+        expect(panelA).toHaveAttribute('data-pinned', 'true')
+        expect(caught).toBeLessThan(400)
+    })
+
+    it('展开动画中途双击分隔线重置：旧动画的锁宽随新交互立即让位', async () => {
+        const { panelA, lockWidth } = await pauseMidRestore()
+        fireEvent.doubleClick(screen.getByRole('separator', { name: '侧边栏' }))
+        expect(lockWidth()).toBe('')
+    })
+
+    it('弹簧动画进行中卸载组件：停止在途动画，不再触发已卸载后的 onLayoutChange', async () => {
+        const onLayoutChange = vi.fn()
+        const ref = createRef<ResizablePanelsHandle>()
+        const result = render(
+            <ResizablePanels ref={ref} label="主分栏" onLayoutChange={onLayoutChange}>
+                <ResizablePanel id="sidebar" label="侧边栏" defaultSize={400} minSize={200} maxSize={480} collapsible>
+                    <div>侧栏</div>
+                </ResizablePanel>
+                <ResizablePanel id="content" label="内容区" defaultSize={800} minSize={360}>
+                    <div>正文</div>
+                </ResizablePanel>
+            </ResizablePanels>,
+        )
+        const panelA = result.container.querySelector('#sidebar') as HTMLElement
+        const panelB = result.container.querySelector('#content') as HTMLElement
+        vi.spyOn(panelA, 'getBoundingClientRect').mockImplementation(() => makeRect(400))
+        vi.spyOn(panelB, 'getBoundingClientRect').mockImplementation(() => makeRect(800))
+        observer.fire()
+        await pumpFrames(2)
+
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await pumpFrames(3)
+        const midWidth = Number.parseFloat(panelA.style.flexGrow)
+        expect(midWidth).toBeGreaterThan(0)
+        expect(midWidth).toBeLessThan(400)
+        expect(onLayoutChange).not.toHaveBeenCalled()
+
+        // 弹簧未落定时卸载。
+        // motion-dom 的隐式行为：一个 MotionValue 的最后一个 change 监听退订后，下一帧自动停掉该值上的动画；组件自己的
+        // 监听恰好随卸载退订——只靠它，动画「碰巧」停在卸载这一刻，组件漏收尾的缺陷会被掩盖。
+        // 这里替测试保活一个监听来抵消隐式停动画，让「卸载后动画还跑不跑」只取决于组件自己的收尾
+        const keepAlive = () => {}
+        animatedTargets.forEach(target => (target as MotionValue).on('change', keepAlive))
+
+        result.unmount()
+        // 推进足够多帧：已停止的动画不应再触发 commit / onLayoutChange
+        await pumpFrames(300)
+        expect(onLayoutChange).not.toHaveBeenCalled()
+    })
+
+    it('拖拽触发追赶弹簧后，回到起点附近按 Escape：彻底停止追赶弹簧，面板停在起点不再漂移', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        // 拖过 100px 收起线启动 moveBoundary 追赶弹簧（catching=true）
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        // 立刻拖回起点 400（此时仍在追赶、且 a.get() 尚未偏离起点超过 0.01）
+        dispatchPointer(handle, 'pointermove', 400, 210)
+        // 再拖到 60 启动朝 0 运动的追赶弹簧，立即按 Escape（此时 a.get() 距起点 400 仍 < 0.01）
+        dispatchPointer(handle, 'pointermove', 60, 215)
+        fireEvent.keyDown(handle, { key: 'Escape' })
+
+        // 推进多帧：若旧追赶弹簧未停，panelA 会被拉向 0；停止后恒保持 400
+        await pumpFrames(20)
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(400, 1)
     })
 })

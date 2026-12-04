@@ -24,7 +24,8 @@
  *  - .handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 保持上游对称），
  *    供贴近滚动条的消费方将命中区向另一侧偏置
  *  - .panel[data-pinned] 钉宽（ResizablePanel.pinWidth）：静止且展开时恒为目标像素宽，窗口缩放由其余面板吸收，
- *    放不下时让位、拉宽恢复——同一次布局内算出，不依赖 JS 校正
+ *    放不下时让位、拉宽恢复——同一次布局内算出，不依赖 JS 校正。上限走独立变量 --panel-pin-max（未设 maxSize 时 100%），
+ *    不复写 --panel-max（无上限时它是 none，拼进 clamp 会让整条声明失效）
  */
 
 /* ================= 上游原样（逐字保留，便于对照升级） ================= */
@@ -115,9 +116,10 @@
   inset: 0 calc(-1 * var(--handle-hit-after, 6px)) 0 calc(-1 * var(--handle-hit-before, 6px));
 }
 
-/* 钉宽面板（pinWidth，仅静止且展开时带 data-pinned）：宽度 = clamp(下限, min(目标宽, 100% - 其余面板下限与分隔线), 上限)。
-   flex-grow 置 0 是必须的——否则它会按份额分走剩余空间；!important 用于压过 motion 写入的内联 flex-grow */
+/* 钉宽面板（pinWidth，仅静止且展开时带 data-pinned）：宽度 = clamp(下限, min(目标宽, 100% - 其余面板下限与分隔线), 钉宽上限)。
+   flex-grow 置 0 是必须的——否则它会按份额分走剩余空间；!important 用于压过 motion 写入的内联 flex-grow。
+   上限独立用 --panel-pin-max（未设 maxSize 时为 100%），不能复写 --panel-max（无上限时是 none，拼进 clamp 会使整条声明失效） */
 .panel[data-pinned] {
   flex-grow: 0 !important;
-  flex-basis: clamp(var(--panel-min), min(var(--panel-pin-width), calc(100% - var(--panel-pin-rest))), var(--panel-max));
+  flex-basis: clamp(var(--panel-min), min(var(--panel-pin-width), calc(100% - var(--panel-pin-rest))), var(--panel-pin-max, 100%));
 }

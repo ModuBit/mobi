@@ -230,12 +230,13 @@ export function MainLayout() {
                                                     display: 'flex',
                                                     overflow: 'hidden',
                                                     minWidth: 0,
-                                                    /* 描边宽度恒为 1px、只过渡颜色（见 ContentFrame）。未成框时描边取内容区底色——
-                                                       与「无边框」视觉等价，又不会像 transparent 那样透出父级容器色、在窗口边缘留一圈细环 */
-                                                    borderLeft: `1px solid ${frameEdge}`,
-                                                    borderTop: `1px solid ${frameEdge}`,
-                                                    borderBottom: `1px solid ${frameEdge}`,
-                                                    borderRight: `1px solid ${token.colorBgLayout}`,
+                                                    /* 仅在桌面非接管态保留恒定 1px 描边、只过渡颜色（见 ContentFrame），避免收起/展开动画期间描边宽度变化
+                                                       触发布局，且未成框时取内容区底色不透父底。移动端与设置全屏接管不参与侧栏收起过渡，四边直接去描边：
+                                                       否则描边取画布底色，会在设置页自带侧栏（colorBgContainer）外缘露出 1px 色差细线 */
+                                                    borderLeft: sidebarHidden ? undefined : `1px solid ${frameEdge}`,
+                                                    borderTop: sidebarHidden ? undefined : `1px solid ${frameEdge}`,
+                                                    borderBottom: sidebarHidden ? undefined : `1px solid ${frameEdge}`,
+                                                    borderRight: sidebarHidden ? undefined : `1px solid ${token.colorBgLayout}`,
                                                     borderRadius: framedContent ? 'var(--radius-panel) 0 0 var(--radius-panel)' : 0,
                                                     marginBlock: framedContent ? 4 : 0,
                                                     background: token.colorBgLayout,

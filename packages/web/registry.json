@@ -87,9 +87,11 @@
                 "命令式句柄（ref：collapse / restore），供外部按钮驱动非受控分栏",
                 "实时回调（onPreviewCollapseChange / onCollapsedChange / onResizeCommit）与双击重置钩子 onReset",
                 "restoreTab 开关（false 时不渲染恢复小标签、禁用收起态点击命中并不可键盘聚焦）与 dividerVisibility=\"interactive\"",
-                "ResizablePanel 支持 anchor 覆写与收起/展开动画期锁宽裁剪（--panel-lock-width）；setPointerCapture 可选链防护",
+                "ResizablePanel 支持 anchor 覆写与收起/展开动画期锁宽裁剪（--panel-lock-width）",
                 "ResizablePanel.pinWidth 钉宽：静止且展开时由 css 恒定目标像素宽（.panel[data-pinned]，窗口缩放由其余面板吸收、放不下让位、拉宽恢复，同一次布局算出不依赖 JS 校正）；恢复类操作回到目标宽；钉宽分栏回到交互时按屏幕重读尺寸、分隔线 aria 读数以屏幕为准",
+                "交互收尾鲁棒性修订：指针捕获失败（setPointerCapture 抛错）即不启动拖拽、捕获丢失（lostpointercapture）按取消收尾不残留 data-resizing；新交互接管时旧动画锁宽让位（键盘 / 双击立即、指针拖到首次移动）；拖拽中 Escape 先停在途追赶弹簧；卸载时停止在途弹簧并作废在途回调；从收起态恢复按钉宽所在侧换算；窄窗临时让位态顶到临时上限不上报 onResizeCommit（不覆盖目标宽）；自定义 onReset 重置解除收起态并为弹性槽与相邻面板下限预留空间，restoreTab=false 时收起态双击不重置",
                 "css 独立覆盖块移除 .group 的 container-type: inline-size（防止成为 position: fixed 后代的包含块，避免 WCO 下浮层下移）",
+                "css .panel[data-pinned] 钉宽上限走独立变量 --panel-pin-max（未设 maxSize 时 100%；--panel-max 无上限时为 none，拼进 clamp 会使整条声明失效）",
                 ".handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 维持上游对称），供贴近滚动条的消费方向另一侧偏置"
             ],
             "note": "桌面端主布局侧边栏与内容区分栏底座（MainLayout 消费；移动端/设置接管由样式隐藏侧栏与分隔线，保 AppSidebar 零卸载）。SplitLayout（文件/审查/工作区分屏）保持独立不替换"

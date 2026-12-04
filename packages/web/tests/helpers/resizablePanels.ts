@@ -27,6 +27,10 @@ let resizeCallback: ResizeObserverCallback | null = null
 /**
  * 换上可触发的 ResizeObserver 桩：observe 空转，回调由测试按需手动触发。
  * 返回的 fire() 等价于「容器尺寸变了，浏览器派发一次观察回调」（已包 act，状态更新同步落定）
+ *
+ * 必须在每个用例的 beforeEach 里重新调用：afterEach 的 vi.unstubAllGlobals() 会把全局桩还原成
+ * setup.ts 的空实现桩，之后的用例若不重装，组件挂载时注册的是空实现——fire() 触发的是上一个
+ * 实例留下的回调，「观察回调驱动了当前实例」的断言会假绿
  */
 export function stubResizableObserver(): { fire: () => void } {
     class ResizeObserverStub {
@@ -96,7 +100,7 @@ export async function flushMotionFrame() {
 /** 派发带显式 timeStamp 的 PointerEvent。jsdom 的事件时间戳几乎相同，不显式给会被甩动判定当成瞬间猛甩 */
 export function dispatchPointer(
     target: HTMLElement,
-    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
+    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'lostpointercapture',
     clientX: number,
     timeStamp: number,
     pointerId = 1,
