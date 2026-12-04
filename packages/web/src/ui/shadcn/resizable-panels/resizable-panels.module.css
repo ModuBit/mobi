@@ -17,8 +17,9 @@
  * 下方「上游原样」区块逐字等于上游；所有本地修改收口于文末「本地覆盖（localMods）」独立区块：
  *  - .group 移除 container-type: inline-size（会建立 position: fixed 包含块与 stacking context，
  *    导致 WCO 模式下主内容区就地渲染的 fixed 浮层整体下移标题栏高度）
- *  - .panel[data-free] .content / [data-collapsed] 的 min-width 改读锁宽变量 --panel-lock-width（缺省回落上游 --panel-min）；
- *    .group[data-resizing] 期间恢复上游语义，保证拖拽调宽时内容跟手排版
+ *  - .panel[data-free] .content / [data-collapsed] 的 min-width 改读锁宽变量 --panel-lock-width（缺省回落上游 --panel-min；
+ *    拖拽首次移动由 JS 释放锁宽，不需额外 CSS 兜底）
+ *  - .panel[data-hidden] / .handle[data-hidden] 隐藏面板及其相邻分隔线（保 DOM 挂载、消费方不必用 !important 穿透）
  *  - .handle[data-visibility="interactive"] 展开态默认透明，避免与相邻面板描边叠成 2px，交互态（hover/active/focus-visible）显现
  *  - .handle[data-collapsed][data-restore-disabled] 禁用收起态指针命中区（配合 restoreTab=false）
  *  - .handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 保持上游对称），
@@ -76,15 +77,16 @@
 /* 去掉 container-type：避免成为 position: fixed 后代的包含块与新 stacking context */
 .group { container-type: normal; }
 
-/* 贴左锚定 + 收起/展开动画期锁宽裁剪（不挤窄内容） */
+/* 贴左锚定 + 收起/展开动画期锁宽裁剪（不挤窄内容；拖拽首次移动由 JS 释放锁宽，自动回落 --panel-min） */
 .panel[data-anchor="start"] { justify-content: flex-start; }
 .panel[data-free] .content,
 .panel[data-collapsed] .content {
   min-width: var(--panel-lock-width, var(--panel-min));
 }
-/* 拖拽调宽期间内容必须跟手排版：锁宽让位于面板下限（上游语义） */
-.group[data-resizing] .panel[data-free] .content {
-  min-width: var(--panel-min);
+/* 面板级隐藏：面板与相邻分隔线一并退出布局（保挂载，不丢子树状态） */
+.panel[data-hidden],
+.handle[data-hidden] {
+  display: none;
 }
 /* 交互显现分隔线：展开态默认透明，仅在 hover / 拖拽 / 键盘聚焦时显示高亮线 */
 .handle[data-visibility="interactive"]:not([data-collapsed]) {

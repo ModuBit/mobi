@@ -220,7 +220,8 @@ describe('sidebarWidth（侧边栏目标宽度）', () => {
         expect((await hydrate({ sidebarWidth: 333.6 })).sidebarWidth).toBe(334)
         expect((await hydrate({ sidebarWidth: 'wide' })).sidebarWidth).toBe(240)
         // 升级前写入的快照没有该字段
-        expect((await hydrate({ theme: 'light', sidebarExpanded: false })).sidebarWidth).toBe(240)
-        expect((await hydrate({ theme: 'light', sidebarExpanded: false })).sidebarExpanded).toBe(false)
+        const legacy = await hydrate({ theme: 'light', sidebarExpanded: false })
+        expect(legacy.sidebarWidth).toBe(240)
+        expect(legacy.sidebarExpanded).toBe(false)
     })
 })

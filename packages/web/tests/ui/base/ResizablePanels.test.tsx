@@ -39,7 +39,7 @@ vi.mock('motion/react', async (importOriginal) => {
 
 const observer = stubResizableObserver()
 
-type PanelAProps = { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number; className?: string }
+type PanelAProps = { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number; className?: string; hidden?: boolean }
 
 function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: PanelAProps = {}) {
     const ref = createRef<ResizablePanelsHandle>()
@@ -56,6 +56,7 @@ function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: Pane
                 anchor={first.anchor}
                 pinWidth={first.pinWidth}
                 className={first.className}
+                hidden={first.hidden}
             >
                 <div data-testid="sidebar-body">侧栏内容</div>
             </ResizablePanel>
@@ -218,8 +219,7 @@ describe('ResizablePanels', () => {
         const onCollapsedChange = vi.fn()
         const { panelA, rects } = renderPair({ onResizeCommit, onCollapsedChange, restoreTab: true }, { defaultCollapsed: true })
         const handle = screen.getByRole('separator', { name: '侧边栏' })
-        rects.useLiveFlex()
-        // 让组件把尺寸同步到「收起态」的真实测量值
+        // 面板初始收起：屏幕几何同步为 (0, 1200)
         rects.setWidths(0, 1200)
 
         dispatchPointer(handle, 'pointerdown', 0, 100)
@@ -333,7 +333,6 @@ describe('ResizablePanels', () => {
             { defaultCollapsed: true, pinWidth: 460 },
         )
         const handle = screen.getByRole('separator', { name: '侧边栏' })
-        rects.useLiveFlex()
         rects.setWidths(0, 1200)
 
         dispatchPointer(handle, 'pointerdown', 0, 100)
@@ -348,7 +347,6 @@ describe('ResizablePanels', () => {
     it('键盘从收起态走出：钉宽面板直接回到目标宽（未钉宽时维持上游走到下限）', async () => {
         const pinned = renderPair({ restoreTab: true }, { defaultCollapsed: true, pinWidth: 320 })
         const handle = screen.getByRole('separator', { name: '侧边栏' })
-        pinned.rects.useLiveFlex()
         pinned.rects.setWidths(0, 1200)
         fireEvent.keyDown(handle, { key: 'ArrowRight' })
         await flushMotionFrame()
@@ -357,7 +355,6 @@ describe('ResizablePanels', () => {
 
         const unpinned = renderPair({ restoreTab: true }, { defaultCollapsed: true })
         const plainHandle = screen.getByRole('separator', { name: '侧边栏' })
-        unpinned.rects.useLiveFlex()
         unpinned.rects.setWidths(0, 1200)
         fireEvent.keyDown(plainHandle, { key: 'ArrowRight' })
         await flushMotionFrame()
@@ -389,19 +386,27 @@ describe('ResizablePanels', () => {
         expect(handle).toHaveAttribute('aria-valuenow', '31')
     })
 
-    it('面板被外层隐藏 / 恢复（如移动端断点切换）后分隔线的 aria 读数以屏幕为准', () => {
-        const { rerenderPair, rects } = renderPair({}, { pinWidth: 240 })
-        const handle = () => screen.getByRole('separator', { name: '侧边栏' })
+    it('面板 hidden（如移动端断点切换）：与相邻分隔线一起标记隐藏、分隔线退出无障碍树；隐藏 / 恢复后 aria 读数以屏幕为准', () => {
+        const { rerenderPair, rects, panelA } = renderPair({}, { pinWidth: 240 })
+        // 分隔线是侧边栏面板的下一个兄弟节点（隐藏后不再带 separator 角色，按节点取）
+        const handle = () => panelA.nextElementSibling as HTMLElement
         expect(handle()).toHaveAttribute('aria-valuenow', '20')
 
-        // 侧边栏整块隐藏：屏幕上只剩内容区。两次布局的总宽只差一条分隔线，不能指望 ResizeObserver 回调兜底
+        // 侧边栏整块隐藏：屏幕上只剩内容区，面板与分隔线同步隐藏并退出无障碍树
         rects.setWidths(0, 1200)
-        rerenderPair({ pinWidth: 240, className: 'hidden' })
-        expect(handle()).toHaveAttribute('aria-valuenow', '0')
+        rerenderPair({ pinWidth: 240, hidden: true })
+        expect(panelA).toHaveAttribute('data-hidden', 'true')
+        expect(handle()).toHaveAttribute('data-hidden', 'true')
+        expect(handle()).toHaveAttribute('aria-hidden', 'true')
+        expect(handle()).toHaveAttribute('tabindex', '-1')
+        expect(screen.queryByRole('separator')).toBeNull()
 
-        rects.setWidths(240, 959)
+        // 恢复显示且屏幕宽度已变化（刻意不触发 ResizeObserver）：layoutKey 驱动重测屏幕，aria 读数立刻同步
+        rects.setWidths(360, 839)
         rerenderPair({ pinWidth: 240 })
-        expect(handle()).toHaveAttribute('aria-valuenow', '20')
+        expect(panelA).not.toHaveAttribute('data-hidden')
+        expect(handle()).not.toHaveAttribute('data-hidden')
+        expect(screen.getByRole('separator', { name: '侧边栏' })).toHaveAttribute('aria-valuenow', '30')
     })
 
     it('restoreTab=false 时收起态不渲染恢复小标签、点击不展开且分隔线不可聚焦；restoreTab=true 保持上游默认恢复', () => {
@@ -545,10 +550,8 @@ describe('ResizablePanels', () => {
             )
             const left = result.container.querySelector('#left') as HTMLElement
             const right = result.container.querySelector('#right') as HTMLElement
-            const rects = mockPanelRects(left, right, 1200, 0)
+            mockPanelRects(left, right, 1200, 0)
             observer.fire()
-            rects.useLiveFlex()
-            rects.setWidths(1200, 0)
             return { ...result, left, right }
         }
 
@@ -597,6 +600,31 @@ describe('ResizablePanels', () => {
         await flushMotionFrame()
         expect(Number.parseFloat(second.panelB.style.flexGrow)).toBeCloseTo(360, 1)
         expect(Number.parseFloat(second.panelA.style.flexGrow)).toBeCloseTo(340, 1)
+        // 上报的是重置意图 400（目标宽度），不是窄容器里的让位宽 340——让位不得覆盖目标宽度
+        expect(onResizeCommit).toHaveBeenCalledWith([400, 360])
+        cleanup()
+
+        // 场景二点五：不收起的固定槽拿到 0 / 负宽时按自身下限占位，它的下限同样要为后面的槽预留——
+        // 三栏总宽 1000，onReset=[0, 5000, null]：a 占下限 100、c（弹性槽）保底 100，b 最多拿 800
+        const sparse = render(
+            <ResizablePanels label="三栏重置" onResizeCommit={onResizeCommit} onReset={() => [0, 5000, null]}>
+                <ResizablePanel id="a" label="甲" defaultSize={240} minSize={100}>
+                    <div>甲</div>
+                </ResizablePanel>
+                <ResizablePanel id="b" label="乙" defaultSize={500} minSize={100}>
+                    <div>乙</div>
+                </ResizablePanel>
+                <ResizablePanel id="c" label="丙" defaultSize={260} minSize={100}>
+                    <div>丙</div>
+                </ResizablePanel>
+            </ResizablePanels>,
+        )
+        const widths = () => (['a', 'b', 'c'] as const).map(id => Number.parseFloat((sparse.container.querySelector(`#${id}`) as HTMLElement).style.flexGrow))
+        fireEvent.doubleClick(screen.getByRole('separator', { name: '甲' }))
+        await flushMotionFrame()
+        expect(widths()[0]).toBeCloseTo(100, 1)
+        expect(widths()[2]).toBeCloseTo(100, 1)
+        expect(widths()[1]).toBeCloseTo(800, 1)
         cleanup()
 
         // 场景三：restoreTab=false 收起态双击被守卫拦截
@@ -608,33 +636,49 @@ describe('ResizablePanels', () => {
         expect(third.panelA).toHaveAttribute('data-collapsed', 'true')
     })
 
-    it('仅声明 pinWidth 而省略 maxSize 时 CSS 钉宽仍用合法长度上限，且 3 栏中已收起面板不计入 --panel-pin-rest', () => {
+    it('仅声明 pinWidth 而省略 maxSize 时 CSS 钉宽仍用合法长度上限；3 栏中已收起或 hidden 的面板不计入 --panel-pin-rest', () => {
         const css = readFileSync(
             join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
             'utf8',
         )
         // clamp 第三参必须使用钉宽专用上限变量（默认 100%），绝不能拼接 --panel-max（无上限时为 none 导致整条声明作废）
         expect(css).not.toMatch(/\.panel\[data-pinned\][\s\S]*?clamp\([^)]*var\(--panel-max\)/)
+        // hidden 由组件自有样式承担，消费方不必再用 !important 穿透
+        expect(css).toMatch(/\.panel\[data-hidden\],\s*\.handle\[data-hidden\]\s*\{[^}]*display:\s*none/)
+        // 拖拽期锁宽由 JS 首次移动释放，CSS 不再保留冗余的 .group[data-resizing] 覆盖规则
+        expect(css).not.toMatch(/\.group\[data-resizing\] \.panel\[data-free\]/)
 
-        const { container } = render(
+        const tree = (mainHidden: boolean) => (
             <ResizablePanels label="三栏分栏">
                 <ResizablePanel id="nav" label="导航" defaultSize={240} minSize={180} pinWidth={300}>
                     <div>导航</div>
                 </ResizablePanel>
-                <ResizablePanel id="main" label="正文" defaultSize={600} minSize={360}>
+                <ResizablePanel id="main" label="正文" defaultSize={600} minSize={360} hidden={mainHidden}>
                     <div>正文</div>
                 </ResizablePanel>
                 <ResizablePanel id="extra" label="附栏" defaultSize={240} minSize={200} collapsible defaultCollapsed>
                     <div>附栏</div>
                 </ResizablePanel>
-            </ResizablePanels>,
+            </ResizablePanels>
         )
+        const { container, rerender } = render(tree(false))
         const nav = container.querySelector('#nav') as HTMLElement
+        const main = container.querySelector('#main') as HTMLElement
         expect(nav).toHaveAttribute('data-pinned', 'true')
         expect(nav.style.getPropertyValue('--panel-max')).toBe('none')
         expect(nav.style.getPropertyValue('--panel-pin-max')).toBe('100%')
         // 已收起的 extra（min=200）不应计入 nav 的让位保留空间：只保留 main(360) + 2 条分隔线 = 362px
         expect(nav.style.getPropertyValue('--panel-pin-rest')).toBe('362px')
+
+        // 中间的 main 被隐藏：它与相邻的两条分隔线一并隐藏、不再计入保留空间（0px）且不可聚焦
+        rerender(tree(true))
+        expect(main).toHaveAttribute('data-hidden', 'true')
+        expect(nav.style.getPropertyValue('--panel-pin-rest')).toBe('0px')
+        const [navMain, mainExtra] = [nav.nextElementSibling, main.nextElementSibling] as HTMLElement[]
+        expect(navMain).toHaveAttribute('data-hidden', 'true')
+        expect(mainExtra).toHaveAttribute('data-hidden', 'true')
+        expect(screen.queryAllByRole('separator')).toHaveLength(0)
+        expect(navMain).toHaveAttribute('tabindex', '-1')
     })
 
     it('窄窗临时让位时按 ArrowRight/End 或向右拖入阻力区松手不覆盖目标宽；显式拖窄仍正常上报', async () => {

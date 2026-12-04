@@ -21,8 +21,9 @@ import { createContext, useEffect } from 'react'
 
 // MainLayout 周边重依赖全部 mock（PWA / WCO / 布局位移观测），只留布局分支本体与真实分栏组件
 const viewport = vi.hoisted(() => ({ mobile: false }))
-/** 挂载计数：零卸载不变量靠它断言（跨断点 / 进出设置时实例不得重挂） */
+/** 挂载与渲染计数：零卸载不变量与拖拽预览重渲染隔离靠它断言 */
 const mounts = vi.hoisted(() => ({ sidebar: 0, workspace: 0 }))
+const renders = vi.hoisted(() => ({ sidebar: 0 }))
 
 vi.mock('@/core/data/hooks/useMediaQuery', () => ({
     useIsMobile: () => viewport.mobile,
@@ -33,6 +34,7 @@ vi.mock('@/features/layout/AppSidebar', async () => {
     const { useEffect } = await import('react')
     return {
         AppSidebar: () => {
+            renders.sidebar += 1
             useEffect(() => {
                 mounts.sidebar += 1
             }, [])
@@ -119,9 +121,9 @@ async function renderLayout(path: string) {
 const sidebarPane = () => document.getElementById('app-sidebar') as HTMLElement
 const content = () => document.querySelector('.ant-layout-content') as HTMLElement
 const separator = () => screen.getByRole('separator', { name: 'common.sidebar' })
-const separatorNode = () => document.querySelector('[role="separator"]') as HTMLElement
+const separatorNode = () => sidebarPane().nextElementSibling as HTMLElement
 const pinWidth = () => sidebarPane().style.getPropertyValue('--panel-pin-width')
-const isDisplayed = (el: HTMLElement) => getComputedStyle(el).display !== 'none'
+const isHidden = (el: HTMLElement) => el.hasAttribute('data-hidden')
 
 async function mountWorkspace() {
     const router = await renderLayout('/sessions/new')
@@ -143,6 +145,7 @@ beforeEach(() => {
     viewport.mobile = false
     mounts.sidebar = 0
     mounts.workspace = 0
+    renders.sidebar = 0
     useUiStore.setState({ sidebarExpanded: true, sidebarWidth: 240 })
 })
 
@@ -206,15 +209,19 @@ describe('MainLayout 侧边栏分栏（桌面端）', () => {
         await mountWorkspace()
         armGeometry()
         const handle = separator()
+        const sidebarRendersBeforeDrag = renders.sidebar
 
         dispatchPointer(handle, 'pointerdown', 240, 100)
         dispatchPointer(handle, 'pointermove', 80, 200)
         expect(content()).not.toHaveAttribute('data-framed')
         expect(useUiStore.getState().sidebarExpanded).toBe(true)
+        // 拖拽预览态隔离在 SidebarSplit 内，不触发 AppSidebar 子树重渲染
+        expect(renders.sidebar).toBe(sidebarRendersBeforeDrag)
 
         dispatchPointer(handle, 'pointermove', 260, 320)
         expect(content()).toHaveAttribute('data-framed', 'true')
         expect(sidebarPane()).not.toHaveAttribute('data-collapsed')
+        expect(renders.sidebar).toBe(sidebarRendersBeforeDrag)
 
         dispatchPointer(handle, 'pointermove', 60, 420)
         dispatchPointer(handle, 'pointerup', 60, 540)
@@ -286,8 +293,8 @@ describe('MainLayout 移动端与设置路由族分支', () => {
     it('移动端：侧边栏面板与分隔线隐藏，内容区无取景框，持久状态不受影响', async () => {
         viewport.mobile = true
         await mountWorkspace()
-        expect(isDisplayed(sidebarPane())).toBe(false)
-        expect(isDisplayed(separatorNode())).toBe(false)
+        expect(isHidden(sidebarPane())).toBe(true)
+        expect(isHidden(separatorNode())).toBe(true)
         expect(screen.queryByRole('separator')).toBeNull()
         expect(content()).not.toHaveAttribute('data-framed')
         expect(useUiStore.getState()).toMatchObject({ sidebarExpanded: true, sidebarWidth: 240 })
@@ -301,29 +308,29 @@ describe('MainLayout 移动端与设置路由族分支', () => {
         act(() => {
             useUiStore.getState().setTheme('light')
         })
-        expect(isDisplayed(sidebarPane())).toBe(false)
+        expect(isHidden(sidebarPane())).toBe(true)
 
         viewport.mobile = false
         act(() => {
             useUiStore.getState().setTheme('dark')
         })
-        expect(isDisplayed(sidebarPane())).toBe(true)
+        expect(isHidden(sidebarPane())).toBe(false)
         expect(sidebarPane()).toHaveAttribute('data-pinned', 'true')
         expect(mounts).toMatchObject({ sidebar: 1, workspace: 1 })
     })
 
     it('工作区路由：主侧栏可见，内容区带取景框', async () => {
         await mountWorkspace()
-        expect(isDisplayed(sidebarPane())).toBe(true)
-        expect(isDisplayed(separator())).toBe(true)
+        expect(isHidden(sidebarPane())).toBe(false)
+        expect(isHidden(separator())).toBe(false)
         expect(content()).toHaveAttribute('data-framed', 'true')
     })
 
     it('设置路由族：主侧栏让位（隐藏但保挂载），内容区交由设置全屏接管（无取景框、无 1px 外框细边）', async () => {
         await renderLayout('/settings/notifications')
         await screen.findByTestId('settings-page')
-        expect(isDisplayed(sidebarPane())).toBe(false)
-        expect(isDisplayed(separatorNode())).toBe(false)
+        expect(isHidden(sidebarPane())).toBe(true)
+        expect(isHidden(separatorNode())).toBe(true)
         expect(screen.queryByRole('separator')).toBeNull()
         // 侧边栏只是隐藏：AppSidebar 实例仍在文档中（零卸载，返回时零 refetch）
         expect(screen.getByTestId('app-sidebar')).toBeTruthy()
@@ -340,13 +347,13 @@ describe('MainLayout 移动端与设置路由族分支', () => {
             await router.navigate({ to: '/settings/notifications' })
         })
         expect(await screen.findByTestId('settings-page')).toBeTruthy()
-        expect(isDisplayed(sidebarPane())).toBe(false)
+        expect(isHidden(sidebarPane())).toBe(true)
 
         await act(async () => {
             await router.navigate({ to: '/sessions/new' })
         })
         expect(await screen.findByTestId('workspace-page')).toBeTruthy()
-        expect(isDisplayed(sidebarPane())).toBe(true)
+        expect(isHidden(sidebarPane())).toBe(false)
         expect(sidebarPane()).toHaveAttribute('data-pinned', 'true')
         expect(content()).toHaveAttribute('data-framed', 'true')
         expect(mounts.sidebar).toBe(1)

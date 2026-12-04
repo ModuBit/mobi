@@ -15,7 +15,6 @@
  */
 
 import { theme as antTheme, Layout } from 'antd'
-import { ClassNames } from '@emotion/react'
 import styled from '@emotion/styled'
 import { SIDEBAR_WIDTH, useUiStore, resolveTheme } from '@/core/data/stores/uiStore'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
@@ -27,7 +26,7 @@ import { WcoTitleBar, resolveChromeColor } from './WcoTitleBar'
 import { useWindowControlsOverlay, WcoContext } from './useWindowControlsOverlay'
 import { ResizablePanel, ResizablePanels, type ResizablePanelsHandle } from '@/ui/shadcn/resizable-panels/resizable-panels'
 import { Outlet, useLocation } from '@tanstack/react-router'
-import { useEffect, useLayoutEffect, useRef, useState, Suspense } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, Suspense, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Helmet } from 'react-helmet-async'
 import { UpdatePrompt } from './UpdatePrompt'
@@ -62,13 +61,109 @@ const PanelsHost = styled.div`
  */
 const ContentFrame = styled(Layout.Content)`
     transition:
-        border-color 0.2s ease,
-        border-radius 0.2s ease,
-        margin 0.2s ease;
+        border-color var(--mobi-duration-mid) var(--mobi-ease-in-out),
+        border-radius var(--mobi-duration-mid) var(--mobi-ease-in-out),
+        margin var(--mobi-duration-mid) var(--mobi-ease-in-out);
     @media (prefers-reduced-motion: reduce) {
         transition: none;
     }
 `
+
+/**
+ * 桌面侧边栏与内容区的可调宽分栏壳。
+ * 独立承接侧栏宽度 / 展开态 / 拖拽预览态订阅：拖拽越过收起线或调宽落定时只重渲染分栏壳与取景框，
+ * 作为 props 传入的 sidebar / content 子树保持引用稳定、不随之重渲染
+ */
+function SidebarSplit({ hidden, sidebar, content }: { hidden: boolean; sidebar: ReactNode; content: ReactNode }) {
+    const { t } = useTranslation()
+    const { token } = useToken()
+    const sidebarExpanded = useUiStore((s) => s.sidebarExpanded)
+    // 侧边栏目标宽度：分栏静止时侧边栏恒为此宽（窄窗让位 / 拉宽恢复由分栏的 CSS 钉宽承担，这里不做校正）
+    const sidebarWidth = useUiStore((s) => s.sidebarWidth)
+    /** 拖拽越过收起线的预览期：侧栏正在收窄、尚未落定。只驱动内容区取景框，不动持久化的展开状态 */
+    const [previewCollapsed, setPreviewCollapsed] = useState(false)
+    const panelsRef = useRef<ResizablePanelsHandle>(null)
+
+    // 顶栏按钮只翻转 store；这里把翻转驱动成分栏的收起 / 展开动画。首帧与分栏自身交互落定回写时
+    // 状态已一致，句柄幂等跳过。用 layout effect：点击当帧起播，不留一帧空档
+    useLayoutEffect(() => {
+        if (sidebarExpanded) panelsRef.current?.restore(0)
+        else panelsRef.current?.collapse(0)
+    }, [sidebarExpanded])
+
+    /** 内容区是否作为「悬浮面」呈现：桌面端、未被设置接管且侧栏展开——圆角、描边、上下呼吸同进同退。
+     *  拖拽预览收起期间同样取平，与侧栏收窄同步 */
+    const framedContent = !hidden && sidebarExpanded && !previewCollapsed
+    const frameEdge = framedContent ? token.colorBorder : token.colorBgLayout
+    // 仅在桌面非接管态保留恒定 1px 描边、只过渡颜色（见 ContentFrame），避免收起/展开动画期间描边宽度变化
+    // 触发布局，且未成框时取内容区底色不透父底。移动端与设置全屏接管不参与侧栏收起过渡，四边直接去描边：
+    // 否则描边取画布底色，会在设置页自带侧栏（colorBgContainer）外缘露出 1px 色差细线
+    const borders = hidden
+        ? undefined
+        : {
+              borderLeft: `1px solid ${frameEdge}`,
+              borderTop: `1px solid ${frameEdge}`,
+              borderBottom: `1px solid ${frameEdge}`,
+              borderRight: `1px solid ${token.colorBgLayout}`,
+          }
+
+    return (
+        <PanelsHost>
+            <ResizablePanels
+                ref={panelsRef}
+                label={t('common.mainSplit')}
+                restoreTab={false}
+                dividerVisibility="interactive"
+                onPreviewCollapseChange={(collapsed) => setPreviewCollapsed(collapsed[0] === true)}
+                onCollapsedChange={(collapsed) => useUiStore.getState().setSidebarExpanded(!collapsed[0])}
+                // 只有用户显式调宽落定才写目标宽度；收起、恢复、窗口缩放都不经过这里
+                onResizeCommit={([width]) => {
+                    if (width !== undefined) useUiStore.getState().setSidebarWidth(width)
+                }}
+                onReset={() => [SIDEBAR_WIDTH.default, null]}
+            >
+                <ResizablePanel
+                    id="app-sidebar"
+                    label={t('common.sidebar')}
+                    defaultSize={sidebarWidth}
+                    minSize={SIDEBAR_WIDTH.min}
+                    maxSize={SIDEBAR_WIDTH.max}
+                    collapsible
+                    defaultCollapsed={!sidebarExpanded}
+                    anchor="start"
+                    pinWidth={sidebarWidth}
+                    hidden={hidden}
+                >
+                    {sidebar}
+                </ResizablePanel>
+                <ResizablePanel
+                    id="app-content"
+                    label={t('common.contentArea')}
+                    defaultSize={CONTENT_MIN_WIDTH}
+                    minSize={CONTENT_MIN_WIDTH}
+                >
+                    {/* 取景框：侧栏展开时内容区是浮在布局底色上的面（左上左下圆角 + 三边描边 + 上下 4px 呼吸），
+                        收起 / 预览收起时变平铺 */}
+                    <ContentFrame
+                        data-framed={framedContent || undefined}
+                        style={{
+                            flex: 1,
+                            display: 'flex',
+                            overflow: 'hidden',
+                            minWidth: 0,
+                            ...borders,
+                            borderRadius: framedContent ? 'var(--radius-panel) 0 0 var(--radius-panel)' : 0,
+                            marginBlock: framedContent ? 4 : 0,
+                            background: token.colorBgLayout,
+                        }}
+                    >
+                        {content}
+                    </ContentFrame>
+                </ResizablePanel>
+            </ResizablePanels>
+        </PanelsHost>
+    )
+}
 
 /**
  * 主布局组件
@@ -80,12 +175,6 @@ export function MainLayout() {
     const { token } = useToken()
     const isMobile = useIsMobile()
     const location = useLocation()
-    const sidebarExpanded = useUiStore((s) => s.sidebarExpanded)
-    // 侧边栏目标宽度：分栏静止时侧边栏恒为此宽（窄窗让位 / 拉宽恢复由分栏的 CSS 钉宽承担，这里不做校正）
-    const sidebarWidth = useUiStore((s) => s.sidebarWidth)
-    /** 拖拽越过收起线的预览期：侧栏正在收窄、尚未落定。只驱动内容区取景框，不动持久化的展开状态 */
-    const [previewCollapsed, setPreviewCollapsed] = useState(false)
-    const panelsRef = useRef<ResizablePanelsHandle>(null)
     // 设置路由族 → 全屏视图接管（ChatGPT 形态）：主侧栏让位（display:none 保挂载，零卸载）、
     // 内容区交由 SettingsPage 自带侧栏 + 分区内容。判断收口在 isSettingsPath（registry 单一真相）；
     // 宽屏断点与 SettingsPage 的 SETTINGS_WIDE_QUERY 同源——768–991px 频段两个判断必须一致，
@@ -95,17 +184,6 @@ export function MainLayout() {
 
     // 移动端走抽屉菜单、设置全屏接管由设置页自带侧栏：两种状态下侧边栏面板与分隔线只隐藏不卸载
     const sidebarHidden = isMobile || settingsTakeover
-
-    // 顶栏按钮只翻转 store；这里把翻转驱动成分栏的收起 / 展开动画。分栏自身交互落定后经 onCollapsedChange
-    // 回写 store，走到这里时状态已一致，句柄幂等跳过。用 layout effect：点击当帧起播，不留一帧空档
-    const bridgedExpanded = useRef(sidebarExpanded)
-    useLayoutEffect(() => {
-        const previous = bridgedExpanded.current
-        bridgedExpanded.current = sidebarExpanded
-        if (previous === sidebarExpanded) return
-        if (sidebarExpanded) panelsRef.current?.restore(0)
-        else panelsRef.current?.collapse(0)
-    }, [sidebarExpanded])
 
     // 返回链路来源：停留在非设置路由时持续刷新记录（sessionStorage per-tab）
     useEffect(() => {
@@ -122,11 +200,6 @@ export function MainLayout() {
 
     // WCO 标题栏：桌面 PWA 启用时替代系统标题栏；PC Web / 移动端 / standalone 返回 false 不受影响
     const isWco = useWindowControlsOverlay()
-
-    /** 内容区是否作为「悬浮面」呈现：桌面端、未被设置接管且侧栏展开——圆角、描边、上下呼吸同进同退。
-     *  拖拽预览收起期间同样取平，与侧栏收窄同步 */
-    const framedContent = !sidebarHidden && sidebarExpanded && !previewCollapsed
-    const frameEdge = framedContent ? token.colorBorder : token.colorBgLayout
 
     // 应用主题：同步浏览器 chrome（标签栏/地址栏）theme-color
     // theme-color 取 resolveChromeColor —— 与 WcoTitleBar 同源、与 html 背景一致
@@ -179,80 +252,19 @@ export function MainLayout() {
                     flexDirection: 'row',
                     background: token.colorBgContainer,
                 }}>
-                    {/* 侧边栏与内容区分栏。树结构在移动端 / 设置接管 / 桌面三态下完全一致，只靠样式隐藏侧栏——
+                    {/* 侧边栏与内容区分栏。树结构在移动端 / 设置接管 / 桌面三态下完全一致，只靠面板级 hidden 隐藏侧栏——
                         AppSidebar 与页面子树（Outlet）在任何状态下都不重挂（返回零 refetch、页面状态不丢） */}
-                    <PanelsHost>
-                        <ClassNames>
-                            {({ css }) => {
-                                // 移动端 / 设置全屏接管时隐藏侧边栏面板与分隔线（!important 避免与组件 CSS module 顺序竞争）
-                                const hiddenClass = sidebarHidden ? css`display: none !important;` : undefined
-                                return (
-                                    <ResizablePanels
-                                        ref={panelsRef}
-                                        label={t('common.mainSplit')}
-                                        restoreTab={false}
-                                        dividerVisibility="interactive"
-                                        handleClassName={hiddenClass}
-                                        onPreviewCollapseChange={(collapsed) => setPreviewCollapsed(collapsed[0] === true)}
-                                        onCollapsedChange={(collapsed) => useUiStore.getState().setSidebarExpanded(!collapsed[0])}
-                                        // 只有用户显式调宽落定才写目标宽度；收起、恢复、窗口缩放都不经过这里
-                                        onResizeCommit={([width]) => {
-                                            if (width !== undefined) useUiStore.getState().setSidebarWidth(width)
-                                        }}
-                                        onReset={() => [SIDEBAR_WIDTH.default, null]}
-                                    >
-                                        <ResizablePanel
-                                            id="app-sidebar"
-                                            label={t('common.sidebar')}
-                                            defaultSize={sidebarWidth}
-                                            minSize={SIDEBAR_WIDTH.min}
-                                            maxSize={SIDEBAR_WIDTH.max}
-                                            collapsible
-                                            defaultCollapsed={!sidebarExpanded}
-                                            anchor="start"
-                                            pinWidth={sidebarWidth}
-                                            className={hiddenClass}
-                                        >
-                                            <AppSidebar />
-                                        </ResizablePanel>
-                                        <ResizablePanel
-                                            id="app-content"
-                                            label={t('common.contentArea')}
-                                            defaultSize={CONTENT_MIN_WIDTH}
-                                            minSize={CONTENT_MIN_WIDTH}
-                                        >
-                                            {/* 取景框：侧栏展开时内容区是浮在布局底色上的面（左上左下圆角 + 三边描边 + 上下 4px 呼吸），
-                                                收起 / 预览收起时变平铺 */}
-                                            <ContentFrame
-                                                data-framed={framedContent || undefined}
-                                                style={{
-                                                    flex: 1,
-                                                    display: 'flex',
-                                                    overflow: 'hidden',
-                                                    minWidth: 0,
-                                                    /* 仅在桌面非接管态保留恒定 1px 描边、只过渡颜色（见 ContentFrame），避免收起/展开动画期间描边宽度变化
-                                                       触发布局，且未成框时取内容区底色不透父底。移动端与设置全屏接管不参与侧栏收起过渡，四边直接去描边：
-                                                       否则描边取画布底色，会在设置页自带侧栏（colorBgContainer）外缘露出 1px 色差细线 */
-                                                    borderLeft: sidebarHidden ? undefined : `1px solid ${frameEdge}`,
-                                                    borderTop: sidebarHidden ? undefined : `1px solid ${frameEdge}`,
-                                                    borderBottom: sidebarHidden ? undefined : `1px solid ${frameEdge}`,
-                                                    borderRight: sidebarHidden ? undefined : `1px solid ${token.colorBgLayout}`,
-                                                    borderRadius: framedContent ? 'var(--radius-panel) 0 0 var(--radius-panel)' : 0,
-                                                    marginBlock: framedContent ? 4 : 0,
-                                                    background: token.colorBgLayout,
-                                                }}>
-                                                {/* 页面级懒加载 chunk 的内层边界：跳转时只内容区出 loading，
-                                                    侧边栏/布局骨架保持不动（外层 App 的 Suspense 只兜 MainLayout 自身） */}
-                                                <Suspense fallback={<ContentLoadingFallback />}>
-                                                    <Outlet />
-                                                </Suspense>
-                                            </ContentFrame>
-                                        </ResizablePanel>
-                                    </ResizablePanels>
-                                )
-                            }}
-                        </ClassNames>
-                    </PanelsHost>
+                    <SidebarSplit
+                        hidden={sidebarHidden}
+                        sidebar={<AppSidebar />}
+                        content={(
+                            /* 页面级懒加载 chunk 的内层边界：跳转时只内容区出 loading，
+                               侧边栏/布局骨架保持不动（外层 App 的 Suspense 只兜 MainLayout 自身） */
+                            <Suspense fallback={<ContentLoadingFallback />}>
+                                <Outlet />
+                            </Suspense>
+                        )}
+                    />
                 </Layout>
             </div>
             {/* 移动端底部弹出菜单 */}

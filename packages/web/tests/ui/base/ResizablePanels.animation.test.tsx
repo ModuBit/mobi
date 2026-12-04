@@ -24,8 +24,9 @@ import {
     ResizablePanel,
     ResizablePanels,
     type ResizablePanelsHandle,
+    type ResizablePanelsProps,
 } from '@/ui/shadcn/resizable-panels/resizable-panels'
-import { dispatchPointer, stubResizableObserver } from '../../helpers/resizablePanels'
+import { dispatchPointer, mockPanelRects, stubResizableObserver } from '../../helpers/resizablePanels'
 
 /**
  * 记录组件经 motion 公共 animate() 启动动画时传入的目标（MotionValue）。纯透传、不改动画行为——
@@ -51,15 +52,11 @@ vi.mock('motion/react', async (importOriginal) => {
 
 const observer = stubResizableObserver()
 
-function makeRect(w: number): DOMRect {
-    return { width: w, height: 600, top: 0, left: 0, bottom: 600, right: w, x: 0, y: 0, toJSON: () => ({}) }
-}
-
 /** 渲染并把面板几何替身设为「按 flexGrow 实时换算」（容器 1200 宽） */
-function renderAnimated() {
+function renderAnimated(props: Partial<ResizablePanelsProps> = {}) {
     const ref = createRef<ResizablePanelsHandle>()
     const result = render(
-        <ResizablePanels ref={ref} label="主分栏">
+        <ResizablePanels ref={ref} label="主分栏" {...props}>
             <ResizablePanel
                 id="sidebar"
                 label="侧边栏"
@@ -79,9 +76,7 @@ function renderAnimated() {
     )
     const panelA = result.container.querySelector('#sidebar') as HTMLElement
     const panelB = result.container.querySelector('#content') as HTMLElement
-    const widthOf = (el: HTMLElement) => Number.parseFloat(el.style.flexGrow || '0')
-    vi.spyOn(panelA, 'getBoundingClientRect').mockImplementation(() => makeRect(widthOf(panelA)))
-    vi.spyOn(panelB, 'getBoundingClientRect').mockImplementation(() => makeRect(widthOf(panelB)))
+    mockPanelRects(panelA, panelB, 400, 800).useLiveFlex()
     observer.fire()
     return { ...result, ref, panelA, panelB }
 }
@@ -272,29 +267,14 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
     })
 
     it('展开动画中途双击分隔线重置：旧动画的锁宽随新交互立即让位', async () => {
-        const { panelA, lockWidth } = await pauseMidRestore()
+        const { lockWidth } = await pauseMidRestore()
         fireEvent.doubleClick(screen.getByRole('separator', { name: '侧边栏' }))
         expect(lockWidth()).toBe('')
     })
 
     it('弹簧动画进行中卸载组件：停止在途动画，不再触发已卸载后的 onLayoutChange', async () => {
         const onLayoutChange = vi.fn()
-        const ref = createRef<ResizablePanelsHandle>()
-        const result = render(
-            <ResizablePanels ref={ref} label="主分栏" onLayoutChange={onLayoutChange}>
-                <ResizablePanel id="sidebar" label="侧边栏" defaultSize={400} minSize={200} maxSize={480} collapsible>
-                    <div>侧栏</div>
-                </ResizablePanel>
-                <ResizablePanel id="content" label="内容区" defaultSize={800} minSize={360}>
-                    <div>正文</div>
-                </ResizablePanel>
-            </ResizablePanels>,
-        )
-        const panelA = result.container.querySelector('#sidebar') as HTMLElement
-        const panelB = result.container.querySelector('#content') as HTMLElement
-        vi.spyOn(panelA, 'getBoundingClientRect').mockImplementation(() => makeRect(400))
-        vi.spyOn(panelB, 'getBoundingClientRect').mockImplementation(() => makeRect(800))
-        observer.fire()
+        const { ref, panelA, unmount } = renderAnimated({ onLayoutChange })
         await pumpFrames(2)
 
         act(() => {
@@ -313,7 +293,7 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         const keepAlive = () => {}
         animatedTargets.forEach(target => (target as MotionValue).on('change', keepAlive))
 
-        result.unmount()
+        unmount()
         // 推进足够多帧：已停止的动画不应再触发 commit / onLayoutChange
         await pumpFrames(300)
         expect(onLayoutChange).not.toHaveBeenCalled()
@@ -333,6 +313,20 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         fireEvent.keyDown(handle, { key: 'Escape' })
 
         // 推进多帧：若旧追赶弹簧未停，panelA 会被拉向 0；停止后恒保持 400
+        await pumpFrames(20)
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(400, 1)
+    })
+
+    it('拖拽触发追赶弹簧后被取消（pointercancel）：回位时追赶弹簧一并停止，面板停在起点不再漂移', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        // 越过收起线启动追赶弹簧；弹簧尚未推进（面板仍为 400）时立即取消——此时回位无位移、同步落定
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        dispatchPointer(handle, 'pointercancel', 60, 210)
+
+        // 推进多帧：若追赶弹簧未随回位停下，面板会被拉向 0
         await pumpFrames(20)
         expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(400, 1)
     })
