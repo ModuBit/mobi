@@ -43,6 +43,19 @@ export function resolveTheme(theme: Theme, systemIsDark: boolean): 'light' | 'da
     return theme === 'system' ? (systemIsDark ? 'dark' : 'light') : theme
 }
 
+/** 侧边栏目标宽度边界（px，桌面端）：默认 240，可调范围 200–480 */
+export const SIDEBAR_WIDTH = { min: 200, max: 480, default: 240 } as const
+
+/**
+ * 把任意输入收敛为合法的侧边栏目标宽度：越界钳到边界，非有限数回默认。
+ * 写入与持久化水合共用——localStorage 里的值可能来自旧版本、手工修改或损坏的快照
+ */
+export function clampSidebarWidth(width: unknown): number {
+    return typeof width === 'number' && Number.isFinite(width)
+        ? Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width))
+        : SIDEBAR_WIDTH.default
+}
+
 // OS 偏好订阅的引用计数与摘钩子：ThemeProvider 是唯一订阅方，此处只保证
 // 重复挂载（StrictMode 双跑）不叠加监听、卸载到 0 才真正摘除
 let systemThemeSubscribers = 0
@@ -101,6 +114,11 @@ interface UiState {
     menuSheetPresent: boolean
     // 侧边栏展开/收起（桌面端）
     sidebarExpanded: boolean
+    /**
+     * 侧边栏目标宽度（px，桌面端）：分栏静止时侧边栏恒为此宽，窄窗放不下时临时让位但不改写它，
+     * 拉宽后自动恢复。只有用户显式调宽才更新；收起 / 展开不覆盖
+     */
+    sidebarWidth: number
     // 重命名
     renamingSessionId: string | null
     renameValue: string
@@ -118,6 +136,10 @@ interface UiState {
     /** 菜单 sheet 在场状态（含滑出动画期），由 MobileMenuDrawer 维护 */
     setMenuSheetPresent: (present: boolean) => void
     toggleSidebar: () => void
+    /** 把侧边栏展开状态设为指定值（分栏交互落定后回写用）；toggleSidebar 是翻转，按钮用 */
+    setSidebarExpanded: (expanded: boolean) => void
+    /** 设置侧边栏目标宽度（px），自动收敛到 200–480 */
+    setSidebarWidth: (width: number) => void
     startRename: (sessionId: string, currentValue: string) => void
     setRenameValue: (value: string) => void
     cancelRename: () => void
@@ -133,6 +155,7 @@ export const useUiStore = create<UiState>()(
             pendingMenuNavigation: null,
             menuSheetPresent: false,
             sidebarExpanded: true,
+            sidebarWidth: SIDEBAR_WIDTH.default,
             renamingSessionId: null,
             renameValue: '',
             setTheme: (theme) => set({ theme }),
@@ -167,26 +190,40 @@ export const useUiStore = create<UiState>()(
                 if (get().menuSheetPresent !== present) set({ menuSheetPresent: present })
             },
             toggleSidebar: () => set((state) => ({ sidebarExpanded: !state.sidebarExpanded })),
+            // 同值不写：分栏每次交互落定都会回写展开状态，避免向订阅方广播一次无变化的通知
+            setSidebarExpanded: (expanded) => {
+                if (get().sidebarExpanded !== expanded) set({ sidebarExpanded: expanded })
+            },
+            setSidebarWidth: (width) => {
+                const next = clampSidebarWidth(width)
+                if (get().sidebarWidth !== next) set({ sidebarWidth: next })
+            },
             startRename: (sessionId, currentValue) => set({ renamingSessionId: sessionId, renameValue: currentValue }),
             setRenameValue: (value) => set({ renameValue: value }),
             cancelRename: () => set({ renamingSessionId: null, renameValue: '' }),
         }),
         {
             name: 'mobi-ui',
-            // 持久化 theme、locale 和 sidebarExpanded；反馈开关声明为「persist 跟随用户偏好」，
+            // 持久化 theme、locale、sidebarExpanded 与 sidebarWidth；反馈开关声明为「persist 跟随用户偏好」，
             // 漏白名单则刷新静默回默认开（用户关掉的反馈回魂）
             partialize: (state) => ({
                 theme: state.theme,
                 locale: state.locale,
                 sidebarExpanded: state.sidebarExpanded,
+                sidebarWidth: state.sidebarWidth,
                 soundFeedbackEnabled: state.soundFeedbackEnabled,
                 hapticFeedbackEnabled: state.hapticFeedbackEnabled,
             }),
-            // 合并时保留 store 默认值，防止 localStorage 中无该字段时为 undefined
-            merge: (persistedState, currentState) => ({
-                ...currentState,
-                ...(persistedState as object),
-            }),
+            // 合并时保留 store 默认值，防止 localStorage 中无该字段时为 undefined；
+            // 目标宽度在此收敛——快照里的值不保证仍在合法范围内
+            merge: (persistedState, currentState) => {
+                const persisted = (persistedState ?? {}) as Partial<UiState>
+                return {
+                    ...currentState,
+                    ...persisted,
+                    sidebarWidth: clampSidebarWidth(persisted.sidebarWidth ?? currentState.sidebarWidth),
+                }
+            },
         }
     )
 )

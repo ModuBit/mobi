@@ -205,8 +205,9 @@ export function ResizablePanels({
     return () => observer.disconnect();
   }, []);
 
-  // 钉宽分栏静止时的像素布局归 CSS（钉宽、放不下让位、窗口缩放都会改屏幕宽度），分隔线的读数以屏幕为准——
-  // 否则窗口变化后 aria-valuenow 仍停在落定那一刻的份额。交互与动画期间由 glide / commit 报告目标，不读屏幕
+  // 钉宽分栏静止时的像素布局归 CSS（钉宽、放不下让位、窗口缩放、外层隐藏切换都会改屏幕宽度），分隔线的读数以屏幕为准——
+  // 否则这些变化之后 aria-valuenow 仍停在落定那一刻的份额。交互与动画期间由 glide / commit 报告目标，不读屏幕
+  const layoutKey = configs.map(config => `${config.pinWidth ?? ""}:${config.className ?? ""}`).join("|");
   useLayoutEffect(() => {
     if (!pinned || free.some(Boolean)) return;
     const widths = panelRefs.current.slice(0, count).map(node => node?.getBoundingClientRect().width ?? 0);
@@ -214,7 +215,7 @@ export function ResizablePanels({
     if (!widths.some(width => width > 0)) return;
     const measured = toShares(widths);
     setShares(current => current.length === measured.length && current.every((value, index) => Math.abs(value - measured[index]!) < .01) ? current : measured);
-  }, [pinned, free, count, available]);
+  }, [pinned, free, count, available, layoutKey]);
 
   /** 测量各面板在屏幕上的真实像素宽（jsdom 零宽环境回落到当前 motionValue） */
   function measureWidths() {

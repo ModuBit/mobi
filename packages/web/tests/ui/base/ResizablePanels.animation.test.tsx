@@ -17,28 +17,21 @@
 import { createRef } from 'react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import { MotionGlobalConfig, processFrame } from 'motion/react'
 import {
     ResizablePanel,
     ResizablePanels,
     type ResizablePanelsHandle,
 } from '@/ui/shadcn/resizable-panels/resizable-panels'
+import { dispatchPointer, stubResizableObserver } from '../../helpers/resizablePanels'
 
 /**
  * 动画期契约（不 mock reduced-motion）：验证真实弹簧动画进行中，锁宽确实让内容「贴左不挤窄」。
  * jsdom 没有帧循环，这里用 motion 官方的手动泵帧入口（useManualTiming + processFrame）逐帧推进时间。
  */
 
-let resizeCallback: ResizeObserverCallback | null = null
-class ResizeObserverStub {
-    constructor(cb: ResizeObserverCallback) {
-        resizeCallback = cb
-    }
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-}
+const observer = stubResizableObserver()
 
 function makeRect(w: number): DOMRect {
     return { width: w, height: 600, top: 0, left: 0, bottom: 600, right: w, x: 0, y: 0, toJSON: () => ({}) }
@@ -71,9 +64,7 @@ function renderAnimated() {
     const widthOf = (el: HTMLElement) => Number.parseFloat(el.style.flexGrow || '0')
     vi.spyOn(panelA, 'getBoundingClientRect').mockImplementation(() => makeRect(widthOf(panelA)))
     vi.spyOn(panelB, 'getBoundingClientRect').mockImplementation(() => makeRect(widthOf(panelB)))
-    act(() => {
-        resizeCallback?.([], {} as ResizeObserver)
-    })
+    observer.fire()
     return { ...result, ref, panelA, panelB }
 }
 
@@ -98,10 +89,8 @@ async function pumpUntil(done: () => boolean, maxFrames = 600) {
 }
 
 beforeEach(() => {
-    resizeCallback = null
     clock = 0
     MotionGlobalConfig.useManualTiming = true
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
 })
 
 afterAll(() => {
@@ -176,24 +165,15 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         const { panelA } = renderAnimated()
         const handle = screen.getByRole('separator', { name: '侧边栏' })
 
-        // 带显式 timeStamp 的指针事件：jsdom 里连续派发的事件时间戳几乎相同，会被甩动判定当成「0 毫秒甩出 100px」
-        const pointer = (type: string, clientX: number, timeStamp: number) => {
-            const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 })
-            Object.defineProperty(ev, 'pointerId', { value: 1 })
-            Object.defineProperty(ev, 'pointerType', { value: 'mouse' })
-            Object.defineProperty(ev, 'timeStamp', { value: timeStamp })
-            fireEvent(handle, ev)
-        }
-
         // 400 → 300，用时 200ms（500px/s，远低于收起所需的甩动速度）
-        pointer('pointerdown', 400, 100)
-        pointer('pointermove', 300, 300)
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        dispatchPointer(handle, 'pointermove', 300, 300)
         await pumpFrames(2)
         expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(300, 1)
         expect(panelA.style.getPropertyValue('--panel-lock-width')).toBe('')
         expect(document.querySelector('[data-resizing="true"]')).not.toBeNull()
 
-        pointer('pointerup', 300, 400)
+        dispatchPointer(handle, 'pointerup', 300, 400)
         await pumpFrames(2)
         // 松手落定同样不锁：此刻面板就停在拖后的宽度，锁到拖前宽度会让内容横跳
         expect(panelA.style.getPropertyValue('--panel-lock-width')).toBe('')

@@ -23,6 +23,9 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { resolveTheme, subscribeSystemTheme, useUiStore } from '@/core/data/stores/uiStore'
 
+// store 只用到 i18n.changeLanguage；水合用例会重新导入 store 模块，mock 掉避免重复初始化 i18n
+vi.mock('@/core/config/i18n', () => ({ default: { changeLanguage: vi.fn() } }))
+
 /** 可控 matchMedia 桩：返回 { fire(matches) } 模拟 OS 切换，并记录监听器增删次数 */
 function mockMatchMedia(initial: boolean) {
     const listeners = new Set<(e: { matches: boolean }) => void>()
@@ -53,6 +56,7 @@ function mockMatchMedia(initial: boolean) {
 
 afterEach(() => {
     vi.unstubAllGlobals()
+    localStorage.removeItem('mobi-ui')
 })
 
 describe('resolveTheme', () => {
@@ -136,5 +140,74 @@ describe('persist 白名单（声明「persist 跟随用户偏好」的字段必
         const state = readPersisted().state as Record<string, unknown>
         expect(state.soundFeedbackEnabled).toBe(false)
         expect(state.hapticFeedbackEnabled).toBe(false)
+    })
+
+    it('快照包含侧边栏目标宽度，调宽后立即写回', () => {
+        useUiStore.getState().setSidebarWidth(320)
+        const state = readPersisted().state as Record<string, unknown>
+        expect(state.sidebarWidth).toBe(320)
+    })
+})
+
+describe('sidebarWidth（侧边栏目标宽度）', () => {
+    beforeEach(() => {
+        localStorage.removeItem('mobi-ui')
+        useUiStore.setState({ sidebarWidth: 240, sidebarExpanded: true })
+    })
+
+    it('默认 240；写入钳到 200–480，非有限数回落默认', () => {
+        expect(useUiStore.getState().sidebarWidth).toBe(240)
+
+        useUiStore.getState().setSidebarWidth(360)
+        expect(useUiStore.getState().sidebarWidth).toBe(360)
+
+        useUiStore.getState().setSidebarWidth(100)
+        expect(useUiStore.getState().sidebarWidth).toBe(200)
+
+        useUiStore.getState().setSidebarWidth(9999)
+        expect(useUiStore.getState().sidebarWidth).toBe(480)
+
+        useUiStore.getState().setSidebarWidth(Number.NaN)
+        expect(useUiStore.getState().sidebarWidth).toBe(240)
+    })
+
+    it('收起 / 展开侧边栏不覆盖目标宽度', () => {
+        useUiStore.getState().setSidebarWidth(400)
+        useUiStore.getState().toggleSidebar()
+        expect(useUiStore.getState().sidebarExpanded).toBe(false)
+        expect(useUiStore.getState().sidebarWidth).toBe(400)
+
+        useUiStore.getState().toggleSidebar()
+        expect(useUiStore.getState().sidebarExpanded).toBe(true)
+        expect(useUiStore.getState().sidebarWidth).toBe(400)
+    })
+
+    it('setSidebarExpanded 显式设定展开状态（分栏交互回写用）；状态未变时不产生新状态对象', () => {
+        const before = useUiStore.getState()
+        useUiStore.getState().setSidebarExpanded(true)
+        expect(useUiStore.getState()).toBe(before)
+
+        useUiStore.getState().setSidebarExpanded(false)
+        expect(useUiStore.getState().sidebarExpanded).toBe(false)
+
+        const collapsed = useUiStore.getState()
+        useUiStore.getState().setSidebarExpanded(false)
+        expect(useUiStore.getState()).toBe(collapsed)
+    })
+
+    it('水合：越界的持久化宽度收回边界，缺字段或非法值回默认 240，旧版本快照照常合并', async () => {
+        async function hydrate(persisted: unknown) {
+            localStorage.setItem('mobi-ui', JSON.stringify({ state: persisted, version: 0 }))
+            vi.resetModules()
+            return (await import('@/core/data/stores/uiStore')).useUiStore.getState()
+        }
+
+        expect((await hydrate({ sidebarWidth: 9999 })).sidebarWidth).toBe(480)
+        expect((await hydrate({ sidebarWidth: 80 })).sidebarWidth).toBe(200)
+        expect((await hydrate({ sidebarWidth: 333 })).sidebarWidth).toBe(333)
+        expect((await hydrate({ sidebarWidth: 'wide' })).sidebarWidth).toBe(240)
+        // 升级前写入的快照没有该字段
+        expect((await hydrate({ theme: 'light', sidebarExpanded: false })).sidebarWidth).toBe(240)
+        expect((await hydrate({ theme: 'light', sidebarExpanded: false })).sidebarExpanded).toBe(false)
     })
 })

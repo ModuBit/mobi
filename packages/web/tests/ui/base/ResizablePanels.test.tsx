@@ -15,7 +15,7 @@
  */
 
 import { createRef } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import {
@@ -24,6 +24,7 @@ import {
     type ResizablePanelsHandle,
     type ResizablePanelsProps,
 } from '@/ui/shadcn/resizable-panels/resizable-panels'
+import { dispatchPointer, flushMotionFrame, mockPanelRects, stubResizableObserver } from '../../helpers/resizablePanels'
 
 // jsdom 不驱动真实弹簧帧循环；强制 reduced-motion 让落定状态同步可读，动画手感由真机 E2E 验收
 vi.mock('motion/react', async (importOriginal) => {
@@ -34,81 +35,13 @@ vi.mock('motion/react', async (importOriginal) => {
     }
 })
 
-let resizeCallback: ResizeObserverCallback | null = null
-class ResizeObserverStub {
-    constructor(cb: ResizeObserverCallback) {
-        resizeCallback = cb
-    }
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-}
+const observer = stubResizableObserver()
 
-/** 模拟面板几何测量：按各自当前 style.flexGrow 或外部给定宽度返回 DOMRect */
-function mockPanelRects(
-    panelA: HTMLElement,
-    panelB: HTMLElement,
-    initialA = 240,
-    initialB = 960,
-) {
-    let fixedWidths: [number, number] | null = [initialA, initialB]
-    const makeRect = (w: number): DOMRect => ({
-        width: w,
-        height: 600,
-        top: 0,
-        left: 0,
-        bottom: 600,
-        right: w,
-        x: 0,
-        y: 0,
-        toJSON: () => ({}),
-    })
-    vi.spyOn(panelA, 'getBoundingClientRect').mockImplementation(() => {
-        if (fixedWidths) return makeRect(fixedWidths[0])
-        return makeRect(Number.parseFloat(panelA.style.flexGrow || '0') || 0)
-    })
-    vi.spyOn(panelB, 'getBoundingClientRect').mockImplementation(() => {
-        if (fixedWidths) return makeRect(fixedWidths[1])
-        return makeRect(Number.parseFloat(panelB.style.flexGrow || '0') || 0)
-    })
-    return {
-        setWidths(a: number, b: number) {
-            fixedWidths = [a, b]
-        },
-        useLiveFlex() {
-            fixedWidths = null
-        },
-    }
-}
+type PanelAProps = { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number; className?: string }
 
-/** 等待 motion 的 rAF 帧管线把 MotionValue 变更刷写到 DOM style */
-async function flushMotionFrame() {
-    await act(async () => {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-    })
-}
-
-/** 派发带显式 timeStamp 的 PointerEvent（用于速度甩动测试） */
-function dispatchPointer(
-    target: HTMLElement,
-    type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel',
-    clientX: number,
-    timeStamp: number,
-    pointerId = 1,
-) {
-    const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 })
-    Object.defineProperty(ev, 'pointerId', { value: pointerId })
-    Object.defineProperty(ev, 'pointerType', { value: 'mouse' })
-    Object.defineProperty(ev, 'timeStamp', { value: timeStamp })
-    fireEvent(target, ev)
-}
-
-function renderPair(
-    props: Partial<ResizablePanelsProps> = {},
-    panelAProps: { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number } = {},
-) {
+function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: PanelAProps = {}) {
     const ref = createRef<ResizablePanelsHandle>()
-    const result = render(
+    const pair = (first: PanelAProps) => (
         <ResizablePanels ref={ref} label="主分栏" {...props}>
             <ResizablePanel
                 id="sidebar"
@@ -117,17 +50,19 @@ function renderPair(
                 minSize={200}
                 maxSize={480}
                 collapsible
-                defaultCollapsed={panelAProps.defaultCollapsed}
-                anchor={panelAProps.anchor}
-                pinWidth={panelAProps.pinWidth}
+                defaultCollapsed={first.defaultCollapsed}
+                anchor={first.anchor}
+                pinWidth={first.pinWidth}
+                className={first.className}
             >
                 <div data-testid="sidebar-body">侧栏内容</div>
             </ResizablePanel>
             <ResizablePanel id="content" label="内容区" defaultSize={960} minSize={360}>
                 <div data-testid="content-body">正文内容</div>
             </ResizablePanel>
-        </ResizablePanels>,
+        </ResizablePanels>
     )
+    const result = render(pair(panelAProps))
     const panelA = result.container.querySelector('#sidebar') as HTMLElement
     const panelB = result.container.querySelector('#content') as HTMLElement
     const rects = mockPanelRects(
@@ -137,16 +72,19 @@ function renderPair(
         panelAProps.defaultCollapsed ? 1200 : 960,
     )
     // 触发一次 ResizeObserver，使组件拿到 available=1200
-    act(() => {
-        resizeCallback?.([], {} as ResizeObserver)
-    })
-    return { ...result, ref, panelA, panelB, rects }
+    observer.fire()
+    return {
+        ...result,
+        ref,
+        panelA,
+        panelB,
+        rects,
+        /** 以新的首面板配置重渲染（面板 DOM 节点不变，几何替身继续生效） */
+        rerenderPair(first: PanelAProps) {
+            result.rerender(pair(first))
+        },
+    }
 }
-
-beforeEach(() => {
-    resizeCallback = null
-    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
-})
 
 afterEach(() => {
     cleanup()
@@ -375,9 +313,7 @@ describe('ResizablePanels', () => {
 
         // 窄窗（总宽 779）：侧栏上限 = 779 − 内容区下限 360
         rects.setWidths(0, 779)
-        act(() => {
-            resizeCallback?.([], {} as ResizeObserver)
-        })
+        observer.fire()
         act(() => {
             ref.current?.restore(0)
         })
@@ -447,10 +383,23 @@ describe('ResizablePanels', () => {
 
         // 窗口缩到总宽 779：钉宽 240 不变，占比 240 / 779 ≈ 31%
         rects.setWidths(240, 539)
-        act(() => {
-            resizeCallback?.([], {} as ResizeObserver)
-        })
+        observer.fire()
         expect(handle).toHaveAttribute('aria-valuenow', '31')
+    })
+
+    it('面板被外层隐藏 / 恢复（如移动端断点切换）后分隔线的 aria 读数以屏幕为准', () => {
+        const { rerenderPair, rects } = renderPair({}, { pinWidth: 240 })
+        const handle = () => screen.getByRole('separator', { name: '侧边栏' })
+        expect(handle()).toHaveAttribute('aria-valuenow', '20')
+
+        // 侧边栏整块隐藏：屏幕上只剩内容区。两次布局的总宽只差一条分隔线，不能指望 ResizeObserver 回调兜底
+        rects.setWidths(0, 1200)
+        rerenderPair({ pinWidth: 240, className: 'hidden' })
+        expect(handle()).toHaveAttribute('aria-valuenow', '0')
+
+        rects.setWidths(240, 959)
+        rerenderPair({ pinWidth: 240 })
+        expect(handle()).toHaveAttribute('aria-valuenow', '20')
     })
 
     it('restoreTab=false 时收起态不渲染恢复小标签、点击不展开且分隔线不可聚焦；restoreTab=true 保持上游默认恢复', () => {

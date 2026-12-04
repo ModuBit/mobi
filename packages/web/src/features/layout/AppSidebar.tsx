@@ -24,35 +24,23 @@ import { SidebarNav } from './SidebarNav'
 import { SidebarWorkspaces } from './SidebarWorkspaces'
 import { SidebarFooter } from './SidebarFooter'
 import { useWco } from './useWindowControlsOverlay'
-import { CLIP_DURATION, CLIP_EASING } from '@/ui/base/layout/clipConstants'
 
 const { useToken } = antTheme
 
-// 外层容器：负责宽度动画 + 裁剪
-const SidebarContainer = styled.div<{
+/**
+ * 侧边栏主体：铺满所在分栏面板，包含 Logo、导航、会话列表、底部操作。
+ * 宽度（可拖拽调宽的目标宽度）、收起 / 展开的裁剪与淡出都归外层分栏 ResizablePanels——
+ * 这里不再自带定宽与宽度动画
+ */
+const SidebarBody = styled.div<{
     $token: ReturnType<typeof useToken>['token']
-    $expanded: boolean
 }>`
-    width: ${props => props.$expanded ? '240px' : '0px'};
-    flex-shrink: 0;
-    overflow: hidden;
-    height: 100%;
-    transition: width ${CLIP_DURATION} ${CLIP_EASING};
-`
-
-// 内层容器：固定宽度，内容不被挤压，只被外层裁剪
-const SidebarInner = styled.div<{
-    $token: ReturnType<typeof useToken>['token']
-    $expanded: boolean
-}>`
-    width: 240px;
-    height: 100%;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     background: ${props => props.$token.colorBgContainer};
-    opacity: ${props => props.$expanded ? 1 : 0};
-    transition: opacity 0.2s ease;
-    pointer-events: ${props => props.$expanded ? 'auto' : 'none'};
 `
 
 /** 焦点回到原历史条目，不能拿 pathname 当键（同一 URL 可出现多次）。 */
@@ -63,8 +51,8 @@ function routerHistoryKey(state: { __TSR_key?: unknown } | null | undefined): st
 
 /**
  * 侧边栏主组件
- * 桌面端 240px 宽侧边栏，包含 Logo、导航、会话列表、底部操作
- * 收起时 width 动画过渡到 0px，内容不被挤压只被裁剪
+ * 桌面端可调宽侧边栏，包含 Logo、导航、会话列表、底部操作；
+ * 宽度跟随所在分栏面板，收起 / 展开由分栏裁剪与淡出
  */
 export function AppSidebar() {
     const { token } = useToken()
@@ -117,14 +105,11 @@ export function AppSidebar() {
 
     return (
         // 区域标注：dev-only layout-shift 归因观测器（core/lib/layoutShiftObserver）消费
-        <SidebarContainer $token={token} $expanded={sidebarExpanded} data-perf-region="sidebar">
-            <SidebarInner $token={token} $expanded={sidebarExpanded} inert={!sidebarExpanded}
-                onClickCapture={rememberKeyboardOrigin}>
-                {!isWco && <SidebarHeader />}
-                <SidebarNav />
-                <SidebarWorkspaces />
-                <SidebarFooter />
-            </SidebarInner>
-        </SidebarContainer>
+        <SidebarBody $token={token} data-perf-region="sidebar" onClickCapture={rememberKeyboardOrigin}>
+            {!isWco && <SidebarHeader />}
+            <SidebarNav />
+            <SidebarWorkspaces />
+            <SidebarFooter />
+        </SidebarBody>
     )
 }

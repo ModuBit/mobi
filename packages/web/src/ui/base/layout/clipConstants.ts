@@ -16,7 +16,8 @@
 
 /**
  * 共享"外层宽动画 + 内层定宽裁剪"原语的动画时长/缓动。
- * AppSidebar、SplitLayout 等裁剪式布局共用，避免多套实现各自漂移。
+ * SplitLayout 等裁剪式布局共用，避免多套实现各自漂移。
+ * （主侧边栏已改由 ResizablePanels 承担宽度与收起动画，走组件弹簧，不再用这套 CSS 过渡）
  */
 export const CLIP_DURATION = '0.3s'
 export const CLIP_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)'
