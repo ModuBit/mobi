@@ -21,6 +21,8 @@
  *    .group[data-resizing] 期间恢复上游语义，保证拖拽调宽时内容跟手排版
  *  - .handle[data-visibility="interactive"] 展开态默认透明，避免与相邻面板描边叠成 2px，交互态（hover/active/focus-visible）显现
  *  - .handle[data-collapsed][data-restore-disabled] 禁用收起态指针命中区（配合 restoreTab=false）
+ *  - .handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 保持上游对称），
+ *    供贴近滚动条的消费方将命中区向另一侧偏置
  *  - .panel[data-pinned] 钉宽（ResizablePanel.pinWidth）：静止且展开时恒为目标像素宽，窗口缩放由其余面板吸收，
  *    放不下时让位、拉宽恢复——同一次布局内算出，不依赖 JS 校正
  */
@@ -105,6 +107,12 @@
 }
 .handle[data-collapsed][data-restore-disabled]::before {
   pointer-events: none;
+}
+
+/* 抓手左右扩展命中区：默认维持上游对称 6px（总宽 13px），消费方贴近滚动条时可经变量向另一侧偏置。
+   特意限定 :not([data-collapsed])，不覆盖收起态（上游 .handle[data-collapsed]::before 仍完整保留） */
+.handle:not([data-collapsed])::before {
+  inset: 0 calc(-1 * var(--handle-hit-after, 6px)) 0 calc(-1 * var(--handle-hit-before, 6px));
 }
 
 /* 钉宽面板（pinWidth，仅静止且展开时带 data-pinned）：宽度 = clamp(下限, min(目标宽, 100% - 其余面板下限与分隔线), 上限)。

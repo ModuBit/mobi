@@ -15,6 +15,8 @@
  */
 
 import { createRef } from 'react'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -472,5 +474,17 @@ describe('ResizablePanels', () => {
         fireEvent.keyDown(handle, { key: 'Enter' })
         expect(onCollapsedChange).toHaveBeenCalledWith([true, false])
         expect(panelA).toHaveAttribute('data-collapsed', 'true')
+    })
+
+    it('抓手左右命中区支持消费方经 CSS 变量偏置（默认维持上游对称 6px）', () => {
+        // 紧贴滚动条的场景（如桌面主侧栏）需要把抓手向另一侧偏置以免遮挡滑块与滚轮；
+        // 默认缺省仍回落 6px，保持与 uiarc 官方 13px 居中抓手一致
+        const css = readFileSync(
+            join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
+            'utf8',
+        )
+        const localMods = css.slice(css.lastIndexOf('本地覆盖（localMods）'))
+        expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-before,\s*6px[^}]*\}/)
+        expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-after,\s*6px[^}]*\}/)
     })
 })

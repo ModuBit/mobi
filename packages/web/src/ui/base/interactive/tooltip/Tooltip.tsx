@@ -27,9 +27,11 @@
  * ③ 阴影 / 底色 / 字号 / 间距 / 圆角全部走 UIARC_ALIAS_VARS 或既有 CSS 变量，
  *    明暗双档自动跟随（上游变量名与本项目同源，无需本地映射块）
  * ④ 补 `align` 与 `sideOffset/collisionPadding`，AppTooltip 的 placement 映射需要
+ * ⑤ 气泡不参与命中测试（pointer-events: none，见样式表）：纯文字提示不可交互，
+ *    不能盖住相邻控件抢走按下
  *
- * 与 Popover 的分工：Tooltip 只承载「纯文字提示」，无焦点、无交互内容；需要点击 / 悬停
- * 内容交互的浮层仍用 popover/Popover。
+ * 与 Popover 的分工：Tooltip 只承载「纯文字提示」，无焦点、无交互内容、不拦截指针；
+ * 需要点击 / 悬停内容交互的浮层仍用 popover/Popover。
  */
 
 import { useLayoutEffect, useRef, useState } from 'react'

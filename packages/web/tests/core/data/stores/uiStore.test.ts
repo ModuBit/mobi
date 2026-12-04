@@ -171,6 +171,18 @@ describe('sidebarWidth（侧边栏目标宽度）', () => {
         expect(useUiStore.getState().sidebarWidth).toBe(240)
     })
 
+    it('小数宽度取整：目标宽度按整像素记（真实指针的亚像素坐标、动画中途抓取都会带出小数）', () => {
+        useUiStore.getState().setSidebarWidth(347.1261451434302)
+        expect(useUiStore.getState().sidebarWidth).toBe(347)
+
+        useUiStore.getState().setSidebarWidth(333.6)
+        expect(useUiStore.getState().sidebarWidth).toBe(334)
+
+        // 取整在钳位之前不改变边界语义：200.4 → 200，480.4 → 480
+        useUiStore.getState().setSidebarWidth(480.4)
+        expect(useUiStore.getState().sidebarWidth).toBe(480)
+    })
+
     it('收起 / 展开侧边栏不覆盖目标宽度', () => {
         useUiStore.getState().setSidebarWidth(400)
         useUiStore.getState().toggleSidebar()
@@ -205,6 +217,7 @@ describe('sidebarWidth（侧边栏目标宽度）', () => {
         expect((await hydrate({ sidebarWidth: 9999 })).sidebarWidth).toBe(480)
         expect((await hydrate({ sidebarWidth: 80 })).sidebarWidth).toBe(200)
         expect((await hydrate({ sidebarWidth: 333 })).sidebarWidth).toBe(333)
+        expect((await hydrate({ sidebarWidth: 333.6 })).sidebarWidth).toBe(334)
         expect((await hydrate({ sidebarWidth: 'wide' })).sidebarWidth).toBe(240)
         // 升级前写入的快照没有该字段
         expect((await hydrate({ theme: 'light', sidebarExpanded: false })).sidebarWidth).toBe(240)

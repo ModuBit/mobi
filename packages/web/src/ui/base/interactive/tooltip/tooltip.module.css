@@ -19,6 +19,7 @@
  * ① z-index 90 → --mobi-z-overlay（与 shadcn 浮层同基线，高于 antd 的 1000 起）
  * ② 阴影由 --shadow-raised 改 --shadow-floating（本项目 UIARC_ALIAS_VARS 既有别名）
  * ③ 补 left / right 方位的入场位移（上游只给了 top / bottom 的 --tooltip-y）
+ * ④ 气泡不参与命中测试（pointer-events: none）——纯文字提示不可交互，却会盖住相邻控件
  * 其余配色 / 内容交叉淡入 / reduced-motion 与上游一致：
  * 气泡反色（foreground 底 + background 字），明暗双档自动翻转。
  */
@@ -39,6 +40,14 @@
   line-height: var(--leading-body);
   transform-origin: var(--radix-tooltip-content-transform-origin);
   transition: opacity var(--duration-fast) var(--ease-enter), transform var(--duration-fast) var(--ease-enter);
+}
+
+/* ④ 气泡连同 Radix 的定位包裹层一起放行指针。只放行气泡不够：包裹层是同尺寸的无样式盒，
+   指针会改落在它身上。先例：侧栏会话行 tooltip 紧贴侧栏右缘弹出，正盖住分栏分隔线的右半
+   抓取区——按下落空变成划选正文。包裹层由 Radix 创建、没有类名可挂，只能按属性选中 */
+.tooltip,
+[data-radix-popper-content-wrapper]:has(> .tooltip) {
+  pointer-events: none;
 }
 
 .tooltip[data-side="top"] { --tooltip-x: 0px; --tooltip-y: 3px; }

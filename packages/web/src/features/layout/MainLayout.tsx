@@ -41,12 +41,19 @@ const { useToken } = antTheme
 /** 内容区最小宽度（px）：窗口窄到「侧边栏目标宽度 + 内容区」放不下时，侧边栏让位、内容区不被挤破 */
 const CONTENT_MIN_WIDTH = 360
 
-/** 分栏宿主：作为主区域的 flex 子项铺满，分栏根节点（自带 width / height 100%）在其内展开 */
+/**
+ * 分栏宿主：作为主区域的 flex 子项铺满，分栏根节点（自带 width / height 100%）在其内展开。
+ * 抓手命中区向内容区一侧偏置：侧栏会话列表的 overlay 滚动条滑块贴在侧栏右缘内侧（约 8px 宽），
+ * 若沿用对称 6px 抓手会盖住滑块并拦截滚轮；左侧收窄到 1px 放行滚动条，右侧延展到 10px
+ * 维持 12px 抓取宽度
+ */
 const PanelsHost = styled.div`
     flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
+    --handle-hit-before: 1px;
+    --handle-hit-after: 10px;
 `
 
 /**

@@ -47,13 +47,14 @@ export function resolveTheme(theme: Theme, systemIsDark: boolean): 'light' | 'da
 export const SIDEBAR_WIDTH = { min: 200, max: 480, default: 240 } as const
 
 /**
- * 把任意输入收敛为合法的侧边栏目标宽度：越界钳到边界，非有限数回默认。
- * 写入与持久化水合共用——localStorage 里的值可能来自旧版本、手工修改或损坏的快照
+ * 把任意输入收敛为合法的侧边栏目标宽度：取整到整像素、越界钳到边界，非有限数回默认。
+ * 写入与持久化水合共用——localStorage 里的值可能来自旧版本、手工修改或损坏的快照。
+ * 取整：真实指针带亚像素坐标、动画中途抓取会从在途的弹簧值起算，落点都可能是小数；
+ * 目标宽度是用户偏好，按整像素记才稳定
  */
 export function clampSidebarWidth(width: unknown): number {
-    return typeof width === 'number' && Number.isFinite(width)
-        ? Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, width))
-        : SIDEBAR_WIDTH.default
+    if (typeof width !== 'number' || !Number.isFinite(width)) return SIDEBAR_WIDTH.default
+    return Math.min(SIDEBAR_WIDTH.max, Math.max(SIDEBAR_WIDTH.min, Math.round(width)))
 }
 
 // OS 偏好订阅的引用计数与摘钩子：ThemeProvider 是唯一订阅方，此处只保证
@@ -138,7 +139,7 @@ interface UiState {
     toggleSidebar: () => void
     /** 把侧边栏展开状态设为指定值（分栏交互落定后回写用）；toggleSidebar 是翻转，按钮用 */
     setSidebarExpanded: (expanded: boolean) => void
-    /** 设置侧边栏目标宽度（px），自动收敛到 200–480 */
+    /** 设置侧边栏目标宽度（px），自动取整并收敛到 200–480 */
     setSidebarWidth: (width: number) => void
     startRename: (sessionId: string, currentValue: string) => void
     setRenameValue: (value: string) => void
