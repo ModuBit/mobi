@@ -20,11 +20,13 @@
  *  - .panel[data-free] .content / [data-collapsed] 的 min-width 改读锁宽变量 --panel-lock-width（缺省回落上游 --panel-min；
  *    拖拽首次移动由 JS 释放锁宽，不需额外 CSS 兜底）
  *  - .panel[data-hidden] / .handle[data-hidden] 隐藏面板及其相邻分隔线（保 DOM 挂载、消费方不必用 !important 穿透）
- *  - .handle[data-visibility="interactive"] 展开态始终透明（避免与相邻面板描边叠成 2px，交互时也不画整条高亮线），
- *    可拖拽指示收在握把上：两端各一段渐隐短线（长度 --grip-tail），随握把显现并从握把两端伸出
+ *  - 分隔线本地两档：.handle[data-visibility="interactive"] 展开态始终透明（避免与相邻面板描边叠成 2px）；
+ *    .handle[data-visibility="subtle"] 常驻 1px 细线、交互时线本体不变色（两栏自身没有分界时用）。
+ *    这两档的可拖拽指示都收在握把上：两端各一段渐隐短线（长度 --grip-tail），随握把显现并从握把两端伸出
  *  - .handle[data-collapsed][data-restore-disabled] 禁用收起态指针命中区（配合 restoreTab=false）
- *  - .handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 保持上游对称），
- *    供贴近滚动条的消费方将命中区向另一侧偏置
+ *  - .handle::before 抓手命中区读 --handle-hit-before / --handle-hit-after 变量（默认 6px 保持上游对称）；
+ *    变量由分栏组经 handleHitArea 属性写在自己的根节点上——每组各带各的值，嵌套分栏不会继承外层的偏置，
+ *    贴近滚动条的消费方（如桌面侧栏）据此把命中区向另一侧偏置
  *  - .panel[data-pinned] 钉宽（ResizablePanel.pinWidth）：静止且展开时恒为目标像素宽，窗口缩放由其余面板吸收，
  *    放不下时让位、拉宽恢复——同一次布局内算出，不依赖 JS 校正。上限走独立变量 --panel-pin-max（未设 maxSize 时 100%），
  *    不复写 --panel-max（无上限时它是 none，拼进 clamp 会让整条声明失效）
@@ -89,14 +91,21 @@
 .handle[data-hidden] {
   display: none;
 }
-/* 交互显现分隔线：展开态始终透明——静止时让位给相邻面板自身的描边（不叠成 2px），hover / 拖拽 / 键盘聚焦时也不画整条高亮线。
-   「可拖拽」指示全部收在握把上：两端各接一段向外渐隐的短线，随握把一起显现，并从握把两端伸出。
-   短线长度开放 --grip-tail（默认 48px；设为 0 即只留握把） */
+/* 分隔线本体的两种本地形态（都限定展开态）：
+   interactive——始终透明：静止时让位给相邻面板自身的描边（不叠成 2px），hover / 拖拽 / 键盘聚焦时也不画整条高亮线；
+   subtle——常驻 1px 细线（取 --border）：两栏自身没有分界时靠它分开，交互态线本体不变色、不加粗。
+   各一条规则即覆盖静止 / 悬停 / 拖拽三态：特异性 (0,3,0) 不低于上游悬停规则、高于上游拖拽规则，且声明在后——
+   同特异性后者胜。少了 :not([data-collapsed]) 特异性就只剩 (0,2,0)，上游的悬停高亮会漏出来（单测有层叠裁决守着） */
 .handle[data-visibility="interactive"]:not([data-collapsed]) {
   background: transparent;
 }
-.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::before,
-.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::after {
+.handle[data-visibility="subtle"]:not([data-collapsed]) {
+  background: var(--border);
+}
+/* 这两档的可拖拽指示都收在握把上：两端各接一段向外渐隐的短线，随握把一起显现，并从握把两端伸出。
+   短线长度开放 --grip-tail（默认 48px；设为 0 即只留握把）。恒显档（always）保持上游：整条高亮 + 握把，无短线 */
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::before,
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::after {
   --tail: var(--grip-tail, 48px);
   content: "";
   position: absolute;
@@ -108,34 +117,34 @@
   transform: scaleY(0);
   transition: transform var(--duration-spring) var(--ease-spring);
 }
-.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::before {
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::before {
   top: calc(-1 * var(--tail));
   transform-origin: 50% 100%;
   background: linear-gradient(to top, var(--border-strong), transparent);
 }
-.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::after {
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::after {
   bottom: calc(-1 * var(--tail));
   transform-origin: 50% 0;
   background: linear-gradient(to bottom, var(--border-strong), transparent);
 }
 /* 伸出条件与上游握把的显现条件一一对应：hover / 拖拽 / 键盘聚焦 */
 @media (hover: hover) and (pointer: fine) {
-  .handle[data-visibility="interactive"]:not([data-collapsed]):hover .grip::before,
-  .handle[data-visibility="interactive"]:not([data-collapsed]):hover .grip::after {
+  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]):hover .grip::before,
+  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]):hover .grip::after {
     transform: scaleY(1);
   }
 }
-.handle[data-visibility="interactive"][data-active] .grip::before,
-.handle[data-visibility="interactive"][data-active] .grip::after,
-.handle[data-visibility="interactive"]:focus-visible:not([data-collapsed]) .grip::before,
-.handle[data-visibility="interactive"]:focus-visible:not([data-collapsed]) .grip::after {
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"])[data-active] .grip::before,
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"])[data-active] .grip::after,
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):focus-visible:not([data-collapsed]) .grip::before,
+.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):focus-visible:not([data-collapsed]) .grip::after {
   transform: scaleY(1);
 }
 /* 上游的减少动态规则只覆盖 .handle / .grip / .restore，伪元素自带的 transition 需单独关闭。
    选择器必须与上面短线的基础规则完全一致：特异性低了会被基础规则的 transition 压住，写了等于没关 */
 @media (prefers-reduced-motion: reduce) {
-  .handle[data-visibility="interactive"]:not([data-collapsed]) .grip::before,
-  .handle[data-visibility="interactive"]:not([data-collapsed]) .grip::after {
+  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::before,
+  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::after {
     transition: none;
   }
 }
@@ -150,8 +159,8 @@
   pointer-events: none;
 }
 
-/* 抓手左右扩展命中区：默认维持上游对称 6px（总宽 13px），消费方贴近滚动条时可经变量向另一侧偏置。
-   特意限定 :not([data-collapsed])，不覆盖收起态（上游 .handle[data-collapsed]::before 仍完整保留） */
+/* 抓手左右扩展命中区：默认维持上游对称 6px（总宽 13px）；两个变量由分栏组经 handleHitArea 属性写在自己的根节点上，
+   贴近滚动条的消费方据此向另一侧偏置。特意限定 :not([data-collapsed])，不覆盖收起态（上游 .handle[data-collapsed]::before 仍完整保留） */
 .handle:not([data-collapsed])::before {
   inset: 0 calc(-1 * var(--handle-hit-after, 6px)) 0 calc(-1 * var(--handle-hit-before, 6px));
 }

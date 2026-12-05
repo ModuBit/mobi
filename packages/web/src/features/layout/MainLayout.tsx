@@ -41,18 +41,18 @@ const { useToken } = antTheme
 const CONTENT_MIN_WIDTH = 360
 
 /**
- * 分栏宿主：作为主区域的 flex 子项铺满，分栏根节点（自带 width / height 100%）在其内展开。
- * 抓手命中区向内容区一侧偏置：侧栏会话列表的 overlay 滚动条滑块贴在侧栏右缘内侧（约 8px 宽），
- * 若沿用对称 6px 抓手会盖住滑块并拦截滚轮；左侧收窄到 1px 放行滚动条，右侧延展到 10px
- * 维持 12px 抓取宽度
+ * 侧栏分隔线的抓手命中区：向内容区一侧偏置。侧栏会话列表的 overlay 滚动条滑块贴在侧栏右缘内侧（约 8px 宽），
+ * 若沿用对称 6px 抓手会盖住滑块并拦截滚轮；左侧收窄到 1px 放行滚动条，右侧延展到 10px 维持 12px 抓取宽度。
+ * 经分栏组自己的 handleHitArea 属性声明（而不是设在祖先上）：偏置只属于侧栏这一组，嵌套在内容区的分栏各用各的默认值
  */
+const SIDEBAR_HANDLE_HIT_AREA = { before: 1, after: 10 }
+
+/** 分栏宿主：作为主区域的 flex 子项铺满，分栏根节点（自带 width / height 100%）在其内展开 */
 const PanelsHost = styled.div`
     flex: 1;
     min-width: 0;
     min-height: 0;
     display: flex;
-    --handle-hit-before: 1px;
-    --handle-hit-after: 10px;
 `
 
 /**
@@ -114,6 +114,7 @@ function SidebarSplit({ hidden, sidebar, content }: { hidden: boolean; sidebar: 
                 label={t('common.mainSplit')}
                 restoreTab={false}
                 dividerVisibility="interactive"
+                handleHitArea={SIDEBAR_HANDLE_HIT_AREA}
                 onPreviewCollapseChange={(collapsed) => setPreviewCollapsed(collapsed[0] === true)}
                 onCollapsedChange={(collapsed) => useUiStore.getState().setSidebarExpanded(!collapsed[0])}
                 // 只有用户显式调宽落定才写目标宽度；收起、恢复、窗口缩放都不经过这里

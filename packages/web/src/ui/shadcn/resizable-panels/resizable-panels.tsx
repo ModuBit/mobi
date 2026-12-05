@@ -17,7 +17,8 @@
 // uiarc resizable-panels（registry 快照，tracked）。完整账本见 packages/web/registry.json，摘要：
 // ① Apache 版权头  ② motion-tokens 单源接线  ③ 命令式句柄（collapse / restore）
 // ④ 实时回调（onPreviewCollapseChange / onCollapsedChange / onResizeCommit）与自定义 onReset
-// ⑤ restoreTab 开关、dividerVisibility="interactive"、面板级 hidden（连带隐藏相邻分隔线并移出无障碍树）
+// ⑤ restoreTab 开关、dividerVisibility="interactive" / "subtle" 两档握把短线分隔线、分栏组属性 handleHitArea（命中区偏置归各组根节点）、
+//    面板级 hidden（连带隐藏相邻分隔线并移出无障碍树）
 // ⑥ anchor 覆写与动画期锁宽裁剪（--panel-lock-width）；移除对 container-type/cqw 的依赖
 // ⑦ pinWidth CSS 钉宽（静止由 CSS 恒定目标宽，让位不覆盖目标宽；恢复回到目标宽；aria 读数以屏幕为准）
 // ⑧ 交互收尾鲁棒性：捕获失败/丢失按取消收尾、glide 与卸载统一停在途弹簧、新交互接管让位旧锁宽、onReset 预留邻居下限并上报意图宽
@@ -92,15 +93,27 @@ export interface ResizablePanelsProps {
   onReset?: () => (number | null)[] | void;
   /** 收起后是否展示恢复小标签并开启左缘点击/键盘恢复，默认 true 保留上游行为 */
   restoreTab?: boolean;
-  /** 展开态分隔线可见策略："always" 恒显 1px 线（上游默认）；"interactive" 平时透明、仅 hover/拖拽/聚焦显现 */
-  dividerVisibility?: "always" | "interactive";
+  /**
+   * 展开态分隔线可见策略："always" 恒显 1px 线、悬停整条高亮（上游默认）；"interactive" 平时透明、仅 hover/拖拽/聚焦显现握把与短线；
+   * "subtle" 平时恒显 1px 细线，交互态同 interactive——只出握把与短线、线本体不变色（两栏自身没有分界、需要一条常驻细线时用）
+   */
+  dividerVisibility?: DividerVisibility;
+  /**
+   * 分隔线抓手的左右命中宽度（px），默认各 6。写到分栏组自己的根节点上、只作用于本组——
+   * 嵌套在面板里的其他分栏各用各的值，不会被外层的偏置带走
+   */
+  handleHitArea?: { before: number; after: number };
   className?: string;
 }
 
 type Mode = "open" | "before" | "after";
+/** 展开态分隔线可见策略，取值语义见 ResizablePanelsProps.dividerVisibility */
+type DividerVisibility = "always" | "interactive" | "subtle";
 type Drag = { handle: number; pointer: number; startX: number; a0: number; b0: number; pair: number; lo: number; hi: number; mode: Mode; startMode: Mode; moved: boolean; catching: boolean; samples: [number, number][] };
 
 const DEFAULT_MIN = 80;
+/** 分隔线抓手的默认命中宽度：左右各 6px（与上游 13px 居中抓手一致） */
+const DEFAULT_HIT_AREA = { before: 6, after: 6 };
 /** How far in px a pane can be pulled past a limit before it stops giving. */
 const STRETCH = 44;
 /** Keyboard steps in px; Shift takes the larger one. */
@@ -145,6 +158,7 @@ export function ResizablePanels({
   onReset,
   restoreTab = true,
   dividerVisibility = "always",
+  handleHitArea = DEFAULT_HIT_AREA,
   className,
 }: ResizablePanelsProps) {
   const configs = Children.toArray(children).filter((child): child is ReactElement<ResizablePanelProps> => isValidElement(child)).map(child => child.props);
@@ -605,7 +619,9 @@ export function ResizablePanels({
     if (shouldReportResize(handle, a, size, raw, pair, lo, hi)) reportResize(targets);
   }
 
-  return <div ref={groupRef} className={[styles.group, className].filter(Boolean).join(" ")} role="group" aria-label={label} data-resizing={resizing !== null || undefined}>
+  // 命中区偏置写在本组根节点上：每组恒带自己的值，嵌套分栏不继承外层
+  const hitAreaStyle = { "--handle-hit-before": `${handleHitArea.before}px`, "--handle-hit-after": `${handleHitArea.after}px` } as CSSProperties;
+  return <div ref={groupRef} className={[styles.group, className].filter(Boolean).join(" ")} style={hitAreaStyle} role="group" aria-label={label} data-resizing={resizing !== null || undefined}>
     {configs.map((config, index) => <Fragment key={config.id}>
       {index > 0 && <Handle before={configs[index - 1]!} after={config} share={shares[index - 1]!} available={available} limits={available ? limits(index - 1, shares[index - 1]! / 100 * available, shares[index]! / 100 * available) : null}
         mode={collapsed[index - 1] ? "before" : collapsed[index] ? "after" : "open"} active={resizing === index - 1} reduced={reduced} restoreTab={restoreTab} dividerVisibility={dividerVisibility} hidden={handleHidden(index - 1)}
@@ -639,7 +655,7 @@ function Pane({ config, size, fade, collapsed, free, lockedWidth, pin, anchor, e
 
 type HandleProps = {
   before: ResizablePanelProps; after: ResizablePanelProps; share: number; available: number; limits: { lo: number; hi: number } | null; mode: Mode; active: boolean; reduced: boolean;
-  restoreTab: boolean; dividerVisibility: "always" | "interactive"; hidden: boolean;
+  restoreTab: boolean; dividerVisibility: DividerVisibility; hidden: boolean;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void; onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void; onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void; onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => void; onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void; onDoubleClick: () => void;
 };

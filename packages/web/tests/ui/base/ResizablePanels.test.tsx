@@ -39,6 +39,136 @@ vi.mock('motion/react', async (importOriginal) => {
 
 const observer = stubResizableObserver()
 
+/** 样式表拆成的规则：选择器列表、声明块、所在 @media 条件（顶层为空串），以及在「上游 + 本地覆盖」里的源码顺序 */
+type Rule = { selectors: string[]; declarations: string; media: string; order: number }
+
+/** 按顶层逗号拆选择器列表——:is(...) / :not(...) 参数里的逗号不是分隔符 */
+function splitSelectors(prelude: string): string[] {
+    const selectors: string[] = []
+    let depth = 0
+    let current = ''
+    for (const char of prelude) {
+        if (char === '(') depth += 1
+        if (char === ')') depth -= 1
+        if (char === ',' && depth === 0) {
+            selectors.push(current.trim())
+            current = ''
+        } else {
+            current += char
+        }
+    }
+    if (current.trim()) selectors.push(current.trim())
+    return selectors
+}
+
+/** 把 css 片段拆成规则：去注释后逐字符数花括号——每条规则带选择器列表、声明块，以及所在的 @media 条件（顶层为空串） */
+function rulesOf(source: string, orderOffset = 0): Rule[] {
+    const rules: Rule[] = []
+    /** 尚未闭合的花括号各自的前导（选择器，或 @media 条件） */
+    const open: string[] = []
+    let buffer = ''
+    for (const char of source.replace(/\/\*[\s\S]*?\*\//g, '')) {
+        if (char === '{') {
+            open.push(buffer.trim())
+            buffer = ''
+        } else if (char === '}') {
+            const prelude = open.pop() ?? ''
+            if (prelude && !prelude.startsWith('@')) {
+                rules.push({
+                    selectors: splitSelectors(prelude),
+                    declarations: buffer.trim(),
+                    media: open[0] ?? '',
+                    order: orderOffset + rules.length,
+                })
+            }
+            buffer = ''
+        } else {
+            buffer += char
+        }
+    }
+    return rules
+}
+
+/** 组件样式表：上游原样区 + 本地覆盖区的规则（顺序编号贯穿两区，层叠裁决的「后声明者胜」靠它） */
+function readStylesheet(): { all: Rule[]; localMods: Rule[] } {
+    const css = readFileSync(
+        join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
+        'utf8',
+    )
+    const localStart = css.lastIndexOf('================= 本地覆盖（localMods）')
+    const upstream = rulesOf(css.slice(0, localStart))
+    const localMods = rulesOf(css.slice(localStart), upstream.length)
+    return { all: [...upstream, ...localMods], localMods }
+}
+
+/** 命中谓词的规则里，某属性的声明值列表（同一声明块内多次声明按出现顺序） */
+const declared = (rules: Rule[], matches: (rule: Rule) => boolean, property: string) =>
+    rules
+        .filter(matches)
+        .flatMap((rule) =>
+            [...rule.declarations.matchAll(new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([^;]+)`, 'g'))].map((match) => match[1].trim()),
+        )
+
+/** 只选中这一个选择器的顶层规则 */
+const only = (selector: string) => (rule: Rule) => rule.media === '' && rule.selectors.length === 1 && rule.selectors[0] === selector
+
+/** 分隔线在某一瞬间的样子：类、属性，以及是否处于 hover / 键盘聚焦 */
+type ElementState = { classes: string[]; attrs: Record<string, string | undefined>; hover?: boolean; focusVisible?: boolean }
+
+/** 选择器的特异性（按 class 计数——本样式表没有 id 与标签选择器；:is / :not 取参数里最高的） */
+function specificityOf(selector: string): number {
+    return [...selector.matchAll(/\.[\w-]+|\[[^\]]+\]|:(?:is|not)\(([^)]*)\)|:[\w-]+/g)].reduce((sum, match) => {
+        const inner = match[1]
+        return sum + (inner === undefined ? 1 : Math.max(...inner.split(',').map((arg) => specificityOf(arg.trim()))))
+    }, 0)
+}
+
+/**
+ * 把「只由简单选择器组成」的选择器（.类 / [属性] / [属性="值"] / :is(...) / :not(...) / :hover / :focus-visible）
+ * 匹配到元素上。带后代组合器、伪元素等不认识的写法一律不匹配——它们作用的不是分隔线本体
+ */
+function matchesCompound(selector: string, element: ElementState): boolean {
+    let rest = selector
+    while (rest) {
+        let part: RegExpExecArray | null
+        if ((part = /^\.([\w-]+)/.exec(rest))) {
+            if (!element.classes.includes(part[1])) return false
+        } else if ((part = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest))) {
+            const actual = element.attrs[part[1]]
+            if (part[2] === undefined ? actual === undefined : actual !== part[2]) return false
+        } else if ((part = /^:(hover|focus-visible)/.exec(rest))) {
+            if (!element[part[1] === 'hover' ? 'hover' : 'focusVisible']) return false
+        } else if ((part = /^:is\(([^)]*)\)/.exec(rest))) {
+            if (!part[1].split(',').some((arg) => matchesCompound(arg.trim(), element))) return false
+        } else if ((part = /^:not\(([^)]*)\)/.exec(rest))) {
+            if (matchesCompound(part[1].trim(), element)) return false
+        } else {
+            return false
+        }
+        rest = rest.slice(part[0].length)
+    }
+    return true
+}
+
+/**
+ * 层叠裁决某属性最终生效的声明值：规则按源码顺序参与，「特异性高者胜、同特异性后声明者胜」。
+ * 只模拟悬停能力这一个媒体条件（涉及分隔线本体的 @media 只有它）
+ */
+function cascade(rules: Rule[], element: ElementState, property: string, { hoverCapable = true } = {}): string | null {
+    let winner: { specificity: number; value: string } | null = null
+    for (const rule of rules) {
+        if (rule.media.includes('(hover: hover)') && !hoverCapable) continue
+        const values = declared([rule], () => true, property)
+        if (!values.length) continue
+        for (const selector of rule.selectors) {
+            if (!matchesCompound(selector, element)) continue
+            const specificity = specificityOf(selector)
+            if (!winner || specificity >= winner.specificity) winner = { specificity, value: values[values.length - 1] }
+        }
+    }
+    return winner?.value ?? null
+}
+
 type PanelAProps = { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number; className?: string; hidden?: boolean }
 
 function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: PanelAProps = {}) {
@@ -481,68 +611,88 @@ describe('ResizablePanels', () => {
         expect(panelA).toHaveAttribute('data-collapsed', 'true')
     })
 
-    it('抓手左右命中区支持消费方经 CSS 变量偏置（默认维持上游对称 6px）', () => {
-        // 紧贴滚动条的场景（如桌面主侧栏）需要把抓手向另一侧偏置以免遮挡滑块与滚轮；
-        // 默认缺省仍回落 6px，保持与 uiarc 官方 13px 居中抓手一致
-        const css = readFileSync(
-            join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
-            'utf8',
+    it('抓手命中区偏置是分栏组自己的属性：写到各组根节点的 CSS 变量上（默认左右各 6px），嵌套的分栏互不继承', () => {
+        // 侧栏把命中区向内容区偏置（1px / 10px）以放行滚动条滑块。偏置若设在祖先上会沿 DOM 继承，嵌套在内容区的
+        // 分栏会被一起带走——所以由每组自己声明；样式表里的变量兜底仍是上游对称的 6px
+        const { container } = render(
+            <ResizablePanels label="外层" handleHitArea={{ before: 1, after: 10 }}>
+                <ResizablePanel id="outer-a" label="外甲" defaultSize={400} minSize={200}>
+                    <ResizablePanels label="内层">
+                        <ResizablePanel id="inner-a" label="内甲" defaultSize={200} minSize={80}>
+                            <div>内甲</div>
+                        </ResizablePanel>
+                        <ResizablePanel id="inner-b" label="内乙" defaultSize={200} minSize={80}>
+                            <div>内乙</div>
+                        </ResizablePanel>
+                    </ResizablePanels>
+                </ResizablePanel>
+                <ResizablePanel id="outer-b" label="外乙" defaultSize={600} minSize={360}>
+                    <div>外乙</div>
+                </ResizablePanel>
+            </ResizablePanels>,
         )
-        const localMods = css.slice(css.lastIndexOf('本地覆盖（localMods）'))
-        expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-before,\s*6px[^}]*\}/)
-        expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-after,\s*6px[^}]*\}/)
+        const hitArea = (root: HTMLElement) => [
+            root.style.getPropertyValue('--handle-hit-before'),
+            root.style.getPropertyValue('--handle-hit-after'),
+        ]
+        expect(hitArea(container.firstElementChild as HTMLElement)).toEqual(['1px', '10px'])
+        expect(hitArea(screen.getByRole('group', { name: '内层' }))).toEqual(['6px', '6px'])
+
+        // 样式表兜底：分隔线抓手的命中区读这两个变量，缺省回落上游对称 6px
+        const { localMods } = readStylesheet()
+        expect(declared(localMods, (rule) => rule.selectors.includes('.handle:not([data-collapsed])::before'), 'inset')).toEqual([
+            '0 calc(-1 * var(--handle-hit-after, 6px)) 0 calc(-1 * var(--handle-hit-before, 6px))',
+        ])
     })
 
-    it('交互显现分隔线：交互态不画整条高亮线，可拖拽指示收在握把两端的渐隐短线上', () => {
-        // 悬停时整条高亮竖线过重（2026-12-05 用户反馈）：改为握把两端各一段渐隐短线。相邻面板（内容区取景框）
-        // 自身的描边保持不动，所以分隔线在 hover / 拖拽 / 键盘聚焦下都必须保持透明；短线的显现条件与上游握把一一对应
-        const css = readFileSync(
-            join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
-            'utf8',
+    it('分隔线本体在各档位 × 各状态下的层叠结果：恒显档保留上游的悬停 / 拖拽高亮，另两档交互时都不给线本体着色', () => {
+        // 「规则存在」测不出层叠失效：压制订规则的特异性一低，上游的悬停 / 拖拽高亮就会漏出来。所以这里按
+        // 「特异性高者胜、同特异性后声明者胜」把上游 + 本地覆盖的规则真裁一遍，断言最终生效的 background
+        const { all } = readStylesheet()
+        /** 展开态的分隔线；attrs 追加 data-active / data-collapsed 等状态属性 */
+        const handle = (
+            visibility: string,
+            attrs: Record<string, string> = {},
+            state: Partial<Pick<ElementState, 'hover' | 'focusVisible'>> = {},
+        ): ElementState => ({ classes: ['handle'], attrs: { 'data-visibility': visibility, ...attrs }, ...state })
+        const states: [string, (visibility: string) => ElementState][] = [
+            ['静止', (visibility) => handle(visibility)],
+            ['悬停', (visibility) => handle(visibility, {}, { hover: true })],
+            ['拖拽', (visibility) => handle(visibility, { 'data-active': 'true' })],
+            ['拖拽且悬停', (visibility) => handle(visibility, { 'data-active': 'true' }, { hover: true })],
+            ['键盘聚焦', (visibility) => handle(visibility, {}, { focusVisible: true })],
+        ]
+        const expectations: [string, string[]][] = [
+            ['always', ['var(--border)', 'var(--border-strong)', 'var(--border-strong)', 'var(--border-strong)', 'var(--border)']],
+            // 交互显现：两栏之间另有描边分界，分隔线任何状态下都不画（否则叠成 2px）
+            ['interactive', ['transparent', 'transparent', 'transparent', 'transparent', 'transparent']],
+            // 细线档：两栏自身没有分界，靠这条常驻细线分开——交互态的指示全在握把与短线上，线本体不变色
+            ['subtle', ['var(--border)', 'var(--border)', 'var(--border)', 'var(--border)', 'var(--border)']],
+        ]
+        expectations.forEach(([visibility, expected]) =>
+            states.forEach(([state, make], index) =>
+                expect(cascade(all, make(visibility), 'background'), `${visibility} · ${state}`).toBe(expected[index]),
+            ),
         )
-        const localMods = css.slice(css.lastIndexOf('本地覆盖（localMods）'))
-        type Rule = { selectors: string[]; declarations: string; media: string }
-        /** 把 css 片段拆成规则：去注释后逐字符数花括号——每条规则带选择器列表、声明块，以及所在的 @media 条件（顶层为空串） */
-        const rulesOf = (source: string): Rule[] => {
-            const rules: Rule[] = []
-            /** 尚未闭合的花括号各自的前导（选择器，或 @media 条件） */
-            const open: string[] = []
-            let buffer = ''
-            for (const char of source.replace(/\/\*[\s\S]*?\*\//g, '')) {
-                if (char === '{') {
-                    open.push(buffer.trim())
-                    buffer = ''
-                } else if (char === '}') {
-                    const prelude = open.pop() ?? ''
-                    if (prelude && !prelude.startsWith('@')) {
-                        rules.push({
-                            selectors: prelude.split(',').map((selector) => selector.trim()),
-                            declarations: buffer.trim(),
-                            media: open[0] ?? '',
-                        })
-                    }
-                    buffer = ''
-                } else {
-                    buffer += char
-                }
-            }
-            return rules
-        }
-        /** 命中谓词的规则里，某属性的声明值列表 */
-        const declared = (rules: Rule[], matches: (rule: Rule) => boolean, property: string) =>
-            rules
-                .filter(matches)
-                .flatMap((rule) => [...rule.declarations.matchAll(new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([^;]+)`, 'g'))].map((match) => match[1].trim()))
-        /** 只选中这一个选择器的顶层规则 */
-        const only = (selector: string) => (rule: Rule) => rule.media === '' && rule.selectors.length === 1 && rule.selectors[0] === selector
-        const rules = rulesOf(localMods)
-        const interactive = '.handle[data-visibility="interactive"]'
-        const expanded = `${interactive}:not([data-collapsed])`
 
-        // 展开态分隔线恒透明：静止透明，hover / 拖拽 / 键盘聚焦都不再给它着色（带后代组合器的规则作用在握把上，不算）
-        const ofHandleItself = (selector: string) => selector.startsWith(interactive) && !selector.includes(' ')
-        expect(declared(rules, only(expanded), 'background')).toEqual(['transparent'])
-        expect(declared(rules, (rule) => rule.selectors.some((selector) => ofHandleItself(selector) && selector !== expanded), 'background')).toEqual([])
+        // 收起态不画线（三档相同）；触屏没有悬停态，恒显档保持静止色
+        for (const visibility of ['always', 'interactive', 'subtle']) {
+            expect(cascade(all, handle(visibility, { 'data-collapsed': 'after' }), 'background'), `${visibility} · 收起态`).toBe('transparent')
+        }
+        expect(cascade(all, handle('always', {}, { hover: true }), 'background', { hoverCapable: false })).toBe('var(--border)')
+    })
+
+    it('握把短线的规则同时覆盖交互显现与细线两档：静止收起，hover / 拖拽 / 键盘聚焦从握把两端伸出，减少动态无过渡', () => {
+        // 悬停时整条高亮竖线过重（2026-12-05 用户反馈）：不画整条高亮线的两档（interactive / subtle），可拖拽指示
+        // 都收在握把两端的渐隐短线上；短线的显现条件与上游握把一一对应
+        const { localMods: rules } = readStylesheet()
+        /** 带短线的两档：握把 / 短线规则以 :is(...) 并列写出两档，不含恒显档（恒显档保持上游：整条高亮 + 握把） */
+        const tailModes = (suffix: string) => `.handle:is([data-visibility="interactive"], [data-visibility="subtle"])${suffix}`
+        const expanded = tailModes(':not([data-collapsed])')
+        const gripRules = rules.filter((rule) => rule.selectors.some((selector) => selector.includes('.grip::')))
+        expect(new Set(gripRules.flatMap((rule) => rule.selectors.map((selector) => /^\.handle(:is\([^)]*\))/.exec(selector)?.[1])))).toEqual(
+            new Set([':is([data-visibility="interactive"], [data-visibility="subtle"])']),
+        )
 
         // 短线挂在握把两端：静止收起为 0，时长缓动同握把；握把显现的三态同步伸出到全长
         for (const pseudo of ['::before', '::after']) {
@@ -551,10 +701,14 @@ describe('ResizablePanels', () => {
             expect(declared(rules, isTail, 'transition'), pseudo).toEqual(['transform var(--duration-spring) var(--ease-spring)'])
             for (const state of [':hover', '[data-active]', ':focus-visible']) {
                 const extendsTail = (rule: Rule) =>
-                    rule.selectors.some((selector) => selector.includes(interactive) && selector.includes(`.grip${pseudo}`) && selector.includes(state))
+                    rule.selectors.some(
+                        (selector) => selector.startsWith(tailModes('')) && selector.includes(`.grip${pseudo}`) && selector.includes(state),
+                    )
                 expect(declared(rules, extendsTail, 'transform'), `${pseudo} ${state}`).toEqual(['scaleY(1)'])
                 // 悬停态只在支持悬停的指针环境下伸出（触屏不留悬停残影），与上游握把过同一道闸
-                if (state === ':hover') expect(rules.filter(extendsTail).map((rule) => rule.media)).toEqual(['@media (hover: hover) and (pointer: fine)'])
+                if (state === ':hover') {
+                    expect(rules.filter(extendsTail).map((rule) => rule.media)).toEqual(['@media (hover: hover) and (pointer: fine)'])
+                }
             }
         }
         // 渐隐方向：握把上方一段向上淡出、下方一段向下淡出

@@ -156,6 +156,22 @@ afterEach(() => {
 })
 
 describe('MainLayout 侧边栏分栏（桌面端）', () => {
+    it('侧栏分隔线的抓手命中区经分栏组属性向内容区偏置（1px / 10px），偏置只落在侧栏这一组的根节点上', async () => {
+        // 侧栏会话列表的 overlay 滚动条滑块贴在右缘内侧：分隔线左侧收窄到 1px 放行滑块与滚轮，右侧延展到 10px 维持抓取宽度。
+        // 偏置必须是这一组自己的——设在祖先上会沿 DOM 继承，把嵌套在内容区的分栏一起带走
+        await mountWorkspace()
+        const group = sidebarPane().parentElement as HTMLElement
+        expect(group.style.getPropertyValue('--handle-hit-before')).toBe('1px')
+        expect(group.style.getPropertyValue('--handle-hit-after')).toBe('10px')
+
+        /** jsdom 里已注入的样式文本（emotion 文本节点与 insertRule 两种落法都收） */
+        const injectedCss = () =>
+            [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules].map((rule) => rule.cssText)).join('\n') +
+            [...document.querySelectorAll('style')].map((node) => node.textContent).join('\n')
+        expect(injectedCss()).not.toContain('--handle-hit-before')
+        expect(injectedCss()).not.toContain('--handle-hit-after')
+    })
+
     it('侧边栏面板静止时钉在目标宽度，内容区带取景框', async () => {
         await mountWorkspace()
         expect(screen.getByTestId('app-sidebar')).toBeTruthy()
