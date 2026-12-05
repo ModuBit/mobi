@@ -19,3 +19,11 @@ metadata:
 - **特异性能被 E2E 抓、单测抓不到**：上游 reduced-motion 规则不含伪元素，本地补的关闭规则若选择器比短线基础规则少一个 `:not(...)`，`transition: none` 被压住、写了等于没关——单测当时只断言「规则存在」放行了它。契约测试改为「关闭规则的选择器列表 === 基础规则的选择器列表」；测试里解析 CSS 要带 `@media` 条件（逐字符数花括号；`{` 处压栈后必须清缓冲，否则 `@media` 条件会拼到内层规则的前导上、被当成 `@` 规则丢掉）。
 - **证明「落地 = 原型」**：方案对比阶段用注入样式渲染的选项图，与实现后探针截图 `cmp` 逐字节一致（浅 / 深两档）——比目检强，也顺带证明静止态未变。
 - **`finally` 里 `process.exit` 吞异常**：脚本 `catch` 把 `error.stack` 记进报告，退出码 `failed.length || report.error ? 1 : 0`；否则中途抛错也是 0 退出。
+
+## 第三档 `dividerVisibility="subtle"`（2026-12-05 SplitLayout 迁移票 01）
+
+常驻 1px 细线（`--border`）+ 交互态同 interactive。侧栏不是它的消费方（旁边另有取景框描边，会叠成 2px）——组件级验证用「备份 MainLayout → 把 `dividerVisibility` 临时切 `"subtle"` → 跑探针 → `cp` 还原 → `cmp`」。脚本 `.scratch/split-layout-migration/e2e/01/subtle.mjs`（22 项，双主题）。
+
+- **线本体不变色的判据**：各态 `getComputedStyle(handle).backgroundColor === --border 计算值`，外加像素——页内放一块 `background: var(--border)` 的色块截图取像素当色板，分隔线那一列在 `|dy| ≥ 96`（避开握把 16px + 短线 48px）各态恒等于色板；相邻两列（侧栏底色 / 取景框描边）跨态不变。
+- **拖拽态按住中的宽度可能是半像素**：只有分隔线左缘 × 2 为整数（落在设备像素网格）才比像素，否则如实标注跳过（实测 +30 时恰为整数）。
+- **真实浏览器变异对照**：把细线规则的 `:not([data-collapsed])` 去掉（特异性 (0,3,0) → (0,2,0)）→ 12 项红：悬停 / 拖拽漏出上游 `--border-strong` 高亮，且收起态多画一条线（同特异性后声明压过上游 `.handle[data-collapsed]`）；键盘聚焦项不红（上游聚焦规则只动握把）。单测的层叠裁决器结论与之一致。

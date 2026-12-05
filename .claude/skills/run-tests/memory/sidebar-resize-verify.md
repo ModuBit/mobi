@@ -20,8 +20,12 @@ metadata:
 ## 三个回归探针（2026-12-04 票 03 实踩并修复）
 
 1. **Tooltip 穿透分隔线**：悬停侧栏超长标题行等 tooltip 弹出（`[role="tooltip"]` 落在 `x=240..480`），断言气泡本体与 `[data-radix-popper-content-wrapper]` 的 `pointerEvents === 'none'`；在该 y 高度扫 `elementFromPoint(sr + dx, y)`（`dx ∈ [-1, 0.5, 5, 10]`）全命中 `[role="separator"]`，并直接按住向右拖宽，断言 `window.getSelection().toString().length === 0`。
-2. **偏置抓手 × 侧栏 overlay 滚动条**：1440×600 短视口下点「展开显示」让会话列表溢出；在列表区 y 扫 `dx ∈ [-8, -5, -3, -2, -1, 0.5, 5, 10, 11, 13]`——应仅 `[-1, 10]` 命中分隔线，`x-2..x-8` 放行滚动条；在 `sr - 3` 派发 `mouseWheel(deltaY: 160)` 断言 `scrollTop > 0`；分别从 `sr - 0.5` 与 `sr + 10` 起拖均能正常调宽，且 `localStorage['mobi-ui'].state.sidebarWidth` 为整数（`clampSidebarWidth` 取整）。
+2. **偏置抓手 × 侧栏 overlay 滚动条**：1440×600 短视口下造列表溢出——**工作区分组默认折叠**（`WorkspaceGroup` 只自动展开含活跃会话的分组；「置顶」「最近」同理），折叠区内的高度为 0 + `overflow: hidden`，`getBoundingClientRect` 仍给出坐标但 `elementFromPoint` 命中祖先，受信点击必然落空——**点击前先核对 `elementFromPoint(中心) === 目标 || 目标.contains(命中元素)`**。三步前置：① 受信点击分组标题（`#app-sidebar button[aria-expanded="false"]` 按工作区名筛，别拿第一个——「置顶」「最近」也带 aria-expanded）；② 「展开显示」每次只多露 5 条，循环点到没有为止，列表变长后先把滚动容器 `scrollTop = scrollHeight`（否则链接被裁在滚动区外）；③ 滚动容器 = `#app-sidebar` 内 `overflowY: auto` 且 `scrollHeight > clientHeight` 的元素。然后在列表区 y 扫 `dx ∈ [-8, -5, -3, -2, -1, 0.5, 5, 10, 11, 13]`——应仅 `[-1, 10]` 命中分隔线，`x-2..x-8` 落在会话列表上；在 `sr - 3` 派发 `mouseWheel(deltaY: 160)` 断言 `scrollTop > 0`；分别从 `sr - 0.5` 与 `sr + 10` 起拖均能正常调宽，且 `localStorage['mobi-ui'].state.sidebarWidth` 为整数（`clampSidebarWidth` 取整）。负对照：`HANDLE.parentElement.style.setProperty('--handle-hit-before', '6px')` 后扫描与滚轮应失效。现成脚本 `.scratch/split-layout-migration/e2e/01/hit.mjs`（9 项断言）+ `seed-hit.ts`（24 条会话）。
 3. **WCO 38px 顶栏模拟下 fixed 划词浮层**：在承载 `Layout` 的外层 `100dvh` flex-column 容器首位插入 `height: 38px; flex: none` 占位条后，**必须重新测量目标段落文字坐标**（不要假设 y 恒 +38——此前点「添加到对话」会改变 composer 高度引发重排），再用受信划词断言 `[data-testid="quote-selection-popover"]` 与 `[data-quote-layer="comment"]` 均为 `position: fixed` 且 `gapAboveSel` 与普通模式误差 `0px`。
+
+## tooltip 穿透分隔线（独立脚本）
+
+`.scratch/split-layout-migration/e2e/01/tooltip.mjs` + `seed-tooltip.ts`（一条游离的长标题会话，进「最近」分组——该组无活跃会话时同样默认折叠，先点标题展开）。CDP 受信悬停标题行即可弹 AppTooltip（无需合成 PointerEvent）。气泡贴分隔线左缘起、向右铺 240px：盖住分隔线与右侧 10px 命中区，**左侧那 1px 不在气泡下**——断言「横跨」别写成要盖到 `sr - 1`。气泡本体与 `[data-radix-popper-content-wrapper]` 均 `pointer-events: none`；负对照给容器内联 `pointer-events: auto`，气泡下三点即被挡（命中元素是气泡内的 DIV，不一定带 `[role="tooltip"]`，判定用 `wrap.contains(el)`）。
 
 ## code-review 修复的受信复验（2026-12-04）
 
