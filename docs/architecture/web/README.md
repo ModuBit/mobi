@@ -297,6 +297,8 @@ packages/web/src/
 │   │   │                       AutoHeightHost（shadow 内容自适高）/ overlayLayer（移动浮层层号分配器）
 │   │   │                       sheetSurface（移动浮层共享壳：面 / 头部基线 / 抓手 / 图标钮——BottomSheet
 │   │   │                       与画板共用，定位与动画编排仍归各自）
+│   │   │                       CollapsibleSplitLayout（右栏可收起的双栏分栏，uiarc resizable-panels 封装）
+│   │   │                       / usePanelsCollapseSync（外部展开态 ↔ 分栏组收起态双向桥接）
 │   │   ├── display/            FileChip / FileTypeBadge / FilePathText / AppImage / sourceIcon / toolIcons
 │   │   ├── markdown/           Markdown / AutoDetectCodeBlock + 各插件（footnote/latex/mention/slashCommand/directive）
 │   │   ├── motion/             ShinyText / ScrambleText / CrossfadeText / PixelLoader / presets

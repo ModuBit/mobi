@@ -401,6 +401,53 @@ describe('ResizablePanels', () => {
         expect(onResizeCommit).not.toHaveBeenCalled()
     })
 
+    it('restore() 没有可回的宽度（挂载即收起、从未展开、未钉宽）时展开到默认份额，而不是最小宽度', async () => {
+        const { ref, panelA } = renderPair({}, { defaultCollapsed: true })
+        expect(panelA).toHaveAttribute('data-collapsed', 'true')
+
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await flushMotionFrame()
+        expect(panelA).not.toHaveAttribute('data-collapsed')
+        // 默认份额 240 : 960 = 两成，折算到两栏总宽 1200 → 240px（最小宽度是 200）
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(240, 1)
+    })
+
+    it('默认份额折算后不足最小宽度时落在最小宽度；展开过的面板重新展开回到记忆宽', async () => {
+        const { ref, panelA, rects } = renderPair({}, { defaultCollapsed: true })
+
+        // 窄组（两栏总宽 600）：默认份额只有 120px，不足最小宽度 200
+        rects.setWidths(0, 600)
+        observer.fire()
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await flushMotionFrame()
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(200, 1)
+
+        // 记忆宽优先于默认份额：展开到 340 后收起，重新展开回到 340
+        rects.setWidths(340, 860)
+        observer.fire()
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await flushMotionFrame()
+        act(() => {
+            ref.current?.restore(0, 340)
+        })
+        await flushMotionFrame()
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await flushMotionFrame()
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await flushMotionFrame()
+        expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(340, 1)
+    })
+
     it('钉宽面板：静止时声明目标宽与让位空间（其余面板下限 + 分隔线），拖拽期间不钉、落定后恢复', async () => {
         const { panelA, panelB } = renderPair({}, { pinWidth: 460 })
         expect(panelA).toHaveAttribute('data-pinned', 'true')

@@ -30,7 +30,7 @@ import PdfContentView from '@/features/files/PdfContentView'
 import MediaContentView from '@/features/files/MediaContentView'
 import FileContentViewHeader from '@/features/files/FileContentViewHeader'
 import FileTreeView from '@/features/files/FileTreeView'
-import { RatioSplitLayout } from '@/ui/base/layout/SplitLayout'
+import { CollapsibleSplitLayout } from '@/ui/base/layout/CollapsibleSplitLayout'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { useFileRenderState, type ReadyRenderState } from '@/features/files/useFileRenderState'
 import { useFileEditor, type FileEditorState } from '@/features/files/useFileEditor'
@@ -195,14 +195,16 @@ export default function FileContentView({ sessionId, tabId, filePath }: FileCont
                 onTreeOpenFile={handleTreeOpenFile}
             />
             {/* content：移动 = 满宽直渲染（树在 header Popover）；桌面 = 内容↔树可拖拽分栏
-                （ratio 内聚在 RatioSplitLayout，treeOpen 切展开态，收起仅折叠不销毁——
-                树的展开/滚动位置在开合往返间保留） */}
+                （比例由分栏内部管理、拖拽不重渲内容；treeOpen 切展开态，收起仅折叠不销毁——
+                树的展开/滚动位置在开合往返间保留。向右拖过收起线、键盘收起经 onExpandedChange 回写到 treeOpen） */}
             {isMobile ? (
                 <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>{body}</div>
             ) : (
-                <RatioSplitLayout
+                <CollapsibleSplitLayout
                     expanded={treeOpen}
                     onExpandedChange={openTree}
+                    leftLabel={t('files.fileContent')}
+                    rightLabel={t('files.fileTree')}
                     left={
                         <div style={{ height: '100%', minHeight: 0, overflow: 'auto' }}>{body}</div>
                     }

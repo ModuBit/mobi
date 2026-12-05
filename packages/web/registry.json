@@ -84,7 +84,7 @@
             "localMods": [
                 "Apache 版权头",
                 "motion-tokens import 接线（上游 ../lib/motion-tokens → @/ui/base/motion/motionTokens 单源）",
-                "命令式句柄（ref：collapse / restore），供外部按钮驱动非受控分栏",
+                "命令式句柄（ref：collapse / restore），供外部按钮驱动非受控分栏；restore 没有目标宽 / 钉宽 / 记忆宽可回时回落默认份额折算宽（挂载即收起的面板首次展开落在默认布局的位置，而不是被压在最小宽度）",
                 "实时回调（onPreviewCollapseChange / onCollapsedChange / onResizeCommit）与双击重置钩子 onReset",
                 "restoreTab 开关（false 时不渲染恢复小标签、禁用收起态点击命中并不可键盘聚焦）、dividerVisibility=\"interactive\" / \"subtle\" 两档、面板级 hidden（连带隐藏相邻分隔线并移出无障碍树，保 DOM 挂载、不计入钉宽让位保留空间）",
                 "ResizablePanel 支持 anchor 覆写与收起/展开动画期锁宽裁剪（--panel-lock-width）",
@@ -95,7 +95,7 @@
                 "分栏组属性 handleHitArea（分隔线抓手左右命中宽度 px，默认各 6）：写到本组根节点的 --handle-hit-before / --handle-hit-after 上，只作用于本组——嵌套分栏各用各的值、不继承外层偏置；css .handle::before 命中区读这两个变量（缺省回落上游对称 6px），贴近滚动条的消费方向另一侧偏置",
                 "css dividerVisibility=\"interactive\" / \"subtle\" 的可拖拽指示收在握把上：interactive 分隔线展开态恒透明（两栏之间另有描边分界）；subtle 常驻 1px 细线（--border，两栏自身没有分界时用）且交互态线本体不变色。两档握把两端各一段渐隐短线（.grip::before / ::after，长度 --grip-tail 默认 48px、设 0 即只留握把），随握把显现并从两端伸出（时长缓动同握把 transform，hover / 拖拽 / 键盘聚焦三态同步，reduced-motion 无过渡）；always 档保持上游（悬停整条高亮 + 握把、无短线）"
             ],
-            "note": "桌面端主布局侧边栏与内容区分栏底座（MainLayout 消费；移动端/设置接管由面板级 hidden 隐藏侧栏与分隔线，保 AppSidebar 零卸载）。SplitLayout（文件/审查/工作区分屏）保持独立不替换"
+            "note": "桌面端主布局侧边栏与内容区分栏底座（MainLayout 消费；移动端/设置接管由面板级 hidden 隐藏侧栏与分隔线，保 AppSidebar 零卸载）。文件视图的编辑器 ↔ 文件树经 ui/base/layout 的 CollapsibleSplitLayout 消费（右栏可收起、restoreTab=false，展开态经 usePanelsCollapseSync 与消费方双向同步）。SplitLayout 仅剩会话页与审查/工作区分屏，逐票迁移后删除"
         }
     ]
 }

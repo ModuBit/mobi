@@ -515,6 +515,44 @@ describe('FileContentView', () => {
         expect(holder).toHaveAttribute('aria-hidden', 'false')
     })
 
+    it('桌面：分隔线可键盘操作——Enter 收起文件树（树不卸载、aria-hidden），按钮重开', async () => {
+        mobile = false
+        useWorkspaceStore.setState((s) => ({
+            sessions: new Map(s.sessions).set('s1', {
+                expanded: true,
+                splitRatio: 0.5,
+                chatHidden: false,
+                tabs: [{ id: 't1', mode: 'tree' }],
+                activeTabId: 't1',
+            }),
+        }))
+        setMock({ mime: 'text/typescript', size: 100, etag: '11-1' }, null)
+
+        renderWithProviders(<FileContentView sessionId="s1" tabId="t1" filePath="a/b/c.ts" />)
+        const btn = screen.getByRole('button', { name: 'files.openFromTree' })
+        fireEvent.click(btn)
+        const holder = screen.getByTestId('file-tree-holder')
+        const otherNode = await screen.findByText('other.ts')
+
+        // 分隔线以左栏名称（文件内容）进入无障碍树
+        const divider = screen.getByRole('separator', { name: 'files.fileContent' })
+        fireEvent.keyDown(divider, { key: 'Enter' })
+        // 收起：树容器与树节点都是原节点（不卸载），只对无障碍隐藏；按钮状态同步
+        expect(holder).toHaveAttribute('aria-hidden', 'true')
+        expect(screen.getByTestId('file-tree-holder')).toBe(holder)
+        expect(screen.getByText('other.ts')).toBe(otherNode)
+        expect(btn).toHaveAttribute('aria-expanded', 'false')
+        // 收起态分隔线不可聚焦：退出无障碍树
+        expect(screen.queryByRole('separator', { name: 'files.fileContent' })).toBeNull()
+
+        // 按钮重开：回到展开，分隔线重新可操作
+        fireEvent.click(btn)
+        expect(holder).toHaveAttribute('aria-hidden', 'false')
+        expect(screen.getByTestId('file-tree-holder')).toBe(holder)
+        expect(btn).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByRole('separator', { name: 'files.fileContent' })).toBeTruthy()
+    })
+
     it('.md 默认渲染（WYSIWYG 编辑器，写边界内可编辑）', async () => {
         setMock(
             { mime: 'text/markdown', size: 100, etag: '11-1' },

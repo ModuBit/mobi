@@ -15,7 +15,7 @@
  */
 
 // uiarc resizable-panels（registry 快照，tracked）。完整账本见 packages/web/registry.json，摘要：
-// ① Apache 版权头  ② motion-tokens 单源接线  ③ 命令式句柄（collapse / restore）
+// ① Apache 版权头  ② motion-tokens 单源接线  ③ 命令式句柄（collapse / restore；restore 无记忆宽时回落默认份额而非最小宽度）
 // ④ 实时回调（onPreviewCollapseChange / onCollapsedChange / onResizeCommit）与自定义 onReset
 // ⑤ restoreTab 开关、dividerVisibility="interactive" / "subtle" 两档握把短线分隔线、分栏组属性 handleHitArea（命中区偏置归各组根节点）、
 //    面板级 hidden（连带隐藏相邻分隔线并移出无障碍树）
@@ -36,7 +36,7 @@ import styles from "./resizable-panels.module.css";
 export interface ResizablePanelsHandle {
   /** 收起指定面板（须声明 collapsible）；已收起时幂等跳过 */
   collapse: (index: number) => void;
-  /** 展开指定面板；未传宽度时回到面板的 pinWidth（其次组件内部记忆宽） */
+  /** 展开指定面板；未传宽度时回到面板的 pinWidth，其次组件内部记忆宽、默认份额折算宽 */
   restore: (index: number, targetWidthPx?: number) => void;
 }
 
@@ -477,11 +477,21 @@ export function ResizablePanels({
     glide(pairTargets(handle, size, pair));
   }
 
+  /**
+   * 面板没有目标宽、钉宽、记忆宽可回时的展开宽度：它的默认份额在自己与相邻面板两人当中的占比 × 两栏当前总宽。
+   * 只有「挂载即收起、从未展开过」的面板会走到这里——首次展开因此落在默认布局的位置，而不是被压在最小宽度
+   */
+  function defaultWidthOf(handle: number, side: "before" | "after", pair: number) {
+    const paneIndex = side === "before" ? handle : handle + 1, neighborIndex = side === "before" ? handle + 1 : handle;
+    const own = configs[paneIndex]?.defaultSize ?? 0, neighbor = configs[neighborIndex]?.defaultSize ?? 0;
+    return own + neighbor > 0 ? own / (own + neighbor) * pair : minOf(paneIndex);
+  }
+
   function restore(handle: number, side: "before" | "after", targetWidthPx?: number, notify = true) {
     const values = begin([handle, handle + 1]);
     const { pair, lo, hi } = limits(handle, values[handle]!, values[handle + 1]!);
     const paneIndex = side === "before" ? handle : handle + 1;
-    const desired = targetWidthPx ?? configs[paneIndex]?.pinWidth ?? restoreSizes.current[paneIndex] ?? minOf(paneIndex);
+    const desired = targetWidthPx ?? configs[paneIndex]?.pinWidth ?? restoreSizes.current[paneIndex] ?? defaultWidthOf(handle, side, pair);
     const size = side === "before" ? clamp(desired, lo, hi) : clamp(pair - desired, lo, hi);
     restoreTo(handle, side, size, pair, notify);
   }
