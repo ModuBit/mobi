@@ -52,7 +52,7 @@ export interface ChatPaneProps {
 }
 
 /**
- * 左侧聊天面板（Splitter 左 pane）
+ * 会话页左侧聊天面板（聊天 ↔ 检查器分栏的左栏）
  *
  * 承载 PageHeader（SidebarToggle / 移动端 MobileMenuButton / PixelAvatar / 会话名 /
  * 展开按钮）+ SessionContextBar + ChatContainer。

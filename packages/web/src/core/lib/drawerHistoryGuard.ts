@@ -20,7 +20,7 @@
  *
  * ## 痛点
  * session detail 是 TanStack Router 路由（`$sessionId`），而 drawer 的 open、
- * SplitLayout 的 expanded 都是组件级 state —— 它们不入 history。
+ * 检查器面板的 expanded 都是组件 / store 级 state —— 它们不入 history。
  * 移动端全屏手势返回触发 popstate → TanStack Router 后退 → 直接退出 session detail，
  * 用户本意只是关掉 drawer / 收起 InspectorPane。
  *
