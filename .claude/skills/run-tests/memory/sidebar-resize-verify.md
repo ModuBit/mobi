@@ -3,7 +3,7 @@ name: sidebar-resize-verify
 description: 桌面侧栏可调宽受信 CDP 验法——慢拖/甩动/rAF 零布局读取采样/tooltip 穿透/偏置抓手×滚动条/WCO 划词浮层与 seed 坑；code-review 修复复验（捕获收回/同帧按键/动画中途抓取/像素级四边探针/旧代码对照）
 metadata:
   type: recipe
-  last_verified: 2026-12-04
+  last_verified: 2026-12-05
 ---
 
 # 侧边栏拖拽调宽验证
@@ -15,7 +15,7 @@ metadata:
 - **慢拖 / 1:1 跟手 / 阻力区 / 收起线**：分段插值 `mouseMoved`（如 14–16 步 × 14ms）→ 越过 100px 立刻检查 `data-framed`（取景框切平铺）与展开按钮尚未出现 → 拖回 100px 外侧回展 → 松手落定为收起。
 - **快速甩动**：4 步 × 8ms 共 32ms 急拖 220px 松手（向左甩直接收起；向右甩落定在合法整数宽、不误收起）。
 - **逐帧采样纪律**：rAF 回调里**禁止读 `getBoundingClientRect()`**（强制样式重算造成测量污染）；只记帧时间戳或样式值，几何断言放离散停点。
-- **CSS transition 落定**：hover/Tab 聚焦后分隔线背景与 `.grip` opacity 走 transition，立即读 `getComputedStyle` 会拿到起始值（如 `opacity: "0"`）——断言前必须等 `≥ 320ms`。
+- **CSS transition 落定**：hover/Tab 聚焦后握把 `.grip` 的 opacity / transform 与其两端短线走 transition（分隔线本体恒透明、不再变色），立即读 `getComputedStyle` 会拿到起始值（如 `opacity: "0"`）——断言前必须等 `≥ 320ms`；短线专项见 [divider-tails-probe](divider-tails-probe.md)。
 
 ## 三个回归探针（2026-12-04 票 03 实踩并修复）
 

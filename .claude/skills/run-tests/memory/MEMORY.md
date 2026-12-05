@@ -93,3 +93,4 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [MCP 管理页验证](mcp-page-verify.md) — 假 needs-auth server 造法（自包含 OAuth 拓扑+/register 500）/ D→C 降级链路探针 / needs-auth vs failed 判定差异 / 行动作钮在展开详情区（兄弟节点）（2026-11-23）
 - [行定位验证](line-reveal-verify.md) — file/open 五形态（:N/:LN/&line=/#N/#LN）E2E：气泡链接点击 → .cm-activeLine 对账 sed 实际行（heredoc 漏行坑：注释标签≠实际位置）（2026-12-03）
 - [侧边栏拖拽调宽验证](sidebar-resize-verify.md) — 独立 headless Chrome + CDP 受信慢拖/甩动/双击/Tab 聚焦；rAF 零布局读取；过渡态断言等 ≥320ms；tooltip 穿透/偏置抓手×滚动条/WCO 划词浮层三探针；seed 默认工作区折叠+agent 行须带非空 localId 坑；**code-review 修复复验**：releasePointerCapture 触发真实 lostpointercapture（Chrome 对 display:none 不收回捕获）/ post 连发造同帧 move+按键 / 展开动画中途抓取按 x=245 / PNG 手解像素级四边探针 / 备份-补丁-还原做旧代码对照（2026-12-04）
+- [分隔线短线探针](divider-tails-probe.md) — 握把两端渐隐短线的受信验证：三态隔离（聚焦前先移开指针）/ 像素尺子按与静止色的差 / rAF 看伸出时序 / setEmulatedMedia 模拟 reduced-motion；坑：矩阵数字科学计数法、无过渡 transition 是 "none"、CSS 特异性缺陷单测漏 E2E 抓（2026-12-05）

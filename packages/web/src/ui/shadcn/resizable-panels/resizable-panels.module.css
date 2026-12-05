@@ -20,7 +20,8 @@
  *  - .panel[data-free] .content / [data-collapsed] 的 min-width 改读锁宽变量 --panel-lock-width（缺省回落上游 --panel-min；
  *    拖拽首次移动由 JS 释放锁宽，不需额外 CSS 兜底）
  *  - .panel[data-hidden] / .handle[data-hidden] 隐藏面板及其相邻分隔线（保 DOM 挂载、消费方不必用 !important 穿透）
- *  - .handle[data-visibility="interactive"] 展开态默认透明，避免与相邻面板描边叠成 2px，交互态（hover/active/focus-visible）显现
+ *  - .handle[data-visibility="interactive"] 展开态始终透明（避免与相邻面板描边叠成 2px，交互时也不画整条高亮线），
+ *    可拖拽指示收在握把上：两端各一段渐隐短线（长度 --grip-tail），随握把显现并从握把两端伸出
  *  - .handle[data-collapsed][data-restore-disabled] 禁用收起态指针命中区（配合 restoreTab=false）
  *  - .handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 保持上游对称），
  *    供贴近滚动条的消费方将命中区向另一侧偏置
@@ -88,18 +89,55 @@
 .handle[data-hidden] {
   display: none;
 }
-/* 交互显现分隔线：展开态默认透明，仅在 hover / 拖拽 / 键盘聚焦时显示高亮线 */
+/* 交互显现分隔线：展开态始终透明——静止时让位给相邻面板自身的描边（不叠成 2px），hover / 拖拽 / 键盘聚焦时也不画整条高亮线。
+   「可拖拽」指示全部收在握把上：两端各接一段向外渐隐的短线，随握把一起显现，并从握把两端伸出。
+   短线长度开放 --grip-tail（默认 48px；设为 0 即只留握把） */
 .handle[data-visibility="interactive"]:not([data-collapsed]) {
   background: transparent;
 }
+.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::before,
+.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::after {
+  --tail: var(--grip-tail, 48px);
+  content: "";
+  position: absolute;
+  left: calc(50% - 0.5px);
+  width: 1px;
+  height: var(--tail);
+  pointer-events: none;
+  /* 静止时收起为 0；时长与缓动取握把 transform 的同一组令牌，两端伸出与握把生长同步 */
+  transform: scaleY(0);
+  transition: transform var(--duration-spring) var(--ease-spring);
+}
+.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::before {
+  top: calc(-1 * var(--tail));
+  transform-origin: 50% 100%;
+  background: linear-gradient(to top, var(--border-strong), transparent);
+}
+.handle[data-visibility="interactive"]:not([data-collapsed]) .grip::after {
+  bottom: calc(-1 * var(--tail));
+  transform-origin: 50% 0;
+  background: linear-gradient(to bottom, var(--border-strong), transparent);
+}
+/* 伸出条件与上游握把的显现条件一一对应：hover / 拖拽 / 键盘聚焦 */
 @media (hover: hover) and (pointer: fine) {
-  .handle[data-visibility="interactive"]:not([data-collapsed]):hover {
-    background: var(--border-strong);
+  .handle[data-visibility="interactive"]:not([data-collapsed]):hover .grip::before,
+  .handle[data-visibility="interactive"]:not([data-collapsed]):hover .grip::after {
+    transform: scaleY(1);
   }
 }
-.handle[data-visibility="interactive"][data-active],
-.handle[data-visibility="interactive"]:focus-visible:not([data-collapsed]) {
-  background: var(--border-strong);
+.handle[data-visibility="interactive"][data-active] .grip::before,
+.handle[data-visibility="interactive"][data-active] .grip::after,
+.handle[data-visibility="interactive"]:focus-visible:not([data-collapsed]) .grip::before,
+.handle[data-visibility="interactive"]:focus-visible:not([data-collapsed]) .grip::after {
+  transform: scaleY(1);
+}
+/* 上游的减少动态规则只覆盖 .handle / .grip / .restore，伪元素自带的 transition 需单独关闭。
+   选择器必须与上面短线的基础规则完全一致：特异性低了会被基础规则的 transition 压住，写了等于没关 */
+@media (prefers-reduced-motion: reduce) {
+  .handle[data-visibility="interactive"]:not([data-collapsed]) .grip::before,
+  .handle[data-visibility="interactive"]:not([data-collapsed]) .grip::after {
+    transition: none;
+  }
 }
 
 /* restoreTab=false：收起态左缘不占宽、不拦截点击或触控 */

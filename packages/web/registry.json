@@ -92,7 +92,8 @@
                 "交互收尾鲁棒性修订：指针捕获失败（setPointerCapture 抛错）即不启动拖拽、捕获丢失（lostpointercapture）按取消收尾不残留 data-resizing；新交互接管时旧动画锁宽让位（键盘 / 双击立即、指针拖到首次移动）；glide 与卸载统一停止在途弹簧并作废旧 token（含取消拖拽与 Escape 时的追赶弹簧）；从收起态恢复按钉宽所在侧换算；窄窗临时让位态顶到临时上限不上报 onResizeCommit（不覆盖目标宽）；自定义 onReset 重置解除收起态、为所有不收起面板预留最小宽并上报重置意图宽，restoreTab=false 时收起态双击不重置",
                 "css 独立覆盖块移除 .group 的 container-type: inline-size（防止成为 position: fixed 后代的包含块，避免 WCO 下浮层下移）",
                 "css .panel[data-pinned] 钉宽上限走独立变量 --panel-pin-max（未设 maxSize 时 100%；--panel-max 无上限时为 none，拼进 clamp 会使整条声明失效）",
-                ".handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 维持上游对称），供贴近滚动条的消费方向另一侧偏置"
+                ".handle::before 抓手命中区开放 --handle-hit-before / --handle-hit-after 变量（默认 6px 维持上游对称），供贴近滚动条的消费方向另一侧偏置",
+                "css dividerVisibility=\"interactive\" 的可拖拽指示收在握把上：分隔线展开态恒透明（交互时不再画整条高亮线），握把两端各一段渐隐短线（.grip::before / ::after，长度 --grip-tail 默认 48px、设 0 即只留握把），随握把显现并从两端伸出（时长缓动同握把 transform，hover / 拖拽 / 键盘聚焦三态同步，reduced-motion 无过渡）"
             ],
             "note": "桌面端主布局侧边栏与内容区分栏底座（MainLayout 消费；移动端/设置接管由面板级 hidden 隐藏侧栏与分隔线，保 AppSidebar 零卸载）。SplitLayout（文件/审查/工作区分屏）保持独立不替换"
         }

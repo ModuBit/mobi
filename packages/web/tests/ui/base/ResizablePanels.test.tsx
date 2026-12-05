@@ -493,6 +493,84 @@ describe('ResizablePanels', () => {
         expect(localMods).toMatch(/\.handle:not\(\[data-collapsed\]\)::before\s*\{[^}]*--handle-hit-after,\s*6px[^}]*\}/)
     })
 
+    it('交互显现分隔线：交互态不画整条高亮线，可拖拽指示收在握把两端的渐隐短线上', () => {
+        // 悬停时整条高亮竖线过重（2026-12-05 用户反馈）：改为握把两端各一段渐隐短线。相邻面板（内容区取景框）
+        // 自身的描边保持不动，所以分隔线在 hover / 拖拽 / 键盘聚焦下都必须保持透明；短线的显现条件与上游握把一一对应
+        const css = readFileSync(
+            join(__dirname, '../../../src/ui/shadcn/resizable-panels/resizable-panels.module.css'),
+            'utf8',
+        )
+        const localMods = css.slice(css.lastIndexOf('本地覆盖（localMods）'))
+        type Rule = { selectors: string[]; declarations: string; media: string }
+        /** 把 css 片段拆成规则：去注释后逐字符数花括号——每条规则带选择器列表、声明块，以及所在的 @media 条件（顶层为空串） */
+        const rulesOf = (source: string): Rule[] => {
+            const rules: Rule[] = []
+            /** 尚未闭合的花括号各自的前导（选择器，或 @media 条件） */
+            const open: string[] = []
+            let buffer = ''
+            for (const char of source.replace(/\/\*[\s\S]*?\*\//g, '')) {
+                if (char === '{') {
+                    open.push(buffer.trim())
+                    buffer = ''
+                } else if (char === '}') {
+                    const prelude = open.pop() ?? ''
+                    if (prelude && !prelude.startsWith('@')) {
+                        rules.push({
+                            selectors: prelude.split(',').map((selector) => selector.trim()),
+                            declarations: buffer.trim(),
+                            media: open[0] ?? '',
+                        })
+                    }
+                    buffer = ''
+                } else {
+                    buffer += char
+                }
+            }
+            return rules
+        }
+        /** 命中谓词的规则里，某属性的声明值列表 */
+        const declared = (rules: Rule[], matches: (rule: Rule) => boolean, property: string) =>
+            rules
+                .filter(matches)
+                .flatMap((rule) => [...rule.declarations.matchAll(new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([^;]+)`, 'g'))].map((match) => match[1].trim()))
+        /** 只选中这一个选择器的顶层规则 */
+        const only = (selector: string) => (rule: Rule) => rule.media === '' && rule.selectors.length === 1 && rule.selectors[0] === selector
+        const rules = rulesOf(localMods)
+        const interactive = '.handle[data-visibility="interactive"]'
+        const expanded = `${interactive}:not([data-collapsed])`
+
+        // 展开态分隔线恒透明：静止透明，hover / 拖拽 / 键盘聚焦都不再给它着色（带后代组合器的规则作用在握把上，不算）
+        const ofHandleItself = (selector: string) => selector.startsWith(interactive) && !selector.includes(' ')
+        expect(declared(rules, only(expanded), 'background')).toEqual(['transparent'])
+        expect(declared(rules, (rule) => rule.selectors.some((selector) => ofHandleItself(selector) && selector !== expanded), 'background')).toEqual([])
+
+        // 短线挂在握把两端：静止收起为 0，时长缓动同握把；握把显现的三态同步伸出到全长
+        for (const pseudo of ['::before', '::after']) {
+            const isTail = (rule: Rule) => rule.media === '' && rule.selectors.includes(`${expanded} .grip${pseudo}`)
+            expect(declared(rules, isTail, 'transform'), pseudo).toEqual(['scaleY(0)'])
+            expect(declared(rules, isTail, 'transition'), pseudo).toEqual(['transform var(--duration-spring) var(--ease-spring)'])
+            for (const state of [':hover', '[data-active]', ':focus-visible']) {
+                const extendsTail = (rule: Rule) =>
+                    rule.selectors.some((selector) => selector.includes(interactive) && selector.includes(`.grip${pseudo}`) && selector.includes(state))
+                expect(declared(rules, extendsTail, 'transform'), `${pseudo} ${state}`).toEqual(['scaleY(1)'])
+                // 悬停态只在支持悬停的指针环境下伸出（触屏不留悬停残影），与上游握把过同一道闸
+                if (state === ':hover') expect(rules.filter(extendsTail).map((rule) => rule.media)).toEqual(['@media (hover: hover) and (pointer: fine)'])
+            }
+        }
+        // 渐隐方向：握把上方一段向上淡出、下方一段向下淡出
+        expect(declared(rules, only(`${expanded} .grip::before`), 'background')).toEqual(['linear-gradient(to top, var(--border-strong), transparent)'])
+        expect(declared(rules, only(`${expanded} .grip::after`), 'background')).toEqual(['linear-gradient(to bottom, var(--border-strong), transparent)'])
+
+        // 减少动态：短线不过渡（上游的 reduced-motion 规则只覆盖 .handle / .grip / .restore，不含伪元素）。
+        // 该规则的选择器必须与短线基础规则完全一致：特异性低了会被基础规则的 transition 压住，写了等于没关
+        //（E2E 实锤过：少一个 :not([data-collapsed]) 时短线照常过渡 0.2s，而只看「规则存在」的断言放行了它）
+        const tailSelectors = [`${expanded} .grip::before`, `${expanded} .grip::after`]
+        const baseTail = rules.find((rule) => rule.media === '' && rule.selectors.join() === tailSelectors.join())
+        const reduced = rules.filter((rule) => rule.media.includes('prefers-reduced-motion: reduce'))
+        expect(reduced.map((rule) => rule.selectors)).toEqual([baseTail?.selectors])
+        expect(declared(reduced, () => true, 'transition')).toEqual(['none'])
+    })
+
     it('拖拽中途指针捕获丢失（lostpointercapture）或 setPointerCapture 抛错：立刻复位 data-resizing 不锁死页面', async () => {
         const onResizeCommit = vi.fn()
         const { container, panelA } = renderPair({ onResizeCommit })
