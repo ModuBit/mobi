@@ -27,3 +27,4 @@ metadata:
 - **线本体不变色的判据**：各态 `getComputedStyle(handle).backgroundColor === --border 计算值`，外加像素——页内放一块 `background: var(--border)` 的色块截图取像素当色板，分隔线那一列在 `|dy| ≥ 96`（避开握把 16px + 短线 48px）各态恒等于色板；相邻两列（侧栏底色 / 取景框描边）跨态不变。
 - **拖拽态按住中的宽度可能是半像素**：只有分隔线左缘 × 2 为整数（落在设备像素网格）才比像素，否则如实标注跳过（实测 +30 时恰为整数）。
 - **真实浏览器变异对照**：把细线规则的 `:not([data-collapsed])` 去掉（特异性 (0,3,0) → (0,2,0)）→ 12 项红：悬停 / 拖拽漏出上游 `--border-strong` 高亮，且收起态多画一条线（同特异性后声明压过上游 `.handle[data-collapsed]`）；键盘聚焦项不红（上游聚焦规则只动握把）。单测的层叠裁决器结论与之一致。
+- **落到真实消费方之后**（文件视图，SplitLayout 迁移票 02）：不必再临时改 MainLayout——直接在消费方上测四态，脚本与判据见 [file-view-split-verify](file-view-split-verify.md) 的 `visual.mjs`（29 项，双主题 + 逐帧）。
