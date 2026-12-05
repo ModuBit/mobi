@@ -316,6 +316,8 @@ packages/web/src/
 │   ├── SessionsLayout.tsx / SettingsPage.tsx
 │   └── session/                会话组装链（组装权归 pages 层，票 03 上提）
 │       ├── SessionDetail.tsx / ChatPane.tsx / InspectorPane.tsx / WorkspaceSplitter.tsx
+│       │                           WorkspaceSplitter：桌面 = 聊天 ↔ 检查器双可收起分栏组（uiarc resizable-panels）
+│       ├── MobileSlideSplit.tsx   移动端：两栏全屏滑动切换（展开推 history 哨兵，手势返回收起检查器）
 │       ├── ChatContainer.tsx / ChatComposer.tsx / ComposerInfoPanel.tsx
 │       ├── SessionContextBar.tsx / LiveSystemNoticeBar.tsx / TerminalTabLabel.tsx
 │       └── inspectorActions.tsx / InspectorEmptyState.tsx / SessionCreating.tsx

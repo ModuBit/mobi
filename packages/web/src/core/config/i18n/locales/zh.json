@@ -160,6 +160,10 @@
       "terminalName": "终端 {{n}}",
       "terminalRenamePlaceholder": "终端名称"
     },
+    "split": {
+      "chat": "聊天",
+      "inspector": "文件面板"
+    },
     "empty": "暂无会话，点击新建开始对话",
     "newSession": "新建会话",
     "selectToView": "选择会话查看详情",

@@ -22,6 +22,8 @@
 // ⑥ anchor 覆写与动画期锁宽裁剪（--panel-lock-width）；移除对 container-type/cqw 的依赖
 // ⑦ pinWidth CSS 钉宽（静止由 CSS 恒定目标宽，让位不覆盖目标宽；恢复回到目标宽；aria 读数以屏幕为准）
 // ⑧ 交互收尾鲁棒性：捕获失败/丢失按取消收尾、glide 与卸载统一停在途弹簧、新交互接管让位旧锁宽、onReset 预留邻居下限并上报意图宽
+// ⑨ 双可收起分栏：命令式 collapse 遇对侧已收起时换边占满（对侧按占满宽上锁、不记恢复宽）、记忆宽只在两栏都展开时记录、
+//    onReset 入参带分栏组可用宽、挂载即收起面板的初始份额按比例让给展开面板
 "use client";
 
 import { Children, Fragment, isValidElement, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -36,7 +38,7 @@ import styles from "./resizable-panels.module.css";
 export interface ResizablePanelsHandle {
   /** 收起指定面板（须声明 collapsible）；已收起时幂等跳过 */
   collapse: (index: number) => void;
-  /** 展开指定面板；未传宽度时回到面板的 pinWidth，其次组件内部记忆宽、默认份额折算宽 */
+  /** 展开指定面板；未传宽度时回到面板的 pinWidth，其次组件内部记忆宽（两栏都展开的最后一次布局里它的宽度）、默认份额折算宽 */
   restore: (index: number, targetWidthPx?: number) => void;
 }
 
@@ -89,8 +91,11 @@ export interface ResizablePanelsProps {
   onCollapsedChange?: (collapsed: boolean[]) => void;
   /** 用户显式调宽落定（拖拽展开态 / 键盘调宽 / 双击重置）时报告目标像素宽 */
   onResizeCommit?: (sizesPx: number[]) => void;
-  /** 双击分隔线时的自定义像素重置目标；返回 `(number | null)[]` 按像素重置（null 由相邻面板吸收剩余宽） */
-  onReset?: () => (number | null)[] | void;
+  /**
+   * 双击分隔线时的自定义像素重置目标；入参是分栏组当前的可用宽度（各面板宽之和），供按容器宽换算；
+   * 返回 `(number | null)[]` 按像素重置（null 由相邻面板吸收剩余宽）
+   */
+  onReset?: (available: number) => (number | null)[] | void;
   /** 收起后是否展示恢复小标签并开启左缘点击/键盘恢复，默认 true 保留上游行为 */
   restoreTab?: boolean;
   /**
@@ -128,6 +133,20 @@ const collapseAt = (min: number) => min - Math.max(min * .5, 40);
 const project = (velocity: number, rate = .99) => velocity / 1000 * rate / (1 - rate);
 const toShares = (values: number[]) => { const total = values.reduce((sum, value) => sum + value, 0) || 1; return values.map(value => value / total * 100); };
 const sameBoolArray = (a: boolean[], b: boolean[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+const startsCollapsed = (config: ResizablePanelProps) => Boolean(config.collapsible && config.defaultCollapsed);
+
+/**
+ * 首次交互前各面板的 flex 因子：展开的面板按默认份额占位；挂载即收起的面板不占位，份额按比例让给展开的面板。
+ * flex 只在因子之和 ≥ 1 时把容器分完，和小于 1 时只分配「空闲空间 × 因子和」（CSS Flexbox §9.7）——
+ * 份额是相对值，收起一个面板后余下面板的因子和可能小于 1，不匀过来展开的面板就占不满容器
+ */
+function initialFactors(configs: ResizablePanelProps[]): number[] {
+  const total = configs.reduce((sum, config) => sum + config.defaultSize, 0);
+  const seated = configs.reduce((sum, config) => startsCollapsed(config) ? sum : sum + config.defaultSize, 0);
+  // 没有占位的面板（或份额和为 0）时无从匀，保持默认份额
+  if (seated <= 0) return configs.map(config => startsCollapsed(config) ? 0 : config.defaultSize);
+  return configs.map(config => startsCollapsed(config) ? 0 : config.defaultSize * (total / seated));
+}
 
 const tabIn: TargetAndTransition = { opacity: 0, scale: .6, filter: `blur(${motionTokens.blur.subtle}px)` };
 const tabRest: TargetAndTransition = { opacity: 1, scale: 1, filter: "blur(0px)" };
@@ -164,9 +183,8 @@ export function ResizablePanels({
   const configs = Children.toArray(children).filter((child): child is ReactElement<ResizablePanelProps> => isValidElement(child)).map(child => child.props);
   const count = configs.length;
   const reduced = useReducedMotion() ?? false;
-  const startsCollapsed = (config: ResizablePanelProps) => Boolean(config.collapsible && config.defaultCollapsed);
   // Sizes are flex-grow factors: the default shares before the first interaction, then px. Flex keeps them proportional as the group resizes.
-  const [sizes] = useState(() => configs.map(config => motionValue(startsCollapsed(config) ? 0 : config.defaultSize)));
+  const [sizes] = useState(() => initialFactors(configs).map(factor => motionValue(factor)));
   const [fades] = useState(() => configs.map(config => motionValue(startsCollapsed(config) ? 0 : 1)));
   const [collapsed, setCollapsed] = useState(() => configs.map(startsCollapsed));
   const [free, setFree] = useState(() => configs.map(() => false));
@@ -379,9 +397,14 @@ export function ResizablePanels({
     return { mode: "open", size: band(raw, lo, hi) };
   }
 
-  function remember(handle: number, a: number, b: number, mode: Mode) {
-    if (mode === "before" && a > 0) restoreSizes.current[handle] = a;
-    if (mode === "after" && b > 0) restoreSizes.current[handle + 1] = b;
+  /**
+   * 记下恢复宽：两栏的宽度都取自「都展开」时的布局，之后还原任何一栏都回到这份布局。
+   * 从收起态换边（对侧已收起）时被收起的一栏是单栏占满宽，不是可恢复的布局——两栏宽度不都大于 0 就不记
+   */
+  function remember(handle: number, a: number, b: number) {
+    if (a <= 0 || b <= 0) return
+    restoreSizes.current[handle] = a
+    restoreSizes.current[handle + 1] = b
   }
 
   function modeOf(handle: number): Mode {
@@ -459,7 +482,7 @@ export function ResizablePanels({
       ? restoreBoundaryForSide(handle, current.startMode, pair, lo, hi, clamp(raw, lo, hi))
       : clamp(raw, lo, hi);
     const size = mode === "before" ? 0 : mode === "after" ? pair : cancelled ? current.a0 : settle;
-    if (!cancelled) remember(handle, current.a0, current.b0, mode);
+    if (!cancelled && mode !== "open") remember(handle, current.a0, current.b0);
     applyCollapsed(nextCollapsedPair(handle, mode), true);
     const targets = pairTargets(handle, size, pair);
     glide(targets);
@@ -500,8 +523,12 @@ export function ResizablePanels({
     const values = begin([handle, handle + 1]);
     const pair = values[handle]! + values[handle + 1]!;
     const paneIndex = side === "before" ? handle : handle + 1;
+    const other = side === "before" ? handle + 1 : handle;
+    // 对侧已收起：这一步是换边占满（对侧随之展开）。不记恢复宽——被收起的一栏此刻是单栏占满宽，两栏仍回到之前都展开时的布局；
+    // 对侧内容按占满宽上锁，变宽过程中只被裁剪淡入，不逐帧重排
+    if (collapsedRef.current[other]) lockPane(other, pair);
+    else remember(handle, values[handle]!, values[handle + 1]!);
     lockPane(paneIndex, values[paneIndex]!);
-    remember(handle, values[handle]!, values[handle + 1]!, side);
     applyCollapsed(nextCollapsedPair(handle, side), notify);
     glide(pairTargets(handle, side === "before" ? 0 : pair, pair));
   }
@@ -511,7 +538,7 @@ export function ResizablePanels({
     if (handleHidden(handle) || (modeOf(handle) !== "open" && !restoreTab)) return;
     const values = begin(configs.map((_, index) => index));
     const total = values.reduce((sum, value) => sum + value, 0);
-    const custom = callbacksRef.current.onReset?.();
+    const custom = callbacksRef.current.onReset?.(total);
     if (custom && custom.length === count) {
       const collapsing = custom.map((value, index) => value !== null && value <= 0 && Boolean(configs[index]?.collapsible));
       // 所有不收起的面板（固定像素槽 + 弹性槽）都要预留最小宽度，防止前置固定槽在窄容器里挤破后续面板的 minSize

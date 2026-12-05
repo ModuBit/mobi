@@ -330,4 +330,53 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         await pumpFrames(20)
         expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(400, 1)
     })
+
+    it('换边占满（对侧已收起时收起本栏）：两栏内容都锁在占满宽，动画期间只裁剪淡出 / 淡入、不随面板宽度重排', async () => {
+        const ref = createRef<ResizablePanelsHandle>()
+        render(
+            <ResizablePanels ref={ref} label="换边分栏">
+                <ResizablePanel id="left" label="左栏" defaultSize={600} minSize={360} collapsible anchor="start">
+                    <div data-testid="left-body">左栏内容</div>
+                </ResizablePanel>
+                <ResizablePanel id="right" label="右栏" defaultSize={600} minSize={240} collapsible>
+                    <div data-testid="right-body">右栏内容</div>
+                </ResizablePanel>
+            </ResizablePanels>,
+        )
+        const left = document.querySelector('#left') as HTMLElement
+        const right = document.querySelector('#right') as HTMLElement
+        mockPanelRects(left, right, 600, 600).useLiveFlex()
+        observer.fire()
+        const lockOf = (pane: HTMLElement) => pane.style.getPropertyValue('--panel-lock-width')
+        const widthOf = (pane: HTMLElement) => Number.parseFloat(pane.style.flexGrow)
+
+        // 先收起右栏：左栏占满 1200（收起动画落定的标志是右栏上的锁宽被释放）
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        expect(lockOf(right)).toBe('600px')
+        await pumpUntil(() => lockOf(right) === '')
+        expect(widthOf(left)).toBeCloseTo(1200, 1)
+
+        // 换边：收起左栏，右栏随之展开。右栏此刻是 0 宽，若不按占满宽上锁，内容会在变宽过程中逐帧重排
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        expect(lockOf(left)).toBe('1200px')
+        expect(lockOf(right)).toBe('1200px')
+
+        await pumpFrames(3)
+        expect(widthOf(left)).toBeGreaterThan(0)
+        expect(widthOf(left)).toBeLessThan(1200)
+        expect(widthOf(right)).toBeGreaterThan(0)
+        expect(widthOf(right)).toBeLessThan(1200)
+        expect(lockOf(left)).toBe('1200px')
+        expect(lockOf(right)).toBe('1200px')
+
+        await pumpUntil(() => lockOf(left) === '' && lockOf(right) === '')
+        expect(widthOf(left)).toBeCloseTo(0, 1)
+        expect(widthOf(right)).toBeCloseTo(1200, 1)
+        expect(left).toHaveAttribute('data-collapsed', 'true')
+        expect(right).not.toHaveAttribute('data-collapsed')
+    })
 })

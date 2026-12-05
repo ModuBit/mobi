@@ -160,6 +160,10 @@
       "terminalName": "Terminal {{n}}",
       "terminalRenamePlaceholder": "Terminal name"
     },
+    "split": {
+      "chat": "Chat",
+      "inspector": "File panel"
+    },
     "empty": "No sessions yet. Start a new conversation.",
     "newSession": "New Session",
     "selectToView": "Select a session to view details",

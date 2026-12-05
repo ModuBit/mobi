@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { createRef } from 'react'
+import { createRef, type ReactElement } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -25,6 +25,7 @@ import {
     ResizablePanels,
     type ResizablePanelsHandle,
     type ResizablePanelsProps,
+    type ResizablePanelProps,
 } from '@/ui/shadcn/resizable-panels/resizable-panels'
 import { dispatchPointer, flushMotionFrame, mockPanelRects, stubResizableObserver } from '../../helpers/resizablePanels'
 
@@ -219,12 +220,87 @@ function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: Pane
     }
 }
 
+/** 两栏都可收起的分栏（如会话页 聊天 | 检查器）：左 600 / 右 600，总宽 1200 */
+function renderBothCollapsible(props: Partial<ResizablePanelsProps> = {}) {
+    const ref = createRef<ResizablePanelsHandle>()
+    const utils = render(
+        <ResizablePanels ref={ref} label="聊天分栏" {...props}>
+            <ResizablePanel id="chat" label="聊天" defaultSize={600} minSize={360} collapsible anchor="start">
+                <div data-testid="chat-body">聊天内容</div>
+            </ResizablePanel>
+            <ResizablePanel id="inspector" label="检查器" defaultSize={600} minSize={240} collapsible>
+                <div data-testid="inspector-body">检查器内容</div>
+            </ResizablePanel>
+        </ResizablePanels>,
+    )
+    const chat = utils.container.querySelector('#chat') as HTMLElement
+    const inspector = utils.container.querySelector('#inspector') as HTMLElement
+    const rects = mockPanelRects(chat, inspector, 600, 600)
+    observer.fire()
+    /** 两栏当前宽度（motion 写进 style 的 flexGrow，交互后即像素宽） */
+    const widths = () => [chat, inspector].map((pane) => Number.parseFloat(pane.style.flexGrow))
+    return { ...utils, ref, chat, inspector, rects, widths }
+}
+
 afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
 })
 
 describe('ResizablePanels', () => {
+    it('挂载即收起：收起面板的份额按比例让给展开面板——首次交互前展开面板占满容器，彼此比例不变', () => {
+        // 首次交互前布局纯由 flex 因子决定（jsdom 不做布局，因子就是能读到的全部输入）。
+        // flex 只在因子之和 ≥ 1 时把容器分完：和小于 1 时只分配「空闲空间 × 因子和」，展开面板会占不满
+        /** 面板须直接作为分栏组的子元素传入（组件不展开 Fragment），读回各面板的初始 flex 因子 */
+        const mount = (...panels: ReactElement<ResizablePanelProps>[]) => {
+            const utils = render(<ResizablePanels label="相对份额分栏">{panels}</ResizablePanels>)
+            return () =>
+                [...utils.container.firstElementChild!.children]
+                    .filter((node) => node.id)
+                    .map((node) => Number.parseFloat((node as HTMLElement).style.flexGrow))
+        }
+
+        // 相对份额 0.5 : 0.5（和恰为 1），右栏挂载即收起 → 左栏因子必须 ≥ 1 才占满
+        const halfPair = mount(
+            <ResizablePanel key="chat" id="chat" label="聊天" defaultSize={0.5} minSize={360} collapsible anchor="start">
+                <div>聊天</div>
+            </ResizablePanel>,
+            <ResizablePanel key="inspector" id="inspector" label="检查器" defaultSize={0.5} minSize={240} collapsible defaultCollapsed>
+                <div>检查器</div>
+            </ResizablePanel>,
+        )
+        expect(halfPair()).toEqual([expect.closeTo(1, 9), 0])
+        cleanup()
+
+        // 三栏 50 : 30 : 20，中间挂载即收起 → 余下两栏按原比例（50 : 20）分掉全部份额
+        const triple = mount(
+            <ResizablePanel key="a" id="a" label="甲" defaultSize={50} minSize={100} collapsible>
+                <div>甲</div>
+            </ResizablePanel>,
+            <ResizablePanel key="b" id="b" label="乙" defaultSize={30} minSize={100} collapsible defaultCollapsed>
+                <div>乙</div>
+            </ResizablePanel>,
+            <ResizablePanel key="c" id="c" label="丙" defaultSize={20} minSize={100} collapsible>
+                <div>丙</div>
+            </ResizablePanel>,
+        )
+        const [a, , c] = triple()
+        expect(a + c).toBeGreaterThanOrEqual(1)
+        expect(a / c).toBeCloseTo(50 / 20, 9)
+        cleanup()
+
+        // 都展开时份额原样使用（比值不变）
+        const open = mount(
+            <ResizablePanel key="chat" id="chat" label="聊天" defaultSize={0.3} minSize={360} collapsible>
+                <div>聊天</div>
+            </ResizablePanel>,
+            <ResizablePanel key="inspector" id="inspector" label="检查器" defaultSize={0.7} minSize={240} collapsible>
+                <div>检查器</div>
+            </ResizablePanel>,
+        )
+        expect(open()).toEqual([expect.closeTo(0.3, 9), expect.closeTo(0.7, 9)])
+    })
+
     it('范围内 1:1 跟手调宽，松手后通过 onResizeCommit 上报目标像素宽', async () => {
         const onResizeCommit = vi.fn()
         const { panelA } = renderPair({ onResizeCommit })
@@ -446,6 +522,98 @@ describe('ResizablePanels', () => {
         })
         await flushMotionFrame()
         expect(Number.parseFloat(panelA.style.flexGrow)).toBeCloseTo(340, 1)
+    })
+
+    it('两栏都可收起：对侧已收起时再收起本栏即换边占满，对侧随之展开', async () => {
+        const { ref, chat, inspector, widths } = renderBothCollapsible()
+
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(1200, 1), expect.closeTo(0, 1)])
+
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await flushMotionFrame()
+        expect(chat).toHaveAttribute('data-collapsed', 'true')
+        expect(inspector).not.toHaveAttribute('data-collapsed')
+        expect(widths()).toEqual([expect.closeTo(0, 1), expect.closeTo(1200, 1)])
+
+        // 反向换边同样成立
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        await flushMotionFrame()
+        expect(chat).not.toHaveAttribute('data-collapsed')
+        expect(inspector).toHaveAttribute('data-collapsed', 'true')
+        expect(widths()).toEqual([expect.closeTo(1200, 1), expect.closeTo(0, 1)])
+    })
+
+    it('恢复宽取自最后一次「两栏都展开」的布局：换边占满后还原任何一栏都回到该布局，单栏占满宽不被当成恢复宽', async () => {
+        const { ref, chat, inspector, widths } = renderBothCollapsible()
+        const divider = chat.nextElementSibling as HTMLElement
+
+        // 调成 800 / 400（与默认份额 600 / 600 不同），之后不再拖动
+        dispatchPointer(divider, 'pointerdown', 600, 100)
+        dispatchPointer(divider, 'pointermove', 800, 200)
+        dispatchPointer(divider, 'pointerup', 800, 300)
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(800, 1), expect.closeTo(400, 1)])
+
+        // 收起右栏 → 换边（左栏收起、右栏占满 1200）
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        await flushMotionFrame()
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(0, 1), expect.closeTo(1200, 1)])
+
+        // 还原左栏：回到 800 / 400。若把换边时左栏的占满宽 1200 记成恢复宽，右栏会被压到最小宽度 240
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(800, 1), expect.closeTo(400, 1)])
+
+        // 反向同理：左栏收起 → 换边 → 还原右栏
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await flushMotionFrame()
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(1200, 1), expect.closeTo(0, 1)])
+        act(() => {
+            ref.current?.restore(1)
+        })
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(800, 1), expect.closeTo(400, 1)])
+        expect(inspector).not.toHaveAttribute('data-collapsed')
+    })
+
+    it('自定义 onReset 收到分栏组当前的可用宽度：按容器宽换算的重置目标随容器宽变化', async () => {
+        const onReset = vi.fn((available: number) => [available / 2, null] as (number | null)[])
+        const { widths, rects } = renderBothCollapsible({ onReset })
+
+        fireEvent.doubleClick(screen.getByRole('separator', { name: '聊天' }))
+        await flushMotionFrame()
+        expect(onReset).toHaveBeenCalledExactlyOnceWith(1200)
+        expect(widths()).toEqual([expect.closeTo(600, 1), expect.closeTo(600, 1)])
+
+        // 容器缩到 1000（左栏被窗口缩放挤到 400）：换算基准跟着变
+        rects.setWidths(400, 600)
+        observer.fire()
+        fireEvent.doubleClick(screen.getByRole('separator', { name: '聊天' }))
+        await flushMotionFrame()
+        expect(onReset).toHaveBeenLastCalledWith(1000)
+        expect(widths()).toEqual([expect.closeTo(500, 1), expect.closeTo(500, 1)])
     })
 
     it('钉宽面板：静止时声明目标宽与让位空间（其余面板下限 + 分隔线），拖拽期间不钉、落定后恢复', async () => {

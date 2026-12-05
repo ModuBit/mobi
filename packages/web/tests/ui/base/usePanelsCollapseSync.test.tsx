@@ -19,7 +19,7 @@
  * 用真实分栏组渲染——桥接的价值全在它和命令式句柄、回报回调之间的时序上，桩掉组件就什么都测不到
  */
 
-import { StrictMode, useRef, useState, type RefObject } from 'react'
+import { StrictMode, useState, type RefObject } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -109,6 +109,53 @@ function renderTree({ initialOpen = true, adopt = true }: { initialOpen?: boolea
     const rects = mockPanelRects(main, tree, initialOpen ? 960 : 1200, initialOpen ? 240 : 0)
     observer.fire()
     return { ...utils, commands, onExpandedChange, main, tree, rects }
+}
+
+type PairProps = {
+    innerRef: RefObject<ResizablePanelsHandle | null>
+    /** 首次渲染时的收起数组（初始态经面板的 defaultCollapsed 表达） */
+    initial: boolean[]
+    onCollapsedChange: (collapsed: boolean[]) => void
+}
+
+/** 「两栏都可收起」消费方（如会话页 聊天 | 检查器）：收起数组整体受控，四个按钮模拟外部写入各种目标状态 */
+function Pair({ innerRef, initial, onCollapsedChange }: PairProps) {
+    const [collapsed, setCollapsed] = useState(initial)
+    const [first] = useState(initial)
+    const handleCollapsedChange = usePanelsCollapseSync(innerRef, collapsed, (next) => {
+        onCollapsedChange(next)
+        setCollapsed(next)
+    })
+    return (
+        <>
+            <button onClick={() => setCollapsed([false, false])}>都展开</button>
+            <button onClick={() => setCollapsed([false, true])}>收起右栏</button>
+            <button onClick={() => setCollapsed([true, false])}>收起左栏</button>
+            <button onClick={() => setCollapsed([true, true])}>都收起</button>
+            <ResizablePanels ref={innerRef} label="双可收起分栏" restoreTab={false} onCollapsedChange={handleCollapsedChange}>
+                <ResizablePanel id="left" label="左栏" defaultSize={600} minSize={360} collapsible defaultCollapsed={first[0]}>
+                    <div data-testid="left-body">左栏</div>
+                </ResizablePanel>
+                <ResizablePanel id="right" label="右栏" defaultSize={600} minSize={240} collapsible defaultCollapsed={first[1]}>
+                    <div data-testid="right-body">右栏</div>
+                </ResizablePanel>
+            </ResizablePanels>
+        </>
+    )
+}
+
+/** 渲染双可收起分栏并把几何替身摆成 600 / 600（总宽 1200） */
+function renderPair(initial: boolean[] = [false, false]) {
+    const { ref, commands } = spyingRef()
+    const onCollapsedChange = vi.fn()
+    const utils = render(<Pair innerRef={ref} initial={initial} onCollapsedChange={onCollapsedChange} />)
+    const left = utils.container.querySelector('#left') as HTMLElement
+    const right = utils.container.querySelector('#right') as HTMLElement
+    const rects = mockPanelRects(left, right, initial[0] ? 0 : 600, initial[1] ? 0 : 600)
+    observer.fire()
+    /** 两侧面板的收起态（下标 0 左栏、1 右栏） */
+    const shown = () => [left.hasAttribute('data-collapsed'), right.hasAttribute('data-collapsed')]
+    return { ...utils, commands, onCollapsedChange, left, right, rects, shown }
 }
 
 /** 分隔线：展开态带无障碍角色，收起态（restoreTab=false）摘掉角色——两种情况都是主栏的下一个兄弟节点 */
@@ -246,5 +293,82 @@ describe('usePanelsCollapseSync', () => {
         await flushMotionFrame()
         expect(commands.restore).toHaveBeenCalledTimes(1)
         expect(tree).not.toHaveAttribute('data-collapsed')
+    })
+})
+
+describe('usePanelsCollapseSync（两栏都可收起）', () => {
+    it('换边占满（相邻两栏一收一展同时翻转）→ 只发一条收起命令，收起新收起的那栏；对侧随之展开，不回声', async () => {
+        const { commands, onCollapsedChange, shown } = renderPair()
+
+        fireEvent.click(screen.getByRole('button', { name: '收起右栏' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, true])
+
+        // 左收右展：收起左栏这一条命令即可，右栏随同一条命令展开——不先 restore 再 collapse
+        fireEvent.click(screen.getByRole('button', { name: '收起左栏' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([true, false])
+        expect(commands.collapse).toHaveBeenCalledTimes(2)
+        expect(commands.collapse).toHaveBeenLastCalledWith(0)
+        expect(commands.restore).not.toHaveBeenCalled()
+
+        // 右收左展同理
+        fireEvent.click(screen.getByRole('button', { name: '收起右栏' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, true])
+        expect(commands.collapse).toHaveBeenCalledTimes(3)
+        expect(commands.collapse).toHaveBeenLastCalledWith(1)
+        expect(commands.restore).not.toHaveBeenCalled()
+
+        // 这些都是外部写入驱动的变化，分栏组不回报
+        expect(onCollapsedChange).not.toHaveBeenCalled()
+    })
+
+    it('两栏全收起的状态被忽略：不发命令、分栏停在原状态；之后的有效变化照常同步', async () => {
+        const { commands, onCollapsedChange, shown } = renderPair()
+
+        fireEvent.click(screen.getByRole('button', { name: '都收起' }))
+        await flushMotionFrame()
+        expect(commands.collapse).not.toHaveBeenCalled()
+        expect(commands.restore).not.toHaveBeenCalled()
+        expect(shown()).toEqual([false, false])
+
+        // 分栏当前状态仍是「都展开」：接着收起右栏，只发这一条命令
+        fireEvent.click(screen.getByRole('button', { name: '收起右栏' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, true])
+        expect(commands.collapse).toHaveBeenCalledTimes(1)
+        expect(commands.collapse).toHaveBeenCalledWith(1)
+
+        // 已有一栏收起时同样拦得住：右栏不会跟着收起，之后还原照常
+        fireEvent.click(screen.getByRole('button', { name: '都收起' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, true])
+        expect(commands.collapse).toHaveBeenCalledTimes(1)
+        fireEvent.click(screen.getByRole('button', { name: '都展开' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, false])
+        expect(commands.restore).toHaveBeenCalledTimes(1)
+        expect(commands.restore).toHaveBeenCalledWith(1)
+        expect(onCollapsedChange).not.toHaveBeenCalled()
+    })
+
+    it('只变一个下标时仍是对应的单条命令；分栏组自己回报的变化不回声', async () => {
+        const { commands, shown, left } = renderPair([true, false])
+
+        // 左栏收起态 → 都展开：只对左栏发 restore
+        fireEvent.click(screen.getByRole('button', { name: '都展开' }))
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, false])
+        expect(commands.restore).toHaveBeenCalledTimes(1)
+        expect(commands.restore).toHaveBeenCalledWith(0)
+        expect(commands.collapse).not.toHaveBeenCalled()
+
+        // 分栏组侧：Enter 收起左栏（两栏都可收起时 Enter 收左栏）→ 回报给消费方，写回后不回声
+        fireEvent.keyDown(left.nextElementSibling as HTMLElement, { key: 'Enter' })
+        await flushMotionFrame()
+        expect(shown()).toEqual([true, false])
+        expect(commands.collapse).not.toHaveBeenCalled()
+        expect(commands.restore).toHaveBeenCalledTimes(1)
     })
 })

@@ -21,6 +21,9 @@
  *   初始态由消费方经面板的 defaultCollapsed 表达，所以首次挂载不发命令。
  * - 分栏组自己落定的收起变化（拖拽越过收起线、键盘）经返回的回调报给消费方，同时记为分栏组的当前状态——
  *   消费方据此写回的属性与之相等，不会回声发命令。
+ * - 相邻两栏一收一展同时翻转（换边占满）只发一条收起命令：分栏组收起一栏时对侧面板随之展开，
+ *   再对它补一条展开命令反而会把整对都展开。
+ * - 两栏全收起没有可呈现的布局：这样的属性变化被忽略，分栏停在原状态，直到给出有效的收起数组。
  */
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
@@ -41,12 +44,17 @@ export function usePanelsCollapseSync(
     // 用 layout effect：子组件的命令式句柄先于父级 layout effect 挂好，点击当帧起播、不留一帧空档
     useLayoutEffect(() => {
         const previous = shown.current
-        if (same(previous, collapsed)) return
+        if (same(previous, collapsed) || collapsed.every(Boolean)) return
         shown.current = collapsed
         const handle = handleRef.current
         if (!handle) return
         collapsed.forEach((isCollapsed, index) => {
             if (isCollapsed === previous[index]) return
+            // 与相邻面板换边：只收起新收起的那一栏，轮到被展开的那一栏时无事可做
+            const swapped = [index - 1, index + 1].some(
+                (neighbor) => neighbor >= 0 && neighbor < collapsed.length && collapsed[neighbor] !== previous[neighbor],
+            )
+            if (swapped && !isCollapsed) return
             if (isCollapsed) handle.collapse(index)
             else handle.restore(index)
         })
