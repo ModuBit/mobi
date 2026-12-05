@@ -3,7 +3,7 @@ name: review-view-split-verify
 description: 审查视图「变更文件清单 ↔ 文件树」可收起分栏的受信 CDP 验法——独立 git 仓库造 ≥50 行素材、打开链路、节点读取、审查树只认行首箭头、键盘焦点起点与失焦点选择、antd Tree 内核随宽度重渲的事实、移动端弹层链路
 metadata:
   type: recipe
-  last_verified: 2026-12-05
+  last_verified: 2026-12-06
 ---
 
 # 审查视图分栏（CollapsibleSplitLayout）验证
@@ -21,7 +21,7 @@ SplitLayout 迁移票 03 落地：检查器「审查」视图桌面分支由 `Ra
 
 ## 打开链路（`common3.mjs` 的 `openReviewWide`）
 
-会话 → `button[aria-label="打开文件面板"]` → 空态动作卡按钮 `textContent.trim() === '审查'` → 切「未提交」→ 等 ≥50 行 → 把会话页分隔线向左拖 700 加宽检查器（默认 ~600px 时默认份额 20% 不足树下限 200，区分不开「默认份额」与「最小宽度」）。文件树按钮 `[data-testid="review-tree-toggle"]`：**`aria-label` 随状态在「变更文件树 / 收起文件树」间变**，状态看 `aria-expanded`。
+会话 → `button[aria-label="打开文件面板"]` → 空态动作卡按钮 `textContent.trim() === '审查'` → 切「未提交」→ 等 ≥50 行 → 把会话页分隔线向左慢拖加宽检查器（默认对半分时默认份额 20% 不足树下限 200，区分不开「默认份额」与「最小宽度」；配方与视口要求见 [file-view-split-verify](file-view-split-verify.md)「默认检查器不够宽」——拖 `−(聊天宽 − 360) − 4`，别一口气拖 700；实现在 `common3.mjs` 的 `widenInspector`）。文件树按钮 `[data-testid="review-tree-toggle"]`：**`aria-label` 随状态在「变更文件树 / 收起文件树」间变**，状态看 `aria-expanded`。
 
 ## 节点读取
 

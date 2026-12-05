@@ -3,7 +3,7 @@ name: session-split-verify
 description: 会话页「聊天 ↔ 检查器」双可收起分栏的受信 CDP 验法——节点定位与几何口径、快拖到限值会触发甩动收起、两条既有契约的逐帧探针（含负对照）、划词引用浮层受信拖选、终端闸门采法（fiber 取 xterm 实例 / fit 口径 / 截图污染）、键盘全项、移动端哨兵必须 production 构建、侧栏分组折叠致会话项命不中、新旧对照法（提交后临时换回旧实现跑同一脚本）
 metadata:
   type: recipe
-  last_verified: 2026-12-05
+  last_verified: 2026-12-06
 ---
 
 # 会话页分栏（聊天 ↔ 检查器）验证
@@ -48,7 +48,7 @@ SplitLayout 迁移票 04 落地：会话页桌面分支由 `pages/session/Worksp
 
 ## 新旧对照：临时换回旧实现跑同一脚本
 
-旧文件还在树里（删旧实现排在后一张票）时，最省事的对照法：**先提交**，再 `git show <旧提交>:<文件> > <文件>` 换入旧实现跑一遍，跑完 `git checkout -- <文件>` 还原并 `git diff --quiet HEAD -- <文件>` 核对。脚本要两版通用——定位只用两版都有的东西（`.xterm`、标题栏按钮 `aria-label`），别依赖新底座的分栏组节点（`common4.mjs` 的 `GROUP` / `splitState` 在旧实现下取不到）。固定延时的「中途截图」抓不到差异所在的前半段（截图耗时不定），对照结论以逐帧采样为准。
+对照需要旧文件在场：旧实现已在票 05 删除，删前最后版本在提交 `eb647732`。**要换入四个文件**——`ui/base/layout/` 的 `SplitLayout.tsx`、`splitLayoutUtils.ts`、`clipConstants.ts`（后两个是它的依赖，随票 05 一起删了，只换 `SplitLayout.tsx` 会解析不到 import）与依赖它的 `pages/session/WorkspaceSplitter.tsx`，逐个 `git show eb647732:<路径> > <路径>`。**先提交再换**；跑完 `WorkspaceSplitter.tsx` 用 `git checkout -- <路径>` 还原，`layout/` 下重新出现的三个文件按确切路径 `rm`，`git status --short` 确认工作区干净。2026-12-06 按此法在删除后复跑一轮：旧 1 / 1 帧，与删除前的对照一致。脚本要两版通用——定位只用两版都有的东西（`.xterm`、标题栏按钮 `aria-label`），别依赖新底座的分栏组节点（`common4.mjs` 的 `GROUP` / `splitState` 在旧实现下取不到）。固定延时的「中途截图」抓不到差异所在的前半段（截图耗时不定），对照结论以逐帧采样为准。
 
 ## 键盘（`keys4.mjs`）
 
