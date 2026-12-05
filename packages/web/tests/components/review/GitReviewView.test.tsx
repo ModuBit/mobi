@@ -721,6 +721,39 @@ describe('GitReviewView（hook 注入 v2）', () => {
         expect(queries.at(-1)).toBe('src/deep/a.ts')
     })
 
+    it('桌面：分隔线可键盘操作——Enter 收起文件树并回报（树不卸载、aria-hidden），按钮重开', () => {
+        render(
+            <GitReviewView
+                sessionId="s1"
+                deps={makeDeps({ overview: OVERVIEW, contents: { before: '', after: '' } })}
+            />,
+        )
+        const treeBtn = screen.getByTestId('review-tree-toggle')
+        // 首开前分隔线处于收起态：不在无障碍树里
+        expect(screen.queryByRole('separator', { name: 'review.fileList' })).toBeNull()
+        fireEvent.click(treeBtn)
+        const holder = screen.getByTestId('review-tree-holder')
+        const panel = screen.getByTestId('review-tree-panel')
+
+        // 分隔线以左栏名称（变更文件清单）进入无障碍树
+        const divider = screen.getByRole('separator', { name: 'review.fileList' })
+        fireEvent.keyDown(divider, { key: 'Enter' })
+        // 分栏组回报收起 → 写回展开态：树容器与树面板都是原节点（不卸载），只对无障碍隐藏；按钮状态同步
+        expect(holder.getAttribute('aria-hidden')).toBe('true')
+        expect(screen.getByTestId('review-tree-holder')).toBe(holder)
+        expect(screen.getByTestId('review-tree-panel')).toBe(panel)
+        expect(treeBtn.getAttribute('aria-expanded')).toBe('false')
+        // 收起态分隔线不可聚焦：退出无障碍树
+        expect(screen.queryByRole('separator', { name: 'review.fileList' })).toBeNull()
+
+        // 按钮重开：回到展开，仍是同一棵树，分隔线重新可操作
+        fireEvent.click(treeBtn)
+        expect(holder.getAttribute('aria-hidden')).toBe('false')
+        expect(screen.getByTestId('review-tree-panel')).toBe(panel)
+        expect(treeBtn.getAttribute('aria-expanded')).toBe('true')
+        expect(screen.getByRole('separator', { name: 'review.fileList' })).toBe(divider)
+    })
+
     it('移动端：不摆分栏，文件树走 Popover 弹层；点叶节点展开行并收起弹层', () => {
         mobile = true
         const queries: (string | null)[] = []

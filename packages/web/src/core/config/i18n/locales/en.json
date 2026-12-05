@@ -1531,6 +1531,7 @@
     "filterPlaceholder": "Filter files",
     "refresh": "Refresh",
     "collapseAll": "Collapse all",
+    "fileList": "Changed files list",
     "fileTree": "Changed files tree",
     "wrap": "Word wrap",
     "initRepo": "Initialize Git repository",

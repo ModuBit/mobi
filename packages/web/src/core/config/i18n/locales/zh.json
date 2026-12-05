@@ -1522,6 +1522,7 @@
     "filterPlaceholder": "筛选文件",
     "refresh": "刷新",
     "collapseAll": "折叠全部",
+    "fileList": "变更文件清单",
     "fileTree": "变更文件树",
     "wrap": "自动换行",
     "initRepo": "初始化 git 仓库",

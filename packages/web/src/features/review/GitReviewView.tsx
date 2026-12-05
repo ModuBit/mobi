@@ -43,7 +43,7 @@ import { formatRelativeTime } from '@/core/utils/timeFormat'
 import { copyTextToClipboard } from '@/core/utils/clipboard'
 import { FilePathLabel, KindBadge, DiffStat } from '@/ui/shared/present'
 import { DropdownMenu, type DropdownItem } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
-import { RatioSplitLayout } from '@/ui/base/layout/SplitLayout'
+import { CollapsibleSplitLayout } from '@/ui/base/layout/CollapsibleSplitLayout'
 import { RowDiff } from './RowDiff'
 import { DiffTreePanel } from './DiffTreePanel'
 import { defaultDeps, type GitReviewDeps } from './reviewDeps'
@@ -133,9 +133,6 @@ function NonGitEmptyState({ onInit, pending }: { onInit: () => void; pending: bo
 
 /** 手风琴文件行的头（Collapse label）：徽标/路径 + 紧随其后的统计与展开箭头（均 hover 显现），
  *  行尾 hover 操作（复制/打开标签页）。Collapse 自带展开图标关闭（expandIcon=null） */
-/**
- * 清单/树分栏壳：ratio 状态内聚在 RatioSplitLayout（拖拽流畅性见其注释）。
- */
 
 /** memo：清单 50+ 行时，单行展开/pending 翻转只重渲该行（props 全为稳定原语/引用） */
 const FileRowHeader = memo(function FileRowHeader({ sessionId, file, expanded, pending }: { sessionId: string; file: ReviewFileEntry; expanded: boolean; pending?: boolean }) {
@@ -409,7 +406,7 @@ export const GitReviewView = memo(function GitReviewView({
     }
 
     // 清单请求若遇到滚动归档换轮会失败；错误留在内容区，保留上方的刷新入口。
-    // 清单提为局部 ReactNode：桌面进 RatioSplitLayout 左栏，移动/窄屏满宽直渲染（同一份 JSX）
+    // 清单提为局部 ReactNode：桌面进 CollapsibleSplitLayout 左栏，移动/窄屏满宽直渲染（同一份 JSX）
     const listNode = turnExpired ? (
         <div style={{ padding: 16, color: 'var(--ant-color-text-secondary)' }}>
             {t('review.expiredTurn')}
@@ -698,21 +695,23 @@ export const GitReviewView = memo(function GitReviewView({
             </Flex>
 
             {/* Content：平铺文件清单（Collapse 手风琴）。桌面 = 清单↔树可拖拽分栏
-                （ratio 内聚在 RatioSplitLayout，拖拽流畅性见其注释；
-                treeOpen 切展开态，树 pane 宽度过渡/淡入淡出由 SplitLayout 外壳承担）；
+                （比例由分栏组内部管理：拖拽期间本组件、清单行与 DiffTreePanel 都不重渲——
+                树里 antd Tree 自带的虚拟列表监听容器尺寸，面板宽度变化时它会自行重渲，与分栏底座无关；
+                treeOpen 切展开态，分隔线拖过收起线 / 键盘收起经 onExpandedChange 回报）；
                 移动/窄屏 = 清单满宽，文件树走 header 的 Popover 弹层，无分栏 */}
             {isMobile ? (
                 <div style={{ flex: 1, minHeight: 0 }}>
                     {listNode}
                 </div>
             ) : (
-                <RatioSplitLayout
+                <CollapsibleSplitLayout
                     expanded={treeOpen}
                     onExpandedChange={openTree}
+                    leftLabel={t('review.fileList')}
+                    rightLabel={t('review.fileTree')}
                     left={listNode}
                     right={
-                        /* 变更文件树 pane：SplitLayout 右栏外壳承担宽度过渡与淡入淡出，
-                            收起仅折叠不销毁——筛选/展开状态在开合往返间保留；
+                        /* 变更文件树：收起仅折叠不销毁——筛选/展开状态在开合往返间保留；
                             首开前不挂载（treeEverOpened），躲开隐藏 pane 的整棵树成本 */
                         <div data-testid="review-tree-holder" aria-hidden={!treeOpen} style={{ height: '100%', overflow: 'hidden' }}>
                             {treeEverOpened && (
