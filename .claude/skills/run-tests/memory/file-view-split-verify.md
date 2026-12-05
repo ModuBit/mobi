@@ -16,10 +16,10 @@ SplitLayout 迁移票 02（`25a61017`）落地：检查器「文件」视图桌�
 
 会话路由 `/sessions/<id>` → `button[aria-label="打开文件面板"]`（已展开时不渲染）→ 空态动作卡按钮 `textContent.trim() === '打开文件'`（已有页签时走「+」`aria-label="新建"` 菜单）→ 点树里的文件 → `button[aria-label="从文件树打开"]`。
 
-- **默认检查器只有 ~600px**：默认份额 20% 不足文件树下限 200，区分不开「默认份额」与「最小宽度」。把**会话页自己的分隔线**（旧 SplitLayout：`[role="separator"]` 里没有 `aria-label` 的那个，8px）向左慢拖 700，聊天栏落到下限、检查器 ~1085px。
+- **默认检查器不宽**：默认份额 20% 不足文件树下限 200，区分不开「默认份额」与「最小宽度」。把**会话页自己的分隔线**（`[role="separator"][aria-label="聊天"]`，1px；票 04 前是旧 SplitLayout 那个无 `aria-label` 的 8px）向左慢拖加宽检查器。**票 04（会话页换双可收起分栏）后这条配方待复核**：默认展开是对半分（1600 宽视口下 678px），而原来的一口气 700px 会越过聊天收起线（180）把聊天栏收掉——步长与松手纪律见 [session-split-verify](session-split-verify.md)「快拖到限值 = 甩动收起」。
 - **文件树是 antd 虚拟列表**：首屏只渲染 ~29 行（390 宽下 26 行）。`demo.ts` 在桌面首屏内、`hello.txt` 不在——找行先看首屏实际渲染了谁。点行要点**最内层文本元素**（`children.length === 0 && textContent.trim() === 名字`，取最后一个），`scrollIntoView` 后取中心。滚动后要展开目录：挑**滚动后仍在视口内**、`aria-expanded="false"` 的第一个（滚动前记下的行滚出虚拟窗口后 DOM 里没有）。
 - **树的 header 按钮两种状态同一个 `aria-label`**（一直是「从文件树打开」），状态看 `aria-expanded`。
-- **页面上的分隔线**：侧栏（`aria-label="侧边栏"`，1px）、会话页旧 SplitLayout（无 `aria-label`，8px）、文件视图（`aria-label="文件内容"`，1px，`data-visibility="subtle"`）。文件视图分栏组根 `role="group"` + `aria-label="文件内容与文件树分栏"`，inline `--handle-hit-before/after: 6px`。
+- **页面上的分隔线**：侧栏（`aria-label="侧边栏"`，1px）、会话页（`aria-label="聊天"`，1px，`data-visibility="subtle"`；票 04 起由双可收起分栏组提供，某一栏收起时对应分隔线没有 `role`）、文件视图（`aria-label="文件内容"`，1px，`data-visibility="subtle"`）。文件视图分栏组根 `role="group"` + `aria-label="文件内容与文件树分栏"`，inline `--handle-hit-before/after: 6px`。
 
 ## 节点与状态读取
 
