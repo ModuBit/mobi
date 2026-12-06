@@ -71,8 +71,9 @@ export function MobileSlideSplit({ left, right, expanded, onExpandedChange }: Mo
 
     return (
         <MobileContainer>
-            <MobilePane $tx={expanded ? '-100%' : '0'}>{left}</MobilePane>
-            <MobilePane $tx={expanded ? '0' : '100%'}>{right}</MobilePane>
+            {/* 屏外那一栏 inert + aria-hidden：只靠 transform 移出视口时，它的按钮与输入仍在 Tab 顺序与无障碍树里 */}
+            <MobilePane $tx={expanded ? '-100%' : '0'} inert={expanded} aria-hidden={expanded || undefined}>{left}</MobilePane>
+            <MobilePane $tx={expanded ? '0' : '100%'} inert={!expanded} aria-hidden={!expanded || undefined}>{right}</MobilePane>
         </MobileContainer>
     )
 }

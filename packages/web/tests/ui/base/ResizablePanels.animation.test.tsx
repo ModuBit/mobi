@@ -388,6 +388,32 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         expect(left).toHaveAttribute('data-collapsed', 'true')
         expect(right).not.toHaveAttribute('data-collapsed')
     })
+
+    it('收起右栏落定：锁宽是右栏的恢复落点宽，不是分隔线位置（左栏宽）', async () => {
+        const ref = createRef<ResizablePanelsHandle>()
+        render(
+            <ResizablePanels ref={ref} label="非对称分栏">
+                <ResizablePanel id="left" label="左栏" defaultSize={700} minSize={360} collapsible anchor="start">
+                    <div data-testid="left-body">左栏内容</div>
+                </ResizablePanel>
+                <ResizablePanel id="right" label="右栏" defaultSize={500} minSize={240} collapsible>
+                    <div data-testid="right-body">右栏内容</div>
+                </ResizablePanel>
+            </ResizablePanels>,
+        )
+        const left = document.querySelector('#left') as HTMLElement
+        const right = document.querySelector('#right') as HTMLElement
+        mockPanelRects(left, right, 700, 500).useLiveFlex()
+        observer.fire()
+
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        await pumpUntil(() => settled(right))
+        // 右栏恢复落点 = 默认份额 500 / 1200 × 1200 = 500；分隔线位置是 700，不能拿它当锁宽
+        expect(right.style.getPropertyValue('--panel-lock-width')).toBe('500px')
+        expect(left.style.getPropertyValue('--panel-lock-width')).toBe('')
+    })
 })
 
 /**

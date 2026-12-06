@@ -242,6 +242,25 @@ function renderBothCollapsible(props: Partial<ResizablePanelsProps> = {}, inspec
     return { ...utils, ref, chat, inspector, rects, widths }
 }
 
+/** 两栏都可收起、默认对半（相对份额 0.5 : 0.5，和恰为 1）的分栏：钉宽面板被 CSS 冻结后其余面板的份额和小于 1（会话页形态） */
+function renderHalfShares(inspectorProps: { pinWidth?: number | 'auto' } = {}) {
+    const utils = render(
+        <ResizablePanels label="聊天分栏">
+            <ResizablePanel id="chat" label="聊天" defaultSize={0.5} minSize={360} collapsible anchor="start">
+                <div data-testid="chat-body">聊天内容</div>
+            </ResizablePanel>
+            <ResizablePanel id="inspector" label="检查器" defaultSize={0.5} minSize={240} collapsible pinWidth={inspectorProps.pinWidth}>
+                <div data-testid="inspector-body">检查器内容</div>
+            </ResizablePanel>
+        </ResizablePanels>,
+    )
+    const chat = utils.container.querySelector('#chat') as HTMLElement
+    const inspector = utils.container.querySelector('#inspector') as HTMLElement
+    mockPanelRects(chat, inspector, 600, 600)
+    observer.fire()
+    return { ...utils, chat, inspector }
+}
+
 afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
@@ -650,6 +669,32 @@ describe('ResizablePanels', () => {
         expect(panelA).toHaveAttribute('data-pinned', 'true')
     })
 
+    it('份额模式下钉宽面板不参与 grow 分配：其余面板的因子整体放大到和为 1，分栏组不被留白', async () => {
+        // 相对份额 0.5 : 0.5 之和恰为 1；检查器被 CSS 钉住后 flex-grow 归 0，聊天只剩 0.5 —— 按 Flexbox §9.7
+        // 只分配「空闲空间 × 0.5」，右半边是空白。份额模式（首次交互前）必须把其余面板的因子放大到和为 1
+        const numeric = renderHalfShares({ pinWidth: 600 })
+        await flushMotionFrame()
+        expect(numeric.inspector).toHaveAttribute('data-pinned', 'true')
+        expect(Number.parseFloat(numeric.chat.style.flexGrow)).toBeCloseTo(1, 5)
+        cleanup()
+
+        // 自记形态同一规则：首次量到尺寸、记下目标宽之前按原份额，记下后（钉住生效）即时放大
+        const auto = renderHalfShares({ pinWidth: 'auto' })
+        await flushMotionFrame()
+        expect(auto.inspector.style.getPropertyValue('--panel-pin-width')).toBe('600px')
+        expect(Number.parseFloat(auto.chat.style.flexGrow)).toBeCloseTo(1, 5)
+    })
+
+    it('分栏组窄到两栏下限之和都放不下：下限按组内容宽（扣掉可见分隔线）等比缩小，两栏正好填满', () => {
+        const { container, chat, inspector } = renderBothCollapsible()
+        const group = container.querySelector('[role="group"]') as HTMLElement
+        // 组内容宽 500：可分 499（一条分隔线），下限 360 / 240 按 499 / 600 等比缩小
+        vi.spyOn(group, 'getBoundingClientRect').mockReturnValue({ width: 500 } as DOMRect)
+        observer.fire()
+        expect(chat.style.getPropertyValue('--panel-min')).toBe('299.4px')
+        expect(inspector.style.getPropertyValue('--panel-min')).toBe('199.6px')
+    })
+
     it('收起动画期间不钉；展开后恢复钉宽', async () => {
         const { ref, panelA } = renderPair({}, { pinWidth: 460 })
         act(() => {
@@ -802,6 +847,32 @@ describe('ResizablePanels', () => {
         dispatchPointer(handleTrue, 'pointerup', 5, 120)
         expect(onCollapsedTrue).toHaveBeenCalledWith([false, false])
         expect(second.panelA).not.toHaveAttribute('data-collapsed')
+    })
+
+    it('restoreTab=false 下键盘收起：焦点从退出无障碍树的分隔线移到留存面板，不留在一个 aria-hidden 元素上', () => {
+        const { panelB } = renderPair({ restoreTab: false })
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+        handle.focus()
+        expect(document.activeElement).toBe(handle)
+
+        fireEvent.keyDown(handle, { key: 'Enter' })
+        // 收起态分隔线不再是 separator（aria-hidden、tabIndex -1）——焦点必须跟着让位
+        expect(handle).toHaveAttribute('aria-hidden', 'true')
+        expect(document.activeElement).toBe(panelB)
+        expect(panelB).toHaveAttribute('tabindex', '-1')
+
+        // 焦点环画在面板内侧，不被 overflow: hidden 裁掉
+        const { localMods } = readStylesheet()
+        expect(declared(localMods, only('.panel:focus-visible'), 'outline-offset')).toEqual(['-2px'])
+
+        // restoreTab=true 时收起态分隔线仍是可聚焦的恢复入口（separator）：焦点留在原处
+        cleanup()
+        const restorable = renderPair({ restoreTab: true }, { defaultCollapsed: false })
+        const restorableHandle = screen.getByRole('separator', { name: '侧边栏' })
+        restorableHandle.focus()
+        fireEvent.keyDown(restorableHandle, { key: 'Enter' })
+        expect(restorableHandle).toHaveAttribute('role', 'separator')
+        expect(document.activeElement).toBe(restorableHandle)
     })
 
     it('键盘支持方向键（16px / Shift 64px）、Home/End、Enter 收起，以及双击调用自定义 onReset', async () => {
@@ -1243,6 +1314,39 @@ describe('ResizablePanels', () => {
 
             // 每次显式调宽都回报一次
             expect(onResizeCommit).toHaveBeenCalledTimes(4)
+        })
+
+        it('显式调宽只更新本次参与调宽的面板：未触碰的定宽栏（因窄窗让位而变窄）保持自己的目标宽', async () => {
+            const utils = render(
+                <ResizablePanels label="三栏">
+                    <ResizablePanel id="alpha" label="甲栏" defaultSize={600} minSize={200} collapsible anchor="start"><div>甲</div></ResizablePanel>
+                    <ResizablePanel id="beta" label="乙栏" defaultSize={300} minSize={200} collapsible><div>乙</div></ResizablePanel>
+                    <ResizablePanel id="gamma" label="丙栏" defaultSize={300} minSize={200} collapsible pinWidth="auto"><div>丙</div></ResizablePanel>
+                </ResizablePanels>,
+            )
+            const alpha = utils.container.querySelector('#alpha') as HTMLElement
+            const beta = utils.container.querySelector('#beta') as HTMLElement
+            const gamma = utils.container.querySelector('#gamma') as HTMLElement
+            const widths = { alpha: 600, beta: 300, gamma: 300 }
+            for (const [name, pane] of Object.entries({ alpha, beta, gamma })) {
+                vi.spyOn(pane, 'getBoundingClientRect').mockImplementation(() => ({ width: widths[name as keyof typeof widths] } as DOMRect))
+            }
+            observer.fire()
+            expect(gamma.style.getPropertyValue('--panel-pin-width')).toBe('300px')
+
+            // 容器变化：丙栏因空间不足让位到 200，目标宽仍是 300（容器缩放不改目标宽）
+            widths.alpha = 700
+            widths.gamma = 200
+            observer.fire()
+            expect(gamma.style.getPropertyValue('--panel-pin-width')).toBe('300px')
+
+            // 拖甲 | 乙的分隔线：丙栏没有参与这次调宽，不得把让位后的 200 写回目标宽
+            const handle = screen.getByRole('separator', { name: '甲栏' })
+            dispatchPointer(handle, 'pointerdown', 700, 100)
+            dispatchPointer(handle, 'pointermove', 650, 200)
+            dispatchPointer(handle, 'pointerup', 650, 300)
+            await flushMotionFrame()
+            expect(gamma.style.getPropertyValue('--panel-pin-width')).toBe('300px')
         })
 
         it('双击复位成为新的目标宽度：自定义 onReset 回到对半', async () => {

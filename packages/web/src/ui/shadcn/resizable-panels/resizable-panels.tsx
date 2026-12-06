@@ -223,8 +223,14 @@ export function ResizablePanels({
   const [resizing, setResizing] = useState<number | null>(null);
   const [shares, setShares] = useState(() => toShares(configs.map(config => startsCollapsed(config) ? 0 : config.defaultSize)));
   const [available, setAvailable] = useState(0);
+  // 分栏组自身的内容宽（含可见分隔线）；minOf 用它判断「组窄到所有下限之和都放不下」，不能用各面板宽度之和——
+  // 面板被 CSS 下限顶住时求和恒 ≥ 下限和，那个分支永远进不去（review 2026-12-06）
+  const [groupWidth, setGroupWidth] = useState(0);
   const groupRef = useRef<HTMLDivElement>(null);
   const panelRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const handleRefs = useRef<(HTMLDivElement | null)[]>([]);
+  /** 尺寸现在是首次交互前的「相对份额」还是交互后的像素宽；只有份额模式才需要做钉宽归一 */
+  const factorMode = useRef<"share" | "px">("share");
   const collapsedRef = useRef(collapsed);
   const previewCollapsedRef = useRef(collapsed);
   const restoreSizes = useRef<(number | null)[]>(configs.map(() => null));
@@ -239,7 +245,12 @@ export function ResizablePanels({
   // A group narrower than every minimum together scales the minimums down in proportion, the same floor the CSS applies,
   // so the panes fill the group instead of overflowing it and a press never re-lays them out.
   const minTotal = configs.reduce((sum, config) => sum + (config.minSize ?? DEFAULT_MIN), 0);
-  const minOf = (index: number) => { const min = configs[index]?.minSize ?? DEFAULT_MIN; return available > 0 && available < minTotal ? min * available / minTotal : min; };
+  const handleHidden = (handle: number) => Boolean(configs[handle]?.hidden || configs[handle + 1]?.hidden);
+  const visibleGaps = configs.reduce((sum, _, index) => index > 0 && !handleHidden(index - 1) ? sum + 1 : sum, 0);
+  // 面板可分到的宽度 = 分栏组内容宽 − 可见分隔线。未测量到分栏组宽前（首帧 / jsdom）不缩放
+  const panelSpace = groupWidth > 0 ? Math.max(0, groupWidth - visibleGaps) : 0;
+  const crowded = panelSpace > 0 && panelSpace < minTotal;
+  const minOf = (index: number) => { const min = configs[index]?.minSize ?? DEFAULT_MIN; return crowded ? min * panelSpace / minTotal : min; };
   const maxOf = (index: number) => configs[index]?.maxSize ?? Infinity;
   // 钉宽分栏（任一面板声明 pinWidth）：静止且展开时像素布局归 CSS，内部尺寸可能与屏幕脱节——见 begin 与下方 aria 读数同步
   const pinned = configs.some(config => config.pinWidth !== undefined);
@@ -247,10 +258,21 @@ export function ResizablePanels({
   const pinOf = (index: number) => { const declared = configs[index]?.pinWidth; return declared === "auto" ? autoPins[index] ?? undefined : declared; };
   /** 单栏占满：同组其余面板都已收起或隐藏——此时目标宽度不生效，剩下的一栏占满整组 */
   const soloOf = (index: number) => configs.every((config, other) => other === index || collapsed[other] || config.hidden);
-  const handleHidden = (handle: number) => Boolean(configs[handle]?.hidden || configs[handle + 1]?.hidden);
-  const visibleGaps = configs.reduce((sum, _, index) => index > 0 && !handleHidden(index - 1) ? sum + 1 : sum, 0);
   /** 钉宽面板让位时其余可见面板必须占住的宽度：相邻未收起且未隐藏面板下限之和 + 可见分隔线（每条 1px），对应 CSS 的 calc(100% - var(--panel-pin-rest)) */
   const pinRestOf = (index: number) => configs.reduce((sum, config, other) => other === index || collapsed[other] || config.hidden ? sum : sum + minOf(other), 0) + visibleGaps;
+  /**
+   * 份额模式下钉宽面板的 flex-grow 被 CSS 冻结为 0，其余面板的因子和若小于 1，分栏组只分配「空闲空间 × 因子和」，
+   * 余下的一段就是空白（CSS Flexbox §9.7）。把其余面板的因子整体放大到和为 1；交互后尺寸是像素宽（和远大于 1）不需要归一。
+   * 必须在渲染期算：自记目标宽度记下后「钉住」才成立，setAutoPins 触发重渲染时与钉宽样式一起生效
+   */
+  const shareScale = (() => {
+    if (factorMode.current !== "share" || !pinned) return 1;
+    const flexible = configs.reduce((sum, config, index) => {
+      const frozen = pinOf(index) !== undefined && !soloOf(index) && !collapsed[index] && !config.hidden;
+      return frozen || collapsed[index] || config.hidden ? sum : sum + sizes[index]!.get();
+    }, 0);
+    return flexible > 0 && flexible < 1 ? 1 / flexible : 1;
+  })();
 
   /** 停止组件启动的全部在途弹簧并作废旧 token，确保已打断、已取消或已卸载的动画不会再拉偏面板或触发 commit */
   const stopAnimations = useCallback(() => {
@@ -276,6 +298,7 @@ export function ResizablePanels({
     if (!group || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       stale.current = true;
+      setGroupWidth(group.getBoundingClientRect().width);
       setAvailable(panelRefs.current.reduce((sum, node) => sum + (node?.getBoundingClientRect().width ?? 0), 0));
     });
     observer.observe(group);
@@ -314,10 +337,32 @@ export function ResizablePanels({
 
   function applyCollapsed(next: boolean[], notify: boolean) {
     const changed = !sameBoolArray(collapsedRef.current, next);
+    const previous = collapsedRef.current;
     collapsedRef.current = next;
     setCollapsed(next);
     emitPreview(next);
     if (notify && changed) callbacksRef.current.onCollapsedChange?.(next);
+    if (changed) retireFocus(previous, next);
+  }
+
+  /**
+   * 刚收起一栏时把焦点从退出无障碍树的元素上挪开：
+   * restoreTab=false 的分隔线收起后不再是 separator（tabIndex -1、aria-hidden），焦点若还停在它上面就落在了一个
+   * 对辅助技术不可见的元素上；收起栏内的内容同时被 inert，浏览器会把焦点打回 body，键盘用户等于丢失位置。
+   * 焦点交给留存的一栏（程序化聚焦，面板本身不可 Tab 到；样式只画出内嵌焦点环）。必须在状态提交前读 activeElement——
+   * 重渲染把 inert 挂上之后，焦点已经被浏览器移走了
+   */
+  function retireFocus(previous: boolean[], next: boolean[]) {
+    if (restoreTab) return;
+    const pane = next.findIndex((collapsed, index) => collapsed && !previous[index]);
+    if (pane < 0) return;
+    const active = document.activeElement as HTMLElement | null;
+    const handle = pane === 0 ? 0 : pane - 1;
+    const handleNode = handleRefs.current[handle];
+    const paneNode = panelRefs.current[pane];
+    if (!active || (active !== handleNode && !paneNode?.contains(active))) return;
+    // 收起的是分隔线左侧（pane === handle）→ 焦点交给右侧，否则交给左侧
+    panelRefs.current[pane === handle ? handle + 1 : handle]?.focus({ preventScroll: true });
   }
 
   function nextCollapsedPair(handle: number, mode: Mode) {
@@ -351,6 +396,8 @@ export function ResizablePanels({
    * 指针交互传 keepLocks，拖到首次移动才让位（见 onPointerMove）
    */
   function begin(involved: number[], keepLocks = false) {
+    // 一旦开始交互，尺寸就从「相对份额」换成「像素宽」，钉宽归一不再适用
+    factorMode.current = "px";
     // 钉宽分栏的例外：静止时（无在途弹簧）屏幕宽度归 CSS，钉宽 / 让位 / 窗口缩放都可能已让它脱离内部尺寸，回到交互一律按屏幕重读
     const gliding = sizes.some(size => size.isAnimating());
     stopAnimations();
@@ -393,8 +440,10 @@ export function ResizablePanels({
     if (!pair) return null;
     const { pair: total, lo, hi } = openLimits(pair.handle, sizes.map(size => size.get()));
     const desired = restoreWidthOf(pair.handle, pair.side, total);
-    const size = pair.side === "before" ? clamp(desired, lo, hi) : clamp(total - desired, lo, hi);
-    return Math.max(minOf(index), size);
+    // 落点先按分隔线位置算，再换算成被收起那一栏的宽度：after 侧的分隔线位置是左栏宽，面板宽 = 两栏总宽 − 位置
+    const boundary = pair.side === "before" ? clamp(desired, lo, hi) : clamp(total - desired, lo, hi);
+    const width = pair.side === "before" ? boundary : total - boundary;
+    return Math.max(minOf(index), width);
   }
 
   /**
@@ -420,8 +469,9 @@ export function ResizablePanels({
   function reportResize(targets: (number | null)[]) {
     const widths = targets.map((target, index) => target ?? sizes[index]!.get());
     // 自记目标宽度只在这里更新：本函数只在用户显式调宽落定时被调用（拖拽落定、键盘调节、双击复位），
-    // 容器缩放、让位、收起、展开恢复、换边占满都不经过这里。被收起（宽 0）的面板不记
-    setAutoPins(current => current.map((pin, index) => configs[index]?.pinWidth === "auto" && widths[index]! > 0 ? widths[index]! : pin));
+    // 容器缩放、让位、收起、展开恢复、换边占满都不经过这里。只更新本次真正参与调宽的面板（targets 为 null 的保持不动），
+    // 被收起（宽 0）的面板不记
+    setAutoPins(current => current.map((pin, index) => targets[index] !== null && configs[index]?.pinWidth === "auto" && widths[index]! > 0 ? widths[index]! : pin));
     callbacksRef.current.onResizeCommit?.(widths);
   }
 
@@ -770,16 +820,18 @@ export function ResizablePanels({
       {index > 0 && <Handle before={configs[index - 1]!} after={config} share={shares[index - 1]!} available={available} limits={available ? limits(index - 1, shares[index - 1]! / 100 * available, shares[index]! / 100 * available) : null}
         mode={collapsed[index - 1] ? "before" : collapsed[index] ? "after" : "open"} active={resizing === index - 1} reduced={reduced} restoreTab={restoreTab} dividerVisibility={dividerVisibility} hidden={handleHidden(index - 1)}
         onPointerDown={event => onPointerDown(index - 1, event)} onPointerMove={onPointerMove} onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
-        onLostPointerCapture={event => finish(event, true)} onKeyDown={event => onKeyDown(index - 1, event)} onDoubleClick={() => reset(index - 1)} />}
-      <Pane config={config} size={sizes[index]!} fade={fades[index]!} collapsed={collapsed[index]!} free={free[index]!} lockedWidth={lockedWidths[index] ?? null} solo={soloOf(index)}
+        onLostPointerCapture={event => finish(event, true)} onKeyDown={event => onKeyDown(index - 1, event)} onDoubleClick={() => reset(index - 1)}
+        nodeRef={node => { handleRefs.current[index - 1] = node; }} />}
+      <Pane config={config} size={sizes[index]!} scale={shareScale} fade={fades[index]!} collapsed={collapsed[index]!} free={free[index]!} lockedWidth={lockedWidths[index] ?? null} solo={soloOf(index)}
         pin={pinOf(index) === undefined ? null : { width: pinOf(index)!, rest: pinRestOf(index) }}
         anchor={config.anchor ?? (index === 0 && count > 1 ? "end" : "start")} effectiveMin={minOf(index)} available={available} minTotal={minTotal} gaps={visibleGaps} paneRef={node => { panelRefs.current[index] = node; }} />
     </Fragment>)}
   </div>;
 }
 
-function Pane({ config, size, fade, collapsed, free, lockedWidth, pin, solo, anchor, effectiveMin, available, minTotal, gaps, paneRef }: { config: ResizablePanelProps; size: MotionValue<number>; fade: MotionValue<number>; collapsed: boolean; free: boolean; lockedWidth: number | null; pin: { width: number; rest: number } | null; solo: boolean; anchor: "start" | "end"; effectiveMin: number; available: number; minTotal: number; gaps: number; paneRef: (node: HTMLDivElement | null) => void }) {
-  const grow = useTransform(size, value => Math.max(0, value));
+function Pane({ config, size, scale, fade, collapsed, free, lockedWidth, pin, solo, anchor, effectiveMin, available, minTotal, gaps, paneRef }: { config: ResizablePanelProps; size: MotionValue<number>; scale: number; fade: MotionValue<number>; collapsed: boolean; free: boolean; lockedWidth: number | null; pin: { width: number; rest: number } | null; solo: boolean; anchor: "start" | "end"; effectiveMin: number; available: number; minTotal: number; gaps: number; paneRef: (node: HTMLDivElement | null) => void }) {
+  // scale 只在份额模式且存在钉宽面板时不为 1（见 shareScale）；useTransform 在每次渲染时同步重算，scale 一变即生效
+  const grow = useTransform(size, value => Math.max(0, value * scale));
   const min = config.minSize ?? DEFAULT_MIN;
   // 已移除 container-type: inline-size；测量后直接写缩放后的 px 下限，首帧未测前用 100vw 兜底
   const panelMin = available > 0 ? `${effectiveMin}px` : `min(${min}px, (100vw - ${gaps}px) * ${+(min / Math.max(1, minTotal)).toFixed(5)})`;
@@ -793,7 +845,7 @@ function Pane({ config, size, fade, collapsed, free, lockedWidth, pin, solo, anc
     ...(pin ? { "--panel-pin-width": `${pin.width}px`, "--panel-pin-rest": `${pin.rest}px`, "--panel-pin-max": config.maxSize ? `${config.maxSize}px` : "100%" } : {}),
     ...(lockedWidth !== null ? { "--panel-lock-width": `${lockedWidth}px` } : {}),
   } as unknown as CSSProperties;
-  return <motion.div ref={paneRef} id={config.id} className={[styles.panel, config.className].filter(Boolean).join(" ")} style={style} data-collapsed={collapsed || undefined} data-free={free || undefined} data-pinned={pinned || undefined} data-hidden={config.hidden || undefined} data-anchor={anchor}>
+  return <motion.div ref={paneRef} id={config.id} tabIndex={-1} className={[styles.panel, config.className].filter(Boolean).join(" ")} style={style} data-collapsed={collapsed || undefined} data-free={free || undefined} data-pinned={pinned || undefined} data-hidden={config.hidden || undefined} data-anchor={anchor}>
     <motion.div className={styles.content} style={{ opacity: fade }} inert={collapsed || Boolean(config.hidden)}>{config.children}</motion.div>
   </motion.div>;
 }
@@ -803,17 +855,18 @@ type HandleProps = {
   restoreTab: boolean; dividerVisibility: DividerVisibility; hidden: boolean;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void; onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void; onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => void; onLostPointerCapture: (event: ReactPointerEvent<HTMLDivElement>) => void; onKeyDown: (event: ReactKeyboardEvent<HTMLDivElement>) => void; onDoubleClick: () => void;
+  nodeRef: (node: HTMLDivElement | null) => void;
 };
 
 /** A one pixel divider with a wider grab area. It shows a grip while hovered or dragged, and a restore tab once a neighbouring pane is hidden. */
-function Handle({ before, after, share, available, limits, mode, active, reduced, restoreTab, dividerVisibility, hidden, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture, onKeyDown, onDoubleClick }: HandleProps) {
+function Handle({ before, after, share, available, limits, mode, active, reduced, restoreTab, dividerVisibility, hidden, onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture, onKeyDown, onDoubleClick, nodeRef }: HandleProps) {
   const now = Math.round(share);
   const min = limits && available ? Math.round(limits.lo / available * 100) : 0;
   const max = limits && available ? Math.round(limits.hi / available * 100) : 100;
   const collapsedLabel = mode === "before" ? before.label : mode === "after" ? after.label : null;
   const restoreDisabled = mode !== "open" && !restoreTab;
   const inactive = hidden || restoreDisabled;
-  return <div role={inactive ? undefined : "separator"} tabIndex={inactive ? -1 : 0} aria-hidden={inactive || undefined}
+  return <div ref={nodeRef} role={inactive ? undefined : "separator"} tabIndex={inactive ? -1 : 0} aria-hidden={inactive || undefined}
     aria-orientation={inactive ? undefined : "vertical"} aria-controls={inactive ? undefined : before.id} aria-label={inactive ? undefined : before.label}
     aria-valuenow={inactive ? undefined : now} aria-valuemin={inactive ? undefined : Math.min(min, now)} aria-valuemax={inactive ? undefined : Math.max(max, now)}
     aria-valuetext={inactive ? undefined : (collapsedLabel ? `${collapsedLabel} hidden, press Enter to show` : `${now}%`)}

@@ -30,6 +30,8 @@
  *  - .panel[data-pinned] 钉宽（ResizablePanel.pinWidth）：静止且展开时恒为目标像素宽，窗口缩放由其余面板吸收，
  *    放不下时让位、拉宽恢复——同一次布局内算出，不依赖 JS 校正。上限走独立变量 --panel-pin-max（未设 maxSize 时 100%），
  *    不复写 --panel-max（无上限时它是 none，拼进 clamp 会让整条声明失效）
+ *  - .panel:focus-visible 内嵌焦点环：收起一栏后焦点退役到留存面板（面板 tabIndex=-1，只能程序化聚焦），
+ *    环画在内侧（outline-offset 负值），不被 .panel 的 overflow: hidden 裁掉
  */
 
 /* ================= 上游原样（逐字保留，便于对照升级） ================= */
@@ -171,4 +173,10 @@
 .panel[data-pinned] {
   flex-grow: 0 !important;
   flex-basis: clamp(var(--panel-min), min(var(--panel-pin-width), calc(100% - var(--panel-pin-rest))), var(--panel-pin-max, 100%));
+}
+
+/* 焦点退役落点：面板本身不可 Tab 到（tabIndex=-1），只在收起后接管焦点时画环；内嵌避免被 overflow: hidden 裁掉 */
+.panel:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: -2px;
 }
