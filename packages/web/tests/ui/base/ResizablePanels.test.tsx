@@ -1405,6 +1405,37 @@ describe('ResizablePanels', () => {
             expect(widths()).toEqual([expect.closeTo(700, 1), expect.closeTo(500, 1)])
         })
     })
+
+    it('从单栏占满恢复：落点按两栏都展开时的总宽算（收起态分隔线不占宽，占满那栏多出的 1px 不算）', async () => {
+        // 两栏都展开时总宽 1200（检查器目标宽 600）；聊天收起后分隔线不占宽，屏幕上检查器占满 1201
+        const { ref, chat, inspector, widths, rects } = renderBothCollapsible({ restoreTab: false }, { pinWidth: 600 })
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await flushMotionFrame()
+        rects.setWidths(0, 1201)
+
+        act(() => {
+            ref.current?.restore(0)
+        })
+        await flushMotionFrame()
+        // 聊天吃掉展开态总宽的剩余：1200 − 600。按占满态总宽算会多出 1px，落定那一下内容要跳
+        expect(widths()).toEqual([expect.closeTo(600, 1), expect.closeTo(600, 1)])
+        expect(chat).not.toHaveAttribute('data-collapsed')
+        expect(inspector).toHaveAttribute('data-pinned', 'true')
+
+        // 反向同理：检查器占满（屏幕 1201）后恢复检查器收起态的布局再恢复检查器
+        act(() => {
+            ref.current?.collapse(1)
+        })
+        await flushMotionFrame()
+        rects.setWidths(1201, 0)
+        act(() => {
+            ref.current?.restore(1)
+        })
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(600, 1), expect.closeTo(600, 1)])
+    })
 })
 
 function widthsOf(...panes: HTMLElement[]) {

@@ -573,9 +573,23 @@ export function ResizablePanels({
     return own + neighbor > 0 ? own / (own + neighbor) * pair : minOf(paneIndex);
   }
 
+  /**
+   * 恢复落点所在的布局是「两栏都展开」——返回这一对面板在该布局里的宽度与调宽范围。
+   * 收起态的分隔线不占宽（restoreTab=false）：单栏占满的那一栏此刻比两栏都展开时宽出这 1px，而内部尺寸有时已同步到屏幕、
+   * 有时仍停在展开态的数值上，所以直接量屏幕再把它减掉。不减的话，从占满恢复出来的那一栏会比落定后的屏幕宽多 1px，
+   * 锁着的内容在落定那一下要跳。
+   * 从收起态拖回、键盘走出只在 restoreTab=true 下可达——那时收起态分隔线照常占宽，不需要换算
+   */
+  function openLimits(handle: number, values: number[]) {
+    if (restoreTab || collapsedRef.current[handle] === collapsedRef.current[handle + 1]) return limits(handle, values[handle]!, values[handle + 1]!);
+    const screen = measureWidths();
+    const soloLeft = screen[handle]! >= screen[handle + 1]!;
+    return limits(handle, Math.max(0, screen[handle]! - (soloLeft ? 1 : 0)), Math.max(0, screen[handle + 1]! - (soloLeft ? 0 : 1)));
+  }
+
   function restore(handle: number, side: "before" | "after", targetWidthPx?: number, notify = true) {
     const values = begin([handle, handle + 1]);
-    const { pair, lo, hi } = limits(handle, values[handle]!, values[handle + 1]!);
+    const { pair, lo, hi } = openLimits(handle, values);
     const paneIndex = side === "before" ? handle : handle + 1;
     // 落点优先级：显式传入的目标宽 → 本栏目标宽 → 对栏目标宽（对栏保持它的宽度、本栏吃剩余）→ 记忆宽 → 默认份额折算宽
     const neighborPin = pinOf(side === "before" ? handle + 1 : handle);

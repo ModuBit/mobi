@@ -86,12 +86,13 @@ function renderView({ initialExpanded = true, adopt = true }: { initialExpanded?
     const group = screen.getByRole('group')
     const left = group.firstElementChild as HTMLElement
     const right = group.lastElementChild as HTMLElement
-    const rects = mockPanelRects(left, right, initialExpanded ? 960 : 1200, initialExpanded ? 240 : 0)
+    // 副栏收起时分隔线不占宽：主栏占满，比两栏都展开时的总宽多 1px（真实浏览器就是这样）
+    const rects = mockPanelRects(left, right, initialExpanded ? 960 : 1201, initialExpanded ? 240 : 0)
     observer.fire()
     /** 落定并把几何替身同步成当前的宽：定宽分栏在交互开始时按屏幕重读尺寸，替身停在旧宽度会让下一次交互从错的尺寸起算 */
     const settle = async () => {
         await flushMotionFrame()
-        rects.setWidths(widthOf(left), widthOf(right))
+        rects.setWidths(right.hasAttribute('data-collapsed') ? 1201 : widthOf(left), right.hasAttribute('data-collapsed') ? 0 : widthOf(right))
     }
     return { ...utils, settle, renders, onExpandedChange, group, left, right, rects, divider: left.nextElementSibling as HTMLElement }
 }
@@ -149,7 +150,7 @@ describe('CollapsibleSplitLayout', () => {
 
         // 窄组（总宽 600）：默认份额只有 120px
         const narrow = renderView({ initialExpanded: false })
-        narrow.rects.setWidths(600, 0)
+        narrow.rects.setWidths(601, 0)
         observer.fire()
         fireEvent.click(screen.getByRole('button', { name: 'toggle' }))
         await flushMotionFrame()
