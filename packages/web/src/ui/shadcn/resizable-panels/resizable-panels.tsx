@@ -370,10 +370,31 @@ export function ResizablePanels({
   function commit() {
     const values = sizes.map(size => size.get());
     setFree(configs.map(() => false));
-    // 动画落定、CSS 限值接管后释放全部锁宽：此后内容宽度就是面板宽度
-    setLockedWidths(configs.map(() => null));
+    // 动画落定、CSS 限值接管后释放全部锁宽：此后内容宽度就是面板宽度。
+    // 已收起的可恢复面板例外：它锁在恢复落点上（见 restoreLockOf）
+    setLockedWidths(current => {
+      const next = configs.map((config, index) => config.collapsible && !config.hidden && collapsedRef.current[index] ? restoreLockOf(index) : null);
+      return next.every((width, index) => width === current[index]) ? current : next;
+    });
     setShares(toShares(values));
     callbacksRef.current.onLayoutChange?.(toShares(values));
+  }
+
+  /**
+   * 收起落定那一刻，已收起面板该锁住的宽度 = 它下次展开的落点。
+   * 面板宽为 0，内容层多宽都看不见，却决定下次展开要不要重排：掉回下限宽的话，展开的第一帧内容要从下限宽重排到落点宽，
+   * 靠观察尺寸排版的内容（如终端）要晚几帧才坐定——面板滑得越快，那几帧露出来的就越多。锁在落点上，展开时内容宽度不变
+   */
+  function restoreLockOf(index: number) {
+    const shown = collapsedRef.current;
+    // 它与相邻一栏「恰好一收一开」才谈得上恢复；两边同态（都收起 / 都展开）不留锁
+    const pair = index > 0 && shown[index - 1] !== shown[index] ? { handle: index - 1, side: "after" as const }
+      : index + 1 < count && shown[index] !== shown[index + 1] ? { handle: index, side: "before" as const } : null;
+    if (!pair) return null;
+    const { pair: total, lo, hi } = openLimits(pair.handle, sizes.map(size => size.get()));
+    const desired = restoreWidthOf(pair.handle, pair.side, total);
+    const size = pair.side === "before" ? clamp(desired, lo, hi) : clamp(total - desired, lo, hi);
+    return Math.max(minOf(index), size);
   }
 
   /**
@@ -587,13 +608,20 @@ export function ResizablePanels({
     return limits(handle, Math.max(0, screen[handle]! - (soloLeft ? 1 : 0)), Math.max(0, screen[handle + 1]! - (soloLeft ? 0 : 1)));
   }
 
+  /**
+   * 展开某一栏时它该落的宽度（钳位前）。落点优先级：显式传入的目标宽 → 本栏目标宽 → 对栏目标宽（对栏保持它的宽度、本栏吃剩余）
+   * → 记忆宽 → 默认份额折算宽
+   */
+  function restoreWidthOf(handle: number, side: "before" | "after", pair: number, targetWidthPx?: number) {
+    const paneIndex = side === "before" ? handle : handle + 1;
+    const neighborPin = pinOf(side === "before" ? handle + 1 : handle);
+    return targetWidthPx ?? pinOf(paneIndex) ?? (neighborPin === undefined ? undefined : pair - neighborPin) ?? restoreSizes.current[paneIndex] ?? defaultWidthOf(handle, side, pair);
+  }
+
   function restore(handle: number, side: "before" | "after", targetWidthPx?: number, notify = true) {
     const values = begin([handle, handle + 1]);
     const { pair, lo, hi } = openLimits(handle, values);
-    const paneIndex = side === "before" ? handle : handle + 1;
-    // 落点优先级：显式传入的目标宽 → 本栏目标宽 → 对栏目标宽（对栏保持它的宽度、本栏吃剩余）→ 记忆宽 → 默认份额折算宽
-    const neighborPin = pinOf(side === "before" ? handle + 1 : handle);
-    const desired = targetWidthPx ?? pinOf(paneIndex) ?? (neighborPin === undefined ? undefined : pair - neighborPin) ?? restoreSizes.current[paneIndex] ?? defaultWidthOf(handle, side, pair);
+    const desired = restoreWidthOf(handle, side, pair, targetWidthPx);
     const size = side === "before" ? clamp(desired, lo, hi) : clamp(pair - desired, lo, hi);
     restoreTo(handle, side, size, pair, notify);
   }

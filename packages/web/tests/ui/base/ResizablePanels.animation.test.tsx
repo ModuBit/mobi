@@ -102,6 +102,10 @@ async function pumpUntil(done: () => boolean, maxFrames = 600) {
     expect(done()).toBe(true)
 }
 
+/** 落定的可靠标志：交互 / 动画期间面板带 data-free（JS 份额驱动），commit 时摘掉。
+ *  不能再拿「锁宽被释放」当收起落定的标志——收起落定后锁留在恢复落点上（面板宽为 0 时内容层保持展开时的宽度） */
+const settled = (pane: HTMLElement) => !pane.hasAttribute('data-free')
+
 beforeEach(() => {
     MotionGlobalConfig.useManualTiming = true
     animatedTargets.length = 0
@@ -153,9 +157,11 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         act(() => {
             ref.current?.collapse(0)
         })
-        await pumpUntil(() => lockWidth() === '')
+        await pumpUntil(() => settled(panelA))
         expect(panelA).toHaveAttribute('data-collapsed', 'true')
         expect(widthOf()).toBeCloseTo(0, 1)
+        // 收起落定：锁留在恢复落点上，面板宽为 0 时内容层仍是展开时的宽度
+        expect(lockWidth()).toBe('400px')
 
         act(() => {
             ref.current?.restore(0)
@@ -203,7 +209,7 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         act(() => {
             ref.current?.collapse(0)
         })
-        await pumpUntil(() => lockWidth() === '')
+        await pumpUntil(() => settled(panelA))
 
         // 展开到 400px（中途锁宽 400px）
         act(() => {
@@ -227,7 +233,7 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         act(() => {
             ref.current?.collapse(0)
         })
-        await pumpUntil(() => lockWidth() === '')
+        await pumpUntil(() => settled(panelA))
         act(() => {
             ref.current?.restore(0)
         })
@@ -350,13 +356,14 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         const lockOf = (pane: HTMLElement) => pane.style.getPropertyValue('--panel-lock-width')
         const widthOf = (pane: HTMLElement) => Number.parseFloat(pane.style.flexGrow)
 
-        // 先收起右栏：左栏占满 1200（收起动画落定的标志是右栏上的锁宽被释放）
+        // 先收起右栏：左栏占满 1200（落定后右栏的锁留在它的恢复落点上）
         act(() => {
             ref.current?.collapse(1)
         })
         expect(lockOf(right)).toBe('600px')
-        await pumpUntil(() => lockOf(right) === '')
+        await pumpUntil(() => settled(right))
         expect(widthOf(left)).toBeCloseTo(1200, 1)
+        expect(lockOf(right)).toBe('600px')
 
         // 换边：收起左栏，右栏随之展开。右栏此刻是 0 宽，若不按占满宽上锁，内容会在变宽过程中逐帧重排
         act(() => {
@@ -373,7 +380,9 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         expect(lockOf(left)).toBe('1200px')
         expect(lockOf(right)).toBe('1200px')
 
-        await pumpUntil(() => lockOf(left) === '' && lockOf(right) === '')
+        await pumpUntil(() => settled(right))
+        expect(lockOf(right)).toBe('')
+        expect(lockOf(left)).not.toBe('')
         expect(widthOf(left)).toBeCloseTo(0, 1)
         expect(widthOf(right)).toBeCloseTo(1200, 1)
         expect(left).toHaveAttribute('data-collapsed', 'true')
@@ -402,7 +411,7 @@ describe('ResizablePanels 开合节奏（时长契约）', () => {
         return frames
     }
 
-    it('命令式收起：约 0.42 秒内落定（锁宽释放），不带长尾', async () => {
+    it('命令式收起：约 0.42 秒内落定（锁留在恢复落点），不带长尾', async () => {
         const { ref, panelA } = renderAnimated()
         const lockWidth = () => panelA.style.getPropertyValue('--panel-lock-width')
 
@@ -411,7 +420,8 @@ describe('ResizablePanels 开合节奏（时长契约）', () => {
         })
         expect(lockWidth()).toBe('400px')
 
-        const frames = await framesUntil(() => lockWidth() === '')
+        const frames = await framesUntil(() => settled(panelA))
+        expect(lockWidth()).toBe('400px')
         expect(widthOf(panelA)).toBeCloseTo(0, 1)
         expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
     })
@@ -423,14 +433,14 @@ describe('ResizablePanels 开合节奏（时长契约）', () => {
         act(() => {
             ref.current?.collapse(0)
         })
-        await pumpUntil(() => lockWidth() === '')
+        await pumpUntil(() => settled(panelA))
 
         act(() => {
             ref.current?.restore(0)
         })
         expect(lockWidth()).toBe('400px')
 
-        const frames = await framesUntil(() => lockWidth() === '')
+        const frames = await framesUntil(() => settled(panelA))
         expect(widthOf(panelA)).toBeCloseTo(400, 1)
         expect(panelA).toHaveAttribute('data-pinned', 'true')
         expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)

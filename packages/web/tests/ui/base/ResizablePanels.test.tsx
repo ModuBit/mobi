@@ -438,21 +438,38 @@ describe('ResizablePanels', () => {
         expect(onResizeCommit).not.toHaveBeenCalled()
     })
 
-    it('从静止态命令式收起/展开时，内容锁在收起前宽度只被裁剪；落定后锁释放，内容宽度回到面板宽度', async () => {
+    it('从静止态命令式收起/展开时，内容锁在收起前宽度只被裁剪；收起落定后锁留在恢复落点上（下次展开内容不重排），展开落定后锁释放', async () => {
         const { ref, panelA } = renderPair()
         act(() => {
             ref.current?.collapse(0)
         })
-        // reduced-motion 下 glide 同步落定，锁宽在 commit 时即释放——这里只验证最终态：
-        // 收起完成，且不残留锁宽变量（否则下次展开动画会按旧宽度裁剪）
+        // reduced-motion 下 glide 同步落定。收起落定后面板宽为 0，内容层多宽都看不见，却决定下次展开要不要重排：
+        // 锁留在恢复落点（这里是收起前的 240）上，展开时内容宽度不变——掉回下限宽的话，靠观察尺寸排版的内容（如终端）
+        // 要晚几帧才坐定，那时面板已经滑出来一大截
         expect(panelA).toHaveAttribute('data-collapsed', 'true')
-        expect(panelA.style.getPropertyValue('--panel-lock-width')).toBe('')
+        expect(panelA.style.getPropertyValue('--panel-lock-width')).toBe('240px')
 
         act(() => {
             ref.current?.restore(0, 400)
         })
         expect(panelA).not.toHaveAttribute('data-collapsed')
         expect(panelA.style.getPropertyValue('--panel-lock-width')).toBe('')
+    })
+
+    it('收起时锁的宽度就是之后展开落定的宽度：对栏钉宽 600 时，收起的这栏锁在「两栏总宽 − 600」上', async () => {
+        const { ref, chat, inspector, rects, widths } = renderBothCollapsible({ restoreTab: false }, { pinWidth: 600 })
+        // 屏幕按面板当前宽度实时给（同步落定后占满的几何立即生效）
+        rects.useLiveFlex()
+        act(() => { ref.current?.collapse(0) })
+        await flushMotionFrame()
+        expect(chat).toHaveAttribute('data-collapsed', 'true')
+        const locked = chat.style.getPropertyValue('--panel-lock-width')
+        expect(locked).not.toBe('')
+        // 下一次展开落定的宽度与收起时锁的宽度相等：展开全程内容层宽度不变，不重排
+        act(() => { ref.current?.restore(0) })
+        await flushMotionFrame()
+        expect(widths()[0]).toBeCloseTo(Number.parseFloat(locked), 3)
+        expect(chat.style.getPropertyValue('--panel-lock-width')).toBe('')
     })
 
     it('命令式 collapse / restore(targetWidthPx) 落定到目标宽，且不触发 onCollapsedChange 与 onResizeCommit', async () => {
