@@ -5,7 +5,9 @@ last_verified: 2026-12-06
 
 探针在 `.scratch/split-target-width/e2e/`：`verify.mjs`（26 条断言，受信 CDP 输入 + 页内只读逐帧采样；去掉两处声明后 12 条转红）、
 `verify2.mjs`（36 条：落定不跳、终端开着开关侧栏、键盘调宽、切换会话、让位期间拖到顶 / 按到顶、极窄窗口、审查视图抽验）、
-`shots.mjs`（PC 双主题 × 四态截图）、`regress.mjs`（迁移期 16 个回归探针串跑器，输出落在 `out/regress/<名>.log`）。
+`shots2.mjs`（PC 双主题 × 三态 × 四交互截图 + 移动端双主题；交互态验法见下）、`focus-scroll-probe*.mjs`（聊天滚动/聚焦取证）、
+`prod-anim.mjs`（生产构建 `dist` 的开合帧时间与终端起步）、`dbg-cols*.mjs`（终端列数边界扫描）、`click-probe.mjs`（松手 click 归因）、
+`regress.mjs`（迁移期 16 个回归探针串跑器，输出落在 `out/regress/<名>.log`）。
 素材：`split-layout-migration/e2e/03/setup-material.sh` → `04/setup-material.sh`（先 03 后 04）。
 
 ## 口径变化（2026-12-06 起）
@@ -50,5 +52,27 @@ last_verified: 2026-12-06
   终端的 fit 走 `ResizeObserver → 下一帧 rAF`，xterm 改完 cols 画面又晚一帧重排，滞后帧数与弹簧无关，面板走得越快露出来的越多。
 - 单测里**不能再拿「锁宽被释放」当收起落定的标志**：用 `data-free` 摘掉（`ResizablePanels.animation.test.tsx` 的 `settled()`）。
 - `04/terminal.mjs` 的 `stableCheck` 判起步滞后帧 ≤ 3 且面板宽 < 60、透明度 < 0.3——现在滞后 0 帧，27 条原样通过。
-- 偶发：`04/terminal.mjs`「恢复」出现过一次列数 79 → 78 → 79（落在 78 列那一帧终端可用宽恰好差 0.4px 到 79 列的临界），
-  复跑 30 多轮没再出现，未定因；再遇到先看落定前几帧的面板宽是不是落在列边界下 0.5px 内。
+- **终端 78 列偶发已定因（零余量边界）**：单元宽 8.405063px，xterm 在宿主内占 14px → 79 列需要宿主 `clientWidth ≥ 678px`。
+  边界扫描 677.5 → 78、678 → 79；落定宿主 678，余量 0。任何亚像素帧（677.5）都会算出 78、下一帧回 79。
+  60 轮最大化/恢复 2623 次 fit 中 ≤78 列 0 次；锁宽修复后展开期内容层恒 678（`innerWidthSpan=0`），只能来自落定前的亚像素帧。
+  再遇到先扫边界（`dbg-cols-boundary.mjs`：把宿主临时 `position:absolute` 扫宽度，扫完还原 inline style）。
+
+## 交互态截图（2026-12-06 起）
+
+- **悬停态**：headless 默认 `matchMedia('(hover: hover) and (pointer: fine)')` 可能是 false，必须先
+  `Emulation.setEmulatedMedia({features:[{name:'hover',value:'hover'},{name:'pointer',value:'fine'}]})`，否则 `:hover` 样式不出现。
+- **键盘聚焦态**：鼠标点击不触发 `:focus-visible`。先受信点中一个可聚焦锚点，再 Shift+Tab
+  （`Input.dispatchKeyEvent` `key:'Tab', windowsVirtualKeyCode:9, modifiers:8`）直到目标分隔线拿到焦点（比对 `activeElement` 左缘 ±8px）。
+  聚焦后把指针移到 (5,5) 并等 450ms：去掉锚点 tooltip、等握把淡入（`getComputedStyle(grip).opacity` 应到 1；刚聚焦时读数可能是过渡中间值）。
+- **Shift+Tab 会滚动聊天列表**：沿途聚焦消息里的复制/分叉按钮时浏览器 `scrollIntoView`，聊天 `ant-bubble-list-scroll-box`
+  的 scrollTop 会被拉到 0（贴底是 `scrollHeight - clientHeight`）。要让截图只差握把，聚焦落定后把该容器 `scrollTop = scrollHeight`
+  还原视口，并在**同一次运行**里重拍静止态；跨运行重拍会带入亚像素/时间噪声，像素 diff 不可比。
+- 像素比对只看分隔线 ±30px：静止 vs 悬停 305–317 px、静止 vs 聚焦 323–726 px（握把 + 两端短线），聊天区应为 0。
+  截图脚本 `shots2.mjs`，产物 `out/shots2/`；聊天态修复版 `shots2-fix-chat-focus.mjs`。
+
+## 生产构建手感
+
+- E2E daemon 2224 直接服务 `packages/web/dist`；脚本里用 `script[src]` 是否 `/assets/*.js` 证明打的是生产构建。
+- `prod-anim.mjs`：终端开着收起/展开，页内 rAF 采样 `[面板宽, 内容层宽, cols]`；实测 366–367ms、最大帧间隔 17ms，
+  展开首帧（t≈28ms）内容层 678px / 79 列，`innerWidthSpan=0`、`colsSeen=[79]`。与 dev 构建早先的 148/252ms 不是同一量法，别直接比。
+- 真机体感（触屏拖拽跟手、xterm 触摸滚动）headless 验不了，交付时如实标注。
