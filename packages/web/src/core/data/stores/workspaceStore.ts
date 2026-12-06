@@ -74,8 +74,12 @@ export interface TabViewState {
 export interface SessionInspectorState {
     /** 检视面板是否展开 */
     expanded: boolean
-    /** 左侧占比 0~1 */
-    splitRatio: number
+    /**
+     * 检查器目标宽度（px）：分栏静止且检查器展开时恒为此宽，聊天吃掉其余空间——侧栏开关、窗口缩放都不改它，
+     * 收起再展开、占满再恢复都回到它。null = 用户还没显式调过，每次进入会话按对半起布局。
+     * 只在用户显式调宽落定时写（拖拽落定、键盘调节、双击复位）；收起、恢复、窄窗让位、容器变化都不写。不跨刷新保存
+     */
+    inspectorWidth: number | null
     /** 检视面板是否最大化（聊天归零；仅桌面生效） */
     chatHidden: boolean
     /** 打开的 tab 列表（编辑器风格，按需新增） */
@@ -118,7 +122,7 @@ function dedupeToActiveFileTab(
 
 export const DEFAULT_INSPECTOR_STATE: Readonly<SessionInspectorState> = Object.freeze({
     expanded: false,
-    splitRatio: 0.5,
+    inspectorWidth: null,
     chatHidden: false,
     tabs: [],
     activeTabId: null,
@@ -129,7 +133,8 @@ interface WorkspaceState {
     sessions: Map<string, SessionInspectorState>
     getSession: (sessionId: string) => SessionInspectorState
     setExpanded: (sessionId: string, expanded: boolean) => void
-    setSplitRatio: (sessionId: string, ratio: number) => void
+    /** 记下检查器目标宽度（px）：只由会话页分栏在用户显式调宽落定时调用（语义见 SessionInspectorState.inspectorWidth） */
+    setInspectorWidth: (sessionId: string, width: number) => void
     setChatHidden: (sessionId: string, chatHidden: boolean) => void
     /** 「文件」动作：新增一个文件树 tab 并激活 */
     openFileTreeTab: (sessionId: string) => void
@@ -214,7 +219,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
     setExpanded: (sessionId, expanded) => set((state) => applyPatch(state, sessionId, { expanded })),
 
-    setSplitRatio: (sessionId, splitRatio) => set((state) => applyPatch(state, sessionId, { splitRatio })),
+    setInspectorWidth: (sessionId, inspectorWidth) => set((state) => applyPatch(state, sessionId, { inspectorWidth })),
 
     setChatHidden: (sessionId, chatHidden) => set((state) => applyPatch(state, sessionId, { chatHidden })),
 

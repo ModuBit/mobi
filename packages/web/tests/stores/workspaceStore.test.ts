@@ -36,11 +36,11 @@ describe('workspaceStore', () => {
         return [t1, t2] as const
     }
 
-    it('getSession 未记录返回默认值（收起、0.5、空 tabs、null activeTabId、chatHidden=false）', () => {
+    it('getSession 未记录返回默认值（收起、目标宽度未调过、空 tabs、null activeTabId、chatHidden=false）', () => {
         expect(useWorkspaceStore.getState().getSession('s1')).toEqual(DEFAULT_INSPECTOR_STATE)
         expect(DEFAULT_INSPECTOR_STATE).toEqual({
             expanded: false,
-            splitRatio: 0.5,
+            inspectorWidth: null,
             chatHidden: false,
             tabs: [],
             activeTabId: null,
@@ -48,14 +48,16 @@ describe('workspaceStore', () => {
         })
     })
 
-    it('setExpanded / setSplitRatio / setChatHidden 按 session 隔离', () => {
+    it('setExpanded / setInspectorWidth / setChatHidden 按 session 隔离', () => {
         useWorkspaceStore.getState().setExpanded('s1', true)
-        useWorkspaceStore.getState().setSplitRatio('s1', 0.7)
+        useWorkspaceStore.getState().setInspectorWidth('s1', 440)
         useWorkspaceStore.getState().setChatHidden('s2', true)
 
         expect(useWorkspaceStore.getState().getSession('s1')).toEqual({
-            expanded: true, splitRatio: 0.7, chatHidden: false, tabs: [], activeTabId: null, nextTerminalSeq: 1,
+            expanded: true, inspectorWidth: 440, chatHidden: false, tabs: [], activeTabId: null, nextTerminalSeq: 1,
         })
+        // 没调过的会话仍是「未调过」，不继承别的会话的宽度
+        expect(useWorkspaceStore.getState().getSession('s2').inspectorWidth).toBeNull()
         expect(useWorkspaceStore.getState().getSession('s2').chatHidden).toBe(true)
     })
 
@@ -64,7 +66,7 @@ describe('workspaceStore', () => {
         const before = useWorkspaceStore.getState().sessions
         useWorkspaceStore.getState().setExpanded('s1', true)
         expect(useWorkspaceStore.getState().sessions).toBe(before)
-        useWorkspaceStore.getState().setSplitRatio('s1', 0.7)
+        useWorkspaceStore.getState().setInspectorWidth('s1', 440)
         expect(useWorkspaceStore.getState().sessions).not.toBe(before)
     })
 

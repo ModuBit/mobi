@@ -459,7 +459,7 @@ describe('FileContentView', () => {
         useWorkspaceStore.setState((s) => ({
             sessions: new Map(s.sessions).set('s1', {
                 expanded: true,
-                splitRatio: 0.5,
+                inspectorWidth: null,
                 chatHidden: false,
                 tabs: [{ id: 't1', mode: 'tree' }],
                 activeTabId: 't1',
@@ -487,7 +487,7 @@ describe('FileContentView', () => {
         useWorkspaceStore.setState((s) => ({
             sessions: new Map(s.sessions).set('s1', {
                 expanded: true,
-                splitRatio: 0.5,
+                inspectorWidth: null,
                 chatHidden: false,
                 tabs: [{ id: 't1', mode: 'tree' }],
                 activeTabId: 't1',
@@ -520,7 +520,7 @@ describe('FileContentView', () => {
         useWorkspaceStore.setState((s) => ({
             sessions: new Map(s.sessions).set('s1', {
                 expanded: true,
-                splitRatio: 0.5,
+                inspectorWidth: null,
                 chatHidden: false,
                 tabs: [{ id: 't1', mode: 'tree' }],
                 activeTabId: 't1',

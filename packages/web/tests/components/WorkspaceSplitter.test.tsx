@@ -16,7 +16,7 @@
 
 /**
  * WorkspaceSplitter：会话页 聊天 | 检查器 分栏。
- * jsdom 下验证 store 三字段与分栏收起态的映射、比例的读写时机、切会话，以及移动端滑动分支的 history 哨兵；
+ * jsdom 下验证 store 字段与分栏收起态的映射、检查器目标宽度的声明与读写时机、切会话，以及移动端滑动分支的 history 哨兵；
  * 阻力区手感、动画期裁剪与终端表现由真机 E2E 验收
  */
 
@@ -73,8 +73,12 @@ function element(sessionId: string) {
     )
 }
 
+/** 检查器面板当前声明的目标宽度（分栏组件写到面板上的 --panel-pin-width）：没声明、或自记尚未落定时为空 */
+const pinVar = (pane: HTMLElement) => pane.style.getPropertyValue('--panel-pin-width')
+
 /**
- * 渲染并把几何替身摆到分栏组两栏上（两栏总宽 1200）：屏宽按「挂载时的 store 状态」给，收起的一栏 0。
+ * 渲染并把几何替身摆到分栏组两栏上（两栏总宽 1200）：屏宽按「挂载时的 store 状态」给——检查器展开时按它的目标宽度摆，
+ * 没调过按对半（600）；收起的一栏 0。
  * widths() 读两栏当前宽度——motion 写进 style 的 flexGrow，首次交互后即像素宽
  */
 function renderSplit(sessionId = S1, state: Partial<SessionInspectorState> = {}) {
@@ -83,7 +87,8 @@ function renderSplit(sessionId = S1, state: Partial<SessionInspectorState> = {})
     const group = screen.getByRole('group') as HTMLElement
     const chat = group.firstElementChild as HTMLElement
     const inspector = group.lastElementChild as HTMLElement
-    const rects = mockPanelRects(chat, inspector, state.chatHidden ? 0 : 600, state.expanded ? 600 : 0)
+    const inspectorStart = state.expanded ? state.inspectorWidth ?? 600 : 0
+    const rects = mockPanelRects(chat, inspector, state.chatHidden ? 0 : 1200 - inspectorStart, inspectorStart)
     observer.fire()
     const widths = () => [chat, inspector].map((pane) => Number.parseFloat(pane.style.flexGrow))
     /** 两侧面板的收起态（下标 0 聊天、1 检查器） */
@@ -215,7 +220,7 @@ describe('WorkspaceSplitter 桌面分栏', () => {
     })
 
     it('键盘收起同样写回：Enter 收起聊天（左栏），限值处再按 → 收起检查器', async () => {
-        const { divider, shown } = renderSplit(S1, { expanded: true })
+        const { divider, shown, rects } = renderSplit(S1, { expanded: true })
 
         fireEvent.keyDown(divider, { key: 'Enter' })
         await flushMotionFrame()
@@ -228,71 +233,132 @@ describe('WorkspaceSplitter 桌面分栏', () => {
         fireEvent.keyDown(divider, { key: 'End' })
         await flushMotionFrame()
         expect(sessionOf().expanded).toBe(true)
+        // 键盘调宽也是显式调宽：走到限值即记下新的目标宽度
+        expect(sessionOf().inspectorWidth).toBeCloseTo(240, 1)
+        // 屏幕几何同步为落定后的 (960, 240)：钉宽分栏每次开始交互都按屏幕重读尺寸
+        rects.setWidths(960, 240)
         fireEvent.keyDown(divider, { key: 'ArrowRight' })
         await flushMotionFrame()
         expect(shown()).toEqual([false, true])
         expect(sessionOf()).toMatchObject({ expanded: false, chatHidden: false })
+        // 收起不是调宽：目标宽度不变
+        expect(sessionOf().inspectorWidth).toBeCloseTo(240, 1)
     })
 
-    it('比例只在两栏都展开的落定布局上写：拖拽期间不写 store，拖拽收起与按钮收起都不改比例，重新展开回到收起前宽度', async () => {
-        const { divider, widths } = renderSplit(S1, { expanded: true })
-        const ratio = () => sessionOf().splitRatio
+    it('显式调宽落定才写检查器的目标宽度：拖拽期间不写，拖拽收起 / 按钮收起 / 重新展开都不写，重新展开回到记住的宽度', async () => {
+        const { divider, widths, rects } = renderSplit(S1, { expanded: true })
+        const target = () => sessionOf().inspectorWidth
 
-        // 调宽：分隔线 600 → 760
+        // 调宽：分隔线 600 → 760，检查器 600 → 440
         dispatchPointer(divider, 'pointerdown', 600, 100)
         dispatchPointer(divider, 'pointermove', 760, 200)
         // 拖拽期间不写 store
-        expect(ratio()).toBe(0.5)
+        expect(target()).toBeNull()
         dispatchPointer(divider, 'pointerup', 760, 300)
         await flushMotionFrame()
         expect(widths()).toEqual([expect.closeTo(760, 1), expect.closeTo(440, 1)])
-        expect(ratio()).toBeCloseTo(760 / 1200, 6)
+        expect(target()).toBeCloseTo(440, 1)
+        // 屏幕几何同步为落定后的 (760, 440)：钉宽分栏每次开始交互都按屏幕重读尺寸
+        rects.setWidths(760, 440)
 
-        // 拖拽收起检查器：比例保持（不再重置为 0.5）
+        // 拖拽收起检查器：目标宽度保持
         dragDivider(divider, 760, 1150, 400)
         await flushMotionFrame()
         expect(sessionOf().expanded).toBe(false)
-        expect(ratio()).toBeCloseTo(760 / 1200, 6)
+        expect(target()).toBeCloseTo(440, 1)
 
-        // 重新展开：回到收起前宽度
+        // 重新展开：回到记住的宽度，不写
         setExpanded(true)
         await flushMotionFrame()
         expect(widths()).toEqual([expect.closeTo(760, 1), expect.closeTo(440, 1)])
+        expect(target()).toBeCloseTo(440, 1)
 
-        // 标题栏收起：比例照旧
+        // 标题栏收起：目标宽度照旧
         setExpanded(false)
         await flushMotionFrame()
-        expect(ratio()).toBeCloseTo(760 / 1200, 6)
+        expect(target()).toBeCloseTo(440, 1)
     })
 
-    it('双击分隔线回到 50 / 50，比例随之更新', async () => {
-        const { divider, widths } = renderSplit(S1, { expanded: true })
+    it('检查器占满、换边占满与恢复都不写目标宽度，恢复后检查器回到记住的宽度', async () => {
+        const { divider, widths, rects, shown } = renderSplit(S1, { expanded: true })
+
+        dragDivider(divider, 600, 760)
+        await flushMotionFrame()
+        expect(sessionOf().inspectorWidth).toBeCloseTo(440, 1)
+        rects.setWidths(760, 440)
+
+        // 标题栏「最大化」：检查器占满
+        setChatHidden(true)
+        await flushMotionFrame()
+        expect(shown()).toEqual([true, false])
+        expect(widths()).toEqual([expect.closeTo(0, 1), expect.closeTo(1200, 1)])
+
+        // 占满时点「收起文件面板」：检查器收起、聊天回来（chatHidden 残留 true）
+        setExpanded(false)
+        await flushMotionFrame()
+        expect(shown()).toEqual([false, true])
+
+        // 再打开：chatHidden 仍是 true → 换边占满，检查器占满
+        setExpanded(true)
+        await flushMotionFrame()
+        expect(shown()).toEqual([true, false])
+
+        // 标题栏「恢复」：检查器回到记住的 440，聊天吃掉其余——整条往返没有一次写入
+        setChatHidden(false)
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(760, 1), expect.closeTo(440, 1)])
+        expect(sessionOf().inspectorWidth).toBeCloseTo(440, 1)
+    })
+
+    it('双击分隔线回到 50 / 50，对半后的检查器宽度成为新的目标宽度', async () => {
+        const { divider, widths, rects } = renderSplit(S1, { expanded: true })
 
         dragDivider(divider, 600, 760)
         await flushMotionFrame()
         expect(widths()).toEqual([expect.closeTo(760, 1), expect.closeTo(440, 1)])
+        expect(sessionOf().inspectorWidth).toBeCloseTo(440, 1)
+        rects.setWidths(760, 440)
 
         fireEvent.doubleClick(divider)
         await flushMotionFrame()
         expect(widths()).toEqual([expect.closeTo(600, 1), expect.closeTo(600, 1)])
-        expect(sessionOf().splitRatio).toBeCloseTo(0.5, 6)
+        expect(sessionOf().inspectorWidth).toBeCloseTo(600, 1)
     })
 
-    it('份额初值取 store 的 splitRatio：进入会话时的比例就是分栏组的初始布局', async () => {
-        const { chat, inspector } = renderSplit(S1, { expanded: true, splitRatio: 0.3 })
+    it('没调过：检查器交给分栏组件自记——首次落定的宽度（对半）即目标宽度，store 不写', () => {
+        const { chat, inspector } = renderSplit(S1, { expanded: true })
+        expect(inspector).toHaveAttribute('data-pinned')
+        expect(pinVar(inspector)).toBe('600px')
+        // 只有检查器是定宽面板，聊天吃掉其余空间
+        expect(chat).not.toHaveAttribute('data-pinned')
+        expect(pinVar(chat)).toBe('')
+        expect(sessionOf().inspectorWidth).toBeNull()
+    })
+
+    it('store 有目标宽度：检查器面板拿到该数字目标宽，收起再展开回到它', async () => {
+        const { inspector, widths, shown } = renderSplit(S1, { expanded: true, inspectorWidth: 420 })
+        expect(inspector).toHaveAttribute('data-pinned')
+        expect(pinVar(inspector)).toBe('420px')
+
+        setExpanded(false)
         await flushMotionFrame()
-        expect(Number.parseFloat(chat.style.flexGrow)).toBeCloseTo(0.3, 5)
-        expect(Number.parseFloat(inspector.style.flexGrow)).toBeCloseTo(0.7, 5)
+        expect(shown()).toEqual([false, true])
+
+        setExpanded(true)
+        await flushMotionFrame()
+        expect(widths()).toEqual([expect.closeTo(780, 1), expect.closeTo(420, 1)])
+        // 恢复不是调宽：带回来的值原样不动
+        expect(sessionOf().inspectorWidth).toBe(420)
     })
 
-    it('切换会话：分栏按各会话自己的状态与比例重新起布局，切回时恢复', async () => {
-        seed(S2, { expanded: false, splitRatio: 0.3 })
+    it('切换会话：分栏按各会话自己的状态与目标宽度重新起布局，切回时带回', async () => {
+        seed(S2, { expanded: false, inspectorWidth: 300 })
         const { divider, rerender } = renderSplit(S1, { expanded: true })
         dragDivider(divider, 600, 960)
         await flushMotionFrame()
-        expect(sessionOf().splitRatio).toBeCloseTo(0.8, 3)
+        expect(sessionOf().inspectorWidth).toBeCloseTo(240, 1)
 
-        // 切到 s2：检查器收起，初始份额是 s2 自己的比例
+        // 切到 s2：检查器收起，带来的是 s2 自己的目标宽度——收起期间不钉住，声明已就位
         rerender(element(S2))
         const s2Chat = screen.getByRole('group').firstElementChild as HTMLElement
         const s2Inspector = s2Chat.nextElementSibling!.nextElementSibling as HTMLElement
@@ -300,45 +366,56 @@ describe('WorkspaceSplitter 桌面分栏', () => {
         expect(s2Chat.nextElementSibling).not.toHaveAttribute('role')
         expect(s2Inspector).toHaveAttribute('data-collapsed', 'true')
         expect(s2Inspector.firstElementChild).toHaveAttribute('inert')
-        // 检查器收起 → 聊天占满；s2 自己的 0.3 份额留到两栏都展开时才生效
+        // 检查器收起 → 聊天占满
         expect(Number.parseFloat(s2Chat.style.flexGrow)).toBe(1)
+        expect(pinVar(s2Inspector)).toBe('300px')
+        expect(s2Inspector).not.toHaveAttribute('data-pinned')
 
-        // 切回 s1：两栏都展开，份额是 s1 调过的比例
+        // 切回 s1：两栏都展开，检查器钉在 s1 调过的宽度
         rerender(element(S1))
         const s1Chat = screen.getByRole('group').firstElementChild as HTMLElement
+        const s1Inspector = s1Chat.nextElementSibling!.nextElementSibling as HTMLElement
         expect(s1Chat).not.toHaveAttribute('data-collapsed')
         expect(s1Chat.nextElementSibling).toHaveAttribute('role', 'separator')
-        expect(s1Chat.nextElementSibling!.nextElementSibling).not.toHaveAttribute('data-collapsed')
-        expect(Number.parseFloat(s1Chat.style.flexGrow)).toBeCloseTo(0.8, 3)
+        expect(s1Inspector).not.toHaveAttribute('data-collapsed')
+        expect(s1Inspector).toHaveAttribute('data-pinned')
+        expect(pinVar(s1Inspector)).toBe('240px')
     })
 
-    it('拖拽期间、比例落定后与收起落定后，两栏内容都不重渲', async () => {
-        const renders = { left: 0, right: 0 }
+    it('拖拽期间、调宽落定后与收起落定后，两栏内容与外层宿主都不重渲', async () => {
+        const renders = { host: 0, left: 0, right: 0 }
         /** 记录渲染次数的内容探针 */
         const Probe = ({ name, children }: { name: 'left' | 'right'; children: ReactNode }) => {
             renders[name] += 1
             return <div data-testid={`${name}-body`}>{children}</div>
         }
+        /** 承载分栏的外层宿主（对应会话页）：它不订阅分栏状态，分栏自己写 store 不该惊动它 */
+        const Host = () => {
+            renders.host += 1
+            return (
+                <WorkspaceSplitter
+                    sessionId={S1}
+                    left={<Probe name="left">聊天</Probe>}
+                    right={<Probe name="right">检查器</Probe>}
+                />
+            )
+        }
         seed(S1, { expanded: true })
-        render(
-            <WorkspaceSplitter
-                sessionId={S1}
-                left={<Probe name="left">聊天</Probe>}
-                right={<Probe name="right">检查器</Probe>}
-            />,
-        )
+        render(<Host />)
         const group = screen.getByRole('group') as HTMLElement
         const chat = group.firstElementChild as HTMLElement
         const inspector = group.lastElementChild as HTMLElement
-        mockPanelRects(chat, inspector, 600, 600)
+        const rects = mockPanelRects(chat, inspector, 600, 600)
         observer.fire()
         const divider = chat.nextElementSibling as HTMLElement
         const before = { ...renders }
 
-        // 调宽落定会写 splitRatio；收起落定会写回 expanded——两次 store 写入都不该波及两栏内容
+        // 调宽落定会写检查器的目标宽度；收起落定会写回 expanded——两次 store 写入都不该波及两栏内容与外层宿主
         dragDivider(divider, 600, 760)
         await flushMotionFrame()
         expect(renders).toEqual(before)
+        // 屏幕几何同步为落定后的 (760, 440)：钉宽分栏每次开始交互都按屏幕重读尺寸
+        rects.setWidths(760, 440)
         dragDivider(divider, 760, 1150, 400)
         await flushMotionFrame()
         expect(sessionOf().expanded).toBe(false)

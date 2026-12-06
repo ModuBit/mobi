@@ -20,10 +20,12 @@
  * - 桌面：建在 ResizablePanels 上的双可收起分栏。向左拖过收起线收起聊天（检查器占满），向右拖过收起线收起检查器。
  *   展开态受控：workspaceStore 的 expanded / chatHidden 映射成分栏的收起数组，分栏自己落定的收起变化写回 store——
  *   既有入口（检查器标题栏按钮、工具条、消息里的链接与工具卡）照旧可用。
+ *   检查器是定宽面板：目标宽度按会话记在 workspaceStore，只有用户显式调宽落定才写；侧栏开关、窗口缩放由聊天吸收，
+ *   检查器收起再展开、占满再恢复都回到它（细则在分栏组件）
  * - 移动：两栏全屏滑动切换，手势返回收起检查器（MobileSlideSplit）。
  */
 
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useId, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
@@ -35,7 +37,7 @@ import { MobileSlideSplit } from '@/pages/session/MobileSlideSplit'
 const CHAT_MIN_WIDTH = 360
 /** 检查器最小宽度（px）：再往右拖过收起线即收起检查器 */
 const INSPECTOR_MIN_WIDTH = 240
-/** 双击分隔线回到的默认布局：对半分 */
+/** 两栏的默认份额（相对值，折算成像素时只取两者的比例）：对半分——没调过时检查器首次落定按它折算，双击分隔线也回到它 */
 const DEFAULT_SPLIT_RATIO = 0.5
 
 export interface WorkspaceSplitterProps {
@@ -48,7 +50,7 @@ export function WorkspaceSplitter({ sessionId, left, right }: WorkspaceSplitterP
     const isMobile = useIsMobile()
     if (isMobile) return <MobileWorkspaceSplit sessionId={sessionId} left={left} right={right} />
     // 按会话键控：分栏组是非受控的，当前宽度与「收起前宽度」都记在组件内部——切换会话时整组重新挂载，
-    // 各会话按自己的比例与收起状态起布局，互不串宽
+    // 各会话按自己的目标宽度与收起状态起布局，互不串宽
     return <DesktopWorkspaceSplit key={sessionId} sessionId={sessionId} left={left} right={right} />
 }
 
@@ -69,9 +71,9 @@ function DesktopWorkspaceSplit({ sessionId, left, right }: WorkspaceSplitterProp
     const chatHidden = useWorkspaceStore((s) => s.getSession(sessionId).chatHidden)
     const setExpanded = useWorkspaceStore((s) => s.setExpanded)
     const setChatHidden = useWorkspaceStore((s) => s.setChatHidden)
-    const setSplitRatio = useWorkspaceStore((s) => s.setSplitRatio)
-    // 份额初值取进入会话时的比例，挂载时取一次并固定；不足最小宽度时由分栏组按两栏最小宽度钳位
-    const [initialRatio] = useState(() => useWorkspaceStore.getState().getSession(sessionId).splitRatio)
+    const setInspectorWidth = useWorkspaceStore((s) => s.setInspectorWidth)
+    // 检查器目标宽度：调过就把记住的像素宽带给分栏；没调过（null）交给分栏组件自记（见检查器面板的 pinWidth）
+    const inspectorWidth = useWorkspaceStore((s) => s.getSession(sessionId).inspectorWidth)
 
     const chatLabel = t('session.split.chat')
     const inspectorLabel = t('session.split.inspector')
@@ -93,17 +95,16 @@ function DesktopWorkspaceSplit({ sessionId, left, right }: WorkspaceSplitterProp
             restoreTab={false}
             dividerVisibility="subtle"
             onCollapsedChange={handleCollapsedChange}
-            // 比例只在两栏都展开的落定布局上写：收起 / 展开动画落定时有一栏宽度为 0，不写就不会污染比例
-            onLayoutChange={([chat, inspector]) => {
-                if (chat > 0 && inspector > 0) setSplitRatio(sessionId, chat / (chat + inspector))
-            }}
-            // 双击回到对半分，按分栏组当前可用宽度换算——面板 defaultSize 承载的是进入会话时的比例，不是对半分
+            // 只有用户显式调宽落定才写目标宽度（拖拽落定、键盘调节、双击复位）；收起、恢复、窗口缩放都不经过这里。
+            // 回报的是各栏像素宽，第二栏是检查器
+            onResizeCommit={([, inspector]) => setInspectorWidth(sessionId, inspector)}
+            // 双击回到对半分，按分栏组当前可用宽度换算；复位结果经调宽落定回报，就此成为新的目标宽度
             onReset={(available) => [available * DEFAULT_SPLIT_RATIO, null]}
         >
             <ResizablePanel
                 id={chatId}
                 label={chatLabel}
-                defaultSize={initialRatio}
+                defaultSize={DEFAULT_SPLIT_RATIO}
                 minSize={CHAT_MIN_WIDTH}
                 collapsible
                 defaultCollapsed={chatCollapsed}
@@ -115,10 +116,13 @@ function DesktopWorkspaceSplit({ sessionId, left, right }: WorkspaceSplitterProp
             <ResizablePanel
                 id={inspectorId}
                 label={inspectorLabel}
-                defaultSize={1 - initialRatio}
+                defaultSize={DEFAULT_SPLIT_RATIO}
                 minSize={INSPECTOR_MIN_WIDTH}
                 collapsible
                 defaultCollapsed={inspectorCollapsed}
+                // 调过：把 store 里的目标宽度带给分栏（静止时钉住、恢复时回到它）；没调过：交给分栏组件自记——
+                // 首次以展开态落定的像素宽即目标宽度，也就落在对半份额上
+                pinWidth={inspectorWidth ?? 'auto'}
             >
                 {right}
             </ResizablePanel>
