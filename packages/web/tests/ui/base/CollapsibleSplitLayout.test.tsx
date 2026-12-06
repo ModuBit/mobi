@@ -24,7 +24,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { CollapsibleSplitLayout } from '@/ui/base/layout/CollapsibleSplitLayout'
-import { dispatchPointer, flushMotionFrame, mockPanelRects, stubResizableObserver } from '../../helpers/resizablePanels'
+import { dispatchPointer, flushMotionFrame, mockPanelRects, stubResizableObserver, syncSoloWidths } from '../../helpers/resizablePanels'
 
 // jsdom 不驱动真实弹簧帧循环；强制 reduced-motion 让落定状态同步可读，动画手感由真机 E2E 验收
 vi.mock('motion/react', async (importOriginal) => {
@@ -92,7 +92,7 @@ function renderView({ initialExpanded = true, adopt = true }: { initialExpanded?
     /** 落定并把几何替身同步成当前的宽：定宽分栏在交互开始时按屏幕重读尺寸，替身停在旧宽度会让下一次交互从错的尺寸起算 */
     const settle = async () => {
         await flushMotionFrame()
-        rects.setWidths(right.hasAttribute('data-collapsed') ? 1201 : widthOf(left), right.hasAttribute('data-collapsed') ? 0 : widthOf(right))
+        syncSoloWidths(rects, [left, right], 1200)
     }
     return { ...utils, settle, renders, onExpandedChange, group, left, right, rects, divider: left.nextElementSibling as HTMLElement }
 }

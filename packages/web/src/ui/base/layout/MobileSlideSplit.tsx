@@ -18,13 +18,13 @@
  * 移动端滑动分栏：两栏各占满全屏，左右滑动切换（右栏展开 = 滑入全屏盖住左栏）。
  *
  * - 两栏绝对定位全尺寸，只动 transform：零宽度变化 → 零重排零挤压。
- * - 右栏展开时推一条 history 哨兵：全屏手势返回先收起右栏，而不是穿透到路由层退出当前页面。
+ * - 右栏展开时经 useHistoryGuard 推一条 history 哨兵：全屏手势返回先收起右栏，而不是穿透到路由层退出当前页面。
  * - 减少动态（prefers-reduced-motion）下降级为瞬时切换。
  */
 
-import { useEffect, useRef, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import styled from '@emotion/styled'
-import { pushHistoryGuard } from '@/core/lib/drawerHistoryGuard'
+import { useHistoryGuard } from '@/core/hooks/useHistoryGuard'
 
 /** 滑动时长与缓动（沿用拆出前所在分栏的移动端取值，行为不变） */
 const SLIDE_DURATION = '0.3s'
@@ -60,14 +60,8 @@ export interface MobileSlideSplitProps {
 }
 
 export function MobileSlideSplit({ left, right, expanded, onExpandedChange }: MobileSlideSplitProps) {
-    // 回调用 ref 持有：父组件内联箭头每次渲染都是新引用，直接进依赖会让哨兵反复重推
-    const onExpandedChangeRef = useRef(onExpandedChange)
-    onExpandedChangeRef.current = onExpandedChange
-
-    useEffect(() => {
-        if (!expanded) return
-        return pushHistoryGuard(() => onExpandedChangeRef.current(false))
-    }, [expanded])
+    // 右栏展开期间接哨兵：全屏手势返回只收起右栏（回调由 hook 经 ref 持有，内联箭头不会重推哨兵）
+    useHistoryGuard(expanded, () => onExpandedChange(false))
 
     return (
         <MobileContainer>

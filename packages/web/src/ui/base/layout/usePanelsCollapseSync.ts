@@ -26,7 +26,7 @@
  * - 两栏全收起没有可呈现的布局：这样的属性变化被忽略，分栏停在原状态，直到给出有效的收起数组。
  */
 
-import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import type { ResizablePanelsHandle } from '@/ui/shadcn/resizable-panels/resizable-panels'
 
 const same = (a: boolean[], b: boolean[]) => a.length === b.length && a.every((value, index) => value === b[index])
@@ -38,8 +38,6 @@ export function usePanelsCollapseSync(
 ): (collapsed: boolean[]) => void {
     /** 分栏组当前呈现的收起态：首挂即初始态；桥接发出的命令与分栏组的回报都会更新它 */
     const shown = useRef(collapsed)
-    const callbackRef = useRef(onCollapsedChange)
-    callbackRef.current = onCollapsedChange
 
     // 用 layout effect：子组件的命令式句柄先于父级 layout effect 挂好，点击当帧起播、不留一帧空档
     useLayoutEffect(() => {
@@ -60,11 +58,9 @@ export function usePanelsCollapseSync(
         })
     }, [collapsed, handleRef])
 
-    return useCallback(
-        (next: boolean[]) => {
-            shown.current = next
-            callbackRef.current(next)
-        },
-        [],
-    )
+    // 返回值不必稳定：分栏组把回调存进自己的 ref，每次渲染换成新引用不影响它
+    return (next: boolean[]) => {
+        shown.current = next
+        onCollapsedChange(next)
+    }
 }

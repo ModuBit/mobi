@@ -25,8 +25,9 @@ import { MobileMenuDrawer } from './mobileMenu'
 import { WcoTitleBar, resolveChromeColor } from './WcoTitleBar'
 import { useWindowControlsOverlay, WcoContext } from './useWindowControlsOverlay'
 import { ResizablePanel, ResizablePanels, type ResizablePanelsHandle } from '@/ui/shadcn/resizable-panels/resizable-panels'
+import { usePanelsCollapseSync } from '@/ui/base/layout/usePanelsCollapseSync'
 import { Outlet, useLocation } from '@tanstack/react-router'
-import { useEffect, useLayoutEffect, useRef, useState, Suspense, type ReactNode } from 'react'
+import { useEffect, useRef, useState, Suspense, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Helmet } from 'react-helmet-async'
 import { UpdatePrompt } from './UpdatePrompt'
@@ -84,12 +85,11 @@ function SidebarSplit({ hidden, sidebar, content }: { hidden: boolean; sidebar: 
     const [previewCollapsed, setPreviewCollapsed] = useState(false)
     const panelsRef = useRef<ResizablePanelsHandle>(null)
 
-    // 顶栏按钮只翻转 store；这里把翻转驱动成分栏的收起 / 展开动画。首帧与分栏自身交互落定回写时
-    // 状态已一致，句柄幂等跳过。用 layout effect：点击当帧起播，不留一帧空档
-    useLayoutEffect(() => {
-        if (sidebarExpanded) panelsRef.current?.restore(0)
-        else panelsRef.current?.collapse(0)
-    }, [sidebarExpanded])
+    // 顶栏按钮只翻转 store；这里把翻转驱动成分栏的收起 / 展开动画。桥接只在属性与呈现态不一致时发命令，
+    // 首次挂载由面板的 defaultCollapsed 表达（与文件树 / 会话页分栏同一套约定）
+    const handleCollapsedChange = usePanelsCollapseSync(panelsRef, [!sidebarExpanded, false], (collapsed) => {
+        useUiStore.getState().setSidebarExpanded(!collapsed[0])
+    })
 
     /** 内容区是否作为「悬浮面」呈现：桌面端、未被设置接管且侧栏展开——圆角、描边、上下呼吸同进同退。
      *  拖拽预览收起期间同样取平，与侧栏收窄同步 */
@@ -116,7 +116,7 @@ function SidebarSplit({ hidden, sidebar, content }: { hidden: boolean; sidebar: 
                 dividerVisibility="interactive"
                 handleHitArea={SIDEBAR_HANDLE_HIT_AREA}
                 onPreviewCollapseChange={(collapsed) => setPreviewCollapsed(collapsed[0] === true)}
-                onCollapsedChange={(collapsed) => useUiStore.getState().setSidebarExpanded(!collapsed[0])}
+                onCollapsedChange={handleCollapsedChange}
                 // 只有用户显式调宽落定才写目标宽度；收起、恢复、窗口缩放都不经过这里
                 onResizeCommit={([width]) => {
                     if (width !== undefined) useUiStore.getState().setSidebarWidth(width)
@@ -131,7 +131,6 @@ function SidebarSplit({ hidden, sidebar, content }: { hidden: boolean; sidebar: 
                     maxSize={SIDEBAR_WIDTH.max}
                     collapsible
                     defaultCollapsed={!sidebarExpanded}
-                    anchor="start"
                     pinWidth={sidebarWidth}
                     hidden={hidden}
                 >

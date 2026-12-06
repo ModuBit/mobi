@@ -17,7 +17,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import '@testing-library/jest-dom/vitest'
 import { cleanup, render, screen } from '@testing-library/react'
-import { MobileSlideSplit } from '@/pages/session/MobileSlideSplit'
+import { MobileSlideSplit } from '@/ui/base/layout/MobileSlideSplit'
 
 afterEach(cleanup)
 

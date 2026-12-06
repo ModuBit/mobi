@@ -299,6 +299,7 @@ packages/web/src/
 │   │   │                       与画板共用，定位与动画编排仍归各自）
 │   │   │                       CollapsibleSplitLayout（右栏可收起的双栏分栏，uiarc resizable-panels 封装）
 │   │   │                       / usePanelsCollapseSync（外部展开态 ↔ 分栏组收起态双向桥接）
+│   │   │                       / MobileSlideSplit（移动端两栏全屏滑动切换；展开接 history 哨兵，手势返回先收起右栏）
 │   │   ├── display/            FileChip / FileTypeBadge / FilePathText / AppImage / sourceIcon / toolIcons
 │   │   ├── markdown/           Markdown / AutoDetectCodeBlock + 各插件（footnote/latex/mention/slashCommand/directive）
 │   │   ├── motion/             ShinyText / ScrambleText / CrossfadeText / PixelLoader / presets
@@ -317,7 +318,6 @@ packages/web/src/
 │   └── session/                会话组装链（组装权归 pages 层，票 03 上提）
 │       ├── SessionDetail.tsx / ChatPane.tsx / InspectorPane.tsx / WorkspaceSplitter.tsx
 │       │                           WorkspaceSplitter：桌面 = 聊天 ↔ 检查器双可收起分栏组（uiarc resizable-panels）
-│       ├── MobileSlideSplit.tsx   移动端：两栏全屏滑动切换（展开推 history 哨兵，手势返回收起检查器）
 │       ├── ChatContainer.tsx / ChatComposer.tsx / ComposerInfoPanel.tsx
 │       ├── SessionContextBar.tsx / LiveSystemNoticeBar.tsx / TerminalTabLabel.tsx
 │       └── inspectorActions.tsx / InspectorEmptyState.tsx / SessionCreating.tsx

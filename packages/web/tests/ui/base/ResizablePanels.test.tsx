@@ -989,12 +989,12 @@ describe('ResizablePanels', () => {
         // 悬停时整条高亮竖线过重（2026-12-05 用户反馈）：不画整条高亮线的两档（interactive / subtle），可拖拽指示
         // 都收在握把两端的渐隐短线上；短线的显现条件与上游握把一一对应
         const { localMods: rules } = readStylesheet()
-        /** 带短线的两档：握把 / 短线规则以 :is(...) 并列写出两档，不含恒显档（恒显档保持上游：整条高亮 + 握把） */
-        const tailModes = (suffix: string) => `.handle:is([data-visibility="interactive"], [data-visibility="subtle"])${suffix}`
+        /** 带短线的两档用 :not([data-visibility="always"]) 表达，不含恒显档（恒显档保持上游：整条高亮 + 握把） */
+        const tailModes = (suffix: string) => `.handle:not([data-visibility="always"])${suffix}`
         const expanded = tailModes(':not([data-collapsed])')
         const gripRules = rules.filter((rule) => rule.selectors.some((selector) => selector.includes('.grip::')))
-        expect(new Set(gripRules.flatMap((rule) => rule.selectors.map((selector) => /^\.handle(:is\([^)]*\))/.exec(selector)?.[1])))).toEqual(
-            new Set([':is([data-visibility="interactive"], [data-visibility="subtle"])']),
+        expect(new Set(gripRules.flatMap((rule) => rule.selectors.map((selector) => /^\.handle(:not\([^)]*\))/.exec(selector)?.[1])))).toEqual(
+            new Set([':not([data-visibility="always"])']),
         )
 
         // 短线挂在握把两端：静止收起为 0，时长缓动同握把；握把显现的三态同步伸出到全长

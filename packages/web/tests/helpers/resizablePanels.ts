@@ -97,6 +97,28 @@ export async function flushMotionFrame() {
     })
 }
 
+/**
+ * 把面板几何替身同步成落定后的屏幕：收起的一栏宽 0；单栏占满的那一栏 = 两栏总宽 + 1px
+ * （restoreTab=false 的收起态分隔线不占宽，真实浏览器就是这样——被 193a07f0 修过，两处测试共用这一条规则）
+ */
+export function syncSoloWidths(
+    rects: { setWidths: (a: number, b: number) => void },
+    panes: [HTMLElement, HTMLElement],
+    total: number,
+) {
+    const [left, right] = panes
+    const leftCollapsed = left.hasAttribute('data-collapsed')
+    const rightCollapsed = right.hasAttribute('data-collapsed')
+    const width = (pane: HTMLElement) => {
+        const value = Number.parseFloat(pane.style.flexGrow)
+        return Number.isFinite(value) ? value : 0
+    }
+    rects.setWidths(
+        leftCollapsed ? 0 : rightCollapsed ? total + 1 : width(left),
+        rightCollapsed ? 0 : leftCollapsed ? total + 1 : width(right),
+    )
+}
+
 /** 派发带显式 timeStamp 的 PointerEvent。jsdom 的事件时间戳几乎相同，不显式给会被甩动判定当成瞬间猛甩 */
 export function dispatchPointer(
     target: HTMLElement,

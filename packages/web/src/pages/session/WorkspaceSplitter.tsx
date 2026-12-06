@@ -31,7 +31,7 @@ import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
 import { ResizablePanel, ResizablePanels, type ResizablePanelsHandle } from '@/ui/shadcn/resizable-panels/resizable-panels'
 import { usePanelsCollapseSync } from '@/ui/base/layout/usePanelsCollapseSync'
-import { MobileSlideSplit } from '@/pages/session/MobileSlideSplit'
+import { MobileSlideSplit } from '@/ui/base/layout/MobileSlideSplit'
 
 /** 聊天最小宽度（px）：到这里开始有阻力，再往左拖过收起线即收起聊天（收起线由分栏组按最小宽度折算） */
 const CHAT_MIN_WIDTH = 360
@@ -108,8 +108,6 @@ function DesktopWorkspaceSplit({ sessionId, left, right }: WorkspaceSplitterProp
                 minSize={CHAT_MIN_WIDTH}
                 collapsible
                 defaultCollapsed={chatCollapsed}
-                // 内容贴左不动、只从右侧被裁剪（分栏组首栏默认贴右，被挤压时内容会跟着分隔线横移）
-                anchor="start"
             >
                 {left}
             </ResizablePanel>

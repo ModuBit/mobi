@@ -148,6 +148,13 @@ const collapseAt = (min: number) => min - Math.max(min * .5, 40);
 const project = (velocity: number, rate = .99) => velocity / 1000 * rate / (1 - rate);
 const toShares = (values: number[]) => { const total = values.reduce((sum, value) => sum + value, 0) || 1; return values.map(value => value / total * 100); };
 const sameBoolArray = (a: boolean[], b: boolean[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+const sameShares = (a: number[], b: number[]) => a.length === b.length && a.every((value, index) => Math.abs(value - b[index]!) < .01);
+/** 分隔线位置 ↔ 该侧面板宽：after 侧是两栏总宽的补数 */
+const widthOfSide = (side: "before" | "after", boundary: number, pair: number) => side === "before" ? boundary : pair - boundary;
+/** 把「该侧面板的期望宽」换算成分隔线位置，并钳进调宽范围 [lo, hi] */
+const clampBoundaryOfSide = (side: "before" | "after", width: number, pair: number, lo: number, hi: number) => clamp(side === "before" ? width : pair - width, lo, hi);
+/** 面板宽先按侧换算成分隔线位置、钳位，再换算回该侧的落点宽 */
+const clampWidthOfSide = (side: "before" | "after", width: number, pair: number, lo: number, hi: number) => widthOfSide(side, clampBoundaryOfSide(side, width, pair, lo, hi), pair);
 const startsCollapsed = (config: ResizablePanelProps) => Boolean(config.collapsible && config.defaultCollapsed);
 
 /**
@@ -296,9 +303,10 @@ export function ResizablePanels({
   useEffect(() => {
     const group = groupRef.current;
     if (!group || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((entries) => {
       stale.current = true;
-      setGroupWidth(group.getBoundingClientRect().width);
+      // 组本身无内衬 / 描边，contentRect 与 getBoundingClientRect 等值；用观察条目省一次同步测量，拿不到时回退
+      setGroupWidth(entries[0]?.contentRect.width ?? group.getBoundingClientRect().width);
       setAvailable(panelRefs.current.reduce((sum, node) => sum + (node?.getBoundingClientRect().width ?? 0), 0));
     });
     observer.observe(group);
@@ -418,13 +426,13 @@ export function ResizablePanels({
     const values = sizes.map(size => size.get());
     setFree(configs.map(() => false));
     // 动画落定、CSS 限值接管后释放全部锁宽：此后内容宽度就是面板宽度。
-    // 已收起的可恢复面板例外：它锁在恢复落点上（见 restoreLockOf）
-    setLockedWidths(current => {
-      const next = configs.map((config, index) => config.collapsible && !config.hidden && collapsedRef.current[index] ? restoreLockOf(index) : null);
-      return next.every((width, index) => width === current[index]) ? current : next;
-    });
-    setShares(toShares(values));
-    callbacksRef.current.onLayoutChange?.(toShares(values));
+    // 已收起的可恢复面板例外：它锁在恢复落点上（见 restoreLockOf）。
+    // 锁宽先在更新函数外算好（restoreLockOf 可能经 openLimits 量屏幕），再按值比较决定是否换数组
+    const locked = configs.map((config, index) => config.collapsible && !config.hidden && collapsedRef.current[index] ? restoreLockOf(index) : null);
+    setLockedWidths(current => locked.every((width, index) => width === current[index]) ? current : locked);
+    const shares = toShares(values);
+    setShares(current => sameShares(current, shares) ? current : shares);
+    callbacksRef.current.onLayoutChange?.(shares);
   }
 
   /**
@@ -440,10 +448,8 @@ export function ResizablePanels({
     if (!pair) return null;
     const { pair: total, lo, hi } = openLimits(pair.handle, sizes.map(size => size.get()));
     const desired = restoreWidthOf(pair.handle, pair.side, total);
-    // 落点先按分隔线位置算，再换算成被收起那一栏的宽度：after 侧的分隔线位置是左栏宽，面板宽 = 两栏总宽 − 位置
-    const boundary = pair.side === "before" ? clamp(desired, lo, hi) : clamp(total - desired, lo, hi);
-    const width = pair.side === "before" ? boundary : total - boundary;
-    return Math.max(minOf(index), width);
+    // 落点先按分隔线位置钳位，再换算成被收起那一栏的宽度（after 侧是两栏总宽的补数）
+    return Math.max(minOf(index), clampWidthOfSide(pair.side, desired, total, lo, hi));
   }
 
   /**
@@ -457,10 +463,12 @@ export function ResizablePanels({
     const finals = targets.map((target, index) => target ?? sizes[index]!.get());
     goals.current = finals;
     // Assistive technology hears the destination right away rather than after the spring's tail settles.
-    setShares(toShares(finals));
+    const shares = toShares(finals);
+    setShares(current => sameShares(current, shares) ? current : shares);
     const moving = targets.flatMap((target, index) => target === null || Math.abs(target - sizes[index]!.get()) < .01 ? [] : [[index, target] as const]);
     let pending = moving.length;
-    const done = () => { if (token.current === mine) commit(); };
+    // 全部落定后清掉动画引用：已完成的控件带着 onComplete → done → commit 的闭包，挂在 ref 上等于保活最后一次渲染作用域
+    const done = () => { if (token.current === mine) { running.current = []; commit(); } };
     if (reduced || !pending) { moving.forEach(([index, target]) => sizes[index]!.jump(target)); done(); return; }
     running.current = moving.map(([index, target]) => animate(sizes[index], target, { ...transition, onComplete: () => { pending -= 1; if (!pending) done(); } }));
   }
@@ -471,7 +479,10 @@ export function ResizablePanels({
     // 自记目标宽度只在这里更新：本函数只在用户显式调宽落定时被调用（拖拽落定、键盘调节、双击复位），
     // 容器缩放、让位、收起、展开恢复、换边占满都不经过这里。只更新本次真正参与调宽的面板（targets 为 null 的保持不动），
     // 被收起（宽 0）的面板不记
-    setAutoPins(current => current.map((pin, index) => targets[index] !== null && configs[index]?.pinWidth === "auto" && widths[index]! > 0 ? widths[index]! : pin));
+    setAutoPins(current => {
+      const next = current.map((pin, index) => targets[index] !== null && configs[index]?.pinWidth === "auto" && widths[index]! > 0 ? widths[index]! : pin);
+      return next.every((pin, index) => pin === current[index]) ? current : next;
+    });
     callbacksRef.current.onResizeCommit?.(widths);
   }
 
@@ -629,7 +640,7 @@ export function ResizablePanels({
   /** 把收起面板展开到已算好的分隔线位置（锁宽 → 解除收起态 → 弹簧落定）；属于恢复而非调宽，不报 onResizeCommit */
   function restoreTo(handle: number, side: "before" | "after", size: number, pair: number, notify = true) {
     const paneIndex = side === "before" ? handle : handle + 1;
-    lockPane(paneIndex, side === "before" ? size : pair - size);
+    lockPane(paneIndex, widthOfSide(side, size, pair));
     applyCollapsed(nextCollapsedPair(handle, "open"), notify);
     glide(pairTargets(handle, size, pair));
   }
@@ -672,7 +683,8 @@ export function ResizablePanels({
     const values = begin([handle, handle + 1]);
     const { pair, lo, hi } = openLimits(handle, values);
     const desired = restoreWidthOf(handle, side, pair, targetWidthPx);
-    const size = side === "before" ? clamp(desired, lo, hi) : clamp(pair - desired, lo, hi);
+    // 这里的落点是分隔线位置（restoreTo / glide 都按它走），不是面板宽
+    const size = clampBoundaryOfSide(side, desired, pair, lo, hi);
     restoreTo(handle, side, size, pair, notify);
   }
 
@@ -688,6 +700,26 @@ export function ResizablePanels({
     lockPane(paneIndex, values[paneIndex]!);
     applyCollapsed(nextCollapsedPair(handle, side), notify);
     glide(pairTargets(handle, side === "before" ? 0 : pair, pair));
+  }
+
+  /**
+   * 弹性槽按 [minOf, maxOf] 迭代收敛分配剩余宽：每轮把余量按权重分给未冻结的槽，越界槽钳到边界并冻结后重来。
+   * weightOf 决定各槽的权重——默认份额按各自份额，自定义复位布局等分。
+   */
+  function fitFlexSlots(targets: number[], frozen: boolean[], total: number, weightOf: (index: number) => number) {
+    for (let pass = 0; pass < count; pass++) {
+      const allocated = targets.reduce((sum, value, index) => frozen[index] ? sum + value : sum, 0);
+      const weightTotal = targets.reduce((sum, _, index) => frozen[index] ? sum : sum + weightOf(index), 0);
+      let violated = false;
+      targets.forEach((_, index) => {
+        if (frozen[index]) return;
+        const size = weightTotal ? Math.max(0, total - allocated) * weightOf(index) / weightTotal : 0;
+        const bounded = clamp(size, minOf(index), maxOf(index));
+        targets[index] = size;
+        if (bounded !== size) { targets[index] = bounded; frozen[index] = true; violated = true; }
+      });
+      if (!violated) break;
+    }
   }
 
   /** Resets to the default shares, fitted to the current width so every pane respects its limits. */
@@ -713,21 +745,8 @@ export function ResizablePanels({
         targets[index] = bounded;
         fixed += bounded;
       });
-      // 弹性槽按 [minOf, maxOf] 迭代收敛分配剩余宽度
-      for (let pass = 0; pass < count; pass++) {
-        const allocated = targets.reduce((sum, value, index) => frozen[index] ? sum + value : sum, 0);
-        const flexCount = frozen.filter(isFrozen => !isFrozen).length;
-        if (!flexCount) break;
-        let violated = false;
-        const each = Math.max(0, total - allocated) / flexCount;
-        targets.forEach((_, index) => {
-          if (frozen[index]) return;
-          const bounded = clamp(each, minOf(index), maxOf(index));
-          targets[index] = each;
-          if (bounded !== each) { targets[index] = bounded; frozen[index] = true; violated = true; }
-        });
-        if (!violated) break;
-      }
+      // 弹性槽按 [minOf, maxOf] 迭代收敛分配剩余宽度（自定义布局各槽等分）
+      fitFlexSlots(targets, frozen, total, () => 1);
       applyCollapsed(targets.map((width, index) => Boolean(configs[index]?.collapsible && width <= .5)), true);
       glide(targets);
       // 窄容器下固定槽可能为后续面板临时让位：上报的是重置意图宽（按自身 [minSize, maxSize] 钳位），避免让位覆盖用户的目标宽度
@@ -737,19 +756,7 @@ export function ResizablePanels({
     const wanted = configs.map(config => startsCollapsed(config) ? 0 : config.defaultSize);
     const targets = [...wanted];
     const frozen = wanted.map(value => value === 0);
-    for (let pass = 0; pass < count; pass++) {
-      const fixed = targets.reduce((sum, value, index) => frozen[index] ? sum + value : sum, 0);
-      const share = wanted.reduce((sum, value, index) => frozen[index] ? sum : sum + value, 0);
-      let violated = false;
-      targets.forEach((_, index) => {
-        if (frozen[index]) return;
-        const size = share ? wanted[index]! / share * (total - fixed) : 0;
-        const bounded = clamp(size, minOf(index), maxOf(index));
-        targets[index] = size;
-        if (bounded !== size) { targets[index] = bounded; frozen[index] = true; violated = true; }
-      });
-      if (!violated) break;
-    }
+    fitFlexSlots(targets, frozen, total, index => wanted[index]!);
     applyCollapsed(configs.map(startsCollapsed), true);
     glide(targets);
     reportResize(targets);
@@ -824,7 +831,7 @@ export function ResizablePanels({
         nodeRef={node => { handleRefs.current[index - 1] = node; }} />}
       <Pane config={config} size={sizes[index]!} scale={shareScale} fade={fades[index]!} collapsed={collapsed[index]!} free={free[index]!} lockedWidth={lockedWidths[index] ?? null} solo={soloOf(index)}
         pin={pinOf(index) === undefined ? null : { width: pinOf(index)!, rest: pinRestOf(index) }}
-        anchor={config.anchor ?? (index === 0 && count > 1 ? "end" : "start")} effectiveMin={minOf(index)} available={available} minTotal={minTotal} gaps={visibleGaps} paneRef={node => { panelRefs.current[index] = node; }} />
+        anchor={config.anchor ?? "start"} effectiveMin={minOf(index)} available={available} minTotal={minTotal} gaps={visibleGaps} paneRef={node => { panelRefs.current[index] = node; }} />
     </Fragment>)}
   </div>;
 }

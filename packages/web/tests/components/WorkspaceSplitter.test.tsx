@@ -27,7 +27,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { WorkspaceSplitter } from '@/pages/session/WorkspaceSplitter'
 import { DEFAULT_INSPECTOR_STATE, useWorkspaceStore, type SessionInspectorState } from '@/core/data/stores/workspaceStore'
 import { __resetHistoryGuardForTest } from '@/core/lib/drawerHistoryGuard'
-import { dispatchPointer, flushMotionFrame, mockPanelRects, stubResizableObserver } from '../helpers/resizablePanels'
+import { dispatchPointer, flushMotionFrame, mockPanelRects, stubResizableObserver, syncSoloWidths } from '../helpers/resizablePanels'
 
 // jsdom 不驱动真实弹簧帧循环；强制 reduced-motion 让落定状态同步可读，动画手感由真机 E2E 验收
 vi.mock('motion/react', async (importOriginal) => {
@@ -93,12 +93,8 @@ function renderSplit(sessionId = S1, state: Partial<SessionInspectorState> = {})
     const widths = () => [chat, inspector].map((pane) => Number.parseFloat(pane.style.flexGrow))
     /** 两侧面板的收起态（下标 0 聊天、1 检查器） */
     const shown = () => [chat.hasAttribute('data-collapsed'), inspector.hasAttribute('data-collapsed')]
-    /** 屏幕几何跟上落定后的布局：单栏占满时分隔线不占宽，占满的那一栏比两栏总宽多 1px（真实浏览器就是这样） */
-    const syncScreen = () => {
-        const [chatCollapsed, inspectorCollapsed] = shown()
-        const [chatW, inspectorW] = widths().map((width) => (Number.isFinite(width) ? width : 0))
-        rects.setWidths(chatCollapsed ? 0 : inspectorCollapsed ? 1201 : chatW, inspectorCollapsed ? 0 : chatCollapsed ? 1201 : inspectorW)
-    }
+    /** 屏幕几何跟上落定后的布局（收起态分隔线不占宽，单栏占满的那一栏多 1px，见共享 helper） */
+    const syncScreen = () => syncSoloWidths(rects, [chat, inspector], 1200)
     return { ...utils, group, chat, inspector, rects, widths, shown, syncScreen, divider: chat.nextElementSibling as HTMLElement }
 }
 

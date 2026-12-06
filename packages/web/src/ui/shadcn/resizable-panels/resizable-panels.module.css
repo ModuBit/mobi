@@ -106,8 +106,8 @@
 }
 /* 这两档的可拖拽指示都收在握把上：两端各接一段向外渐隐的短线，随握把一起显现，并从握把两端伸出。
    短线长度开放 --grip-tail（默认 48px；设为 0 即只留握把）。恒显档（always）保持上游：整条高亮 + 握把，无短线 */
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::before,
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::after {
+.handle:not([data-visibility="always"]):not([data-collapsed]) .grip::before,
+.handle:not([data-visibility="always"]):not([data-collapsed]) .grip::after {
   --tail: var(--grip-tail, 48px);
   content: "";
   position: absolute;
@@ -119,34 +119,34 @@
   transform: scaleY(0);
   transition: transform var(--duration-spring) var(--ease-spring);
 }
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::before {
+.handle:not([data-visibility="always"]):not([data-collapsed]) .grip::before {
   top: calc(-1 * var(--tail));
   transform-origin: 50% 100%;
   background: linear-gradient(to top, var(--border-strong), transparent);
 }
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::after {
+.handle:not([data-visibility="always"]):not([data-collapsed]) .grip::after {
   bottom: calc(-1 * var(--tail));
   transform-origin: 50% 0;
   background: linear-gradient(to bottom, var(--border-strong), transparent);
 }
 /* 伸出条件与上游握把的显现条件一一对应：hover / 拖拽 / 键盘聚焦 */
 @media (hover: hover) and (pointer: fine) {
-  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]):hover .grip::before,
-  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]):hover .grip::after {
+  .handle:not([data-visibility="always"]):not([data-collapsed]):hover .grip::before,
+  .handle:not([data-visibility="always"]):not([data-collapsed]):hover .grip::after {
     transform: scaleY(1);
   }
 }
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"])[data-active] .grip::before,
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"])[data-active] .grip::after,
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):focus-visible:not([data-collapsed]) .grip::before,
-.handle:is([data-visibility="interactive"], [data-visibility="subtle"]):focus-visible:not([data-collapsed]) .grip::after {
+.handle:not([data-visibility="always"])[data-active] .grip::before,
+.handle:not([data-visibility="always"])[data-active] .grip::after,
+.handle:not([data-visibility="always"]):focus-visible:not([data-collapsed]) .grip::before,
+.handle:not([data-visibility="always"]):focus-visible:not([data-collapsed]) .grip::after {
   transform: scaleY(1);
 }
 /* 上游的减少动态规则只覆盖 .handle / .grip / .restore，伪元素自带的 transition 需单独关闭。
    选择器必须与上面短线的基础规则完全一致：特异性低了会被基础规则的 transition 压住，写了等于没关 */
 @media (prefers-reduced-motion: reduce) {
-  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::before,
-  .handle:is([data-visibility="interactive"], [data-visibility="subtle"]):not([data-collapsed]) .grip::after {
+  .handle:not([data-visibility="always"]):not([data-collapsed]) .grip::before,
+  .handle:not([data-visibility="always"]):not([data-collapsed]) .grip::after {
     transition: none;
   }
 }
