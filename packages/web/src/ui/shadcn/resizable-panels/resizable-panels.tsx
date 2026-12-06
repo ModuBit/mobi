@@ -27,6 +27,8 @@
 // ⑩ 面板开合弹簧改用项目全局预设的「面板开合」默认档（spring.ui），拖拽追赶与追赶途中的松手落定用它的跟手形态
 //    （spring.uiFollow，保留速度；追赶期间目标没变就不重启在途弹簧）——上游 smooth 档尾巴长、用户嫌拖沓；
 //    方向键单步（snappy）与恢复小标签进出场仍用 motionTokens
+// ⑪ 自记目标宽度（pinWidth="auto"）：面板首次以展开态落定时的像素宽即目标宽，之后只在用户显式调宽落定时更新；
+//    单栏占满时不钉（占满的那栏照常占满整组）；恢复落点统一一处判定（本栏目标宽 → 对栏目标宽 → 回落值）
 "use client";
 
 import { Children, Fragment, isValidElement, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -42,7 +44,10 @@ import styles from "./resizable-panels.module.css";
 export interface ResizablePanelsHandle {
   /** 收起指定面板（须声明 collapsible）；已收起时幂等跳过 */
   collapse: (index: number) => void;
-  /** 展开指定面板；未传宽度时回到面板的 pinWidth，其次组件内部记忆宽（两栏都展开的最后一次布局里它的宽度）、默认份额折算宽 */
+  /**
+   * 展开指定面板；未传宽度时的落点依次取：面板的目标宽度（pinWidth）→ 对栏的目标宽度（对栏保持它的宽度、本栏吃剩余）、
+   * 组件内部记忆宽（两栏都展开的最后一次布局里它的宽度）、默认份额折算宽
+   */
   restore: (index: number, targetWidthPx?: number) => void;
 }
 
@@ -64,10 +69,14 @@ export interface ResizablePanelProps {
   anchor?: "start" | "end";
   /**
    * 目标像素宽。分栏静止且面板展开时恒为此宽：窗口缩放由其余面板吸收，放不下时让位、拉宽后自动恢复
-   * （让位不覆盖该值）。恢复类操作（按钮展开、键盘走出收起态、从收起态拖回）都回到该宽度；
-   * 只有用户显式调宽时才由调用方经 onResizeCommit 更新。
+   * （让位不覆盖该值）。恢复类操作（按钮展开、键盘走出收起态、从收起态拖回）都回到该宽度。
+   * - 数字：调用方持有目标宽度，只有用户显式调宽时才由调用方经 onResizeCommit 更新；
+   * - "auto"：由组件自记——面板第一次以展开态落定时的屏幕像素宽即目标宽度（面板收起、宽为 0、动画在途、
+   *   同组其余面板都已收起或隐藏时不记），之后只在用户显式调宽落定时更新（拖拽落定、键盘调节、双击复位）；
+   *   容器缩放、让位、收起、展开恢复、换边占满都不改它。
+   * 同组其余面板都已收起或隐藏（单栏占满）时目标宽度不生效：剩下的一栏照常占满整组，对栏重新展开后恢复。
    */
-  pinWidth?: number;
+  pinWidth?: number | "auto";
   /** 隐藏该面板及与其相邻的分隔线（保持 DOM 挂载不断开子树状态，同时退出无障碍树、不计入钉宽让位保留空间） */
   hidden?: boolean;
   className?: string;
@@ -208,6 +217,8 @@ export function ResizablePanels({
   const [fades] = useState(() => configs.map(config => motionValue(startsCollapsed(config) ? 0 : 1)));
   const [collapsed, setCollapsed] = useState(() => configs.map(startsCollapsed));
   const [free, setFree] = useState(() => configs.map(() => false));
+  // 自记目标宽度（pinWidth="auto" 的面板）：首次展开态落定时记下，之后只在用户显式调宽落定时更新（见 reportResize）
+  const [autoPins, setAutoPins] = useState<(number | null)[]>(() => configs.map(() => null));
   const [lockedWidths, setLockedWidths] = useState<(number | null)[]>(() => configs.map(() => null));
   const [resizing, setResizing] = useState<number | null>(null);
   const [shares, setShares] = useState(() => toShares(configs.map(config => startsCollapsed(config) ? 0 : config.defaultSize)));
@@ -232,6 +243,10 @@ export function ResizablePanels({
   const maxOf = (index: number) => configs[index]?.maxSize ?? Infinity;
   // 钉宽分栏（任一面板声明 pinWidth）：静止且展开时像素布局归 CSS，内部尺寸可能与屏幕脱节——见 begin 与下方 aria 读数同步
   const pinned = configs.some(config => config.pinWidth !== undefined);
+  /** 面板的有效目标宽（px）：数字声明原样返回；自记的返回已记的值（尚未记为 undefined）；未声明为 undefined */
+  const pinOf = (index: number) => { const declared = configs[index]?.pinWidth; return declared === "auto" ? autoPins[index] ?? undefined : declared; };
+  /** 单栏占满：同组其余面板都已收起或隐藏——此时目标宽度不生效，剩下的一栏占满整组 */
+  const soloOf = (index: number) => configs.every((config, other) => other === index || collapsed[other] || config.hidden);
   const handleHidden = (handle: number) => Boolean(configs[handle]?.hidden || configs[handle + 1]?.hidden);
   const visibleGaps = configs.reduce((sum, _, index) => index > 0 && !handleHidden(index - 1) ? sum + 1 : sum, 0);
   /** 钉宽面板让位时其余可见面板必须占住的宽度：相邻未收起且未隐藏面板下限之和 + 可见分隔线（每条 1px），对应 CSS 的 calc(100% - var(--panel-pin-rest)) */
@@ -269,7 +284,7 @@ export function ResizablePanels({
 
   // 钉宽分栏静止时的像素布局归 CSS（钉宽、放不下让位、窗口缩放、面板隐藏切换都会改屏幕宽度），分隔线的读数以屏幕为准——
   // 否则这些变化之后 aria-valuenow 仍停在落定那一刻的份额。交互与动画期间由 glide / commit 报告目标，不读屏幕
-  const layoutKey = configs.map(config => `${config.pinWidth ?? ""}:${config.hidden ? 1 : 0}`).join("|");
+  const layoutKey = configs.map((config, index) => `${pinOf(index) ?? ""}:${config.hidden ? 1 : 0}`).join("|");
   useLayoutEffect(() => {
     if (!pinned || free.some(Boolean)) return;
     const widths = panelRefs.current.slice(0, count).map(node => node?.getBoundingClientRect().width ?? 0);
@@ -277,7 +292,11 @@ export function ResizablePanels({
     if (!widths.some(width => width > 0)) return;
     const measured = toShares(widths);
     setShares(current => current.length === measured.length && current.every((value, index) => Math.abs(value - measured[index]!) < .01) ? current : measured);
-  }, [pinned, free, count, available, layoutKey]);
+    // 自记目标宽度：自记且尚未记、展开、非单栏占满、宽 > 0 的面板，记下此刻屏幕上的像素宽（动画在途不记——只认静止态）
+    if (sizes.some(size => size.isAnimating())) return;
+    const fresh = configs.map((config, index) => config.pinWidth === "auto" && autoPins[index] == null && !collapsed[index] && !config.hidden && !soloOf(index) && widths[index]! > 0);
+    if (fresh.some(Boolean)) setAutoPins(current => current.map((pin, index) => fresh[index] ? widths[index]! : pin));
+  }, [pinned, free, count, available, layoutKey, autoPins, collapsed]);
 
   /** 测量各面板在屏幕上的真实像素宽（jsdom 零宽环境回落到当前 motionValue） */
   function measureWidths() {
@@ -378,7 +397,11 @@ export function ResizablePanels({
 
   /** 用户显式调宽落定：把各面板目标像素宽报给调用方（收起/恢复/撤销不属于调宽，不报） */
   function reportResize(targets: (number | null)[]) {
-    callbacksRef.current.onResizeCommit?.(targets.map((target, index) => target ?? sizes[index]!.get()));
+    const widths = targets.map((target, index) => target ?? sizes[index]!.get());
+    // 自记目标宽度只在这里更新：本函数只在用户显式调宽落定时被调用（拖拽落定、键盘调节、双击复位），
+    // 容器缩放、让位、收起、展开恢复、换边占满都不经过这里。被收起（宽 0）的面板不记
+    setAutoPins(current => current.map((pin, index) => configs[index]?.pinWidth === "auto" && widths[index]! > 0 ? widths[index]! : pin));
+    callbacksRef.current.onResizeCommit?.(widths);
   }
 
   /** 钉宽面板因窄窗处于临时让位态（可用上限 < pinWidth），且本次落点与意图均顶在临时上限时，不视为用户主动调宽 */
@@ -394,15 +417,19 @@ export function ResizablePanels({
    */
   function shouldReportResize(handle: number, startA: number, finalA: number, rawA: number, pair: number, lo: number, hi: number) {
     if (Math.abs(finalA - startA) < .5) return false;
-    if (restsOnYieldLimit(finalA, rawA, configs[handle]?.pinWidth, hi)) return false;
-    if (restsOnYieldLimit(pair - finalA, pair - rawA, configs[handle + 1]?.pinWidth, pair - lo)) return false;
+    if (restsOnYieldLimit(finalA, rawA, pinOf(handle), hi)) return false;
+    if (restsOnYieldLimit(pair - finalA, pair - rawA, pinOf(handle + 1), pair - lo)) return false;
     return true;
   }
 
-  /** 计算从收起态恢复时分隔线的目标位置（左面板宽）：声明了 pinWidth 的面板按对应侧换算，未声明回落 fallback */
+  /**
+   * 恢复类操作的落点（分隔线位置 = 左面板宽），按钮展开、Enter、从收起态拖回、键盘走出收起态共用：
+   * 被恢复的一栏有目标宽 → 按它换算；否则对栏有目标宽 → 对栏回到它的目标宽、被恢复的一栏吃剩余；都没有回落 fallback
+   */
   function restoreBoundaryForSide(handle: number, side: "before" | "after", pair: number, lo: number, hi: number, fallback: number) {
-    const pin = configs[side === "before" ? handle : handle + 1]?.pinWidth;
-    return pin === undefined ? fallback : clamp(side === "before" ? pin : pair - pin, lo, hi);
+    const own = pinOf(side === "before" ? handle : handle + 1), neighbor = pinOf(side === "before" ? handle + 1 : handle);
+    const left = own !== undefined ? (side === "before" ? own : pair - own) : neighbor !== undefined ? (side === "before" ? pair - neighbor : neighbor) : fallback;
+    return clamp(left, lo, hi);
   }
 
   function limits(handle: number, a: number, b: number) {
@@ -550,7 +577,9 @@ export function ResizablePanels({
     const values = begin([handle, handle + 1]);
     const { pair, lo, hi } = limits(handle, values[handle]!, values[handle + 1]!);
     const paneIndex = side === "before" ? handle : handle + 1;
-    const desired = targetWidthPx ?? configs[paneIndex]?.pinWidth ?? restoreSizes.current[paneIndex] ?? defaultWidthOf(handle, side, pair);
+    // 落点优先级：显式传入的目标宽 → 本栏目标宽 → 对栏目标宽（对栏保持它的宽度、本栏吃剩余）→ 记忆宽 → 默认份额折算宽
+    const neighborPin = pinOf(side === "before" ? handle + 1 : handle);
+    const desired = targetWidthPx ?? pinOf(paneIndex) ?? (neighborPin === undefined ? undefined : pair - neighborPin) ?? restoreSizes.current[paneIndex] ?? defaultWidthOf(handle, side, pair);
     const size = side === "before" ? clamp(desired, lo, hi) : clamp(pair - desired, lo, hi);
     restoreTo(handle, side, size, pair, notify);
   }
@@ -700,20 +729,21 @@ export function ResizablePanels({
         mode={collapsed[index - 1] ? "before" : collapsed[index] ? "after" : "open"} active={resizing === index - 1} reduced={reduced} restoreTab={restoreTab} dividerVisibility={dividerVisibility} hidden={handleHidden(index - 1)}
         onPointerDown={event => onPointerDown(index - 1, event)} onPointerMove={onPointerMove} onPointerUp={event => finish(event, false)} onPointerCancel={event => finish(event, true)}
         onLostPointerCapture={event => finish(event, true)} onKeyDown={event => onKeyDown(index - 1, event)} onDoubleClick={() => reset(index - 1)} />}
-      <Pane config={config} size={sizes[index]!} fade={fades[index]!} collapsed={collapsed[index]!} free={free[index]!} lockedWidth={lockedWidths[index] ?? null}
-        pin={config.pinWidth === undefined ? null : { width: config.pinWidth, rest: pinRestOf(index) }}
+      <Pane config={config} size={sizes[index]!} fade={fades[index]!} collapsed={collapsed[index]!} free={free[index]!} lockedWidth={lockedWidths[index] ?? null} solo={soloOf(index)}
+        pin={pinOf(index) === undefined ? null : { width: pinOf(index)!, rest: pinRestOf(index) }}
         anchor={config.anchor ?? (index === 0 && count > 1 ? "end" : "start")} effectiveMin={minOf(index)} available={available} minTotal={minTotal} gaps={visibleGaps} paneRef={node => { panelRefs.current[index] = node; }} />
     </Fragment>)}
   </div>;
 }
 
-function Pane({ config, size, fade, collapsed, free, lockedWidth, pin, anchor, effectiveMin, available, minTotal, gaps, paneRef }: { config: ResizablePanelProps; size: MotionValue<number>; fade: MotionValue<number>; collapsed: boolean; free: boolean; lockedWidth: number | null; pin: { width: number; rest: number } | null; anchor: "start" | "end"; effectiveMin: number; available: number; minTotal: number; gaps: number; paneRef: (node: HTMLDivElement | null) => void }) {
+function Pane({ config, size, fade, collapsed, free, lockedWidth, pin, solo, anchor, effectiveMin, available, minTotal, gaps, paneRef }: { config: ResizablePanelProps; size: MotionValue<number>; fade: MotionValue<number>; collapsed: boolean; free: boolean; lockedWidth: number | null; pin: { width: number; rest: number } | null; solo: boolean; anchor: "start" | "end"; effectiveMin: number; available: number; minTotal: number; gaps: number; paneRef: (node: HTMLDivElement | null) => void }) {
   const grow = useTransform(size, value => Math.max(0, value));
   const min = config.minSize ?? DEFAULT_MIN;
   // 已移除 container-type: inline-size；测量后直接写缩放后的 px 下限，首帧未测前用 100vw 兜底
   const panelMin = available > 0 ? `${effectiveMin}px` : `min(${min}px, (100vw - ${gaps}px) * ${+(min / Math.max(1, minTotal)).toFixed(5)})`;
-  // 钉宽仅在静止且展开时生效（data-pinned）；拖拽与收起/展开动画期间由 JS 份额驱动
-  const pinned = pin !== null && !free && !collapsed;
+  // 钉宽仅在静止、展开、非单栏占满时生效（data-pinned）；拖拽与收起/展开动画期间由 JS 份额驱动，
+  // 单栏占满（solo）时按普通弹性面板自然占满整组
+  const pinned = pin !== null && !solo && !free && !collapsed;
   const style = {
     flexGrow: grow,
     "--panel-min": panelMin,

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { createRef, type ReactElement } from 'react'
+import { createRef, type ReactElement, type RefObject } from 'react'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -170,7 +170,7 @@ function cascade(rules: Rule[], element: ElementState, property: string, { hover
     return winner?.value ?? null
 }
 
-type PanelAProps = { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number; className?: string; hidden?: boolean }
+type PanelAProps = { defaultCollapsed?: boolean; anchor?: 'start' | 'end'; pinWidth?: number | 'auto'; className?: string; hidden?: boolean }
 
 function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: PanelAProps = {}) {
     const ref = createRef<ResizablePanelsHandle>()
@@ -220,22 +220,22 @@ function renderPair(props: Partial<ResizablePanelsProps> = {}, panelAProps: Pane
     }
 }
 
-/** 两栏都可收起的分栏（如会话页 聊天 | 检查器）：左 600 / 右 600，总宽 1200 */
-function renderBothCollapsible(props: Partial<ResizablePanelsProps> = {}) {
+/** 两栏都可收起的分栏（如会话页 聊天 | 检查器）：左 600 / 右 600，总宽 1200；inspectorProps 给检查器声明目标宽度，initial 是首帧量到的屏幕宽 */
+function renderBothCollapsible(props: Partial<ResizablePanelsProps> = {}, inspectorProps: { pinWidth?: number | 'auto' } = {}, initial: [number, number] = [600, 600]) {
     const ref = createRef<ResizablePanelsHandle>()
     const utils = render(
         <ResizablePanels ref={ref} label="聊天分栏" {...props}>
             <ResizablePanel id="chat" label="聊天" defaultSize={600} minSize={360} collapsible anchor="start">
                 <div data-testid="chat-body">聊天内容</div>
             </ResizablePanel>
-            <ResizablePanel id="inspector" label="检查器" defaultSize={600} minSize={240} collapsible>
+            <ResizablePanel id="inspector" label="检查器" defaultSize={600} minSize={240} collapsible pinWidth={inspectorProps.pinWidth}>
                 <div data-testid="inspector-body">检查器内容</div>
             </ResizablePanel>
         </ResizablePanels>,
     )
     const chat = utils.container.querySelector('#chat') as HTMLElement
     const inspector = utils.container.querySelector('#inspector') as HTMLElement
-    const rects = mockPanelRects(chat, inspector, 600, 600)
+    const rects = mockPanelRects(chat, inspector, initial[0], initial[1])
     observer.fire()
     /** 两栏当前宽度（motion 写进 style 的 flexGrow，交互后即像素宽） */
     const widths = () => [chat, inspector].map((pane) => Number.parseFloat(pane.style.flexGrow))
@@ -1157,4 +1157,256 @@ describe('ResizablePanels', () => {
         expect(onResizeCommit).toHaveBeenCalledTimes(1)
         expect(onResizeCommit.mock.calls[0]?.[0]?.[0]).toBeCloseTo(300, 1)
     })
+
+    /** 自记目标宽度（pinWidth="auto"）：目标宽即面板上的 --panel-pin-width，未钉住（未记、收起、单栏占满）时为空 */
+    describe('自记目标宽度（pinWidth="auto"）', () => {
+        const pinVar = (pane: HTMLElement) => pane.style.getPropertyValue('--panel-pin-width')
+        const dragTo = (handle: HTMLElement, chatWidth: number) => {
+            dispatchPointer(handle, 'pointerdown', 600, 100)
+            dispatchPointer(handle, 'pointermove', chatWidth, 200)
+            dispatchPointer(handle, 'pointerup', chatWidth, 300)
+        }
+        /** 检查器调到 500 后的分栏（聊天 700 / 检查器 500，两栏总宽 1200），分隔线按「聊天面板的下一个兄弟」定位（收起态没有 role） */
+        const dragged = (props: Partial<ResizablePanelsProps> = {}) => {
+            const pair = renderBothCollapsible(props, { pinWidth: 'auto' })
+            dragTo(pair.chat.nextElementSibling as HTMLElement, 700)
+            // 屏幕几何同步为落定后的 (700, 500)：之后的交互按屏幕重读尺寸
+            pair.rects.setWidths(700, 500)
+            return { ...pair, handle: pair.chat.nextElementSibling as HTMLElement }
+        }
+
+        it('挂载即展开：首次量到尺寸后钉在量到的宽', () => {
+            const { panelA } = renderPair({}, { pinWidth: 'auto' })
+            expect(panelA).toHaveAttribute('data-pinned')
+            expect(pinVar(panelA)).toBe('240px')
+        })
+
+        it('挂载即收起：收起期间不钉，展开落定后才记下落定的宽', async () => {
+            const { ref, panelA, rects } = renderPair({}, { pinWidth: 'auto', defaultCollapsed: true })
+            expect(panelA).not.toHaveAttribute('data-pinned')
+            expect(pinVar(panelA)).toBe('')
+
+            // 展开落定后的屏幕几何 (240, 960)：落定那一刻组件按屏幕量宽
+            rects.setWidths(240, 960)
+            act(() => {
+                ref.current?.restore(0)
+            })
+            await flushMotionFrame()
+            expect(panelA).toHaveAttribute('data-pinned')
+            expect(pinVar(panelA)).toBe('240px')
+        })
+
+        it('整组量到 0 宽（容器不可见）时不记，量到正宽后才记', () => {
+            const { inspector, rects } = renderBothCollapsible({}, { pinWidth: 'auto' }, [0, 0])
+            expect(pinVar(inspector)).toBe('')
+
+            rects.setWidths(600, 600)
+            observer.fire()
+            expect(pinVar(inspector)).toBe('600px')
+        })
+
+        it('只在显式调宽时更新：拖拽落定、方向键、Home / End', async () => {
+            const onResizeCommit = vi.fn()
+            const { handle, inspector, widths } = dragged({ onResizeCommit })
+            await flushMotionFrame()
+            expect(widths()).toEqual([expect.closeTo(700, 1), expect.closeTo(500, 1)])
+            expect(pinVar(inspector)).toBe('500px')
+
+            fireEvent.keyDown(handle, { key: 'ArrowRight' })
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('484px')
+
+            fireEvent.keyDown(handle, { key: 'End' })
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('240px')
+
+            fireEvent.keyDown(handle, { key: 'Home' })
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('840px')
+
+            // 每次显式调宽都回报一次
+            expect(onResizeCommit).toHaveBeenCalledTimes(4)
+        })
+
+        it('双击复位成为新的目标宽度：自定义 onReset 回到对半', async () => {
+            const onReset = vi.fn((available: number) => [available / 2, null] as (number | null)[])
+            const { handle, inspector } = dragged({ onReset })
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('500px')
+
+            fireEvent.doubleClick(handle)
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('600px')
+        })
+
+        it('双击复位成为新的目标宽度：默认份额', async () => {
+            const { handle, inspector } = dragged()
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('500px')
+
+            fireEvent.doubleClick(handle)
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('600px')
+        })
+
+        it('容器缩放、窄窗让位后拉宽、收起恢复往返、换边占满都不改目标宽', async () => {
+            const { ref, chat, inspector, rects } = dragged()
+            await flushMotionFrame()
+
+            // 容器变宽（两栏总宽 1200）：检查器仍是 500，多出来的给聊天
+            rects.setWidths(800, 500)
+            observer.fire()
+            expect(pinVar(inspector)).toBe('500px')
+
+            // 窄窗让位（两栏总宽 700，聊天保住 360）：检查器临时收窄到 340；拉宽后回到 500
+            rects.setWidths(360, 340)
+            observer.fire()
+            expect(pinVar(inspector)).toBe('500px')
+            rects.setWidths(700, 500)
+            observer.fire()
+            expect(pinVar(inspector)).toBe('500px')
+
+            // 收起 → 展开恢复
+            act(() => {
+                ref.current?.collapse(1)
+            })
+            await flushMotionFrame()
+            act(() => {
+                ref.current?.restore(1)
+            })
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('500px')
+
+            // 换边占满：收起聊天（检查器占满）→ 再收起检查器即换边（聊天占满）→ 恢复检查器
+            act(() => {
+                ref.current?.collapse(0)
+            })
+            await flushMotionFrame()
+            expect(widthsOf(chat, inspector)).toEqual([expect.closeTo(0, 1), expect.closeTo(1200, 1)])
+            act(() => {
+                ref.current?.collapse(1)
+            })
+            await flushMotionFrame()
+            expect(widthsOf(chat, inspector)).toEqual([expect.closeTo(1200, 1), expect.closeTo(0, 1)])
+            act(() => {
+                ref.current?.restore(1)
+            })
+            await flushMotionFrame()
+            expect(widthsOf(chat, inspector)).toEqual([expect.closeTo(700, 1), expect.closeTo(500, 1)])
+            expect(pinVar(inspector)).toBe('500px')
+        })
+
+        it('让位态下想加宽而定宽栏顶在临时上限（拖入阻力区后落回、按 Home）不算主动调宽：目标宽不变、不回报', async () => {
+            const onResizeCommit = vi.fn()
+            const { handle, chat, inspector, rects } = dragged({ onResizeCommit })
+            await flushMotionFrame()
+            onResizeCommit.mockClear()
+            // 窄窗：两栏总宽 700，检查器让位到 340（上限），低于目标宽 500
+            rects.setWidths(360, 340)
+            observer.fire()
+
+            // 往左拖想把检查器拖回 500：顶在临时上限 340，松手落回上限
+            dispatchPointer(handle, 'pointerdown', 360, 100)
+            dispatchPointer(handle, 'pointermove', 200, 200)
+            dispatchPointer(handle, 'pointerup', 200, 300)
+            await flushMotionFrame()
+            expect(widthsOf(chat, inspector)).toEqual([expect.closeTo(360, 1), expect.closeTo(340, 1)])
+            expect(pinVar(inspector)).toBe('500px')
+
+            // 显式拖窄检查器到 300 属于主动调宽，正常回报并记下（既有口径）
+            dispatchPointer(handle, 'pointerdown', 360, 400)
+            dispatchPointer(handle, 'pointermove', 400, 500)
+            dispatchPointer(handle, 'pointerup', 400, 600)
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('300px')
+            rects.setWidths(400, 300)
+            onResizeCommit.mockClear()
+
+            // 按 Home（聊天到下限，想把检查器加宽到 340）：目标宽已是 300、上限 340 放得下，是一次正常加宽
+            fireEvent.keyDown(handle, { key: 'Home' })
+            await flushMotionFrame()
+            expect(pinVar(inspector)).toBe('340px')
+            expect(onResizeCommit).toHaveBeenCalledTimes(1)
+        })
+
+        it('单栏占满时不钉；对栏重新展开后恢复钉住、目标宽未变', async () => {
+            const { ref, chat, inspector, rects } = dragged()
+            await flushMotionFrame()
+            rects.setWidths(700, 500)
+            observer.fire()
+
+            act(() => {
+                ref.current?.collapse(0)
+            })
+            await flushMotionFrame()
+            expect(inspector).not.toHaveAttribute('data-pinned')
+            expect(widthsOf(chat, inspector)[1]).toBeCloseTo(1200, 1)
+            expect(pinVar(inspector)).toBe('500px')
+
+            act(() => {
+                ref.current?.restore(0)
+            })
+            await flushMotionFrame()
+            expect(inspector).toHaveAttribute('data-pinned')
+            expect(widthsOf(chat, inspector)).toEqual([expect.closeTo(700, 1), expect.closeTo(500, 1)])
+            expect(pinVar(inspector)).toBe('500px')
+        })
+
+        /** 四条恢复路径：按钮展开、Enter、从收起态拖回、键盘走出收起态 */
+        const restorePaths = [
+            ['按钮 restore', (ref: RefObject<ResizablePanelsHandle | null>) => ref.current?.restore(1)],
+            ['Enter', (_ref: unknown, handle: HTMLElement) => fireEvent.keyDown(handle, { key: 'Enter' })],
+            ['从收起态拖回', (_ref: unknown, handle: HTMLElement) => {
+                dispatchPointer(handle, 'pointerdown', 1200, 100)
+                dispatchPointer(handle, 'pointermove', 700, 200)
+                dispatchPointer(handle, 'pointerup', 700, 300)
+            }],
+            ['键盘 ArrowLeft 走出', (_ref: unknown, handle: HTMLElement) => fireEvent.keyDown(handle, { key: 'ArrowLeft' })],
+        ] as const
+
+        it.each(restorePaths)('恢复落点（%s）：本栏定宽，回到本栏的目标宽', async (_name, restoreIt) => {
+            const { ref, handle, widths, rects } = dragged()
+            await flushMotionFrame()
+            act(() => {
+                ref.current?.collapse(1)
+            })
+            await flushMotionFrame()
+            expect(widths()[1]).toBeCloseTo(0, 1)
+            // 屏幕几何同步为收起后的 (1200, 0)：聊天占满、分隔线在最右
+            rects.setWidths(1200, 0)
+
+            restoreIt(ref, handle)
+            await flushMotionFrame()
+            expect(widths()).toEqual([expect.closeTo(700, 1), expect.closeTo(500, 1)])
+        })
+
+        it.each([
+            ['按钮 restore', (ref: RefObject<ResizablePanelsHandle | null>) => ref.current?.restore(0)],
+            ['Enter', (_ref: unknown, handle: HTMLElement) => fireEvent.keyDown(handle, { key: 'Enter' })],
+            ['从收起态拖回', (_ref: unknown, handle: HTMLElement) => {
+                dispatchPointer(handle, 'pointerdown', 0, 100)
+                dispatchPointer(handle, 'pointermove', 700, 200)
+                dispatchPointer(handle, 'pointerup', 700, 300)
+            }],
+            ['键盘 ArrowRight 走出', (_ref: unknown, handle: HTMLElement) => fireEvent.keyDown(handle, { key: 'ArrowRight' })],
+        ] as const)('恢复落点（%s）：对栏定宽，对栏回到目标宽、被恢复的一栏吃剩余', async (_name, restoreIt) => {
+            const { ref, handle, widths, rects } = dragged()
+            await flushMotionFrame()
+            act(() => {
+                ref.current?.collapse(0)
+            })
+            await flushMotionFrame()
+            expect(widths()).toEqual([expect.closeTo(0, 1), expect.closeTo(1200, 1)])
+            // 屏幕几何同步为收起后的 (0, 1200)：检查器占满、分隔线在最左
+            rects.setWidths(0, 1200)
+
+            restoreIt(ref, handle)
+            await flushMotionFrame()
+            expect(widths()).toEqual([expect.closeTo(700, 1), expect.closeTo(500, 1)])
+        })
+    })
 })
+
+function widthsOf(...panes: HTMLElement[]) {
+    return panes.map((pane) => Number.parseFloat(pane.style.flexGrow))
+}

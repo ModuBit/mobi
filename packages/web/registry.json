@@ -89,7 +89,7 @@
                 "restoreTab 开关（false 时不渲染恢复小标签、禁用收起态点击命中并不可键盘聚焦）、dividerVisibility=\"interactive\" / \"subtle\" 两档、面板级 hidden（连带隐藏相邻分隔线并移出无障碍树，保 DOM 挂载、不计入钉宽让位保留空间）",
                 "ResizablePanel 支持 anchor 覆写与收起/展开动画期锁宽裁剪（--panel-lock-width）；记忆宽只在两栏都展开时记录",
                 "挂载即收起（defaultCollapsed）面板的初始份额归一：收起面板的份额按比例让给展开面板（上游保留原份额，Flexbox 在因子的和小于 1 时只分配「空闲空间 × 因子的和」，首个落定帧之前展开面板只拿到约一半宽）",
-                "ResizablePanel.pinWidth 钉宽：静止且展开时由 css 恒定目标像素宽（.panel[data-pinned]，窗口缩放由其余面板吸收、放不下让位、拉宽恢复，同一次布局算出不依赖 JS 校正）；恢复类操作回到目标宽；钉宽分栏回到交互时按屏幕重读尺寸、分隔线 aria 读数以屏幕为准",
+                "ResizablePanel.pinWidth 钉宽：静止且展开时由 css 恒定目标像素宽（.panel[data-pinned]，窗口缩放由其余面板吸收、放不下让位、拉宽恢复，同一次布局算出不依赖 JS 校正）；恢复类操作回到目标宽；钉宽分栏回到交互时按屏幕重读尺寸、分隔线 aria 读数以屏幕为准", "ResizablePanel.pinWidth 自记目标宽度（pinWidth=\"auto\"）：面板第一次以展开态落定时的屏幕像素宽即目标宽度（面板收起、宽为 0、动画在途、同组其余面板都已收起或隐藏时不记），之后只在用户显式调宽落定时更新（拖拽落定、键盘调节、双击复位，只在 reportResize 一处写），容器缩放、窄窗临时让位、收起、展开恢复、换边占满都不改它；单栏占满（同组其余面板都已收起或隐藏）时定宽面板不钉，照常占满整组，对栏重新展开后恢复；恢复落点（按钮展开 / Enter / 从收起态拖回 / 键盘走出收起态）统一一处判定：本栏目标宽 → 对栏目标宽（对栏保持它的宽度、本栏吃剩余）→ 回落值（restore 里记忆宽排在其后）。会话页检查器、文件视图与审查视图的文件树在用",
                 "交互收尾鲁棒性修订：指针捕获失败（setPointerCapture 抛错）即不启动拖拽、捕获丢失（lostpointercapture）按取消收尾不残留 data-resizing；新交互接管时旧动画锁宽让位（键盘 / 双击立即、指针拖到首次移动）；glide 与卸载统一停止在途弹簧并作废旧 token（含取消拖拽与 Escape 时的追赶弹簧）；从收起态恢复按钉宽所在侧换算；窄窗临时让位态顶到临时上限不上报 onResizeCommit（不覆盖目标宽）；自定义 onReset 重置解除收起态、为所有不收起面板预留最小宽并上报重置意图宽，restoreTab=false 时收起态双击不重置",
                 "css 独立覆盖块移除 .group 的 container-type: inline-size（防止成为 position: fixed 后代的包含块，避免 WCO 下浮层下移）",
                 "css .panel[data-pinned] 钉宽上限走独立变量 --panel-pin-max（未设 maxSize 时 100%；--panel-max 无上限时为 none，拼进 clamp 会使整条声明失效）",
