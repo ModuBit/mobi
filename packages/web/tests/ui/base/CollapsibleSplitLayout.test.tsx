@@ -88,7 +88,12 @@ function renderView({ initialExpanded = true, adopt = true }: { initialExpanded?
     const right = group.lastElementChild as HTMLElement
     const rects = mockPanelRects(left, right, initialExpanded ? 960 : 1200, initialExpanded ? 240 : 0)
     observer.fire()
-    return { ...utils, renders, onExpandedChange, group, left, right, rects, divider: left.nextElementSibling as HTMLElement }
+    /** 落定并把几何替身同步成当前的宽：定宽分栏在交互开始时按屏幕重读尺寸，替身停在旧宽度会让下一次交互从错的尺寸起算 */
+    const settle = async () => {
+        await flushMotionFrame()
+        rects.setWidths(widthOf(left), widthOf(right))
+    }
+    return { ...utils, settle, renders, onExpandedChange, group, left, right, rects, divider: left.nextElementSibling as HTMLElement }
 }
 
 const widthOf = (pane: HTMLElement) => Number.parseFloat(pane.style.flexGrow)
@@ -100,7 +105,7 @@ afterEach(() => {
 
 describe('CollapsibleSplitLayout', () => {
     it('面板配置：左栏不可收起、右栏随 expanded 初始收起、不带恢复小标签、分隔线用细线档；名称由消费方给定并拼成组名', async () => {
-        const { group, left, right, divider, onExpandedChange } = renderView({ initialExpanded: false })
+        const { group, left, right, divider, onExpandedChange , settle } = renderView({ initialExpanded: false })
         expect(group).toHaveAccessibleName('common.paneSplit|文件内容×文件树')
         expect(divider).toHaveAttribute('data-visibility', 'subtle')
         expect(divider).toHaveAttribute('data-restore-disabled')
@@ -110,20 +115,28 @@ describe('CollapsibleSplitLayout', () => {
         expect(right).toHaveAttribute('data-collapsed', 'true')
 
         fireEvent.click(screen.getByRole('button', { name: 'toggle' }))
-        await flushMotionFrame()
+        await settle()
         expect(screen.getByRole('separator', { name: '文件内容' })).toBe(divider)
         expect(divider).toHaveAttribute('aria-controls', left.id)
         expect(right).not.toHaveAttribute('data-collapsed')
 
         // 左栏不可收起：Home 走到下限后再按 ←，停在 320px，右栏照常展开
         fireEvent.keyDown(divider, { key: 'Home' })
-        await flushMotionFrame()
+        await settle()
         fireEvent.keyDown(divider, { key: 'ArrowLeft' })
-        await flushMotionFrame()
+        await settle()
         expect(widthOf(left)).toBeCloseTo(320, 1)
         expect(widthOf(right)).toBeCloseTo(880, 1)
         expect(right).not.toHaveAttribute('data-collapsed')
         expect(onExpandedChange).not.toHaveBeenCalled()
+    })
+
+    it('副栏的目标宽度由分栏组自记：展开落定后钉在量到的宽（默认份额 240px）；主栏不定宽', async () => {
+        const { left, right } = renderView()
+        expect(right).toHaveAttribute('data-pinned')
+        expect(right.style.getPropertyValue('--panel-pin-width')).toBe('240px')
+        expect(left).not.toHaveAttribute('data-pinned')
+        expect(left.style.getPropertyValue('--panel-pin-width')).toBe('')
     })
 
     it('首次展开落在默认份额（两栏总宽的两成），而不是被压在最小宽度；窄组里默认份额不足时抬在最小宽度', async () => {
@@ -145,16 +158,16 @@ describe('CollapsibleSplitLayout', () => {
     })
 
     it('右栏可收起：→ 在限值处再按一次、Enter 都收起右栏并回报；收起期间右栏内容不卸载、退出交互', async () => {
-        const { divider, right, onExpandedChange } = renderView()
+        const { divider, right, onExpandedChange , settle } = renderView()
         const rightBody = screen.getByTestId('right-body')
 
         // End 走到限值（右栏 200px）→ 再按一次 → 收起
         fireEvent.keyDown(divider, { key: 'End' })
-        await flushMotionFrame()
+        await settle()
         expect(widthOf(right)).toBeCloseTo(200, 1)
         expect(onExpandedChange).not.toHaveBeenCalled()
         fireEvent.keyDown(divider, { key: 'ArrowRight' })
-        await flushMotionFrame()
+        await settle()
         expect(onExpandedChange).toHaveBeenCalledTimes(1)
         expect(onExpandedChange).toHaveBeenCalledWith(false)
         expect(right).toHaveAttribute('data-collapsed', 'true')
@@ -164,33 +177,33 @@ describe('CollapsibleSplitLayout', () => {
 
         // 消费方重新展开：同一节点回到可交互
         fireEvent.click(screen.getByRole('button', { name: 'toggle' }))
-        await flushMotionFrame()
+        await settle()
         expect(right).not.toHaveAttribute('data-collapsed')
         expect(rightBody.parentElement).not.toHaveAttribute('inert')
         expect(screen.getByTestId('right-body')).toBe(rightBody)
 
         // Enter 同样收起右栏
         fireEvent.keyDown(divider, { key: 'Enter' })
-        await flushMotionFrame()
+        await settle()
         expect(onExpandedChange).toHaveBeenLastCalledWith(false)
         expect(right).toHaveAttribute('data-collapsed', 'true')
     })
 
     it('双击分隔线回到默认份额 80 / 20——右栏是从收起态打开的也一样；收起态分隔线不响应双击', async () => {
-        const { divider, left, right, onExpandedChange } = renderView({ initialExpanded: false })
+        const { divider, left, right, onExpandedChange , settle } = renderView({ initialExpanded: false })
         fireEvent.click(screen.getByRole('button', { name: 'toggle' }))
-        await flushMotionFrame()
+        await settle()
         expect(screen.getByRole('separator', { name: '文件内容' })).toBe(divider)
 
         // 先把右栏拖宽到 500px，再双击复位：回到 240px，仍是展开态
         dispatchPointer(divider, 'pointerdown', 960, 100)
         dispatchPointer(divider, 'pointermove', 700, 200)
         dispatchPointer(divider, 'pointerup', 700, 300)
-        await flushMotionFrame()
+        await settle()
         expect(widthOf(right)).toBeCloseTo(500, 1)
 
         fireEvent.doubleClick(divider)
-        await flushMotionFrame()
+        await settle()
         expect(widthOf(right)).toBeCloseTo(240, 1)
         expect(widthOf(left)).toBeCloseTo(960, 1)
         expect(right).not.toHaveAttribute('data-collapsed')
@@ -198,9 +211,9 @@ describe('CollapsibleSplitLayout', () => {
 
         // 收起后双击落在失活的分隔线上：不重置、不回报
         fireEvent.keyDown(divider, { key: 'Enter' })
-        await flushMotionFrame()
+        await settle()
         fireEvent.doubleClick(divider)
-        await flushMotionFrame()
+        await settle()
         expect(right).toHaveAttribute('data-collapsed', 'true')
         expect(onExpandedChange).toHaveBeenCalledTimes(1)
     })
