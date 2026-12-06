@@ -24,6 +24,9 @@
 // ⑧ 交互收尾鲁棒性：捕获失败/丢失按取消收尾、glide 与卸载统一停在途弹簧、新交互接管让位旧锁宽、onReset 预留邻居下限并上报意图宽
 // ⑨ 双可收起分栏：命令式 collapse 遇对侧已收起时换边占满（对侧按占满宽上锁、不记恢复宽）、记忆宽只在两栏都展开时记录、
 //    onReset 入参带分栏组可用宽、挂载即收起面板的初始份额按比例让给展开面板
+// ⑩ 面板开合弹簧改用项目全局预设的「面板开合」默认档（spring.ui），拖拽追赶与追赶途中的松手落定用它的跟手形态
+//    （spring.uiFollow，保留速度；追赶期间目标没变就不重启在途弹簧）——上游 smooth 档尾巴长、用户嫌拖沓；
+//    方向键单步（snappy）与恢复小标签进出场仍用 motionTokens
 "use client";
 
 import { Children, Fragment, isValidElement, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
@@ -32,6 +35,7 @@ import { AnimatePresence, animate, motion, motionValue, useReducedMotion, useTra
 import type { AnimationPlaybackControls, MotionValue, TargetAndTransition, Transition } from "motion/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { motionTokens } from "@/ui/base/motion/motionTokens";
+import { spring } from "@/ui/base/motion/presets";
 import styles from "./resizable-panels.module.css";
 
 /** 命令式控制句柄：供外部按钮驱动非受控分栏 */
@@ -114,7 +118,9 @@ export interface ResizablePanelsProps {
 type Mode = "open" | "before" | "after";
 /** 展开态分隔线可见策略，取值语义见 ResizablePanelsProps.dividerVisibility */
 type DividerVisibility = "always" | "interactive" | "subtle";
-type Drag = { handle: number; pointer: number; startX: number; a0: number; b0: number; pair: number; lo: number; hi: number; mode: Mode; startMode: Mode; moved: boolean; catching: boolean; samples: [number, number][] };
+/** Chase：一次在途追赶——目标宽（左面板 px）与它启动的那对弹簧；没有在途追赶为 null */
+type Chase = { size: number; controls: AnimationPlaybackControls[] };
+type Drag = { handle: number; pointer: number; startX: number; a0: number; b0: number; pair: number; lo: number; hi: number; mode: Mode; startMode: Mode; moved: boolean; catching: boolean; chase: Chase | null; samples: [number, number][] };
 
 const DEFAULT_MIN = 80;
 /** 分隔线抓手的默认命中宽度：左右各 6px（与上游 13px 居中抓手一致） */
@@ -152,6 +158,20 @@ const tabIn: TargetAndTransition = { opacity: 0, scale: .6, filter: `blur(${moti
 const tabRest: TargetAndTransition = { opacity: 1, scale: 1, filter: "blur(0px)" };
 const tabOut: TargetAndTransition = { ...tabIn, transition: { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] } };
 const tabEnter = { ...motionTokens.spring.snappy, opacity: { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.enter] }, filter: { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.enter] } } as const;
+
+/**
+ * 面板开合（收起 / 展开 / 恢复 / 松手落定 / 键盘 Home·End）的弹簧：
+ * 项目全局预设的「面板开合」默认档，与全站其它开合同一节奏。
+ * 不用上游的 motionTokens.spring.smooth：那一档按「看起来 0.4 秒走完」定义，但临界阻尼的尾巴长——主体约 300ms 走完，
+ * 离终点 0.5px 以内却要 700ms，这段时间面板一直由 JS 逐帧驱动、内容处于锁宽裁剪态，用户嫌拖沓。
+ *
+ * 拖拽追赶（越过收起线的预览收起、拖回的弹开）与追赶途中的松手落定用同一档的跟手形态：
+ * 追赶期间每个指针事件都改一次目标，时长定义的弹簧改目标即零速重启——指针越线后还在动，预览收起会被一路拖慢，
+ * 拖回时面板被指针越甩越远，松手瞬间还要顿一下。跟手形态是同一条弹簧，只是保留速度。
+ * 方向键单步调宽（snappy）与恢复小标签的进出场不在其列，仍用 motionTokens
+ */
+const openCloseSpring: Transition = spring.ui;
+const chaseSpring: Transition = spring.uiFollow;
 
 function velocityOf(samples: [number, number][], now: number) {
   const recent = samples.filter(([time]) => now - time <= 90);
@@ -337,8 +357,11 @@ export function ResizablePanels({
     callbacksRef.current.onLayoutChange?.(toShares(values));
   }
 
-  /** Springs panes to new widths from wherever they are, keeping their velocity, then hands the limits back to CSS. */
-  function glide(targets: (number | null)[], transition: Transition = motionTokens.spring.smooth) {
+  /**
+   * Springs panes to new widths from wherever they are, then hands the limits back to CSS.
+   * 默认的开合档不继承速度（从当前值零速起跑）；要接着面板当前的速度走（追赶途中松手）就传跟手形态
+   */
+  function glide(targets: (number | null)[], transition: Transition = openCloseSpring) {
     // 先清掉在途弹簧（例如拖拽期 moveBoundary 挂上的追赶弹簧），避免落点恰好接近当前值而同步 commit 时旧弹簧继续拉偏面板
     stopAnimations();
     const mine = token.current;
@@ -411,12 +434,24 @@ export function ResizablePanels({
     return collapsedRef.current[handle] ? "before" : collapsedRef.current[handle + 1] ? "after" : "open";
   }
 
-  /** Sets a pane pair to a new boundary. Any change of collapse state springs; everything else moves with the pointer. */
+  /**
+   * Sets a pane pair to a new boundary. Any change of collapse state springs; everything else moves with the pointer.
+   * 追赶弹簧只在目标变了时重启：每重启一次速度都要重新估一遍（motion 取上一帧的平均速度）、时间起点也归零，
+   * 指针越线后还在动时连着重启会一路偏离同一条曲线。目标没变就是在途弹簧正朝着它跑，让它继续
+   */
   function moveBoundary(current: Drag, size: number) {
     const [a, b] = [sizes[current.handle]!, sizes[current.handle + 1]!];
     if (current.catching && !reduced) {
-      if (Math.abs(a.get() - size) < .75) { current.catching = false; running.current.forEach(controls => controls.stop()); running.current = []; }
-      else { running.current = [animate(a, size, motionTokens.spring.smooth), animate(b, current.pair - size, motionTokens.spring.smooth)]; return; }
+      if (Math.abs(a.get() - size) < .75) { current.catching = false; current.chase = null; running.current.forEach(controls => controls.stop()); running.current = []; }
+      else {
+        // 目标没变、且在途的正是这次追赶启动的那两个弹簧（没被 glide 之类换掉）：让它继续跑
+        if (!current.chase || current.chase.size !== size || current.chase.controls !== running.current) {
+          const controls = [animate(a, size, chaseSpring), animate(b, current.pair - size, chaseSpring)];
+          current.chase = { size, controls };
+          running.current = controls;
+        }
+        return;
+      }
     }
     a.set(size);
     b.set(current.pair - size);
@@ -434,7 +469,7 @@ export function ResizablePanels({
     }
     const values = begin([handle, handle + 1], true);
     const { pair, lo, hi } = limits(handle, values[handle]!, values[handle + 1]!);
-    drag.current = { handle, pointer: event.pointerId, startX: event.clientX, a0: values[handle]!, b0: values[handle + 1]!, pair, lo, hi, mode, startMode: mode, moved: false, catching: false, samples: [[event.timeStamp, event.clientX]] };
+    drag.current = { handle, pointer: event.pointerId, startX: event.clientX, a0: values[handle]!, b0: values[handle + 1]!, pair, lo, hi, mode, startMode: mode, moved: false, catching: false, chase: null, samples: [[event.timeStamp, event.clientX]] };
   }
 
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
@@ -485,7 +520,8 @@ export function ResizablePanels({
     if (!cancelled && mode !== "open") remember(handle, current.a0, current.b0);
     applyCollapsed(nextCollapsedPair(handle, mode), true);
     const targets = pairTargets(handle, size, pair);
-    glide(targets);
+    // 追赶途中松手：面板正带着速度跑，落定沿用跟手形态接着跑完；其余情况从落点按开合档走
+    glide(targets, current.catching ? chaseSpring : openCloseSpring);
     // 从展开态拖拽、落定仍在展开态且不属于窄窗让位顶上限 = 一次显式调宽；收起、拖回恢复、取消都不算
     if (!cancelled && mode === "open" && current.startMode === "open" && shouldReportResize(handle, current.a0, size, raw, pair, lo, hi)) {
       reportResize(targets);
@@ -652,7 +688,7 @@ export function ResizablePanels({
     const raw = event.key === "Home" ? lo : event.key === "End" ? hi : a + (event.key === "ArrowLeft" ? -step : step);
     const size = clamp(raw, lo, hi);
     const targets = pairTargets(handle, size, pair);
-    glide(targets, event.key.startsWith("Arrow") ? motionTokens.spring.snappy : motionTokens.spring.smooth);
+    glide(targets, event.key.startsWith("Arrow") ? motionTokens.spring.snappy : openCloseSpring);
     if (shouldReportResize(handle, a, size, raw, pair, lo, hi)) reportResize(targets);
   }
 

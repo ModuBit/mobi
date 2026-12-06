@@ -380,3 +380,195 @@ describe('ResizablePanels 动画期内容锁宽（贴左不挤窄）', () => {
         expect(right).not.toHaveAttribute('data-collapsed')
     })
 })
+
+/**
+ * 开合节奏契约：面板开合用的是项目全局预设的「面板开合」默认档（0.35 秒到位），
+ * 不是上游自带的 smooth 档（主体 300ms 走完、尾巴拖到 700ms 才停——用户嫌拖沓）；
+ * 拖拽追赶（越过收起线的预览收起、拖回的弹开）与追赶途中的松手落定用它的跟手形态——同一条弹簧，保留速度。
+ * 时限按帧计：25 帧 ≈ 0.42 秒 = 0.35 秒到位 + 起跑帧的余量。
+ */
+describe('ResizablePanels 开合节奏（时长契约）', () => {
+    const SETTLE_FRAME_LIMIT = 25
+    const widthOf = (pane: HTMLElement) => Number.parseFloat(pane.style.flexGrow)
+
+    /** 从现在起逐帧推进直到 done() 为真，返回走过的帧数（上限内不成立即失败，避免赌固定帧数） */
+    async function framesUntil(done: () => boolean, maxFrames = 600) {
+        let frames = 0
+        while (!done() && frames < maxFrames) {
+            await pumpFrames(1)
+            frames += 1
+        }
+        expect(done()).toBe(true)
+        return frames
+    }
+
+    it('命令式收起：约 0.42 秒内落定（锁宽释放），不带长尾', async () => {
+        const { ref, panelA } = renderAnimated()
+        const lockWidth = () => panelA.style.getPropertyValue('--panel-lock-width')
+
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        expect(lockWidth()).toBe('400px')
+
+        const frames = await framesUntil(() => lockWidth() === '')
+        expect(widthOf(panelA)).toBeCloseTo(0, 1)
+        expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+    })
+
+    it('命令式展开：约 0.42 秒内落定，面板回到钉宽', async () => {
+        const { ref, panelA } = renderAnimated()
+        const lockWidth = () => panelA.style.getPropertyValue('--panel-lock-width')
+
+        act(() => {
+            ref.current?.collapse(0)
+        })
+        await pumpUntil(() => lockWidth() === '')
+
+        act(() => {
+            ref.current?.restore(0)
+        })
+        expect(lockWidth()).toBe('400px')
+
+        const frames = await framesUntil(() => lockWidth() === '')
+        expect(widthOf(panelA)).toBeCloseTo(400, 1)
+        expect(panelA).toHaveAttribute('data-pinned', 'true')
+        expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+    })
+
+    it('键盘 End 跳到上限：与按钮开合同一节奏', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        fireEvent.keyDown(handle, { key: 'End' })
+        // 上限 480 = 侧栏 maxSize；位移只有 80px，上游 smooth 档按「离终点 0.5px 内」判停要拖到 0.56 秒
+        const frames = await framesUntil(() => widthOf(panelA) >= 480)
+        expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+    })
+
+    it('拖拽越过收起线的预览收起：约 0.42 秒内收到 0', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        // 越过 100px 收起线（minSize 200 的收起线）：预览收起由追赶弹簧驱动
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        expect(widthOf(panelA)).toBe(400)
+
+        const frames = await framesUntil(() => widthOf(panelA) < 0.5)
+        expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+    })
+
+    it('按住不放拖回收起线外：弹回展开同样利落', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        await pumpUntil(() => widthOf(panelA) < 0.5)
+
+        // 仍按着，拖回起点：预览回到展开态，追赶弹簧把面板弹回 400
+        dispatchPointer(handle, 'pointermove', 400, 600)
+        expect(widthOf(panelA)).toBeLessThan(0.5)
+
+        const frames = await framesUntil(() => Math.abs(widthOf(panelA) - 400) < 0.5)
+        expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+    })
+
+    /**
+     * 追赶期间指针还在动：每个指针事件都给弹簧改一次目标。时长定义的弹簧改目标即零速重启——
+     * 指针越线后继续同向移动，预览收起被一路拖慢；拖回后继续移动，面板被指针越甩越远；
+     * 追赶途中松手，速度归零重新起跑（肉眼是「顿一下」）。所以追赶与追赶途中的松手落定用
+     * spring.ui 的跟手形态（同一条弹簧，保留速度），下面的时限与零速起跳时一致
+     */
+    it('越线后指针继续同向移动：预览收起仍是 0.35 秒到位的节奏，不被拖慢', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        // 指针每帧再往收起方向挪 2px，共 9 帧（约 150ms）——目标始终是 0
+        for (let i = 1; i <= 9; i++) {
+            dispatchPointer(handle, 'pointermove', 60 - 2 * i, 200 + i * 16)
+            await pumpFrames(1)
+        }
+        // 150ms：主体（90%）应已走完；零速重启的话此刻才走了一半
+        expect(widthOf(panelA)).toBeLessThan(60)
+
+        const frames = await framesUntil(() => widthOf(panelA) < 0.5)
+        expect(frames + 9).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+        dispatchPointer(handle, 'pointerup', 42, 400)
+    })
+
+    /**
+     * 目标没变就不重启在途弹簧。每来一个指针事件就重起一次的话，速度要重新估一遍（motion 按上一帧的
+     * 平均速度估，减速段偏快、加速段偏慢）、时间起点也归零——连着重启会一路偏离同一条曲线
+     */
+    it('越线后指针继续同向移动：预览收起的轨迹与指针停住时逐帧相同', async () => {
+        /** 越线后逐帧记宽 12 帧；keepMoving 为真时每帧多派发一次同向 pointermove（目标仍是 0） */
+        const widthsAfterCrossing = async (keepMoving: boolean) => {
+            const { panelA, unmount } = renderAnimated()
+            const handle = screen.getByRole('separator', { name: '侧边栏' })
+            dispatchPointer(handle, 'pointerdown', 400, 100)
+            dispatchPointer(handle, 'pointermove', 60, 200)
+            const widths: number[] = []
+            for (let frame = 1; frame <= 12; frame++) {
+                if (keepMoving) dispatchPointer(handle, 'pointermove', 60 - 2 * frame, 200 + frame * 16)
+                await pumpFrames(1)
+                widths.push(widthOf(panelA))
+            }
+            dispatchPointer(handle, 'pointerup', 60, 600)
+            unmount()
+            return widths
+        }
+
+        const still = await widthsAfterCrossing(false)
+        const moving = await widthsAfterCrossing(true)
+        moving.forEach((width, frame) => expect(width).toBeCloseTo(still[frame]!, 2))
+    })
+
+    it('拖回越过收起线后指针继续移动：面板跟得上指针', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        await pumpUntil(() => widthOf(panelA) < 0.5)
+
+        // 拖回 240：回到展开态，目标 = 指针位置。指针不停，每帧继续往回走 16px、共 9 帧（目标一路跟到 384）
+        dispatchPointer(handle, 'pointermove', 240, 600)
+        for (let i = 1; i <= 9; i++) {
+            dispatchPointer(handle, 'pointermove', 240 + 16 * i, 600 + i * 16)
+            await pumpFrames(1)
+        }
+        // 跟手滞后 = 指针对应的宽 − 面板实际宽：临界阻尼弹簧跟匀速目标约 85px，每次改目标都零速重启会涨到 220px 左右
+        expect(384 - widthOf(panelA)).toBeLessThan(140)
+
+        // 指针停住后按开合节奏追平
+        const frames = await framesUntil(() => Math.abs(widthOf(panelA) - 384) < 0.5)
+        expect(frames).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+        dispatchPointer(handle, 'pointerup', 384, 1000)
+    })
+
+    it('追赶途中松手：带着当前速度落定，不减速重来', async () => {
+        const { panelA } = renderAnimated()
+        const handle = screen.getByRole('separator', { name: '侧边栏' })
+
+        dispatchPointer(handle, 'pointerdown', 400, 100)
+        dispatchPointer(handle, 'pointermove', 60, 200)
+        await pumpFrames(3)
+        const before = widthOf(panelA)
+        await pumpFrames(1)
+        const stepBefore = before - widthOf(panelA)
+
+        // 预览收起走到一半就松手：下一帧的位移不该骤降（零速重启会掉到不足四成）
+        dispatchPointer(handle, 'pointerup', 60, 260)
+        const atRelease = widthOf(panelA)
+        await pumpFrames(1)
+        const stepAfter = atRelease - widthOf(panelA)
+        expect(stepAfter).toBeGreaterThan(stepBefore * 0.7)
+
+        const frames = await framesUntil(() => widthOf(panelA) < 0.5)
+        expect(frames + 4).toBeLessThanOrEqual(SETTLE_FRAME_LIMIT)
+    })
+})
