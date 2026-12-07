@@ -807,6 +807,21 @@ describe('formatGroupActiveTitle', () => {
     expect(formatGroupActiveTitle([block], { t })).toBe(`正在执行命令 ${'c'.repeat(21)}...`)
   })
 
+  it('仅运行中消费不同的心跳描述，相同则沿用原运行提示', () => {
+    const block = makeToolCall({ id: 'b1', name: 'Bash', state: 'running' })
+    block.tool.description = '运行测试'
+    block.tool.runningDescription = '等待剩余测试进程结束'
+    expect(formatGroupActiveTitle([block], { t })).toBe('正在执行命令 等待剩余测试进程结束')
+    expect(block.tool.description).toBe('运行测试')
+
+    block.tool.runningDescription = '运行测试'
+    expect(formatGroupActiveTitle([block], { t })).toBe('正在执行命令 运行测试')
+
+    block.tool.runningDescription = '等待剩余测试进程结束'
+    block.tool.state = 'pending'
+    expect(formatGroupActiveTitle([block], { t })).toBe('等待确认 运行测试')
+  })
+
   it('running 工具：多行 description 取首行（换行不进组头单行标题）', () => {
     const block = makeToolCall({ id: 'b2', name: 'Bash', state: 'running' })
     block.tool.input = { command: 'bun test' }

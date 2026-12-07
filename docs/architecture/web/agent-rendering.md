@@ -49,6 +49,8 @@ SDK subagent 消息
 
 Reducer 阶段 `traceMessages()` 通过 `parent_tool_use_id` 将 sidechain 消息归组到父 `ToolCallBlock` 的 `children` 数组中，形成树形结构。
 
+普通工具的 `tool_progress` 心跳不是子代理消息：`parent_tool_use_id` 指向被观测的工具调用。Web 只更新当前时间线中同 ID 的运行中工具，不额外创建卡片；耗时依据心跳校准，不同于原描述的运行文案用于现有折叠组和会话尾部提示，不改原卡片标题或 Agent 阶段摘要。`hook-` 心跳即便引用真实工具 ID，也不投影到该工具。
+
 ### Drawer 双数据路径
 
 `useAgentSidechain` hook 封装了两条数据路径：

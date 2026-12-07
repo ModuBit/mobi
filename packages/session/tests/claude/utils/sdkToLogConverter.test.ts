@@ -292,6 +292,40 @@ describe('SDKToLogConverter', () => {
             expect(log3?.parentUuid).toBe(log2?.uuid)
         })
 
+        it('Bash 心跳保留原工具关联和描述，但不参与对话消息链', () => {
+            const call = converter.convert(createAssistantMessage([
+                { type: 'tool_use', id: 'toolu_e2e_bash_heartbeat', name: 'Bash', input: { command: '/bin/sleep 105' } },
+            ]))
+            const progress = converter.convert({
+                type: 'tool_progress',
+                tool_name: 'Bash',
+                tool_use_id: 'toolu_e2e_bash_heartbeat-heartbeat-0',
+                parent_tool_use_id: 'toolu_e2e_bash_heartbeat',
+                elapsed_time_seconds: 30,
+                heartbeat: true,
+                description: '等待 Bash 重连验证（回环夹具）',
+                session_id: 'test-session',
+                uuid: '00000000-0000-0000-0000-000000000002',
+            })
+            const next = converter.convert(createUserMessage([
+                { type: 'tool_result', tool_use_id: 'toolu_e2e_bash_heartbeat', content: 'done' },
+            ]))
+            const sidechain = converter.convert({
+                ...createAssistantMessage([{ type: 'text', text: '子代理输出' }]),
+                parent_tool_use_id: 'toolu_e2e_bash_heartbeat',
+                uuid: '00000000-0000-0000-0000-000000000003',
+            })
+            expect(progress).toMatchObject({
+                parentUuid: call?.uuid,
+                isSidechain: false,
+                parent_tool_use_id: 'toolu_e2e_bash_heartbeat',
+                description: '等待 Bash 重连验证（回环夹具）',
+            })
+            expect(progress?.parentToolUseId).toBeUndefined()
+            expect(next?.parentUuid).toBe(call?.uuid)
+            expect(sidechain).toMatchObject({ isSidechain: true, parentUuid: null })
+        })
+
         it('should reset parent chain when requested', () => {
             const msg1 = createUserMessage('First')
             const log1 = converter.convert(msg1)

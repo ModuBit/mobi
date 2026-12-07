@@ -75,8 +75,8 @@ export type AgentEvent =
         cacheReadTokens?: number; cacheCreationTokens?: number; model?: string;
         totalInputTokens?: number; cacheHitRate?: number }
     | { type: 'agent-progress'; toolUseId: string; metrics: AgentMetrics; summary?: string }
-    // tool_progress 心跳：长任务（Bash 等）每 30s 推送，校准对应工具卡片的运行耗时
-    | { type: 'tool-progress'; toolUseId: string; elapsedSeconds: number; toolName: string }
+    // 工具心跳按原调用关联，校准耗时并携带可选的运行描述。
+    | { type: 'tool-progress'; toolUseId: string; elapsedSeconds: number; toolName: string; description?: string }
     // tool_use_summary：SDK 对一组工具执行结果的人话摘要，挂到对应工具卡片
     | { type: 'tool-use-summary'; summary: string; toolUseIds: string[] }
     // 后台任务事件
@@ -241,6 +241,8 @@ export type ChatToolCall = {
     startedAt: number | null
     completedAt: number | null
     description: string | null
+    /** 工具心跳的运行文案，与原调用描述和 Agent 阶段摘要分开。 */
+    runningDescription?: string
     result?: unknown
     permission?: ToolPermission
     agentMetrics?: AgentMetrics

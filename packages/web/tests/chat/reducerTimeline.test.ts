@@ -28,7 +28,7 @@ function createToolCallMessage(
     id: string,
     name: string,
     input: unknown,
-    opts?: { createdAt?: number; localId?: string }
+    opts?: { createdAt?: number; localId?: string; description?: string }
 ): TracedMessage {
     return {
         id,
@@ -36,7 +36,7 @@ function createToolCallMessage(
         createdAt: opts?.createdAt ?? Date.now(),
         role: 'agent',
         isSidechain: false,
-        content: [{ type: 'tool-call', id, name, input }],
+        content: [{ type: 'tool-call', id, name, input, description: opts?.description ?? null }],
     }
 }
 
@@ -218,10 +218,14 @@ describe('reduceTimeline', () => {
                 hiddenToolUseIds: new Map<string, string>(),
             }
 
-            const { blocks: blocks1, toolBlocksById: byId1 } = reduceTimeline([snapMsg], ctx1)
+            const { blocks: blocks1, toolBlocksById: byId1 } = reduceTimeline([snapMsg, {
+                id: 'evt-before-approval', localId: null, createdAt: 31000, isSidechain: false, role: 'event',
+                content: { type: 'tool-progress', toolUseId: 'tool-1', toolName: 'Read', elapsedSeconds: 30, description: '正在读取' },
+            }], ctx1)
             const pendingBlock = byId1.get('tool-1')
             expect(pendingBlock?.tool.state).toBe('pending')
             expect(pendingBlock?.tool.permission?.status).toBe('pending')
+            expect(pendingBlock?.tool.runningDescription).toBeUndefined()
 
             // 2) 审批通过：agentState.requests 移除该请求，permissionsById 不再含 tool-1。
             //    full message 到达（assistant full，无 permission）→ 重跑 reducer → 应翻 running
@@ -414,10 +418,9 @@ describe('reduceTimeline', () => {
     })
 
     describe('tool-progress 心跳校准 startedAt', () => {
-        it('心跳到达时校准对应 running 工具的 startedAt = createdAt - elapsed*1000', () => {
-            // tool_use 在 createdAt=1000 落地（running 态，startedAt=1000）
-            const toolCall = createToolCallMessage('tool-run', 'Bash', { command: 'bun test' }, { createdAt: 1000 })
-            // 心跳在 createdAt=31000，elapsed=30 → startedAt 校准为 31000-30000=1000
+        it('心跳校准开始时间并保留单独的运行描述，不改原描述', () => {
+            const toolCall = createToolCallMessage('tool-run', 'Bash', { command: 'bun test', description: '运行测试' }, { createdAt: 500, description: '运行测试' })
+            // 心跳在 createdAt=31000，elapsed=30 → startedAt 从 500 校准为 1000
             const progress: TracedMessage = {
                 id: 'evt-progress',
                 localId: null,
@@ -429,6 +432,7 @@ describe('reduceTimeline', () => {
                     toolUseId: 'tool-run',
                     elapsedSeconds: 30,
                     toolName: 'Bash',
+                    description: '等待剩余进程结束',
                 },
             }
             const result = reduceTimeline([toolCall, progress], {
@@ -442,6 +446,23 @@ describe('reduceTimeline', () => {
             const block = result.toolBlocksById.get('tool-run')
             expect(block?.tool.state).toBe('running')
             expect(block?.tool.startedAt).toBe(1000)
+            expect(block?.tool.description).toBe('运行测试')
+            expect(block?.tool.runningDescription).toBe('等待剩余进程结束')
+
+            const settled = reduceTimeline([
+                toolCall,
+                createToolResultMessage('tool-run', 'done', { createdAt: 2000 }),
+                progress,
+            ], {
+                permissionsById: new Map(),
+                groups: new Map(),
+                consumedGroupIds: new Set(),
+                titleChangesByToolUseId: new Map(),
+                emittedTitleChangeToolUseIds: new Set(),
+                hiddenToolUseIds: new Map(),
+            }).toolBlocksById.get('tool-run')
+            expect(settled?.tool.state).toBe('completed')
+            expect(settled?.tool.runningDescription).toBeUndefined()
         })
 
         it('心跳未命中 block（tool_use 尚未到达）无副作用', () => {

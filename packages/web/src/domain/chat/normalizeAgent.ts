@@ -720,22 +720,21 @@ const handleResultOutput: OutputHandler = (data, ctx) => {
 // ============================================================================
 
 /**
- * 处理 tool_progress 消息（长任务心跳）。
- * SDK 在工具执行期间每 ~30s 推送一条，携带已运行时长。用 parent_tool_use_id 关联到对应工具卡片
- * （其自带 tool_use_id 是 call_xxx-heartbeat-N 变体，不可直接用）。reducer 据此校准 startedAt。
- *
- * sidechain 的 tool_progress 在此 return null 丢弃：normalize 阶段过滤后该消息不会进入 sidechain
- * group（group 由 normalize 后的 TracedMessage 构成），故 Phase 2 若要支持子视图心跳，需先打通
- * normalize 对 sidechain tool_progress 的透传，再在子视图 reduce 内复用 reducer 的 patch 逻辑。
+ * 工具心跳的 parent_tool_use_id 指向被观测的调用，旧宿主可能误标为子链。
+ * 心跳只更新当前时间线里已存在的匹配工具；hook 也可能引用该工具，但仍不消费。
  */
 const handleToolProgressOutput: OutputHandler = (data, ctx) => {
-    const isSidechain = Boolean(getField(data, 'isSidechain'))
-    if (isSidechain) return null
+    if (asString(getField(data, 'tool_use_id'))?.startsWith('hook-')) return null
+    if (getField(data, 'heartbeat') !== true && getField(data, 'isSidechain')) return null
     const toolUseId = asString(getField(data, 'parent_tool_use_id'))
     if (!toolUseId) return null
     const elapsedSeconds = asNumber(getField(data, 'elapsed_time_seconds')) ?? 0
     const toolName = asString(getField(data, 'tool_name')) ?? 'Tool'
-    return createEventMessage(ctx, { type: 'tool-progress', toolUseId, elapsedSeconds, toolName })
+    const description = asString(getField(data, 'description'))?.trim()
+    return createEventMessage(ctx, {
+        type: 'tool-progress', toolUseId, elapsedSeconds, toolName,
+        ...(description && { description }),
+    })
 }
 
 /**

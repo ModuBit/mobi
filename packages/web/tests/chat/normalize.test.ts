@@ -204,9 +204,7 @@ describe('normalizeDecryptedMessage', () => {
         expect(result).toBeNull()
     })
 
-    it('主线程 tool_progress 心跳产出 tool-progress 事件（不再走 JSON dump 兜底）', () => {
-        // 曾因无 handler 落入 JSON dump 被整段渲染成文本；接入 handler 后产出 tool-progress 事件，
-        // 由 reducer 校准对应工具卡片 startedAt
+    it('识别实测前台 Bash 心跳：旧帧误标 sidechain 仍按原调用关联', () => {
         const message: DecryptedMessage = {
             id: 'msg-tool-progress',
             seq: 60,
@@ -220,18 +218,48 @@ describe('normalizeDecryptedMessage', () => {
                         type: 'tool_progress',
                         heartbeat: true,
                         tool_name: 'Bash',
-                        parent_tool_use_id: 'call_86796e05',
-                        tool_use_id: 'call_86796e05-heartbeat-0',
+                        parent_tool_use_id: 'toolu_e2e_bash_heartbeat',
+                        tool_use_id: 'toolu_e2e_bash_heartbeat-heartbeat-0',
                         elapsed_time_seconds: 30,
+                        description: '等待 Bash 重连验证（回环夹具）',
+                        isSidechain: true,
                     },
                 },
             },
         }
 
         const result = normalizeDecryptedMessage(message)
-        expect(result).not.toBeNull()
-        expect(result!.role).toBe('event')
-        expect((result!.content as { type: string }).type).toBe('tool-progress')
+        expect(result?.content).toEqual({
+            type: 'tool-progress',
+            toolUseId: 'toolu_e2e_bash_heartbeat',
+            toolName: 'Bash',
+            elapsedSeconds: 30,
+            description: '等待 Bash 重连验证（回环夹具）',
+        })
+    })
+
+    it('不将长 hook 的心跳关联到普通工具卡', () => {
+        const message: DecryptedMessage = {
+            id: 'msg-hook-progress',
+            seq: 61,
+            localId: null,
+            createdAt: 61000,
+            content: {
+                role: 'agent',
+                content: {
+                    type: 'output',
+                    data: {
+                        type: 'tool_progress',
+                        heartbeat: true,
+                        tool_use_id: 'hook-test-id',
+                        tool_name: 'PreToolUse',
+                        parent_tool_use_id: 'call_bash',
+                        elapsed_time_seconds: 30,
+                    },
+                },
+            },
+        }
+        expect(normalizeDecryptedMessage(message)).toBeNull()
     })
 
     it('sidechain tool_progress 跳过（主线程不挂，返回 null）', () => {

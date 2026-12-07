@@ -125,7 +125,7 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 | `system` | `task_started` | 后台任务启动 | `AgentEvent { type: 'bg-task-started' }` |
 | `system` | `task_updated` | 后台任务状态变更 | `AgentEvent { type: 'bg-task-updated' }` |
 | `system` | `task_notification` | 任务完成通知 | — |
-| `tool_progress` | — | 工具执行进度 | `AgentEvent { type: 'agent-progress', toolUseId, metrics, summary }` |
+| `tool_progress` | — | 普通工具心跳按原工具调用 ID 关联；hook 心跳不投影 | `AgentEvent { type: 'tool-progress', toolUseId, elapsedSeconds, toolName, description? }` |
 | `tool_use_summary` | — | 工具使用汇总 | `AgentEvent { type: 'agent-progress', toolUseId, metrics, summary }` |
 | `prompt_suggestion` | — | 下一步建议 | — |
 | `system` | `status` | 压缩/权限状态 | — |
@@ -226,10 +226,11 @@ Claude Agent SDK 的 `query()` 异步迭代器产出 `SDKMessage`，共四种类
 ### UUID 链路
 
 ```
-主链：lastUuid 追踪，每条非 summary 消息推进
-子链：sidechainLastUUID 追踪，按 parent_tool_use_id 分组
-      子链消息不影响主链的 lastUuid
+主链：lastUuid 追踪，summary 和普通工具心跳不推进
+子链：sidechainLastUUID 追踪，按子代理的 parent_tool_use_id 分组
 ```
+
+普通工具心跳的 SDK `parent_tool_use_id` 是被观测调用的 ID，不表示父子归属。转换器保留该关联，不标作子链，也不推进子链游标。
 
 **注意**：`parentUuid` 命名容易误解为"父节点 UUID"，实际语义是**上一条消息的 UUID**（`this.lastUuid`），本质是链表的 prev 指针。
 

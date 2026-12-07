@@ -145,8 +145,11 @@ export class SDKToLogConverter {
         let parentUuid = this.lastUuid;
         let isSidechain = false;
         let parentToolUseId: string | undefined;
+        // 普通工具心跳的 parent_tool_use_id 指向被观测的调用，不是子链归属。
+        const isToolHeartbeat = sdkMessage.type === 'tool_progress' && sdkMessage.heartbeat === true
+            && !sdkMessage.tool_use_id.startsWith('hook-')
         const msgWithParent = sdkMessage as SDKUserMessage | SDKAssistantMessage;
-        if (msgWithParent.parent_tool_use_id) {
+        if (!isToolHeartbeat && msgWithParent.parent_tool_use_id) {
             isSidechain = true;
             parentToolUseId = msgWithParent.parent_tool_use_id;
             parentUuid = this.sidechainLastUUID.get(parentToolUseId) ?? null;
@@ -237,8 +240,8 @@ export class SDKToLogConverter {
             }
         }
 
-        // Update last UUID for parent tracking
-        if (logMessage && logMessage.type !== 'summary') {
+        // 普通工具心跳只观测既有调用，不推进对话的父节点。
+        if (!isToolHeartbeat && logMessage && logMessage.type !== 'summary') {
             this.lastUuid = uuid
         }
 

@@ -147,10 +147,10 @@ export function reduceTimeline(
                 }
                 continue
             }
-            // tool-progress 心跳：校准对应工具卡片的运行耗时
+            // 心跳只更新已有的运行中工具；不改原始描述或创建卡片。
             // startedAt = 心跳时间 - 已运行时长（纯函数，用消息自身 timestamp；不依赖 Date.now）
             if (msg.content.type === 'tool-progress') {
-                const { toolUseId, elapsedSeconds } = msg.content as Extract<AgentEvent, { type: 'tool-progress' }>
+                const { toolUseId, elapsedSeconds, description } = msg.content as Extract<AgentEvent, { type: 'tool-progress' }>
                 const existingBlock = toolBlocksById.get(toolUseId)
                 if (existingBlock && existingBlock.tool.state === 'running') {
                     const updatedBlock = {
@@ -158,6 +158,7 @@ export function reduceTimeline(
                         tool: {
                             ...existingBlock.tool,
                             startedAt: Math.max(0, msg.createdAt - elapsedSeconds * 1000),
+                            ...(description !== undefined && { runningDescription: description }),
                         }
                     }
                     replaceBlockById(blocks, blockIndexById, toolUseId, updatedBlock)

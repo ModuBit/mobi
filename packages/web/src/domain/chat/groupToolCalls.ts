@@ -255,12 +255,17 @@ export function formatGroupActiveTitle(
 
 /** 会话尾部与工具折叠组使用同一份动作/目标文案；陌生工具不会被误报为 MCP。 */
 export function formatActiveToolTitle(block: ToolCallBlock, t: Translate): string {
-  const { name, input, description, state } = block.tool
+  const { name, input, description, state, runningDescription } = block.tool
   const target = extractActiveTarget(name, input, description)
   if (state === 'pending') {
     return target ? `${t('chat.group.waiting.approval')} ${target}` : t('chat.group.waiting.approval')
   }
   const category = TOOL_CATEGORY_MAP[name]
+  // 心跳描述只用于运行提示；同文案沿用现有标题，不覆盖原工具描述。
+  if (state === 'running' && runningDescription && runningDescription !== description?.trim()) {
+    const action = t(category ? `chat.group.running.${category}` : 'chat.runStatus.usingTool')
+    return `${action} ${runningDescription}`
+  }
   if (!category) return target ? t('chat.group.running.mcp', { server: target }) : t('chat.runStatus.usingTool')
   const action = t(`chat.group.running.${category}`)
   return target ? `${action} ${target}` : action
