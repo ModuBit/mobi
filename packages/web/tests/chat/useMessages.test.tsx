@@ -17,8 +17,15 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useMessages } from '@/core/data/hooks/queries/useMessages'
-import { ingestIncomingMessages, _resetForTest } from '@/core/data/stores/messageWindowStore'
+import {
+    ingestIncomingMessages,
+    _resetForTest,
+    fetchLatestMessages,
+    noteConnectionGap,
+    noteSubscribed,
+} from '@/core/data/stores/messageWindowStore'
 import type { DecryptedMessage } from '@/core/data/api/types'
+import type { MobiApi } from '@/core/data/api/client'
 
 // useMobiApi 内部 createMobiApi() 会创建 axios 实例并发真实请求，
 // 测试只验证 store 订阅，mock 掉避免网络噪声。
@@ -59,5 +66,64 @@ describe('useMessages', () => {
         expect(result.current.messages).toEqual([])
         act(() => ingestIncomingMessages('s1', [msg('c', 3)]))
         expect(result.current.messages.map(m => m.id)).toEqual(['c'])
+    })
+})
+
+describe('useMessages 缺口补拉触发', () => {
+    const api = mockApi as unknown as MobiApi
+
+    /** 让在途的 promise 链跑到停，并以 act 收敛由此触发的重渲染 */
+    async function drain() {
+        await act(async () => {
+            for (let i = 0; i < 20; i++) await Promise.resolve()
+        })
+    }
+
+    /** 订阅内建立窗口 → 断连（窗口留下缺口欠账）→ 重新订阅 */
+    async function seedGap() {
+        noteSubscribed()
+        await fetchLatestMessages(api, 's1')
+        noteConnectionGap()
+        noteSubscribed()
+        mockApi.messages.list.mockClear()
+    }
+
+    beforeEach(() => {
+        _resetForTest()
+        mockApi.messages.list.mockClear()
+    })
+
+    it('回到一个欠补的会话窗口（离开期间断过连）且订阅已确认 → 触发补拉，不重新首拉', async () => {
+        await seedGap()
+
+        renderHook(() => useMessages('s1'))
+        await drain()
+
+        expect(mockApi.messages.list).toHaveBeenCalledTimes(1)
+        // 走的是缺口补拉（每页带超时 signal），不是首拉
+        expect(mockApi.messages.list.mock.calls[0]![2]).toMatchObject({ signal: expect.any(AbortSignal) })
+    })
+
+    it('窗口欠补但订阅尚未确认 → 不发请求（等订阅确认统一补，避免快照早于订阅登记）', async () => {
+        noteSubscribed()
+        await fetchLatestMessages(api, 's1')
+        noteConnectionGap()
+        mockApi.messages.list.mockClear()
+
+        renderHook(() => useMessages('s1'))
+        await drain()
+
+        expect(mockApi.messages.list).not.toHaveBeenCalled()
+    })
+
+    it('窗口不欠账 → 挂载不补拉', async () => {
+        noteSubscribed()
+        await fetchLatestMessages(api, 's1')
+        mockApi.messages.list.mockClear()
+
+        renderHook(() => useMessages('s1'))
+        await drain()
+
+        expect(mockApi.messages.list).not.toHaveBeenCalled()
     })
 })

@@ -395,6 +395,7 @@ sequenceDiagram
     participant SSEClient as SSEClient
     participant Provider as SSEProvider
     participant QC as React Query Cache
+    participant Store as messageWindowStore
     participant UI as UI 组件
 
     daemon->>SSEClient: SSE 事件流
@@ -405,8 +406,8 @@ sequenceDiagram
         Provider->>QC: patchSessionCache()（setQueryData）
         QC->>UI: 自动 re-render
     else message-received（新消息）
-        Provider->>QC: invalidateQueries(messages)
-        QC->>UI: 触发 refetch → 渲染新消息
+        Provider->>Store: ingestIncomingMessages()（messageWindowStore 入窗）
+        Store->>UI: useSyncExternalStore 自动 re-render
     else messages-submitted（排队消息已推送给 Claude Code）
         Provider->>Provider: markMessagesSubmitted()（lifecycle 翻为 pushed，缓存就地修补）
         QC->>UI: 自动 re-render
@@ -425,12 +426,31 @@ sequenceDiagram
 **关键设计决策**：
 
 - `session-updated` 使用 `setQueryData` 直接修补缓存，避免心跳触发 API 请求
-- `message-received` 使用 `invalidateQueries` 触发 refetch，因为消息有分页和去重逻辑
+- `message-received` 直接写入 `messageWindowStore`（SSE 增量入窗，`useMessages` 经 `useSyncExternalStore` 自动重选），不走 React Query；断连期间错过的行由下文「断连缺口补拉」补齐
 - `messages-submitted` 使用 `markMessagesSubmitted` 就地修补缓存（把命中 localId 的消息 `lifecycle` 翻为 `'pushed'`、`lifecycleAt`/`positionAt` 跳到 submittedAt），避免 refetch 抖动
 - `message-withdrawn`（撤回，#53）走乐观移除 + 回填，与 daemon `softDeleteMessagesFrom` 无上界对齐；会话未打开时只落 store 移除、跳过回填（composer 不在场，不覆盖用户输入）
 - 失效操作通过批处理（16ms 防抖）合并，避免高频事件导致多次 API 请求；列表失效分 `sessions` / `workspaceViews`（workspaces / workspaceSessions / recentSessions 三个 key）等 scope 批量执行
 - `workspace-removed` 后名下会话已被 daemon 解绑进「最近」，与 `session-*` 共用 `workspaceViews` 批失效
 - **sessions 单一数据源**：`useWorkspaceSessions` / `useRecentSessions` 的 queryFn 把分页会话 upsert 进全局 sessions 缓存（`mergeSessions`），列表只持 sessionIds——列表数据永远是全局缓存的视图而非独立副本
+
+#### 断连缺口补拉（消息窗口）
+
+daemon 的 broadcast 不重放断连期间的事件：`message-received` 错过一次就是窗口里的一段空洞，表现为「工具卡片只剩裸 `Tool` 行」（`tool_use` 行缺失，迟到的 `tool_result` 建了占位块）、「回到旧设备后中段消息缺失、刷新才恢复」。缺口欠账、补齐与失败重试编排都收在 `messageWindowStore`，`SSEProvider` 只上报连接事件：
+
+| 时机 | 动作 |
+|------|------|
+| `connection-changed { connected: false }`；`SSEProvider` 卸载（登出） | `noteConnectionGap()`：连接纪元 +1、订阅标记作废，给每个**已建立的窗口**记一笔欠账（`pendingGap`）。欠账归窗口而不归「当前路由的会话」——窗口离开会话页不清，缺口是连接级的 |
+| `connection-changed { data: { subscriptionId } }` | `noteSubscribed()` + `syncRenderedMessageGaps()`：只补**在场**（有 `useMessages` 订阅者）且欠补的窗口 |
+| 回前台，且订阅仍有效 | `syncRenderedMessageGaps()`：后台补拉失败 / 重试用尽的窗口再补一轮 |
+| 进入一个欠补的会话页 | `useMessages` 挂载时触发同一轮次（不重新首拉） |
+
+- **锚在服务端的订阅确认，不在 `onopen`**：daemon 在 `manager.subscribe` 之后才写出带 `subscriptionId` 的 `connection-changed`（`routes/events.ts`）；`onopen` 只代表响应头到达，订阅登记之前发出的拉取，其快照与登记时刻之间落库的行两头都够不着。因此只有「发起于订阅确认之后、且期间未再断连」的拉取成功才销账；订阅确认之前建立的窗口（冷启动直进会话页）视同欠账，确认后补一次。
+- **衔接锚点取 `positionAt`，在断连那一刻定格**：重连后实时行会先于补拉入窗，届时窗口尾部已越过缺口，不能现取。`positionAt` 是服务端分页的真实顺序；排队消息被消费时 `position_at` 跳到消费时刻而 `seq` 不变，按 `seq` 判衔接会被这类跳变行骗过。
+- **补齐规则**（`fetchLatestMessages` 与 `syncMessageGap` 共用 `loadLatest`）：从最新页沿时间线向前翻，直到页底**严格**落到断连前沿之前（或历史穷尽）。游标取页底行，不取服务端按「页内最小 seq」给的 `nextBeforeSeq`（跳变行会把本页大半重拉一遍）；首页额外钉入的未提交排队行不在分页范围内，不参与页底判定。翻满 `GAP_FILL_MAX_PAGES`（5 页）仍没翻到前沿 → 放弃衔接，窗口以拉到的最新几页为界，更早内容回落为上滚按需加载（等同刷新后的首屏）。
+- **超时只加在缺口补拉**（`GAP_FETCH_TIMEOUT_MS`，每页各自 30s）：axios 默认不超时，手机唤醒瞬间的黑洞请求会一直占着在途位；首拉被误超时则会让慢网络下的会话页落成空列表，故首拉 / 上滚不设。
+- **在途请求的复用与让位**：补拉只复用「发起于订阅确认之后、同一连接纪元」的在途请求，否则登记新 generation 让位，旧请求返回时自会判废。
+- **失败不销账**：失败 / 超时 / 被取代都保留欠账。一轮下来仍有窗口欠补 → 按 `GAP_RESYNC_RETRY_DELAYS_MS`（1s / 3s / 10s）退避重试，用尽即止；到点时页面在后台则不补，留给回前台。
+- **未变行不换新对象**：合并时内容未变的行复用既有行对象（`core/lib/messages.ts` 的 `reuseUnchangedMessages`），例行重连、冷启动确认后的对账不会让整列表因新引用白重渲染一遍。
 
 ### 通知与权限引导
 

@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { isUserMessage, isQueuedInMobi, mergeMessages, makeClientSideId, sortMessages } from '@/core/lib/messages'
+import { isUserMessage, isQueuedInMobi, mergeMessages, makeClientSideId, reuseUnchangedMessages, sortMessages } from '@/core/lib/messages'
 import type { DecryptedMessage } from '@/core/data/api/types'
 
 /** 创建 mock DecryptedMessage */
@@ -512,5 +512,55 @@ describe('makeClientSideId', () => {
         const id1 = makeClientSideId('a')
         const id2 = makeClientSideId('a')
         expect(id1).not.toBe(id2)
+    })
+})
+
+describe('reuseUnchangedMessages（合并结果的「无变化复用」）', () => {
+    const existing = [
+        createMessage({ id: 'a', seq: 1, content: { role: 'user', content: 'hello' } }),
+        createMessage({ id: 'b', seq: 2, content: { role: 'assistant', content: { type: 'text', text: 'hi' } } }),
+    ]
+
+    it('逐行内容相同（来自另一次响应的新对象）→ 返回既有数组本身（引用不变）', () => {
+        const merged = [
+            createMessage({ id: 'a', seq: 1, content: { role: 'user', content: 'hello' } }),
+            createMessage({ id: 'b', seq: 2, content: { role: 'assistant', content: { type: 'text', text: 'hi' } } }),
+        ]
+        expect(merged[0]).not.toBe(existing[0])
+
+        expect(reuseUnchangedMessages(existing, merged)).toBe(existing)
+    })
+
+    it('有一行内容变了 → 该行用新对象、其余行复用既有对象', () => {
+        const unchanged = createMessage({ id: 'a', seq: 1, content: { role: 'user', content: 'hello' } })
+        const changed = createMessage({ id: 'b', seq: 2, content: { role: 'assistant', content: { type: 'text', text: 'hi there' } } })
+
+        const out = reuseUnchangedMessages(existing, [unchanged, changed])
+
+        expect(out).not.toBe(existing)
+        expect(out[0]).toBe(existing[0])
+        expect(out[1]).toBe(changed)
+    })
+
+    it('内容相同但顺序与既有数组不同（合并会重排）→ 保持合并结果的顺序，行对象仍复用既有的', () => {
+        const [a, b] = existing as [DecryptedMessage, DecryptedMessage]
+        // 既有数组恰好已是合并后的顺序 → 数组本身原样返回（引用不变）
+        const sorted = [b, a]
+        expect(reuseUnchangedMessages(sorted, [b, a])).toBe(sorted)
+        // 既有顺序与合并结果不同 → 返回合并结果的顺序
+        const out = reuseUnchangedMessages([a, b], [b, a])
+        expect(out).toEqual([b, a])
+        expect(out[0]).toBe(b)
+        expect(out[1]).toBe(a)
+    })
+
+    it('行数不同（新增 / 移除了行）→ 原样返回合并结果', () => {
+        const grown = [...existing, createMessage({ id: 'c', seq: 3 })]
+        expect(reuseUnchangedMessages(existing, grown)).toBe(grown)
+        expect(reuseUnchangedMessages(existing, existing.slice(0, 1))).toEqual(existing.slice(0, 1))
+    })
+
+    it('既有为空（首次拉取）→ 原样返回', () => {
+        expect(reuseUnchangedMessages([], existing)).toBe(existing)
     })
 })

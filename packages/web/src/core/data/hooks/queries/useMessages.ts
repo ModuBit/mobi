@@ -22,6 +22,9 @@ import {
     fetchOlderMessages,
     getMessageWindowState,
     subscribeMessageWindow,
+    isMessageGapPending,
+    isSubscriptionConfirmed,
+    syncRenderedMessageGaps,
     EMPTY_STATE,
 } from '@/core/data/stores/messageWindowStore'
 
@@ -58,6 +61,14 @@ export function useMessages<T = DecryptedMessage[]>(
         const state = getMessageWindowState(sessionId)
         if (state.hasFetchedLatest || state.isLoading) return
         void fetchLatestMessages(api, sessionId)
+    }, [api, sessionId])
+
+    useEffect(() => {
+        if (!api || !sessionId) return
+        // 窗口建立后连接断过、缺口至今未补（断连时不在场，没轮到补拉；窗口离开会话页
+        // 不清，回来不会首拉）→ 回到会话页补上。订阅尚未确认时不发：等确认事件统一补
+        //（订阅登记前拉的快照，盖不住登记时刻前后的行）
+        if (isMessageGapPending(sessionId) && isSubscriptionConfirmed()) syncRenderedMessageGaps(api)
     }, [api, sessionId])
 
     const messages = state.messages

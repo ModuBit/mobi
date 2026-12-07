@@ -1,9 +1,18 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
     getMessageWindowState,
     subscribeMessageWindow,
     clearMessageWindow,
     fetchLatestMessages,
+    syncMessageGap,
+    syncRenderedMessageGaps,
+    noteConnectionGap,
+    noteSubscribed,
+    isMessageGapPending,
+    getRenderedGapSessions,
+    GAP_FILL_MAX_PAGES,
+    GAP_FETCH_TIMEOUT_MS,
+    GAP_RESYNC_RETRY_DELAYS_MS,
     fetchOlderMessages,
     ingestIncomingMessages,
     ingestSnapshotDelta,
@@ -219,6 +228,785 @@ describe('fetchLatest / generation', () => {
         resolveList({ messages: [msg('a', 3)], page: { hasMore: false, nextBeforeSeq: null } })
         await p
         expect(getMessageWindowState('s1').isLoading).toBe(false)
+    })
+})
+
+type Page = { messages: DecryptedMessage[]; page: { hasMore: boolean; nextBeforeSeq: number | null } }
+
+describe('缺口补拉（断连期间落库的行必须补齐，窗口不得留空洞）', () => {
+    beforeEach(() => {
+        _resetForTest()
+        // 稳态：连接正常、服务端已确认订阅（「未订阅」的用例自行 _resetForTest 回到未订阅）
+        noteSubscribed()
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+    afterEach(() => vi.useRealTimers())
+
+    /** 预置一个已建立的本地窗口：seq 连续的 from..to 行 */
+    async function seedWindow(sessionId: string, from: number, to: number): Promise<void> {
+        const rows = Array.from({ length: to - from + 1 }, (_, i) => msg(`m${from + i}`, from + i))
+        await fetchLatestMessages(makeApi([{ messages: rows, page: { hasMore: true, nextBeforeSeq: from } }]), sessionId)
+    }
+
+    function ids(sessionId: string): string[] {
+        return getMessageWindowState(sessionId).messages.map(m => m.id)
+    }
+
+    /** 一次「断连 → 重新订阅」：窗口记缺口欠账，服务端确认订阅 */
+    function disconnectAndResubscribe(): void {
+        noteConnectionGap()
+        noteSubscribed()
+    }
+
+    /** 按 beforeSeq 应答的服务端桩（未传 = 最新页），返回 list spy 与 api */
+    function serviceByKey(pages: Record<number, Page>, latest: Page) {
+        const list = vi.fn((_sid: string, params?: { beforeSeq?: number }) =>
+            Promise.resolve({ data: params?.beforeSeq === undefined ? latest : pages[params.beforeSeq] }))
+        return { list, api: { messages: { list } } as unknown as MobiApi }
+    }
+
+    it('缺口跨多页：最新页接不上断连前沿 → 连续向前翻页直到衔接，合并后无空洞', async () => {
+        await seedWindow('s1', 1, 5)
+        disconnectAndResubscribe()
+        const api = makeApi([
+            { messages: [msg('m10', 10), msg('m11', 11), msg('m12', 12)], page: { hasMore: true, nextBeforeSeq: 10 } },
+            { messages: [msg('m6', 6), msg('m9', 9)], page: { hasMore: true, nextBeforeSeq: 6 } },
+            { messages: [msg('m1', 1), msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 1 } },
+        ])
+        const list = vi.spyOn(api.messages, 'list')
+        expect(isMessageGapPending('s1')).toBe(true)
+
+        await syncMessageGap(api, 's1')
+
+        expect(list).toHaveBeenCalledTimes(3)
+        expect(list).toHaveBeenCalledWith('s1', { beforeSeq: 10 }, expect.anything())
+        expect(list).toHaveBeenCalledWith('s1', { beforeSeq: 6 }, expect.anything())
+        expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9', 'm10', 'm11', 'm12'])
+        expect(isMessageGapPending('s1')).toBe(false)
+        // 游标仍指向窗口最老行（更早历史照常上滚加载）
+        expect(getMessageWindowState('s1').oldestSeq).toBe(1)
+    })
+
+    it('最新页与窗口重叠（缺口在一页内）→ 只拉一次，不多拉', async () => {
+        await seedWindow('s1', 1, 5)
+        disconnectAndResubscribe()
+        const list = vi.fn(async () => ({
+            data: { messages: [msg('m3', 3), msg('m8', 8)], page: { hasMore: true, nextBeforeSeq: 3 } },
+        }))
+        const api = { messages: { list } } as unknown as MobiApi
+
+        await syncMessageGap(api, 's1')
+
+        expect(list).toHaveBeenCalledTimes(1)
+        expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm8'])
+        expect(isMessageGapPending('s1')).toBe(false)
+    })
+
+    it('游标恰在断连前沿之后一行 → 仍翻一页确认衔接（seq 不连续是常态，不能靠 seq 差判无缺口）', async () => {
+        await seedWindow('s1', 1, 5)
+        disconnectAndResubscribe()
+        const api = makeApi([
+            { messages: [msg('m6', 6)], page: { hasMore: true, nextBeforeSeq: 6 } },
+            { messages: [msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 5 } },
+        ])
+        const list = vi.spyOn(api.messages, 'list')
+
+        await syncMessageGap(api, 's1')
+
+        expect(list).toHaveBeenCalledTimes(2)
+        expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6'])
+    })
+
+    it('历史已穷尽（hasMore=false）即停止翻页', async () => {
+        await seedWindow('s1', 3, 5)
+        disconnectAndResubscribe()
+        const api = makeApi([
+            { messages: [msg('m8', 8), msg('m10', 10)], page: { hasMore: true, nextBeforeSeq: 8 } },
+            { messages: [msg('m6', 6), msg('m7', 7)], page: { hasMore: false, nextBeforeSeq: 6 } },
+        ])
+        const list = vi.spyOn(api.messages, 'list')
+
+        await syncMessageGap(api, 's1')
+
+        expect(list).toHaveBeenCalledTimes(2)
+        expect(ids('s1')).toEqual(['m3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm10'])
+        expect(getMessageWindowState('s1').hasMore).toBe(false)
+    })
+
+    it('补拉在途时实时入窗的新行不丢', async () => {
+        await seedWindow('s1', 1, 5)
+        disconnectAndResubscribe()
+        let resolveFirst: (v: { data: Page }) => void = () => {}
+        const olderPages: Page[] = [
+            { messages: [msg('m6', 6), msg('m9', 9)], page: { hasMore: true, nextBeforeSeq: 6 } },
+            { messages: [msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 5 } },
+        ]
+        const list = vi.fn((_sid: string, params?: { beforeSeq?: number }) => {
+            if (params?.beforeSeq === undefined) return new Promise(resolve => { resolveFirst = resolve })
+            return Promise.resolve({ data: olderPages.shift() })
+        })
+        const api = { messages: { list } } as unknown as MobiApi
+
+        const p = syncMessageGap(api, 's1')
+        ingestIncomingMessages('s1', [msg('live', 20)])
+        resolveFirst({ data: { messages: [msg('m10', 10), msg('m11', 11)], page: { hasMore: true, nextBeforeSeq: 10 } } })
+
+        await p
+
+        expect(list).toHaveBeenCalledTimes(3)
+        expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9', 'm10', 'm11', 'live'])
+    })
+
+    it('离开会话页期间断连：重连后实时行先入窗（窗口最大 seq 已越过缺口）→ 仍按断连那一刻记下的前沿补齐', async () => {
+        await seedWindow('s1', 1, 5)
+        // 断连时不在场：窗口欠账，前沿定格在 5
+        noteConnectionGap()
+        noteSubscribed()
+        // 重连后该会话的实时行照常入窗（SSE 订阅是全局的），缺口里的行没人补
+        ingestIncomingMessages('s1', [msg('live', 30), msg('live2', 31)])
+        const api = makeApi([
+            { messages: [msg('m20', 20), msg('m29', 29)], page: { hasMore: true, nextBeforeSeq: 20 } },
+            { messages: [msg('m6', 6), msg('m19', 19)], page: { hasMore: true, nextBeforeSeq: 6 } },
+            { messages: [msg('m1', 1), msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 1 } },
+        ])
+        const list = vi.spyOn(api.messages, 'list')
+
+        await syncMessageGap(api, 's1')
+
+        // 若拿「窗口最大 seq（31）」当锚点，会判成已衔接、一页都不翻
+        expect(list).toHaveBeenCalledTimes(3)
+        expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm19', 'm20', 'm29', 'live', 'live2'])
+        expect(isMessageGapPending('s1')).toBe(false)
+    })
+
+    it(`缺口超过 ${GAP_FILL_MAX_PAGES} 页上限 → 放弃衔接：窗口以拉到的最新几页为界，更早内容回落为上滚按需加载（无空洞、hasMore 保留）`, async () => {
+        await seedWindow('s1', 1, 5)
+        disconnectAndResubscribe()
+        // 每页 3 行、页首 seq 逐页前移 100：拉满上限后页首仍远在断连前沿（5）之后
+        const pages = Array.from({ length: GAP_FILL_MAX_PAGES }, (_, i) => {
+            const head = 1000 - i * 100
+            return {
+                messages: [msg(`p${i}-a`, head), msg(`p${i}-b`, head + 1), msg(`p${i}-c`, head + 2)],
+                page: { hasMore: true, nextBeforeSeq: head },
+            }
+        })
+        const api = makeApi([...pages, { messages: [msg('never', 1)], page: { hasMore: false, nextBeforeSeq: 1 } }])
+        // 窗口里另有一条未落库行（乐观消息，无 seq）：不属于「更早历史」，必须保留
+        appendOptimisticMessage('s1', msg('optimistic', null))
+        const list = vi.spyOn(api.messages, 'list')
+
+        await syncMessageGap(api, 's1')
+
+        expect(list).toHaveBeenCalledTimes(GAP_FILL_MAX_PAGES)
+        const oldestHead = 1000 - (GAP_FILL_MAX_PAGES - 1) * 100
+        const state = getMessageWindowState('s1')
+        // 旧尾部（m1..m5）让位；未落库行保留；窗口从最老一页的页首起
+        expect(state.messages[0]!.id).toBe('optimistic')
+        expect(state.messages.slice(1).every(m => (m.seq as number) >= oldestHead)).toBe(true)
+        expect(state.messages).toHaveLength(1 + GAP_FILL_MAX_PAGES * 3)
+        expect(state.hasMore).toBe(true)
+        expect(state.oldestSeq).toBe(oldestHead)
+        expect(isMessageGapPending('s1')).toBe(false)
+    })
+
+    describe('衔接锚点取 positionAt（时间线顺序），不取 seq', () => {
+        /** seq = positionAt = from..to 的连续行 */
+        function rowsOf(from: number, to: number): DecryptedMessage[] {
+            return Array.from({ length: to - from + 1 }, (_, i) => msg(`m${from + i}`, from + i))
+        }
+        const seqArgs = (list: ReturnType<typeof vi.fn>) => list.mock.calls.map(c => c[1]?.beforeSeq)
+
+        it('排队消息被消费后跳到时间线上方（seq 不变）：页内最小 seq 已低于前沿、页底却还差几百行 → 继续翻到前沿之前', async () => {
+            // 窗口：100..1000，其中 q（seq 995）仍在排队
+            const q = { ...msg('q', 995), lifecycle: 'queued' as const }
+            await fetchLatestMessages(makeApi([{ messages: [...rowsOf(100, 994), q, ...rowsOf(996, 1000)], page: { hasMore: false, nextBeforeSeq: 100 } }]), 's1')
+            disconnectAndResubscribe()
+            // 断连期间：agent 又产出 1001..1300，q 被消费（position 跳到 1301），随后 1302..1350。
+            // 最新页（按 position 取最后 200 行）= 1151..1300 + q + 1302..1350：最小 seq 是 q 的 995
+            const { list, api } = serviceByKey(
+                { 1151: { messages: rowsOf(952, 1150), page: { hasMore: true, nextBeforeSeq: 952 } } },
+                { messages: [...rowsOf(1151, 1300), { ...q, lifecycle: 'pushed' as const, positionAt: 1301 }, ...rowsOf(1302, 1350)], page: { hasMore: true, nextBeforeSeq: 995 } },
+            )
+
+            await syncMessageGap(api, 's1')
+
+            // 按 seq 判衔接会停在第一页（995 ≤ 前沿 1000），1001..1150 永久缺失
+            expect(seqArgs(list)).toEqual([undefined, 1151])
+            expect(ids('s1')).toEqual([...rowsOf(100, 1300), q, ...rowsOf(1302, 1350)].map(m => m.id))
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('首页额外钉入的未提交排队行（不在分页范围内，位置可能远早于页底）不参与底边判定', async () => {
+            const q = { ...msg('q', 700), lifecycle: 'queued' as const }
+            await fetchLatestMessages(makeApi([{ messages: [...rowsOf(100, 699), q, ...rowsOf(701, 1100)], page: { hasMore: false, nextBeforeSeq: 100 } }]), 's1')
+            disconnectAndResubscribe()
+            // 断连期间产出 1101..1250（约 150 行）；q 仍未提交 → 服务端把它钉在首页尾部
+            const { list, api } = serviceByKey(
+                {
+                    1151: { messages: rowsOf(1101, 1150), page: { hasMore: true, nextBeforeSeq: 1101 } },
+                    1101: { messages: rowsOf(902, 1100), page: { hasMore: true, nextBeforeSeq: 902 } },
+                },
+                { messages: [...rowsOf(1151, 1250), q], page: { hasMore: true, nextBeforeSeq: 1151 } },
+            )
+
+            await syncMessageGap(api, 's1')
+
+            // 若 q 的位置（700）算进底边，会判「已翻到前沿 1100 之前」而停在第一页，1101..1150 缺失
+            expect(seqArgs(list)).toEqual([undefined, 1151, 1101])
+            expect(ids('s1')).toEqual([...rowsOf(100, 699), q, ...rowsOf(701, 1250)].map(m => m.id))
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('底边恰好停在前沿行上还不够（须严格小于）：审查卡落在归属 result 前一位，要再翻一页才拉得到', async () => {
+            await fetchLatestMessages(makeApi([{ messages: rowsOf(1900, 2000), page: { hasMore: false, nextBeforeSeq: 1900 } }]), 's1')
+            disconnectAndResubscribe()
+            // 断连期间：2000 所在 turn 的审查卡补写落库（position = 2000 − 1），随后新一轮 2001..2199。
+            // 最新页（最后 200 行）= 2000..2199，底边正好是前沿行 2000
+            const card = { ...msg('card', 2200), positionAt: 1999 }
+            const { list, api } = serviceByKey(
+                { 2000: { messages: [...rowsOf(1900, 1999), card], page: { hasMore: false, nextBeforeSeq: 1900 } } },
+                { messages: rowsOf(2000, 2199), page: { hasMore: true, nextBeforeSeq: 2000 } },
+            )
+
+            await syncMessageGap(api, 's1')
+
+            expect(seqArgs(list)).toEqual([undefined, 2000])
+            expect(ids('s1')).toEqual([...rowsOf(1900, 1999), card, ...rowsOf(2000, 2199)].map(m => m.id))
+            // 历史已穷尽
+            expect(getMessageWindowState('s1').hasMore).toBe(false)
+        })
+
+        it('乐观消息的 positionAt（客户端时钟，可能落在未来）不作前沿', async () => {
+            await seedWindow('s1', 1, 5)
+            appendOptimisticMessage('s1', { ...msg('opt', null), positionAt: 50, createdAt: 50 })
+            disconnectAndResubscribe()
+            const { list, api } = serviceByKey(
+                {
+                    30: { messages: rowsOf(15, 29), page: { hasMore: true, nextBeforeSeq: 15 } },
+                    15: { messages: rowsOf(5, 14), page: { hasMore: true, nextBeforeSeq: 5 } },
+                    5: { messages: rowsOf(1, 4), page: { hasMore: false, nextBeforeSeq: 1 } },
+                },
+                { messages: rowsOf(30, 40), page: { hasMore: true, nextBeforeSeq: 30 } },
+            )
+
+            await syncMessageGap(api, 's1')
+
+            // 若拿乐观行的 50 当前沿，最新页底边 30 已在其下，6..29 整段缺失
+            expect(seqArgs(list)).toEqual([undefined, 30, 15, 5])
+            expect(ids('s1')).toEqual([...rowsOf(1, 40).map(m => m.id), 'opt'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('游标行之前已无行（页内含跳变行时服务端的 hasMore 偏保守）→ 以实际返回为准：停翻、hasMore=false', async () => {
+            const q = { ...msg('q', 3), lifecycle: 'queued' as const }
+            await fetchLatestMessages(makeApi([{ messages: [q], page: { hasMore: false, nextBeforeSeq: 3 } }]), 's1')
+            disconnectAndResubscribe()
+            // 断连期间：新行 a 落在 q 跳变后的位置之前；服务端按「页内最小 seq（q 的 3）」报 hasMore=true
+            const a = msg('a', 4)
+            const { list, api } = serviceByKey(
+                { 4: { messages: [], page: { hasMore: false, nextBeforeSeq: null } } },
+                { messages: [a, { ...q, lifecycle: 'pushed' as const, positionAt: 11 }], page: { hasMore: true, nextBeforeSeq: 3 } },
+            )
+
+            await syncMessageGap(api, 's1')
+
+            expect(seqArgs(list)).toEqual([undefined, 4])
+            expect(ids('s1')).toEqual(['a', 'q'])
+            expect(getMessageWindowState('s1').hasMore).toBe(false)
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('多页补拉中途失败（第 2 页报错）→ 欠账保留，重试从头补齐', async () => {
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            // 最新页 = [m7, m9]（底边 7 仍在前沿 5 之后）→ 第 2 页（beforeSeq = 7）第一次报错
+            let failOnce = true
+            const list = vi.fn((_sid: string, params?: { beforeSeq?: number }) => {
+                if (params?.beforeSeq === 7 && failOnce) {
+                    failOnce = false
+                    return Promise.reject(new Error('network'))
+                }
+                return Promise.resolve({
+                    data: params?.beforeSeq === undefined
+                        ? { messages: [msg('m7', 7), msg('m9', 9)], page: { hasMore: true, nextBeforeSeq: 7 } }
+                        : { messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } },
+                })
+            })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await syncMessageGap(api, 's1')
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            await syncMessageGap(api, 's1')
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm9'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+    })
+
+    describe('在途请求的复用与让位', () => {
+        it('在途请求发起于订阅确认之前（快照盖不住当前缺口）→ 让位，其迟到结果判废', async () => {
+            await seedWindow('s1', 1, 5)
+            noteConnectionGap()
+            let resolveStale: (v: { data: Page }) => void = () => {}
+            const list = vi.fn()
+                .mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve }))
+                .mockResolvedValueOnce({ data: { messages: [msg('m6', 6), msg('m9', 9)], page: { hasMore: true, nextBeforeSeq: 6 } } })
+                .mockResolvedValueOnce({ data: { messages: [msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 5 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            // 断连期间（订阅未确认）发起的一笔普通刷新还没回来，此时重新订阅并补拉
+            const stale = fetchLatestMessages(api, 's1')
+            noteSubscribed()
+            await syncMessageGap(api, 's1')
+            expect(list).toHaveBeenCalledTimes(3)
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9'])
+
+            // 在途那笔迟到返回（快照取于重新订阅之前，不含缺口里的行）→ 不得覆盖窗口
+            resolveStale({ data: { messages: [msg('stale', 7)], page: { hasMore: false, nextBeforeSeq: 7 } } })
+            await stale
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm9'])
+        })
+
+        it('在途请求发起于订阅确认之后（快照不早于订阅）→ 复用，不重复发请求', async () => {
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            let resolveFirst: (v: { data: Page }) => void = () => {}
+            const list = vi.fn()
+                .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+                .mockResolvedValueOnce({ data: { messages: [msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 5 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            const first = syncMessageGap(api, 's1')
+            const second = syncMessageGap(api, 's1')
+            expect(list).toHaveBeenCalledTimes(1)
+            resolveFirst({ data: { messages: [msg('m6', 6)], page: { hasMore: true, nextBeforeSeq: 6 } } })
+
+            await Promise.all([first, second])
+
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+    })
+
+    describe('欠账的记与销', () => {
+        it('断连给每个已建立的窗口记欠账（前沿 = 当时窗口尾部）；首拉未完成的窗口不记', async () => {
+            await seedWindow('s1', 1, 5)
+            await seedWindow('s2', 100, 103)
+            // s3 只有实时行、从未首拉：不算已建立
+            ingestIncomingMessages('s3', [msg('x', 1)])
+            expect(isMessageGapPending('s1')).toBe(false)
+
+            noteConnectionGap()
+
+            expect(isMessageGapPending('s1')).toBe(true)
+            expect(isMessageGapPending('s2')).toBe(true)
+            expect(isMessageGapPending('s3')).toBe(false)
+            // 不 notify：断连这一刻没有内容可渲染
+            expect(getRenderedGapSessions()).toEqual([])
+        })
+
+        it('连着断两次：保留更早的前沿（缺口下界不后移）', async () => {
+            await seedWindow('s1', 1, 5)
+            noteConnectionGap()
+            // 断连期间另一端发了消息：重连后它先入窗，窗口尾部已是 8
+            ingestIncomingMessages('s1', [msg('m8', 8)])
+            noteConnectionGap()
+            noteSubscribed()
+            const api = makeApi([
+                { messages: [msg('m8', 8)], page: { hasMore: true, nextBeforeSeq: 8 } },
+                { messages: [msg('m6', 6), msg('m7', 7)], page: { hasMore: true, nextBeforeSeq: 6 } },
+                { messages: [msg('m1', 1), msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 1 } },
+            ])
+            const list = vi.spyOn(api.messages, 'list')
+
+            await syncMessageGap(api, 's1')
+
+            expect(list).toHaveBeenCalledTimes(3)
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8'])
+        })
+
+        it('补拉失败 → 欠账保留；重试成功才销账', async () => {
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const list = vi.fn()
+                .mockRejectedValueOnce(new Error('network'))
+                .mockResolvedValueOnce({ data: { messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await syncMessageGap(api, 's1')
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            await syncMessageGap(api, 's1')
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('list 同步抛错 → 在途位照常释放（不留「已完成」的在途记录短路后续补拉）', async () => {
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const list = vi.fn()
+                .mockImplementationOnce(() => { throw new Error('sync boom') })
+                .mockResolvedValueOnce({ data: { messages: [msg('m9', 9)], page: { hasMore: false, nextBeforeSeq: 9 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await syncMessageGap(api, 's1')
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            await syncMessageGap(api, 's1')
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm9'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('补拉请求挂死（axios 默认不超时，会一直占着在途位）→ 超时判失败、欠账保留、在途位释放', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            // 模拟 axios：请求挂起，仅 signal abort 时 reject
+            const list = vi.fn((_sid: string, _params: unknown, opts?: { signal?: AbortSignal }) =>
+                new Promise<never>((_resolve, reject) => {
+                    opts?.signal?.addEventListener('abort', () => reject(new Error('timeout')), { once: true })
+                }))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            const p = syncMessageGap(api, 's1')
+            expect(list).toHaveBeenCalledTimes(1)
+            await vi.advanceTimersByTimeAsync(GAP_FETCH_TIMEOUT_MS - 1)
+            let settled = false
+            void p.then(() => { settled = true })
+            await vi.advanceTimersByTimeAsync(0)
+            expect(settled).toBe(false)
+
+            await vi.advanceTimersByTimeAsync(1)
+            await p
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            // 在途位已释放：下一次补拉照常发请求并成功
+            const ok = makeApi([{ messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } }])
+            await syncMessageGap(ok, 's1')
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('多页补拉每页各自计时：单页都没超时，就不该被「整个补拉共享一份预算」拖垮', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const pages: Page[] = [
+                { messages: [msg('m10', 10)], page: { hasMore: true, nextBeforeSeq: 10 } },
+                { messages: [msg('m6', 6)], page: { hasMore: true, nextBeforeSeq: 6 } },
+                { messages: [msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 5 } },
+            ]
+            const pending: Array<(v: { data: Page }) => void> = []
+            const list = vi.fn((_sid: string, _params: unknown, opts?: { signal?: AbortSignal }) =>
+                new Promise<{ data: Page }>((resolve, reject) => {
+                    opts?.signal?.addEventListener('abort', () => reject(new Error('timeout')), { once: true })
+                    pending.push(resolve)
+                }))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            const p = syncMessageGap(api, 's1')
+            for (const [i, page] of pages.entries()) {
+                // 每页都要 20s 才回（低于单页超时），累计 60s
+                await vi.advanceTimersByTimeAsync(20_000)
+                pending[i]!({ data: page })
+                await vi.advanceTimersByTimeAsync(0)
+            }
+
+            await p
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm10'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('拉取在途期间再次断连 → 这次成功不销账（快照早于新缺口），前沿仍是断连时的窗口尾部', async () => {
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            let resolveFirst: (v: { data: Page }) => void = () => {}
+            const list = vi.fn()
+                .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+                .mockResolvedValueOnce({ data: { messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            const p = syncMessageGap(api, 's1')
+            noteConnectionGap()
+            resolveFirst({ data: { messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } } })
+            await p
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            noteSubscribed()
+            await syncMessageGap(api, 's1')
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('发起于订阅确认之前的拉取成功 → 仍欠账；补记的前沿是快照顶部，不含其后入窗的实时行', async () => {
+            _resetForTest()
+            // 快照取于服务端登记订阅之前：登记时刻前后的行可能两头落空
+            let resolveFetch: (v: { data: Page }) => void = () => {}
+            const list = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resolveFetch = resolve }))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            const p = fetchLatestMessages(api, 's1')
+            // 订阅确认后实时行先入窗，快照才返回
+            noteSubscribed()
+            ingestIncomingMessages('s1', [msg('live', 60)])
+            resolveFetch({ data: { messages: [msg('m1', 1), msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 1 } } })
+            await p
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            // 欠账前沿 = 快照顶部 5。若误取合并后的窗口尾部（实时行的 60），最新页 [40..59] 的底边
+            // 已在其下，一页都不翻——(5, 40) 就成了永久空洞
+            list
+                .mockResolvedValueOnce({ data: { messages: [msg('m40', 40), msg('m59', 59)], page: { hasMore: true, nextBeforeSeq: 40 } } })
+                .mockResolvedValueOnce({ data: { messages: [msg('m6', 6), msg('m39', 39)], page: { hasMore: true, nextBeforeSeq: 6 } } })
+                .mockResolvedValueOnce({ data: { messages: [msg('m5', 5)], page: { hasMore: false, nextBeforeSeq: 5 } } })
+            await syncMessageGap(api, 's1')
+
+            expect(list).toHaveBeenCalledTimes(4)
+            expect(ids('s1')).toEqual(['m1', 'm5', 'm6', 'm39', 'm40', 'm59', 'live'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('订阅确认之前首拉建立的窗口：视同欠账（冷启动时首拉快照可能早于订阅登记），确认后补一次才销账', async () => {
+            _resetForTest()
+            await seedWindow('s1', 1, 5)
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            // 订阅确认后补一次：补齐 + 销账
+            noteSubscribed()
+            const api = makeApi([{ messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } }])
+            await syncMessageGap(api, 's1')
+            expect(ids('s1')).toEqual(['m1', 'm2', 'm3', 'm4', 'm5', 'm6'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('订阅确认之前发起、确认时仍在途的首拉不被补拉复用：其快照盖不住登记时刻前后', async () => {
+            _resetForTest()
+            let resolveStale: (v: { data: Page }) => void = () => {}
+            const list = vi.fn()
+                .mockImplementationOnce(() => new Promise(resolve => { resolveStale = resolve }))
+                .mockResolvedValueOnce({ data: { messages: [msg('m6', 6)], page: { hasMore: false, nextBeforeSeq: 6 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            const stale = fetchLatestMessages(api, 's1')
+            noteSubscribed()
+            const gap = syncMessageGap(api, 's1')
+            expect(list).toHaveBeenCalledTimes(2)
+
+            resolveStale({ data: { messages: [msg('stale', 1)], page: { hasMore: false, nextBeforeSeq: 1 } } })
+            await Promise.all([stale, gap])
+            expect(ids('s1')).toEqual(['m6'])
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('窗口与订阅连续时（订阅确认后首拉 / 操作后刷新）不欠账；其失败也不凭空记欠账', async () => {
+            noteSubscribed()
+            const ok = makeApi([{ messages: [msg('m1', 1)], page: { hasMore: false, nextBeforeSeq: 1 } }])
+            await fetchLatestMessages(ok, 's1')
+            expect(isMessageGapPending('s1')).toBe(false)
+
+            const failing = { messages: { list: vi.fn().mockRejectedValue(new Error('network')) } } as unknown as MobiApi
+            await fetchLatestMessages(failing, 's1')
+            // 内容没变，此前的连续性结论仍成立
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+        it('补拉没带来任何变化（例行重连）→ 窗口行引用与 messagesVersion 不变，不触发整列表重渲染', async () => {
+            const rows = Array.from({ length: 5 }, (_, i) => msg(`m${i + 1}`, i + 1))
+            const page = { hasMore: false, nextBeforeSeq: 1 }
+            await fetchLatestMessages(makeApi([{ messages: rows, page }]), 's1')
+            const before = getMessageWindowState('s1')
+            disconnectAndResubscribe()
+
+            await syncMessageGap(makeApi([{ messages: structuredClone(rows), page }]), 's1')
+
+            const after = getMessageWindowState('s1')
+            expect(after.messages).toBe(before.messages)
+            expect(after.messagesVersion).toBe(before.messagesVersion)
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+
+        it('reconcile 结果与窗口内容相同 → 行引用与 messagesVersion 不变（不触发整列表重渲染）', async () => {
+            const rows = Array.from({ length: 5 }, (_, i) => msg(`m${i + 1}`, i + 1))
+            const page = { hasMore: false, nextBeforeSeq: 1 }
+            noteSubscribed()
+            await fetchLatestMessages(makeApi([{ messages: rows, page }]), 's1')
+            const before = getMessageWindowState('s1')
+
+            await reconcileLatestMessages(makeApi([{ messages: structuredClone(rows), page }]), 's1')
+
+            expect(getMessageWindowState('s1').messages).toBe(before.messages)
+            expect(getMessageWindowState('s1').messagesVersion).toBe(before.messagesVersion)
+        })
+
+        it('reconcile 把窗口整体换成服务端最新页：旧前沿作废，改为以新窗口前沿欠账（订阅内对账则销账）', async () => {
+            await seedWindow('s1', 1, 5)
+            noteConnectionGap()
+            // 仍在断连中对账成功：新窗口只覆盖最新页 [50, 60]，更早历史降为按需加载——欠账前沿跟着换成 60
+            await reconcileLatestMessages(makeApi([{ messages: [msg('m50', 50), msg('m60', 60)], page: { hasMore: true, nextBeforeSeq: 50 } }]), 's1')
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            noteSubscribed()
+            const { list, api } = serviceByKey({
+                70: { messages: [msg('m61', 61), msg('m69', 69)], page: { hasMore: true, nextBeforeSeq: 61 } },
+                61: { messages: [msg('m60', 60)], page: { hasMore: true, nextBeforeSeq: 60 } },
+                60: { messages: [msg('m50', 50), msg('m59', 59)], page: { hasMore: true, nextBeforeSeq: 50 } },
+                50: { messages: [msg('m1', 1), msg('m49', 49)], page: { hasMore: false, nextBeforeSeq: 1 } },
+            }, { messages: [msg('m70', 70), msg('m100', 100)], page: { hasMore: true, nextBeforeSeq: 70 } })
+            await syncMessageGap(api, 's1')
+            // 翻到 60 之前为止；若仍拿断连时的旧前沿（5）当锚点，会一路翻到第 5 页
+            expect(list.mock.calls.map(c => c[1]?.beforeSeq)).toEqual([undefined, 70, 61, 60])
+            expect(ids('s1')).toEqual(['m50', 'm59', 'm60', 'm61', 'm69', 'm70', 'm100'])
+            expect(getMessageWindowState('s1').hasMore).toBe(true)
+            expect(isMessageGapPending('s1')).toBe(false)
+
+            // 重新订阅后对账：窗口与实时流衔接，直接销账
+            disconnectAndResubscribe()
+            await reconcileLatestMessages(makeApi([{ messages: [msg('m50', 50), msg('m101', 101)], page: { hasMore: true, nextBeforeSeq: 50 } }]), 's1')
+            expect(isMessageGapPending('s1')).toBe(false)
+        })
+    })
+
+    describe('补拉轮次（syncRenderedMessageGaps）', () => {
+        /** 挂一个 store 订阅者 = 该窗口「在场」（正被渲染） */
+        function render(sessionId: string): () => void {
+            return subscribeMessageWindow(sessionId, () => {})
+        }
+
+        it('只补在场的欠补窗口；离场的窗口欠账留着', async () => {
+            await seedWindow('s1', 1, 5)
+            await seedWindow('s2', 100, 103)
+            await seedWindow('s3', 200, 203)
+            disconnectAndResubscribe()
+            const unsubs = [render('s1'), render('s3')]
+            const api = makeApi([
+                { messages: [msg('m9', 9)], page: { hasMore: false, nextBeforeSeq: 9 } },
+                { messages: [msg('m209', 209)], page: { hasMore: false, nextBeforeSeq: 209 } },
+            ])
+            const list = vi.spyOn(api.messages, 'list')
+
+            syncRenderedMessageGaps(api)
+            expect(list.mock.calls.map(c => c[0])).toEqual(['s1', 's3'])
+
+            expect(isMessageGapPending('s2')).toBe(true)
+            unsubs.forEach(u => u())
+        })
+
+        it('一轮下来仍有窗口欠补 → 退避重试，且只补还欠着的；全部补齐后停止', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            await seedWindow('s2', 100, 103)
+            disconnectAndResubscribe()
+            const unsubs = [render('s1'), render('s2')]
+            // s1 第一次失败、第二次成功；s2 一直成功
+            const list = vi.fn((sid: string) => {
+                if (sid === 's1' && list.mock.calls.filter(c => c[0] === 's1').length === 1) {
+                    return Promise.reject(new Error('network'))
+                }
+                return Promise.resolve({ data: { messages: [msg(`${sid}-x`, 999)], page: { hasMore: false, nextBeforeSeq: 999 } } })
+            })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list.mock.calls.map(c => c[0]).sort()).toEqual(['s1', 's2'])
+            expect(isMessageGapPending('s1')).toBe(true)
+            expect(isMessageGapPending('s2')).toBe(false)
+
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS[0]!)
+            // 只补还欠着的 s1
+            expect(list.mock.calls.map(c => c[0])).toEqual(['s1', 's2', 's1'])
+            expect(isMessageGapPending('s1')).toBe(false)
+
+            // 全部补齐：之后不再有请求
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect(list).toHaveBeenCalledTimes(3)
+            unsubs.forEach(u => u())
+        })
+
+        it('重试用尽仍欠补 → 停止重试（欠账保留，留给下一次触发）；再次触发可续', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const unsub = render('s1')
+            const list = vi.fn().mockRejectedValue(new Error('network'))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
+            expect(list).toHaveBeenCalledTimes(1 + GAP_RESYNC_RETRY_DELAYS_MS.length)
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            // 再次触发（回前台 / 重连 / 回到会话页）→ 续补
+            list.mockResolvedValue({ data: { messages: [msg('m9', 9)], page: { hasMore: false, nextBeforeSeq: 9 } } })
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list).toHaveBeenCalledTimes(2 + GAP_RESYNC_RETRY_DELAYS_MS.length)
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+
+        it('断连作废排队中的重试（欠账仍在，由订阅确认后的新一轮去补）', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const unsub = render('s1')
+            const list = vi.fn().mockRejectedValue(new Error('network'))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            noteConnectionGap()
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect(list).toHaveBeenCalledTimes(1)
+
+            noteSubscribed()
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list).toHaveBeenCalledTimes(2)
+            unsub()
+        })
+
+        it('补拉在途时断连 → 旧轮次跑完后不续排重试（欠账留给订阅确认后的新一轮）', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const unsub = render('s1')
+            let resolveFirst: (v: { data: Page }) => void = () => {}
+            const list = vi.fn()
+                .mockImplementationOnce(() => new Promise(resolve => { resolveFirst = resolve }))
+                .mockResolvedValue({ data: { messages: [msg('m9', 9)], page: { hasMore: false, nextBeforeSeq: 9 } } })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            syncRenderedMessageGaps(api)
+            noteConnectionGap()
+            // 旧轮次在途的请求回来了（快照早于这次断连，不销账）
+            resolveFirst({ data: { messages: [msg('m9', 9)], page: { hasMore: false, nextBeforeSeq: 9 } } })
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect(list).toHaveBeenCalledTimes(1)
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            // 订阅确认后的新一轮接管
+            noteSubscribed()
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+
+        it('没有在场的欠补窗口 → no-op，不发请求', async () => {
+            vi.useFakeTimers()
+            await seedWindow('s1', 1, 5)
+            disconnectAndResubscribe()
+            const list = vi.fn()
+            const api = { messages: { list } } as unknown as MobiApi
+
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(60_000)
+
+            expect(list).not.toHaveBeenCalled()
+            expect(isMessageGapPending('s1')).toBe(true)
+        })
     })
 })
 

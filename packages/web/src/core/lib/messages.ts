@@ -57,6 +57,27 @@ export function isQueuedInMobi(msg: DecryptedMessage): boolean {
 }
 
 /**
+ * 合并结果的「无变化复用」：与既有行逐 id 深比较，内容相同的行换回既有行对象；
+ * 全部相同时直接返回既有数组本身（引用不变）。
+ *
+ * merge 对同 id 行一律采用新对象——重连补拉、对账刷新这类「大概率什么都没变」的合并因此
+ * 每次都换出整窗新引用，下游按行 / 数组引用的 memo 全部失效，整列表白重渲染一遍。
+ * 行内容来自 JSON（HTTP 响应 / SSE 事件），序列化比较即精确相等。
+ */
+export function reuseUnchangedMessages(existing: DecryptedMessage[], merged: DecryptedMessage[]): DecryptedMessage[] {
+    // 行数不同必有增删（首次拉取、补进缺口、让位旧尾部）——没有可复用的结论
+    if (existing.length === 0 || existing.length !== merged.length) return merged
+    const byId = new Map(existing.map(m => [m.id, m]))
+    const out = merged.map(m => {
+        const prev = byId.get(m.id)
+        // 既有顺序不保证与排序后的合并结果一致，数组本身是否原样返回另行逐位判定
+        if (prev === undefined || prev === m) return m
+        return JSON.stringify(prev) === JSON.stringify(m) ? prev : m
+    })
+    return out.every((m, i) => m === existing[i]) ? existing : out
+}
+
+/**
  * 消息比较函数，用于排序。
  *
  * 主排序键 = positionAt（与 daemon 侧 position_at 排序语义对齐）：排队消息被消费时

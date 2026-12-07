@@ -47,6 +47,9 @@ import {
     ingestSnapshotDelta,
     markMessagesSubmitted as markSubmittedInStore,
     fetchLatestMessages,
+    noteConnectionGap,
+    noteSubscribed,
+    syncRenderedMessageGaps,
     withdrawFrom,
     markSessionActivity,
 } from '@/core/data/stores/messageWindowStore'
@@ -294,7 +297,9 @@ export function SSEProvider({ children, onReadyNotification }: {
     const invalidationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     // 后台断线标记：connected=false 时置位；回前台时若仍置位则补一次对账。
     // 覆盖「reconnected 事件已在后台（throttled-but-alive 重连）被消费」的场景——
-    // 该场景下回前台不会再触发 reconnected，标记是对账的唯一依据
+    // 该场景下回前台不会再触发 reconnected，标记是对账的唯一依据。
+    // 只管非消息状态的失效（它们靠后续广播自愈）；消息缺口由 messageWindowStore
+    // 按窗口记账（见下方 noteConnectionGap / syncRenderedMessageGaps），不走这个标记
     const hadGapRef = useRef(false)
     const pendingInvalidationsRef = useRef<PendingInvalidations>({
         sessions: false,
@@ -346,25 +351,36 @@ export function SSEProvider({ children, onReadyNotification }: {
     }
 
     /**
-     * 断连后的状态对账：daemon broadcast 不重放断连期间的事件，漏掉的变更须由 web 端补拉。
-     * 各失效对象与缺口：
+     * 断连后的非消息状态对账：daemon broadcast 不重放断连期间的事件，漏掉的变更须由 web 端补拉。
+     * 这些缓存靠「重拉 + 后续广播持续覆盖」收敛，可即时执行，不必等连接恢复：
      * - sessions 列表 + workspaceViews：侧边栏/工作区分组成员与计数变化
      * - 当前会话详情（['session', sid]）：agentState（等待授权/AskUserQuestion）与
      *   runtimeState（task/后台任务列表）的唯一来源——漏了它，断连期间发生的状态变化
      *   将永久陈旧，移动 PWA 下 refetchOnWindowFocus 不可作为确定性兜底
-     * - 最新消息：fetchLatestMessages 静默 merge（invalidate 全量刷新有覆盖危险）
+     * - daemon-status：断连窗口内的事件不会被重放
+     * - 审查总览：归档封口卡片的失效信号可能落在断连窗口内
      */
-    function resyncAfterGap() {
+    function resyncStateAfterGap(): void {
         const sid = parseActiveSessionId(window.location.pathname)
         // sid 为 null（不在会话页）时仍失效列表与工作区视图——侧边栏状态也需对账
         scheduleInvalidation('sessions', sid ?? undefined)
         scheduleInvalidation('workspaceViews')
-        // 断连窗口内的 daemon-status 不会被重放，patch 模式的确定性对账点
         scheduleInvalidation('daemonStatus')
-        if (sid && apiRef.current) {
-            void fetchLatestMessages(apiRef.current, sid)
+        if (sid) {
             void queryClientRef.current.invalidateQueries({ queryKey: queryKeys.gitReviewOverview(sid) })
         }
+    }
+
+    /**
+     * 消息缺口补拉：给在场且欠补的窗口补齐断连期间落库的消息行。
+     *
+     * 只在**服务端确认订阅已登记之后**触发（daemon 的 connection-changed 确认事件在
+     * manager.subscribe 之后写出，见 routes/events.ts）——订阅登记前发出的拉取，其快照与
+     * 登记时刻之间落库的行两头都够不着。onopen 只代表响应头到达，不作触发点。
+     * 欠账记账、补齐与失败重试都在 messageWindowStore（syncRenderedMessageGaps）。
+     */
+    function resyncMessageGaps(): void {
+        if (apiRef.current) syncRenderedMessageGaps(apiRef.current)
     }
 
     /**
@@ -544,10 +560,16 @@ export function SSEProvider({ children, onReadyNotification }: {
                     // delta 协议：连接（含重连）建立后，对流式中的当前会话补发全量基线——
                     // 重连后订阅游标在 daemon 侧已重置，但 web 窗口可能还没收到任何全量 snapshot
                     resyncActiveSession(event.data.subscriptionId)
+                    // 服务端订阅确认（daemon 登记订阅之后才写出本事件）：此刻起「补拉快照 →
+                    // 后续实时事件」之间没有空隙，断连缺口的消息补拉由此触发
+                    noteSubscribed()
+                    resyncMessageGaps()
                 }
                 if (event.connected === false) {
                     subscriptionIdRef.current = null
                     hadGapRef.current = true
+                    // 消息窗口记缺口欠账（在场与否都记：离场的窗口回到会话页时再补）
+                    noteConnectionGap()
                     nt.warning({
                         key: 'sse-disconnected',
                         message: tRef.current('notification.sseDisconnected'),
@@ -556,12 +578,13 @@ export function SSEProvider({ children, onReadyNotification }: {
                     })
                 }
                 if (event.reconnected) {
-                    // 静默恢复：仅关闭断开提示 + 对账补拉，不再弹"连接已恢复" toast
+                    // 静默恢复：仅关闭断开提示 + 状态对账，不再弹"连接已恢复" toast
                     // 移动端后台→前台频繁触发重连，success 提示打扰用户且无信息价值；
-                    // 真实断网仍由上方 connected===false 的 warning 提示
+                    // 真实断网仍由上方 connected===false 的 warning 提示。
+                    // 消息补拉不在此处发起：onopen 只代表响应头到达，等服务端的订阅确认
                     nt.destroy('sse-disconnected')
                     hadGapRef.current = false
-                    resyncAfterGap()
+                    resyncStateAfterGap()
                 }
                 break
             case 'toast': {
@@ -700,12 +723,16 @@ export function SSEProvider({ children, onReadyNotification }: {
             if (wasHidden && !document.hidden) {
                 clientRef.current?.reconnectIfStale()
                 // 后台期间若发生过断线（reconnected 可能在后台已被消费），回前台无
-                // reconnected 事件，凭 hadGap 标记补一次对账；无断线则跳过，避免桌面
+                // reconnected 事件，凭 hadGap 标记补一次状态对账；无断线则跳过，避免桌面
                 // alt-tab 切换触发请求风暴
                 if (hadGapRef.current) {
                     hadGapRef.current = false
-                    resyncAfterGap()
+                    resyncStateAfterGap()
                 }
+                // 仍有在场窗口欠补（后台补拉失败 / 重试用尽，或当时还断着线）→ 再补一轮。
+                // 订阅未确认时不发：由随后的订阅确认触发——抢在订阅登记前拉，快照与登记
+                // 时刻之间落库的行会两头落空
+                if (subscriptionIdRef.current) resyncMessageGaps()
             }
             const id = subscriptionIdRef.current
             if (!id) return
@@ -731,6 +758,9 @@ export function SSEProvider({ children, onReadyNotification }: {
                 daemonStatus: false,
                 sessionIds: new Set(),
             }
+            // 订阅随连接一起作废：已建立的窗口记上缺口欠账（登录页期间不收实时事件；重新登录后
+            // 新订阅确认时补拉），并撤掉排队中的补拉重试
+            noteConnectionGap()
         }
     }, [authenticated, logout, handleSyncEvent])
 

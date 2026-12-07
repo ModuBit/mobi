@@ -15,19 +15,34 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup } from '@testing-library/react'
+import { render, cleanup, act } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider, App as AntdApp } from 'antd'
+import { _resetForTest, GAP_RESYNC_RETRY_DELAYS_MS } from '@/core/data/stores/messageWindowStore'
+import { useMessages } from '@/core/data/hooks/queries/useMessages'
 
 // 捕获 SSEClient.subscribe 注册的事件回调,测试可手动派发 SSE 事件
 const sseListener = vi.hoisted(() => ({ current: null as ((e: any) => void) | null }))
 // SSEClient 实例方法 spy:验证回前台 reconnectIfStale 调用
 const reconnectIfStaleSpy = vi.hoisted(() => vi.fn(() => false))
-// fetchLatestMessages 内部会调 api.messages.list
-const messagesListSpy = vi.hoisted(() => vi.fn().mockResolvedValue({
-    data: { messages: [], page: { hasMore: false } },
-}))
+/**
+ * api 替身。必须返回稳定引用(同真实 useMobiApi 的 useMemo):useMessages 的 effect 依赖
+ * [api, sessionId],每次 render 换新对象会让 effect 无限重跑
+ */
+const mockApi = vi.hoisted(() => {
+    const list = vi.fn()
+    return {
+        messagesListSpy: list,
+        api: {
+            visibility: { report: vi.fn().mockResolvedValue(undefined) },
+            snapshotDelta: { resync: vi.fn().mockResolvedValue(undefined) },
+            messages: { list },
+        },
+    }
+})
+/** 空的历史页（多数用例只关心「拉没拉」，不关心内容） */
+const EMPTY_PAGE = { data: { messages: [], page: { hasMore: false, nextBeforeSeq: null } } }
 
 vi.mock('@/core/data/realtime/sseClient', () => ({
     // 普通函数(可作构造函数 new):this 绑定实例方法
@@ -41,12 +56,7 @@ vi.mock('@/core/data/realtime/sseClient', () => ({
         this.reconnectIfStale = reconnectIfStaleSpy
     }),
 }))
-vi.mock('@/core/data/api/client', () => ({
-    useMobiApi: () => ({
-        visibility: { report: vi.fn().mockResolvedValue(undefined) },
-        messages: { list: messagesListSpy },
-    }),
-}))
+vi.mock('@/core/data/api/client', () => ({ useMobiApi: () => mockApi.api }))
 vi.mock('@/core/data/stores/authStore', () => ({
     useAuthStore: () => ({ authenticated: true, logout: vi.fn() }),
 }))
@@ -183,6 +193,277 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         expect(invalidateSpy).not.toHaveBeenCalled()
 
         vi.useRealTimers()
+    })
+})
+
+/**
+ * 服务端的订阅确认事件:daemon 在 manager.subscribe 之后写出(见 routes/events.ts),
+ * 携带 subscriptionId。断连缺口的消息补拉以它为锚点。
+ */
+function ackSubscription(subscriptionId: string) {
+    sseListener.current!({ type: 'connection-changed', data: { status: 'connected', subscriptionId } })
+}
+
+/** 一次完整的「断线 → 重连」:onerror 通知 + onopen 的重连通知(响应头到达)。不含服务端的订阅确认 */
+function reconnect() {
+    sseListener.current!({ type: 'connection-changed', connected: false })
+    sseListener.current!({ type: 'connection-changed', connected: true, reconnected: true })
+}
+
+/** 会话页的替身：挂上 useMessages——窗口「在场」（有 store 订阅者）才会被补拉 */
+function SessionProbe({ sessionId }: { sessionId: string }) {
+    const { messages, hasFetchedLatest } = useMessages(sessionId)
+    return <div data-testid="probe">{hasFetchedLatest ? messages.length : 'loading'}</div>
+}
+
+/** 让在途的 promise 链跑到停（fake timers 下 microtask 照常调度），并以 act 收敛由此触发的重渲染 */
+async function drain() {
+    await act(async () => {
+        for (let i = 0; i < 20; i++) await Promise.resolve()
+    })
+}
+
+/** 派发 SSE 事件（同步处理；消息补拉在派发内同步发出请求） */
+function fire(dispatch: () => void) {
+    act(() => { dispatch() })
+}
+
+/** 后台 → 前台一次往返（连接健在、无重连事件） */
+function roundTrip() {
+    setHidden(true)
+    dispatchVisibilityChange()
+    setHidden(false)
+    dispatchVisibilityChange()
+}
+
+describe('SSEProvider 缺口消息补拉（跨设备切回后消息列表必须完整）', () => {
+    beforeEach(() => {
+        vi.clearAllMocks()
+        sseListener.current = null
+        setHidden(false)
+        // store 的失败分支留 console.error 便于线上诊断,测试里静音
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        mockApi.messagesListSpy.mockReset()
+        mockApi.messagesListSpy.mockResolvedValue(EMPTY_PAGE)
+        _resetForTest()
+    })
+    afterEach(() => {
+        vi.useRealTimers()
+        cleanup()
+    })
+
+    it('补拉以服务端订阅确认为锚点:断线后回前台(尚未重连)、仅响应头到达,都不补拉', async () => {
+        await renderProvider()
+        // 初始连接已确认,此后建立的窗口与实时流连续
+        fire(() => ackSubscription('sub-0'))
+        render(<SessionProbe sessionId="g1" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        // 后台断线
+        setHidden(true)
+        dispatchVisibilityChange()
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
+        // 回前台:重连尚未完成(订阅还没登记)。此刻发出的拉取,其快照与订阅登记时刻
+        // 之间落库的行两头都够不着
+        setHidden(false)
+        dispatchVisibilityChange()
+        await drain()
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+
+        // onopen(响应头到达):服务端的订阅登记可能还没执行,仍不补拉
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: true, reconnected: true }))
+        await drain()
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+
+        // 服务端订阅确认(登记之后才写出)→ 此刻补拉,「快照点 → 实时事件」之间无空隙
+        fire(() => ackSubscription('sub-1'))
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('订阅确认之前首拉建立的窗口(冷启动直进会话页)→ 确认后补一次,之后不再反复补', async () => {
+        await renderProvider()
+        render(<SessionProbe sessionId="g1" />)
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+
+        // 首拉快照可能早于订阅登记 → 确认后补一次
+        fire(() => ackSubscription('sub-0'))
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(2)
+
+        // 补齐后:连接健在时回前台不再补
+        mockApi.messagesListSpy.mockClear()
+        roundTrip()
+        await drain()
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+    })
+
+    it('补拉失败 → 欠账保留,退避重试;补齐后回前台不再补', async () => {
+        vi.useFakeTimers()
+        await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        render(<SessionProbe sessionId="g2" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        // 首次补拉失败:缺口欠账不清(否则失败即永久陈旧,刷新才恢复)
+        mockApi.messagesListSpy.mockRejectedValueOnce(new Error('network'))
+        fire(reconnect)
+        fire(() => ackSubscription('sub-2'))
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+
+        await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS[0]!)
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(2)
+        // 已补齐:后续退避时点不再有请求
+        await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS[1]! + GAP_RESYNC_RETRY_DELAYS_MS[2]!)
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(2)
+
+        mockApi.messagesListSpy.mockClear()
+        roundTrip()
+        await drain()
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+    })
+
+    it('重试用尽仍失败 → 欠账保留,下次回前台(连接健在,不再有重连)再补拉', async () => {
+        vi.useFakeTimers()
+        mockApi.messagesListSpy.mockRejectedValue(new Error('network'))
+        await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        render(<SessionProbe sessionId="g3" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        fire(reconnect)
+        fire(() => ackSubscription('sub-3'))
+        await drain()
+        await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1 + GAP_RESYNC_RETRY_DELAYS_MS.length)
+
+        // 用户切走再切回 → 再试,这次成功
+        mockApi.messagesListSpy.mockResolvedValue(EMPTY_PAGE)
+        mockApi.messagesListSpy.mockClear()
+        roundTrip()
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+
+        // 补齐后不再反复补拉
+        mockApi.messagesListSpy.mockClear()
+        roundTrip()
+        await drain()
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+    })
+
+    it('后台补拉失败 → 不排重试定时器(后台定时器被节流、网络多半未就绪),回前台再补', async () => {
+        vi.useFakeTimers()
+        mockApi.messagesListSpy.mockRejectedValue(new Error('network'))
+        await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        render(<SessionProbe sessionId="g4" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        // 后台完成重连,补拉失败
+        setHidden(true)
+        dispatchVisibilityChange()
+        fire(reconnect)
+        fire(() => ackSubscription('sub-4'))
+        await drain()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+
+        // 回前台(订阅健在)→ 补拉
+        mockApi.messagesListSpy.mockClear()
+        mockApi.messagesListSpy.mockResolvedValue(EMPTY_PAGE)
+        setHidden(false)
+        dispatchVisibilityChange()
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('补拉在途时断线 → 旧轮次迟到的成功回执不清欠账,留到新订阅确认后重补', async () => {
+        await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        render(<SessionProbe sessionId="g6" />)
+        await drain()
+        const pending: Array<(v: typeof EMPTY_PAGE) => void> = []
+        mockApi.messagesListSpy.mockImplementation(() => new Promise(resolve => { pending.push(resolve) }))
+        mockApi.messagesListSpy.mockClear()
+
+        // 重连:补拉发出后在途
+        fire(reconnect)
+        fire(() => ackSubscription('sub-6a'))
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+
+        // 在途期间断线(尚未重连)。旧轮次的快照取于这次断连之前,覆盖不了新缺口
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
+        await act(async () => {
+            pending[0]!(EMPTY_PAGE)
+            for (let i = 0; i < 20; i++) await Promise.resolve()
+        })
+
+        // 重新订阅确认 → 欠账仍在,必须再补一次
+        // (若上面那份迟到的成功回执把欠账清了,这里就不会再拉)
+        fire(reconnect)
+        fire(() => ackSubscription('sub-6b'))
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(2)
+    })
+
+    it('不在会话页时断连 → 离场的窗口欠账留着;回到会话页(订阅已确认)直接补缺口,不重新首拉', async () => {
+        await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        const probe = render(<SessionProbe sessionId="g5" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        // 离开会话页期间断连并重连:不在场,不补
+        probe.unmount()
+        fire(reconnect)
+        fire(() => ackSubscription('sub-5'))
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+
+        // 回到会话页:窗口还在(不首拉),补上缺口
+        render(<SessionProbe sessionId="g5" />)
+        await drain()
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+        // 走的是缺口补拉(每页带超时 signal),不是首拉
+        expect(mockApi.messagesListSpy.mock.calls[0]![2]).toMatchObject({ signal: expect.any(AbortSignal) })
+    })
+
+    it('离开期间断连、回到会话页时仍未重连 → 不发请求,等订阅确认统一补', async () => {
+        await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        const probe = render(<SessionProbe sessionId="g7" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        probe.unmount()
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
+        render(<SessionProbe sessionId="g7" />)
+        await drain()
+        expect(mockApi.messagesListSpy).not.toHaveBeenCalled()
+
+        fire(reconnect)
+        fire(() => ackSubscription('sub-7'))
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('SSEProvider 卸载(登出)→ 已建立的窗口记欠账;重新挂载并确认订阅后补齐', async () => {
+        const first = await renderProvider()
+        fire(() => ackSubscription('sub-0'))
+        render(<SessionProbe sessionId="g8" />)
+        await drain()
+        mockApi.messagesListSpy.mockClear()
+
+        // 登出:订阅随连接作废,登录页期间不收实时事件
+        first.unmount()
+        await renderProvider()
+        fire(() => ackSubscription('sub-1'))
+        expect(mockApi.messagesListSpy).toHaveBeenCalledTimes(1)
     })
 })
 

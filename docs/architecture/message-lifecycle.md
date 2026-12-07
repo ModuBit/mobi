@@ -328,6 +328,8 @@ Web 端 `SSEProvider` 接收事件，更新 React Query 缓存触发 UI 刷新�
 | `message-snapshot` | 同 id 原地更新（覆盖旧 snapshot），新 id 追加 |
 | `message-received` | 先通过 `parentUuid` 清除同轮次 snapshot（assembler 聚合 full 后 parentUuid 不漂移；reducer 再按 `(messageId, type)` 兜底），再 upsert |
 
+断连期间错过的 `message-received` 不靠重放（daemon broadcast 不重放历史事件）：`messageWindowStore` 按窗口记缺口欠账，在服务端确认订阅后沿时间线向前补齐，见 [Web 模块 · 断连缺口补拉](web/README.md#断连缺口补拉消息窗口)。
+
 **snapshot 清理机制（双保险）**：SDK 把一条 message 的多 content block 拆成多条 full（共享 `message.id`、各自 uuid；**与 `includePartialMessages` 无关**，2026-08-25 实测关掉 flag 照样拆），与 snapshot（一条累积）粒度不匹配。CLI `AssistantPartialAssembler` 按 `message.id` 把拆分的 full **聚合成一条**，使 snapshot/full 1-vs-1，`parentUuid` 不再漂移（`d7260a2` 之前稳定态）。
 
 **去重键与 uuid 语义（2026-08-25 实测钉死）**：
