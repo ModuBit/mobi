@@ -224,11 +224,12 @@ describe('展开期间撤视觉裁剪（交互契约）', () => {
 
         expect(spans[0].style.clipPath).toBe('')          // 展开项：面板要越出条边界
         expect(spans[0].style.maskImage).toBe('')          // 展开项：渐隐也不能加（会裁面板）
-        expect(spans[1].style.clipPath).toBe('inset(0px 50.0px 0px 0.0px)') // 越界项：右缘裁到窗口
+        // CSSOM 可将整数像素序列化为 50px 或 50.0px，断言的是裁切边界而非格式。
+        expect(spans[1].style.clipPath).toMatch(/^inset\(0px 50(?:\.0)?px 0px 0(?:\.0)?px\)$/)
         // 跨边界项带完整渐隐段：窗口内 alpha 1 → 窗口外 alpha 0
         expect(spans[1].style.maskImage).toContain('linear-gradient')
-        expect(spans[1].style.maskImage).toMatch(/rgb\(0, 0, 0\) 0\.0px/)       // 窗口内 alpha 1
-        expect(spans[1].style.maskImage).toMatch(/rgba\(0, 0, 0, 0\) 50\.0px/)  // 窗口外 alpha 0
+        expect(spans[1].style.maskImage).toMatch(/rgb\(0, 0, 0\) 0(?:\.0)?px/)
+        expect(spans[1].style.maskImage).toMatch(/rgba\(0, 0, 0, 0\) 50(?:\.0)?px/)
 
         await act(async () => {
             triggerA.removeAttribute('data-open')

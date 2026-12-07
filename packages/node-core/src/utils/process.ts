@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import spawn from 'cross-spawn';
+import { spawnSync } from 'cross-spawn';
 
 export const isWindows = (): boolean => process.platform === 'win32';
 
@@ -37,7 +37,7 @@ function killProcessWindows(pid: number, force: boolean): boolean {
     args.unshift('/F');
   }
   try {
-    const result = spawn.sync('taskkill', args, { stdio: 'pipe' });
+    const result = spawnSync('taskkill', args, { stdio: 'pipe' });
     if (result.error) {
       return false;
     }
@@ -73,7 +73,7 @@ function collectProcessTree(pid: number): number[] {
   const pids: number[] = [];
 
   try {
-    const result = spawn.sync('pgrep', ['-P', pid.toString()], { encoding: 'utf8' });
+    const result = spawnSync('pgrep', ['-P', pid.toString()], { encoding: 'utf8' });
     if (result.stdout) {
       const childPids = result.stdout.trim().split('\n').filter(Boolean).map(Number);
       for (const childPid of childPids) {

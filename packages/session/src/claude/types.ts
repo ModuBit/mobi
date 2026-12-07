@@ -150,7 +150,8 @@ export type PermissionMode = ClaudePermissionMode
 /** SDK Query 动态控制引用，用于 setModel/setPermissionMode/applyFlagSettings/rewindFiles */
 export type QueryControlRef = {
   current: {
-    setPermissionMode: (m: PermissionMode) => Promise<void>
+    /** SDK 0.3.332 起可能返回回执；这里仅约定等待完成/传播拒绝，不消费回执字段。 */
+    setPermissionMode: (m: PermissionMode) => Promise<unknown>
     setModel: (m?: string) => Promise<void>
     applyFlagSettings: (settings: Record<string, unknown>) => Promise<void>
     /** rewind 文件回滚（需运行中的 Query 句柄，RPC 到 claude 进程读 file checkpoint） */

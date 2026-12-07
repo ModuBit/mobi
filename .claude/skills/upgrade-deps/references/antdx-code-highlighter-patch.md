@@ -19,12 +19,12 @@ lan 档 -9.7%，sessions 列表页顺带 1032→805ms。
 走 **bun `patchedDependencies`**（区别于 x-markdown 的手工 store 覆盖——这套是仓库级、
 `bun install` 自动重放）：
 
-- `patches/@ant-design%2Fx@2.9.0.patch`
+- `patches/@ant-design%2Fx@2.10.0.patch`
 - 根 `package.json` 的 `patchedDependencies`
 
 ## 升级 @ant-design/x 时
 
-1. patch 按 `@ant-design/x@2.9.0` 精确版本锁定——升版本后 bun 会报 patch 不匹配
+1. patch 按 `@ant-design/x@2.10.0` 精确版本锁定；换版本后确认新锁文件仍登记且实际应用补丁。
 2. 先看新版 antdx 是否已移除 full-prism 分支或提供语言注册的 light 模式（可撤 patch）
 3. 未变 → 重做 patch：`bun patch @ant-design/x` → 对新版本重新应用同样改动
    （`getFullPrismHighlighter` 返回 `SyntaxHighlighter`）→ `bun patch --commit node_modules/@ant-design/x`

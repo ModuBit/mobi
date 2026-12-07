@@ -114,20 +114,20 @@ var init_dist = __esm({
         const args = [...baseArgs, "daemon", "--profile", this.profile, "stop"];
         const child = spawn(cmd, args, { stdio: "pipe", windowsHide: true });
         this.pipeOutput(child, "daemon.stop");
-        await new Promise((resolve2) => {
+        await new Promise((resolve3) => {
           const timeout = setTimeout(() => {
             this.logger.warn(`[hindsight] daemon stop timed out after 5s`);
-            resolve2();
+            resolve3();
           }, 5e3);
           child.on("exit", () => {
             clearTimeout(timeout);
             this.logger.info(`[hindsight] daemon stopped`);
-            resolve2();
+            resolve3();
           });
           child.on("error", (err) => {
             clearTimeout(timeout);
             this.logger.warn(`[hindsight] error stopping daemon: ${err.message}`);
-            resolve2();
+            resolve3();
           });
         });
       }
@@ -247,10 +247,10 @@ var init_dist = __esm({
             if (line) this.logger.warn(`[hindsight:${label}] ${line}`);
           }
         });
-        await new Promise((resolve2, reject) => {
+        await new Promise((resolve3, reject) => {
           child.on("exit", (code) => {
             if (code === 0) {
-              resolve2();
+              resolve3();
             } else {
               reject(new Error(`${label} failed with code ${code}: ${output.trim()}`));
             }
@@ -289,7 +289,7 @@ var init_dist = __esm({
             }
           } catch {
           }
-          await new Promise((resolve2) => setTimeout(resolve2, this.readyPollIntervalMs));
+          await new Promise((resolve3) => setTimeout(resolve3, this.readyPollIntervalMs));
         }
         throw new Error(
           `Hindsight daemon did not become ready within ${this.readyTimeoutMs}ms at ${this.baseUrl}`
@@ -306,31 +306,37 @@ import { join as join7 } from "path";
 
 // src/core/seed.ts
 import { spawn as realSpawn } from "child_process";
-import { dirname, join } from "path";
+import { dirname, join as join2 } from "path";
 import { fileURLToPath } from "url";
+
+// src/core/util.ts
+import { accessSync, constants, statSync } from "fs";
+import { delimiter, extname, isAbsolute, join, resolve } from "path";
+
+// src/core/seed.ts
 var DEFAULT_SEED_LIMIT = 300;
 
 // src/core/bank.ts
 import { existsSync } from "fs";
 import { homedir as homedir2 } from "os";
-import { basename, dirname as dirname4, join as join5, normalize, sep } from "path";
+import { basename, dirname as dirname4, join as join6, normalize, sep } from "path";
 
 // src/core/diag.ts
 import { readFileSync } from "fs";
-import { join as join3 } from "path";
+import { join as join4 } from "path";
 
 // src/core/log.ts
-import { appendFileSync, mkdirSync, renameSync, statSync } from "fs";
+import { appendFileSync, mkdirSync, renameSync, statSync as statSync2 } from "fs";
 import { homedir } from "os";
-import { dirname as dirname2, join as join2 } from "path";
+import { dirname as dirname2, join as join3 } from "path";
 function logsDir() {
-  return join2(homedir(), ".hindsight", "coding-agents-logs");
+  return join3(homedir(), ".hindsight", "coding-agents-logs");
 }
 var LOG_MAX_BYTES = 10 * 1024 * 1024;
 function appendLogLine(file, text) {
   mkdirSync(dirname2(file), { recursive: true, mode: 448 });
   try {
-    if (statSync(file).size >= LOG_MAX_BYTES) renameSync(file, `${file}.1`);
+    if (statSync2(file).size >= LOG_MAX_BYTES) renameSync(file, `${file}.1`);
   } catch {
   }
   appendFileSync(file, text, { mode: 384 });
@@ -343,7 +349,7 @@ function setLogLevel(level) {
   if (!process.env.HINDSIGHT_LOG_LEVEL) current = level;
 }
 function logFilePath() {
-  return process.env.HINDSIGHT_LOG_FILE || join2(logsDir(), "plugin.log");
+  return process.env.HINDSIGHT_LOG_FILE || join3(logsDir(), "plugin.log");
 }
 function write(level, scope, msg, extra) {
   if (WEIGHT[level] < WEIGHT[current]) return;
@@ -364,7 +370,7 @@ var log = {
 
 // src/core/diag.ts
 function diagFilePath() {
-  return process.env.HINDSIGHT_DIAG_FILE || join3(logsDir(), "diag.jsonl");
+  return process.env.HINDSIGHT_DIAG_FILE || join4(logsDir(), "diag.jsonl");
 }
 function diag(harness, event, extra = {}) {
   log.debug(harness, `diag:${event}`, extra);
@@ -379,7 +385,38 @@ function diag(harness, event, extra = {}) {
 
 // src/core/git-layout.ts
 import { lstatSync, readFileSync as readFileSync2, realpathSync } from "fs";
-import { dirname as dirname3, isAbsolute, join as join4, resolve } from "path";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join as join5, resolve as resolve2 } from "path";
+
+// src/core/session-context.ts
+function parseSessionContext(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item.trim()) continue;
+    const i = item.indexOf(":");
+    const kind = i < 0 ? "mental_model" : item.slice(0, i).trim();
+    const ref = (i < 0 ? item : item.slice(i + 1)).trim();
+    if (kind !== "mental_model" && kind !== "page" || !ref) {
+      log.warn("config", "ignoring sessionContext entry: expected mental_model:<id> or page:<id>", {
+        entry: item
+      });
+      continue;
+    }
+    out.push({ kind, ref });
+  }
+  return out;
+}
+
+// src/core/transcript-util.ts
+var keptToolInputs = /* @__PURE__ */ new Map();
+function setKeptToolInputs(rules) {
+  keptToolInputs = new Map(
+    Object.entries(rules).map(([tool, rule]) => [
+      tool,
+      typeof rule === "string" ? { field: rule } : { field: rule.field, match: rule.match ? new RegExp(rule.match) : void 0 }
+    ])
+  );
+}
 
 // src/core/missions.ts
 import { createHash } from "crypto";
@@ -451,15 +488,12 @@ var PLUGIN_GOVERNED_BANK_FIELDS = [
 ];
 
 // package.json
-var version = "0.8.2";
-
-// src/core/util.ts
-import { accessSync, constants } from "fs";
-import { delimiter, join as join6 } from "path";
+var version = "0.9.1";
 
 // src/core/hindsight.ts
 var USER_AGENT = `hindsight-coding-agents/${version}`;
 var DEFAULT_OBSERVATION_SCOPES = "shared";
+var TAGS_MATCH_MODES = ["any", "all", "any_strict", "all_strict"];
 var DEFAULT_PAGE_SEARCH_LIMIT = 10;
 var RETRY_AFTER_FLOOR_MS = 10 * 1e3;
 var RETRY_AFTER_CEILING_MS = 60 * 1e3;
@@ -541,9 +575,9 @@ function resolveCustomPages(raw) {
   }
   return out;
 }
-var DEFAULT_REFLECT_TIMEOUT_MS = 2e4;
+var DEFAULT_REFLECT_TIMEOUT_MS = 15e3;
 var DEFAULT_REFLECT_TOOL_TIMEOUT_MS = 33e4;
-var DEFAULT_INJECT_TIMEOUT_MS = 7e3;
+var DEFAULT_INJECT_TIMEOUT_MS = 5e3;
 var REFLECT_BUDGETS = ["low", "mid", "high"];
 function resolveReflectBudget(raw) {
   const value = raw.reflectBudget;
@@ -560,6 +594,12 @@ var OBSERVATION_SCOPE_MODES = [
   "all_combinations",
   "per_source"
 ];
+function resolveApiHeaders(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).filter((e) => typeof e[1] === "string")
+  );
+}
 function resolveObservationScopes(raw) {
   const value = raw;
   if (typeof value === "string")
@@ -595,6 +635,7 @@ function resolveAutoInject(raw) {
   if (AUTO_INJECT_MODES.includes(raw.autoInject)) return raw.autoInject;
   return raw.autoReflect === false ? "none" : "reflect";
 }
+var CLOUD_URL = "https://api.hindsight.vectorize.io";
 function resolveConfig(raw = {}) {
   const serverMode = ["cloud", "self-hosted", "daemon"].includes(raw.serverMode) ? raw.serverMode : "cloud";
   const apiPort = raw.apiPort || DEFAULT_DAEMON_PORT;
@@ -604,8 +645,9 @@ function resolveConfig(raw = {}) {
     // Daemon mode resolves the URL HERE rather than at each call site: every entry point already
     // builds its client from cfg.apiUrl, so collapsing the mode into that one field means the
     // daemon needs no plumbing through eight separate constructors.
-    apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : raw.apiUrl ?? "https://api.hindsight.vectorize.io",
+    apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : raw.apiUrl ?? CLOUD_URL,
     apiToken: raw.apiToken || void 0,
+    apiHeaders: resolveApiHeaders(raw.apiHeaders),
     apiPort,
     daemonIdleTimeout: raw.daemonIdleTimeout,
     daemonProfile: raw.daemonProfile || DEFAULT_DAEMON_PROFILE,
@@ -633,17 +675,26 @@ function resolveConfig(raw = {}) {
     // set to bound the automatic hook, not to cut off a call the agent is waiting on.
     reflectToolTimeoutMs: raw.reflectToolTimeoutMs || Math.max(raw.reflectTimeoutMs || 0, DEFAULT_REFLECT_TOOL_TIMEOUT_MS),
     injectTimeoutMs: raw.injectTimeoutMs || DEFAULT_INJECT_TIMEOUT_MS,
+    injectQueryMaxChars: raw.injectQueryMaxChars && raw.injectQueryMaxChars >= 1 ? Math.floor(raw.injectQueryMaxChars) : void 0,
     reflectBudget: resolveReflectBudget(raw),
     autoInject: resolveAutoInject(raw),
+    autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),
+    writeTools: raw.writeTools !== false,
     pageSearchLimit: raw.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT,
     // Same shape as retainMetadata: an object, or nothing. An array would spread into numeric
     // keys and reach the API as garbage, so it is rejected like any other non-object.
     recallOptions: raw.recallOptions && typeof raw.recallOptions === "object" && !Array.isArray(raw.recallOptions) ? { ...raw.recallOptions } : {},
+    keepToolInputs: keptToolRules(raw.keepToolInputs),
     toolGuideExtra: typeof raw.toolGuideExtra === "string" && raw.toolGuideExtra.trim() ? raw.toolGuideExtra : void 0,
+    sessionContext: parseSessionContext(raw.sessionContext),
+    toolGuideMoments: typeof raw.toolGuideMoments === "string" && raw.toolGuideMoments.trim() ? raw.toolGuideMoments : void 0,
+    // "" is a value here, not a miss: it turns the sentence off.
+    pageScope: typeof raw.pageScope === "string" ? raw.pageScope : void 0,
     // Every turn, not every tenth. The guide is what tells the agent WHEN to reach for memory, and
     // at a cadence of 10 a normal session is told once, on turn 1, and never again. Measured over
     // 40 real Claude Code turns, moving this from 10 to 1 took searches from 15% of turns to 32.5%
-    // with no wording change at all. The cost is the guide's ~2KB re-sent per turn, which caches.
+    // with no wording change at all. Only turn 1 carries the full guide; later turns get a one-line
+    // reminder (#6597), so the cadence costs almost nothing.
     pageRefreshEveryTurns: raw.pageRefreshEveryTurns || 1,
     pageTriggerType: pageTrigger.type,
     pageTriggerCron: pageTrigger.cron,
@@ -656,9 +707,12 @@ function resolveConfig(raw = {}) {
     surveyBudgetUsd: raw.surveyBudgetUsd || 2,
     surveyRefreshCommits: raw.surveyRefreshCommits ?? 20,
     gitIngest: ["message", "full", "none"].includes(raw.gitIngest) ? raw.gitIngest : "message",
+    skipOriginators: Array.isArray(raw.skipOriginators) ? raw.skipOriginators.filter((t) => typeof t === "string").map((t) => t.trim()).filter(Boolean) : [],
     // Hostile input is a config typo, not an attack: keep only string entries so a stray number or
     // nested object cannot reach the API as a tag and fail the whole retain.
     retainTags: Array.isArray(raw.retainTags) ? raw.retainTags.filter((t) => typeof t === "string" && t.trim() !== "") : [],
+    recallTags: Array.isArray(raw.recallTags) ? raw.recallTags.filter((t) => typeof t === "string" && t.trim() !== "") : [],
+    recallTagsMatch: TAGS_MATCH_MODES.includes(raw.recallTagsMatch) ? raw.recallTagsMatch : "any",
     // Undefined, not "", when unset or blank: the retain call distinguishes "not configured" (use
     // the built-in default) from a configured value, and an empty context would strip the default.
     retainContext: typeof raw.retainContext === "string" && raw.retainContext.trim() !== "" ? raw.retainContext : void 0,
@@ -721,10 +775,16 @@ var ENV_KEYS = {
   reflectTimeoutMs: "HINDSIGHT_REFLECT_TIMEOUT_MS",
   reflectToolTimeoutMs: "HINDSIGHT_REFLECT_TOOL_TIMEOUT_MS",
   injectTimeoutMs: "HINDSIGHT_INJECT_TIMEOUT_MS",
+  injectQueryMaxChars: "HINDSIGHT_INJECT_QUERY_MAX_CHARS",
   reflectBudget: "HINDSIGHT_REFLECT_BUDGET",
   autoInject: "HINDSIGHT_AUTO_INJECT",
+  autoInjectEveryTurns: "HINDSIGHT_AUTO_INJECT_EVERY_TURNS",
+  writeTools: "HINDSIGHT_WRITE_TOOLS",
   pageSearchLimit: "HINDSIGHT_PAGE_SEARCH_LIMIT",
   toolGuideExtra: "HINDSIGHT_TOOL_GUIDE_EXTRA",
+  sessionContext: "HINDSIGHT_SESSION_CONTEXT",
+  toolGuideMoments: "HINDSIGHT_TOOL_GUIDE_MOMENTS",
+  pageScope: "HINDSIGHT_PAGE_SCOPE",
   autoReflect: "HINDSIGHT_AUTO_REFLECT",
   pageRefreshEveryTurns: "HINDSIGHT_PAGE_REFRESH_EVERY_TURNS",
   pageTriggerType: "HINDSIGHT_PAGE_TRIGGER_TYPE",
@@ -744,6 +804,8 @@ var ENV_KEYS = {
   // Comma-separated, e.g. HINDSIGHT_RETAIN_TAGS="project:{gitProject},env:work". A LIST rather than
   // a map, so it flattens cleanly; its sibling retainMetadata stays file-only for the reason above.
   retainTags: "HINDSIGHT_RETAIN_TAGS",
+  recallTags: "HINDSIGHT_RECALL_TAGS",
+  recallTagsMatch: "HINDSIGHT_RECALL_TAGS_MATCH",
   manageBankConfig: "HINDSIGHT_MANAGE_BANK_CONFIG",
   retainExtractionMode: "HINDSIGHT_RETAIN_EXTRACTION_MODE"
 };
@@ -757,9 +819,15 @@ var ENV_BOOLEANS = /* @__PURE__ */ new Set([
   "autoSeed",
   "codebaseSurvey",
   "autoUpdate",
-  "manageBankConfig"
+  "manageBankConfig",
+  "writeTools"
 ]);
-var ENV_LISTS = /* @__PURE__ */ new Set(["retainTags", "optInPaths"]);
+var ENV_LISTS = /* @__PURE__ */ new Set([
+  "retainTags",
+  "recallTags",
+  "optInPaths",
+  "sessionContext"
+]);
 var ENV_NUMBERS = /* @__PURE__ */ new Set([
   "apiPort",
   "daemonIdleTimeout",
@@ -767,8 +835,10 @@ var ENV_NUMBERS = /* @__PURE__ */ new Set([
   "reflectTimeoutMs",
   "reflectToolTimeoutMs",
   "injectTimeoutMs",
+  "injectQueryMaxChars",
   "pageSearchLimit",
   "pageRefreshEveryTurns",
+  "autoInjectEveryTurns",
   "seedLimit",
   "surveyBudgetUsd",
   "surveyRefreshCommits"
@@ -798,7 +868,37 @@ function loadConfig(opts = {}) {
   const withEnv = applyLayer({}, readEnvConfig(), o.harness);
   const raw = applyLayer(withEnv, readRaw(o.path ?? CONFIG_PATH), o.harness);
   if (!raw.harness && o.harness) raw.harness = o.harness;
-  return resolveConfig(raw);
+  const cfg = resolveConfig(raw);
+  setKeptToolInputs(cfg.keepToolInputs);
+  return cfg;
+}
+function keptToolRules(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out = {};
+  for (const [tool, rule] of Object.entries(value)) {
+    if (typeof rule === "string" && rule) {
+      out[tool] = rule;
+      continue;
+    }
+    const r = rule;
+    const field = r && typeof r === "object" && typeof r.field === "string" ? r.field : "";
+    const match = r && typeof r === "object" && typeof r.match === "string" ? r.match : void 0;
+    try {
+      if (match !== void 0) new RegExp(match);
+    } catch {
+      log.warn(
+        "config",
+        `keepToolInputs.${tool}: invalid regex ${JSON.stringify(match)}, rule ignored`
+      );
+      continue;
+    }
+    if (!field) {
+      log.warn("config", `keepToolInputs.${tool}: needs a field name, rule ignored`);
+      continue;
+    }
+    out[tool] = match === void 0 ? field : { field, match };
+  }
+  return out;
 }
 
 // src/core/daemon.ts
@@ -892,6 +992,7 @@ function daemonEnv(cfg, env = process.env) {
   }
   return out;
 }
+var DAEMON_CONFIG_ENV = "HINDSIGHT_CODING_AGENTS_DAEMON_CONFIG";
 function preflightDaemon(cfg, harness) {
   if (!hasUvx()) {
     diag(harness, "daemon_uvx_missing", { apiUrl: cfg.apiUrl });
@@ -924,7 +1025,8 @@ function arg(name) {
 }
 async function main() {
   const harness = arg("harness") ?? "coding-agent";
-  const cfg = loadConfig({ harness });
+  const passed = process.env[DAEMON_CONFIG_ENV];
+  const cfg = passed ? JSON.parse(passed) : loadConfig({ harness });
   setLogLevel(cfg.logLevel);
   if (cfg.serverMode !== "daemon") return;
   if (await isServerHealthy(cfg.apiUrl)) return;

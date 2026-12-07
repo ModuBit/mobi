@@ -131,7 +131,7 @@ export const OPENUI_COMPONENT_CATALOG: readonly OpenUiCatalogEntry[] = [
   {
     "name": "Series",
     "signature": "Series(category: string, values: number[])",
-    "description": "One data series"
+    "description": "One data series; use null for a missing value"
   },
   {
     "name": "PieChart",

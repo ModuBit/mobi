@@ -53,5 +53,6 @@
 
 # Changelog
 
-- [Claude Agent Sdk Changelog](https://raw.githubusercontent.com/anthropics/claude-agent-sdk-typescript/refs/heads/main/CHANGELOG.md)
-- [Claude Code Changelog](https://raw.githubusercontent.com/anthropics/claude-code/refs/heads/main/CHANGELOG.md)
+- [Claude Agent SDK Changelog](https://raw.githubusercontent.com/anthropics/claude-agent-sdk-typescript/refs/heads/main/CHANGELOG.md)
+- [Claude Code Releases](https://github.com/anthropics/claude-code/releases)
+- [Mobi 升级分析：Agent SDK 0.3.323–0.3.337](upgrade-0.3.337.md)

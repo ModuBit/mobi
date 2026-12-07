@@ -7,7 +7,7 @@
 | 场景 | 核心差异 |
 |------|----------|
 | **普通工具** | allow/deny，`updatedInput` 原样透传 |
-| **ExitPlanMode** | 批准时"欺骗" SDK：deny + 注入重启消息，实现中途切换权限模式 |
+| **ExitPlanMode** | 批准时先等待运行中的 Query 切换权限模式，再返回 `allow`；在同一轮继续 |
 | **AskUserQuestion** | 批准时将用户答案注入 `updatedInput`，用权限通道传输数据 |
 | **RequestUserInput** | 与 AskUserQuestion 类似，但使用独立的 `RequestUserInputFooter` 组件，支持不同的问题格式 |
 
@@ -189,21 +189,11 @@ response.approved
 
 隐藏了"本次会话允许"按钮。
 
-### 批准时的"欺骗"机制
+### 批准时切换运行中的权限模式
 
-批准 plan 时，实际向 SDK 返回的是 **deny**：
+`PermissionHandler` 先写入会话模式，再等待当前 Query 的 `setPermissionMode`，之后才返回 `allow`。未指定有效退出模式时使用 `default`。宿主只等待调用完成，不消费 SDK 0.3.332 起返回的控制回执；切换失败沿既有审批路径记录。
 
-```typescript
-// 1. 向消息队列头部注入重启消息，携带新的权限模式
-session.queue.unshift(PLAN_FAKE_RESTART, { permissionMode: response.mode })
-
-// 2. 返回 deny（不是 allow）
-pending.resolve({ behavior: 'deny', message: PLAN_FAKE_REJECT })
-```
-
-**原因**：SDK 不支持在 turn 中途切换权限模式。返回 deny 让 SDK 结束当前 turn，然后主循环从队列取出 `PLAN_FAKE_RESTART` 开启新 turn，此时权限模式已切换。
-
-**UI 层面**：`claudeRemoteLauncher` 拦截 `PLAN_FAKE_REJECT` 的 tool_result，替换为 `"Plan approved"`（去掉 `is_error` 标记），所以用户看到的是正常的成功结果。
+SDK 在同一轮按新模式继续执行计划：手动审批模式下后续 `Write` 仍可要求审批，自动接受编辑模式下编辑按新模式处理。不再注入重启消息，也不改写 `ExitPlanMode` 的工具结果。
 
 ### 拒绝时
 

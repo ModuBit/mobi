@@ -24,6 +24,7 @@
 |------|------|
 | `src/app/router.tsx` | 路由配置 |
 | `src/core/providers/SSEProvider.tsx` | SSE 连接管理与通知分派 |
+| `src/core/config/i18n/translate.ts` | 共享翻译函数契约与可选插值参数适配 |
 | `src/features/layout/useReadyNotification.ts` | 前台完成提醒；由 `App` 注入 SSE，复用菜单离场导航 |
 | `src/core/data/api/types.ts` | API 类型定义 |
 | `src/core/data/sessionResume.ts` | 会话恢复（请求、权威 ID、查询缓存收敛） |

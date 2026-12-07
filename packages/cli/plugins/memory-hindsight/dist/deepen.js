@@ -188,14 +188,14 @@ function probeGitLayout(directory) {
 var PLACEHOLDER = /\{([a-zA-Z_]+)\}/g;
 function applyTemplate(template, resolvers, what) {
   return template.replace(PLACEHOLDER, (_, name) => {
-    const resolve3 = resolvers[name];
-    if (!resolve3) {
+    const resolve4 = resolvers[name];
+    if (!resolve4) {
       console.error(
         `hindsight: unknown ${what} placeholder "{${name}}" \u2014 valid: ` + Object.keys(resolvers).sort().map((k) => `{${k}}`).join(", ")
       );
       return "unknown";
     }
-    return resolve3();
+    return resolve4();
   });
 }
 
@@ -267,7 +267,11 @@ function configuredDir(dir) {
   const expanded = dir === "~" || dir.startsWith("~/") ? join4(homedir2(), dir.slice(1)) : dir;
   return normalize(expanded).replace(new RegExp(`\\${sep}+$`), "");
 }
-function isWithin(directory, configured) {
+function isWithin(directory, configured, platform = process.platform) {
+  if (platform === "win32") {
+    directory = directory.toLowerCase();
+    configured = configured.toLowerCase();
+  }
   return directory === configured || directory.startsWith(configured + sep);
 }
 function mapLookup(map, directory) {
@@ -357,7 +361,7 @@ function deriveBankIdOrSkip(config, directory, harness = "coding", sessionRoot) 
 import { createHash } from "crypto";
 var GIT_MISSION = "You are ingesting a single git commit: its message and its full diff. Extract the concrete technical DECISION and the CAUSE/INVARIANT it encodes, bound to the specific code entities (functions, methods, files) and behaviors it changes. Preserve exact identifiers, paths, and literal values verbatim. Preserve the 'REF-ID: <token>' marker verbatim in every fact. Capture both WHAT changed and WHY. Issue/PR references (#123, GH-123, PROJ-123) are load-bearing: keep them VERBATIM in the fact text and emit each as an ENTITY, so a later question about that issue or PR retrieves this decision.";
 var GITLOG_MISSION = "You are ingesting an aggregated block of git commit MESSAGES ONLY (no diffs) \u2014 the project's recent commit-message history, oldest first. Extract the project's INITIATIVES, FEATURES, ENHANCEMENTS, and notable changes or THEMES over time \u2014 what the project has been working on and how it has evolved. Do NOT extract per-line code detail (there is no diff to draw it from). Group related commits into a coherent initiative/theme where the messages make that clear; preserve exact identifiers and literal values verbatim when quoting a subject line. Keep issue/PR references (#123, GH-123) VERBATIM and emit each as an ENTITY \u2014 they are how future sessions will ask about this work.";
-var CONVERSATION_MISSION = `You are ingesting a developer conversation as a JSONL transcript (one {role, content} turn per line): the user's requests, the assistant's narration, and compact 'action' turns naming each tool use and its target (e.g. "Edit boltons/strutils.py") with no arguments or outputs. It may be a SHORT decision chat or a LONG working session \u2014 scale the facts to the substance, never to the message count. Extract the FEWEST facts that capture the OUTCOME: the settled DECISIONS and their exact rules/values (quote literals VERBATIM); concrete CHANGES to specific code entities; problems and how they were resolved; conventions or invariants established; at most one fact for a notable REJECTED alternative ('initially proposed X, changed to Y because Z'). A short decision chat usually yields 1-2 facts; a substantial working session several. CRITICAL: a conversation REVISES itself \u2014 record ONLY the FINAL state as what is in effect; a superseded proposal appears ONLY inside the rejected fact, NEVER as its own 'decided' fact; if the same setting changes several times keep only the LAST, and make unmistakably clear which choice WON. Do NOT emit one fact per message, per intermediate proposal, or per action turn. Keep issue/PR references (#123, GH-123) VERBATIM and emit each as an ENTITY. Preserve the 'REF-ID: <token>' marker verbatim in every fact. Do not invent; capture only what was actually settled.`;
+var CONVERSATION_MISSION = `You are ingesting a developer conversation as a JSONL transcript (one {role, content} turn per line): the user's requests, the assistant's narration, and compact 'action' turns naming each tool use and its target (e.g. "Edit boltons/strutils.py") with no arguments or outputs. It may be a SHORT decision chat or a LONG working session \u2014 scale the facts to the substance, never to the message count. Extract the FEWEST facts that capture the OUTCOME: the settled DECISIONS and their exact rules/values (quote literals VERBATIM); concrete CHANGES to specific code entities; problems and how they were resolved; conventions or invariants established; at most one fact for a notable REJECTED alternative ('initially proposed X, changed to Y because Z'). A short decision chat usually yields 1-2 facts; a substantial working session several. CRITICAL: a conversation REVISES itself \u2014 record ONLY the FINAL state as what is in effect; a superseded proposal appears ONLY inside the rejected fact, NEVER as its own 'decided' fact; if the same setting changes several times keep only the LAST, and make unmistakably clear which choice WON. Do NOT emit one fact per message, per intermediate proposal, or per action turn. Keep issue/PR references (#123, GH-123) VERBATIM and emit each as an ENTITY. Preserve the 'REF-ID: <token>' marker verbatim in every fact. When the session checked its work (a test passed or failed, a result was judged right or wrong), record the exact METHOD behind that outcome \u2014 which file, table, column, command or formula \u2014 and any caveat the session found in the data or code (a column mostly empty, a value in other units), so the same work repeats what worked and avoids what failed. Do not invent; capture only what was actually settled.`;
 var REFLECT_MISSION = "You are a debugging assistant with the project's past decisions in memory (git rationale and developer chats). Given a bug's SYMPTOM, find the past decision whose rationale explains the ROOT CAUSE \u2014 not one that merely shares vocabulary. Answer with the PRECISE fix: state the EXACT rule and the LITERAL values, identifiers, strings, numbers, or set members that were decided \u2014 quote them VERBATIM, never paraphrase, generalize, or omit them (give the actual decided value, not 'the project standard'). If memories CONFLICT on the same rule, the LATEST decision wins \u2014 prefer facts that explicitly amend or supersede an earlier one, state the superseded rule as no longer in effect, and never present it as the fix. Name the function/file to change and cite the REF-ID(s). If NOTHING in memory genuinely explains THIS symptom, say exactly that in one short sentence \u2014 a wrong-but-confident nearest match is worse than an honest miss; never stretch an unrelated decision to fit.";
 var DOCUMENT_MISSION = "You are ingesting a standalone document (notes, docs, or structural findings). Extract the concrete facts, concepts, and structure it describes.";
 var OBSERVATIONS_MISSION = "Consolidate durable knowledge about THIS codebase \u2014 recurring patterns, conventions, module responsibilities, and how components relate \u2014 from the ingested commits and conversations. Favor stable structural understanding over one-off details. When a new fact contradicts or supersedes an existing observation, UPDATE that observation to reflect the current state rather than creating a sibling alongside it; note that the rule was revised and when, so the superseded version is visible as history rather than as a competing claim.";
@@ -400,14 +404,14 @@ var RETAIN_STRATEGIES = {
     retain_chunk_size: 12e3
   }
 };
-var KNOWLEDGE_LABELS = {
+var PAGE_LABELS = {
   key: "knowledge",
   type: "multi-values",
   // 0, 1, or several — empty is normal
   optional: true,
   tag: true,
   // emits knowledge:<value> onto the fact's tags
-  description: "Routing labels for this project's Hindsight KNOWLEDGE PAGES \u2014 curated, human-readable summaries of the repo's DURABLE engineering knowledge (architecture, key decisions, conventions, ongoing initiatives), each page rebuilt automatically from the facts labeled for it. Mark a fact only when it is durable, reusable knowledge a developer would still want surfaced in future sessions. IMPORTANT: leave this EMPTY for routine, transient, or operational facts \u2014 a passing test, a one-off command, a status update, a debugging dead-end. MOST facts should get no label here. Assign more than one value only when the fact genuinely fits several.",
+  description: "Routing labels for this project's Hindsight PAGES \u2014 curated, human-readable summaries of the repo's DURABLE engineering knowledge (architecture, key decisions, conventions, ongoing initiatives), each page rebuilt automatically from the facts labeled for it. Mark a fact only when it is durable, reusable knowledge a developer would still want surfaced in future sessions. IMPORTANT: leave this EMPTY for routine, transient, or operational facts \u2014 a passing test, a one-off command, a status update, a debugging dead-end. MOST facts should get no label here. Assign more than one value only when the fact genuinely fits several.",
   values: [
     {
       value: "feature-work",
@@ -431,7 +435,8 @@ var KNOWLEDGE_LABELS = {
     }
   ]
 };
-function pageScopeRule(project) {
+function pageScopeRule(project, pageScope) {
+  if (pageScope !== void 0) return pageScope.trim() ? ` ${pageScope.trim()}` : "";
   if (project === void 0)
     return ` This bank is shared by several projects: attribute each thing you include to the repository or project its sources name, and group by project where that helps. Leave out facts about external tools, libraries and services those projects merely use, configure, deploy or discuss \u2014 they belong to somebody else's codebase \u2014 including any commit SHA or identifier from such a dependency's repository.`;
   return ` Scope this page to ${project} ITSELF: the bank also holds facts about external tools, libraries and services that ${project} merely uses, configures, deploys or discusses, and those belong to somebody else's codebase. Include something only when its subject is ${project}'s own code, configuration or process; when it is about a dependency, leave it out however well-evidenced it looks \u2014 including any commit SHA or identifier that belongs to that dependency's repository rather than this one.`;
@@ -464,8 +469,8 @@ var PAGE_TAXONOMY = [
   }
 ];
 var PAGE_NAMES = PAGE_TAXONOMY.map((page) => page.name);
-function pagesFor(project, pages = {}, customPages = {}) {
-  const scope = pageScopeRule(project);
+function pagesFor(project, pages = {}, customPages = {}, pageScope) {
+  const scope = pageScopeRule(project, pageScope);
   const byName = new Map(
     Object.entries(pages).map(([name, override]) => [name.trim().toLowerCase(), override])
   );
@@ -564,7 +569,7 @@ var CODING_BANK_TEMPLATE = {
     retain_extraction_mode: DEFAULT_RETAIN_EXTRACTION_MODE,
     retain_default_strategy: "git",
     retain_strategies: RETAIN_STRATEGIES,
-    entity_labels: [KNOWLEDGE_LABELS],
+    entity_labels: [PAGE_LABELS],
     entities_allow_free_form: true
   }
 };
@@ -616,11 +621,11 @@ function codingBankManifest(overrides, mode = DEFAULT_RETAIN_EXTRACTION_MODE, de
 }
 
 // package.json
-var version = "0.8.2";
+var version = "0.9.1";
 
 // src/core/util.ts
-import { accessSync, constants } from "fs";
-import { delimiter, join as join5 } from "path";
+import { accessSync, constants, statSync as statSync2 } from "fs";
+import { delimiter, extname, isAbsolute as isAbsolute2, join as join5, resolve as resolve2 } from "path";
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function semverGte(version2, min) {
   const parts = (v) => {
@@ -653,12 +658,27 @@ async function pool(items, n, fn, onError, onProgress) {
 
 // src/core/hindsight.ts
 var USER_AGENT = `hindsight-coding-agents/${version}`;
+var TREE = "/tree?detail=basic";
+function findRootFolder(roots, name) {
+  const want = name.toLowerCase();
+  return roots.find((n) => n.kind === "folder" && (n.name ?? "").toLowerCase() === want);
+}
+function findPageByName(nodes, name) {
+  const want = name.trim().toLowerCase();
+  for (const n of nodes) {
+    if (n.kind === "page" && n.id && (n.name ?? "").trim().toLowerCase() === want) return n.id;
+    const hit = n.children?.length ? findPageByName(n.children, name) : void 0;
+    if (hit) return hit;
+  }
+  return void 0;
+}
 function resolveRetainScopes(tags, configured) {
   if (configured !== "per_source") return configured;
   const sources = [...new Set((tags ?? []).filter((t) => t.startsWith("source:")))].sort();
   return [[], ...sources.map((s) => [s])];
 }
 var DEFAULT_OBSERVATION_SCOPES = "shared";
+var TAGS_MATCH_MODES = ["any", "all", "any_strict", "all_strict"];
 var MIN_IDEMPOTENT_RETAIN_VERSION = "0.8.6";
 var RateLimitedError = class extends Error {
   constructor(retryAfterMs2) {
@@ -676,11 +696,11 @@ function retryAfterMs(header) {
   const at = Date.parse(header);
   return Number.isNaN(at) ? 0 : Math.max(0, at - Date.now());
 }
-var KnowledgePagesUnavailableError = class extends Error {
-  code = "knowledge_pages_unavailable";
+var PagesUnavailableError = class extends Error {
+  code = "pages_unavailable";
   constructor() {
-    super("Hindsight server does not support knowledge pages");
-    this.name = "KnowledgePagesUnavailableError";
+    super("Hindsight server does not support pages");
+    this.name = "PagesUnavailableError";
   }
 };
 async function isEndpointMissing(r) {
@@ -690,6 +710,19 @@ async function isEndpointMissing(r) {
   } catch {
     return false;
   }
+}
+function pagesPath(sub, legacy = false) {
+  if (!legacy) return `/pages${sub}`;
+  return /^\/(tree|folders|search|export|nodes)\b/.test(sub) ? `/knowledge-base${sub}` : `/knowledge-base/pages${sub}`;
+}
+function initiativeQuery(title) {
+  return `Summarize the "${title}" initiative as it stands now: what is being built or changed and why, and its current state \u2014 drawn from the project's memory. Where the plan changed, describe only the latest plan; mention an earlier plan only as history, saying what replaced it.`;
+}
+function legacyInitiativeQuery(title) {
+  return `Summarize the "${title}" initiative: what is being built or changed and why, and its current state \u2014 drawn from the project's memory.`;
+}
+function pagesUnder(nodes) {
+  return nodes.flatMap((n) => [...n.kind === "page" ? [n] : [], ...pagesUnder(n.children ?? [])]);
 }
 var TERMINAL = /* @__PURE__ */ new Set(["completed", "failed", "cancelled", "error"]);
 var ReflectError = class extends Error {
@@ -740,9 +773,26 @@ function shapePage(page) {
   };
 }
 var GLOBAL_DISPATCHER = /* @__PURE__ */ Symbol.for("undici.globalDispatcher.1");
-function signalOnlyDispatcher() {
+var CONNECT_TIMEOUT_MS = 5e3;
+var connectCapped;
+function signalOnlyDispatcher(timeoutMs = CONNECT_TIMEOUT_MS) {
   void globalThis.Headers;
   const d = globalThis[GLOBAL_DISPATCHER];
+  if (typeof d?.constructor === "function" && d.constructor.name === "Agent") {
+    if (connectCapped?.base !== d) connectCapped = { base: d, bySecond: /* @__PURE__ */ new Map() };
+    const seconds = Math.min(CONNECT_TIMEOUT_MS / 1e3, Math.max(1, Math.ceil(timeoutMs / 1e3)));
+    let agent = connectCapped.bySecond.get(seconds);
+    if (!agent) {
+      const AgentClass = d.constructor;
+      agent = new AgentClass({
+        connect: { timeout: seconds * 1e3 },
+        headersTimeout: 0,
+        bodyTimeout: 0
+      });
+      connectCapped.bySecond.set(seconds, agent);
+    }
+    return agent;
+  }
   if (typeof d?.compose !== "function") return void 0;
   return d.compose(
     (dispatch) => (opts, handler) => dispatch({ ...opts, headersTimeout: 0, bodyTimeout: 0 }, handler)
@@ -754,12 +804,14 @@ var HindsightClient = class {
    *  diverge exactly when #3600 bites, which is why `hindsight_diagnose` reports both. */
   token;
   tokenProvider;
+  extraHeaders;
   bank;
   project;
+  pageScope;
   opIds = [];
   // async operation ids collected by retain(), for drain()
   /** Tri-state capability probe: unknown until the first page request, then cached. */
-  knowledgePagesSupported;
+  pagesSupported;
   /** Tri-state capability probe: unknown until the first append-mode retain, then cached. */
   idempotentRetain;
   log;
@@ -767,19 +819,24 @@ var HindsightClient = class {
   observationScopes;
   pageSearchLimit;
   recallOptions;
+  /** The tag filter recall and reflect send: `{}` when no recallTags are configured. */
+  tagFilter;
   rateLimitPatienceMs;
   constructor(o) {
     this.apiUrl = o.apiUrl.replace(/\/$/, "");
     this.token = o.apiToken;
     this.tokenProvider = o.tokenProvider;
+    this.extraHeaders = o.headers ?? {};
     this.bank = o.bank;
     this.project = o.project;
+    this.pageScope = o.pageScope;
     this.log = o.log ?? (() => {
     });
     this.maxParallelRetains = o.maxParallelRetains || DEFAULT_MAX_PARALLEL_RETAINS;
     this.observationScopes = o.observationScopes ?? DEFAULT_OBSERVATION_SCOPES;
     this.pageSearchLimit = o.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT;
     this.recallOptions = { ...DEFAULT_RECALL_OPTIONS, ...o.recallOptions };
+    this.tagFilter = o.recallTags?.length ? { tags: o.recallTags, tags_match: o.recallTagsMatch ?? "any" } : {};
     this.rateLimitPatienceMs = o.rateLimitPatienceMs ?? 0;
   }
   /** The credential in use, for diagnostics. Never log or report the VALUE — booleans only. */
@@ -790,9 +847,13 @@ var HindsightClient = class {
     const h = {
       "Content-Type": "application/json",
       "Accept-Encoding": "identity",
-      "User-Agent": USER_AGENT
+      "User-Agent": USER_AGENT,
+      ...this.extraHeaders
     };
-    if (this.token) h["Authorization"] = `Bearer ${this.token}`;
+    if (this.token) {
+      for (const k of Object.keys(h)) if (k.toLowerCase() === "authorization") delete h[k];
+      h["Authorization"] = `Bearer ${this.token}`;
+    }
     return h;
   }
   /** Re-read the credential from the live config. Returns whether it actually CHANGED — a retry is
@@ -821,9 +882,15 @@ var HindsightClient = class {
    * free even for retain. The retry shares the caller's `signal`, deliberately: one deadline still
    * bounds the whole call.
    */
-  async fetchWithAuth(url, init) {
-    const dispatcher = init.signal ? signalOnlyDispatcher() : void 0;
-    const send = () => fetch(url, { ...init, headers: this.headers(), ...dispatcher ? { dispatcher } : {} });
+  async fetchWithAuth(url, init, timeoutMs) {
+    const dispatcher = init.signal ? signalOnlyDispatcher(timeoutMs) : void 0;
+    const bunTimeout = init.signal && "Bun" in globalThis ? { timeout: false } : {};
+    const send = () => fetch(url, {
+      ...init,
+      headers: this.headers(),
+      ...bunTimeout,
+      ...dispatcher ? { dispatcher } : {}
+    });
     const r = await send();
     if (r.status !== 401 || !this.refreshToken()) return r;
     return send();
@@ -842,11 +909,15 @@ var HindsightClient = class {
     const payload = body ? JSON.stringify(body) : void 0;
     let r;
     for (let attempt = 0, waited = 0; ; attempt++) {
-      r = await this.fetchWithAuth(url, {
-        method,
-        body: payload,
-        signal: AbortSignal.timeout(timeoutMs)
-      });
+      r = await this.fetchWithAuth(
+        url,
+        {
+          method,
+          body: payload,
+          signal: AbortSignal.timeout(timeoutMs)
+        },
+        timeoutMs
+      );
       if (r.status !== 429 || tolerate.includes(429)) break;
       const asked = retryAfterMs(r.headers.get("retry-after"));
       const backoff = Math.min(RETRY_AFTER_CEILING_MS, RATE_LIMIT_BACKOFF_MS * 2 ** attempt);
@@ -857,7 +928,9 @@ var HindsightClient = class {
     }
     if (!r.ok && r.status !== 404 && !tolerate.includes(r.status))
       throw new Error(
-        `${method} ${url} -> ${r.status} ${await r.text()}${this.authHint(r.status)}`
+        // Query dropped: an encoded search query filled the 200-char error cap and pushed the
+        // status and the server's reason out of the tool error (#6341).
+        `${method} ${url.split("?")[0]} -> ${r.status} ${await r.text()}${this.authHint(r.status)}`
       );
     return r;
   }
@@ -889,15 +962,19 @@ var HindsightClient = class {
   }
   /**
    * Whether this server honours `operation_id` on an async retain, and can therefore be appended to
-   * safely (see MIN_IDEMPOTENT_RETAIN_VERSION). Probed once per client via the version endpoint; anything
+   * safely (see MIN_IDEMPOTENT_RETAIN_VERSION). Probed via the version endpoint; anything
    * unreachable, unparseable or older answers "no", which costs efficiency, never correctness.
+   * Only a "yes" is cached: a long-lived plugin client would otherwise keep replacing for the rest
+   * of the process after one probe that hit a restarting server (#5735).
    */
   async supportsIdempotentRetain() {
-    if (this.idempotentRetain === void 0) {
-      this.idempotentRetain = await this.probeIdempotentRetain();
-      this.log(`server retain idempotency: ${this.idempotentRetain ? "supported" : "unavailable"}`);
+    if (this.idempotentRetain) return true;
+    const supported = await this.probeIdempotentRetain();
+    if (supported || this.idempotentRetain === void 0) {
+      this.log(`server retain idempotency: ${supported ? "supported" : "unavailable"}`);
     }
-    return this.idempotentRetain;
+    this.idempotentRetain = supported;
+    return supported;
   }
   /** `/v1/version` first: an ingress that routes only `/v1` to the API (the Helm chart's default)
    *  hands a bare `/version` to the control plane, whose HTML 404 or login redirect read as "no",
@@ -937,12 +1014,12 @@ var HindsightClient = class {
    * Set. Powers the incremental git-sync's "what's already ingested?" check — since git commits are stored
    * with document_id `git:<sha>`, the returned Set lets a caller diff a ref's commits against memory.
    */
-  async listDocumentIds(tag, tagsMatch = "all") {
+  async listDocumentIds(tag, tagsMatch = "all", timeoutMs) {
     const ids = /* @__PURE__ */ new Set();
     const limit = 500;
     for (let offset = 0; ; offset += limit) {
       const q = `?tags=${encodeURIComponent(tag)}&tags_match=${tagsMatch}&limit=${limit}&offset=${offset}`;
-      const r = await this.req("GET", this.bankUrl(`/documents${q}`));
+      const r = await this.req("GET", this.bankUrl(`/documents${q}`), void 0, [], timeoutMs);
       let items = [];
       let total = 0;
       try {
@@ -984,7 +1061,7 @@ var HindsightClient = class {
     return (j.total ?? j.items?.length ?? 0) > 0;
   }
   /** Configure the bank: POST the coding bank manifest to /import (missions, retain strategies,
-   *  entity labels), then seed knowledge pages when the server supports them. Both halves are
+   *  entity labels), then seed pages when the server supports them. Both halves are
    *  idempotent and ADDITIVE — nothing the bank already says is overwritten (#3927), bar the
    *  extraction mode of the plugin's own strategies, which follows its config (#4560) — so
    *  the deepen engine can re-run this every pass. Creates the bank if missing; legacy servers
@@ -999,6 +1076,15 @@ var HindsightClient = class {
       await this.req("DELETE", this.bankUrl());
       this.log(`[bank] reset ${this.bank}`);
     }
+    await this.configureBankSettings(opts);
+    await this.seedPages(opts.pageTrigger, opts.pages, opts.customPages);
+  }
+  /** The config half of `configureBank` (missions, retain strategies, entity labels), without
+   *  seeding pages. Session start calls it directly when the deepen engine — the usual caller of
+   *  `configureBank` — will not run (`autoSeed: false`, or a directory with no git history):
+   *  without it such a bank never got the `conversation` strategy, and every session write-back
+   *  was extracted with the server's generic rules instead of the plugin's mission. */
+  async configureBankSettings(opts = {}) {
     if (opts.manage === false) {
       this.log(`[bank] manageBankConfig: false \u2014 leaving ${this.bank}'s configuration alone`);
     } else {
@@ -1014,7 +1100,6 @@ var HindsightClient = class {
         this.log(`[bank] applied to ${this.bank}: ${Object.keys(manifest.bank).sort().join(", ")}`);
       }
     }
-    await this.seedPages(opts.pageTrigger, opts.pages, opts.customPages);
   }
   /**
    * This bank's own config OVERRIDES, or undefined when there are none to read.
@@ -1111,7 +1196,7 @@ var HindsightClient = class {
   /**
    * Reflect: synthesized, root-cause answer over the bank. Bounded so a slow server never hangs a
    * caller — but `timeoutMs` is REQUIRED, deliberately: the right deadline differs by an order of
-   * magnitude between the automatic hook (20s, to fit the host's window) and the agent-invoked
+   * magnitude between the automatic hook (15s, to fit the host's window) and the agent-invoked
    * tool (minutes, on a populated bank). This used to default to 120s, which silently overrode the
    * tool's configured window and aborted every high-budget synthesis mid-flight (#3590).
    */
@@ -1119,11 +1204,15 @@ var HindsightClient = class {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs);
     try {
-      const resp = await this.fetchWithAuth(this.bankUrl("/reflect"), {
-        method: "POST",
-        body: JSON.stringify({ query, budget: opts.budget ?? "high" }),
-        signal: ctrl.signal
-      });
+      const resp = await this.fetchWithAuth(
+        this.bankUrl("/reflect"),
+        {
+          method: "POST",
+          body: JSON.stringify({ query, budget: opts.budget ?? "high", ...this.tagFilter }),
+          signal: ctrl.signal
+        },
+        opts.timeoutMs
+      );
       if (!resp.ok)
         throw new ReflectError(
           `reflect ${resp.status} ${(await resp.text()).slice(0, 1e3)}${this.authHint(resp.status)}`,
@@ -1145,7 +1234,8 @@ var HindsightClient = class {
   /**
    * Raw recall with no LLM in the loop, so it still answers when reflect's synthesis times out or
    * 5xxs. The body is `recallOptions` (consolidated observations by default) — a bank that grows
-   * no observations widens it rather than getting nothing back. Returns the texts in rank order.
+   * no observations widens it rather than getting nothing back. Returns the texts in rank order,
+   * each observation followed by `(sources: N)` when the server sends its count.
    *
    * The name predates `recallOptions` (the observation type used to be hardcoded here) and is
    * kept deliberately: this is the client's published surface, so renaming it would break
@@ -1158,37 +1248,58 @@ var HindsightClient = class {
       // `query` is applied AFTER the spread: everything else is the caller's to override, but a
       // config that could replace the goal with a fixed string would silently recall for the
       // wrong question on every turn.
-      { ...this.recallOptions, query },
+      // The tag filter wins over a `tags` in recallOptions: recallTags is the setting that also
+      // narrows reflect, and two settings answering differently would be a silent split.
+      { ...this.recallOptions, ...this.tagFilter, query },
       [],
       opts.timeoutMs
     );
     if (r.status === 404) return [];
     const j = await r.json();
-    return (j.results ?? []).map((x) => (x.text ?? "").trim()).filter(Boolean);
+    return (j.results ?? []).map((x) => {
+      const text = (x.text ?? "").trim();
+      return text && x.proof_count ? `${text} (sources: ${x.proof_count})` : text;
+    }).filter(Boolean);
   }
+  /** Set once a server answered on the deprecated `/knowledge-base/...` paths: one from before the
+   *  page routes moved to `/pages/...`. Remove in 2.x. */
+  legacyPagesPaths = false;
   /**
-   * Latch `knowledgePagesSupported = false` iff this response really means the endpoint is absent.
-   * Returns whether it latched. A bank-not-found 404 is NOT a capability verdict — it is the
-   * expected answer before the bank's first retain — so it must never cache a negative (#4607).
+   * Request a page endpoint by its `/pages` sub-path (`""`, `/tree`, `/<id>`, `/nodes/<id>`, …).
+   *
+   * Returns `null` — and latches `pagesSupported = false` — iff the endpoint is really absent: an
+   * unrouted 404 on the `/pages` path AND on its pre-rename `/knowledge-base` twin, which a server
+   * older than the rename still serves (tried once, then remembered). A bank-not-found 404 is NOT
+   * a capability verdict — it is the expected answer before the bank's first retain — so it is
+   * returned as-is and never caches a negative (#4607). A 404's body may already be consumed.
    *
    * Only 404 is tested: `req` throws on every other non-ok status it was not told to tolerate, so
    * the 405/501 this used to check for never reach a caller in the first place.
    */
-  async pagesUnsupported(r) {
-    if (r.status !== 404 || !await isEndpointMissing(r)) return false;
-    this.knowledgePagesSupported = false;
-    return true;
+  async pagesReq(method, sub, body, tolerate = [], timeoutMs) {
+    const send = (legacy) => this.req(method, this.bankUrl(pagesPath(sub, legacy)), body, tolerate, timeoutMs);
+    let r = await send(this.legacyPagesPaths);
+    if (r.status !== 404 || !await isEndpointMissing(r)) return r;
+    if (!this.legacyPagesPaths) {
+      r = await send(true);
+      if (r.status !== 404 || !await isEndpointMissing(r)) {
+        this.legacyPagesPaths = true;
+        return r;
+      }
+    }
+    this.pagesSupported = false;
+    return null;
   }
   /**
-   * The bank's knowledge-base tree (folders + pages, nested). The tree carries names, source
-   * queries and staleness but NOT synthesized content, so it is cheap enough to poll.
+   * The bank's page tree (folders + pages, nested). The tree carries names and source
+   * queries but NOT synthesized content or staleness (see `TREE`), so it is cheap enough to poll.
    */
-  async tree() {
-    if (this.knowledgePagesSupported === false) throw new KnowledgePagesUnavailableError();
-    const r = await this.req("GET", this.bankUrl("/knowledge-base/tree"));
-    if (await this.pagesUnsupported(r)) throw new KnowledgePagesUnavailableError();
+  async tree(timeoutMs) {
+    if (this.pagesSupported === false) throw new PagesUnavailableError();
+    const r = await this.pagesReq("GET", TREE, void 0, [], timeoutMs);
+    if (!r) throw new PagesUnavailableError();
     if (r.status === 404) return [];
-    this.knowledgePagesSupported = true;
+    this.pagesSupported = true;
     try {
       return (await r.json()).roots ?? [];
     } catch {
@@ -1196,15 +1307,15 @@ var HindsightClient = class {
     }
   }
   /**
-   * List knowledge pages (ids + names only — no synthesized content), flattened out of the tree
+   * List pages (ids + names only — no synthesized content), flattened out of the tree
    * and shaped as `{items:[…]}` for `parsePageList`. Folders are dropped: they carry no content
    * to read, and a caller enumerating pages wants leaves, not structure.
    *
-   * NOTE the ids are knowledge-base node ids (`kp-…`), NOT the backing mental-model ids. Every
-   * page read/update in this client goes through the same knowledge-base ids, so a page id from
-   * here, from `searchKnowledgePages`, or from a `[[page:<id>]]` link all resolve identically.
+   * NOTE the ids are page node ids (`kp-…`), NOT the backing mental-model ids. Every
+   * page read/update in this client goes through the same page ids, so a page id from
+   * here, from `searchPages`, or from a `[[page:<id>]]` link all resolve identically.
    */
-  async listPages() {
+  async listPages(opts = {}) {
     const items = [];
     const walk = (nodes, folder) => {
       for (const n of nodes) {
@@ -1220,38 +1331,49 @@ var HindsightClient = class {
         if (n.children?.length) walk(n.children, n.kind === "folder" ? n.name : folder);
       }
     };
-    walk(await this.tree());
+    walk(await this.tree(opts.timeoutMs));
     return { items };
   }
   /**
-   * Read one knowledge page's synthesized content by knowledge-base id, shaped by `shapePage` so
+   * Read one page's synthesized content by page id, shaped by `shapePage` so
    * the body arrives once. The endpoint omits the internal reflect trace that built
    * the page — that is 70-95% of the raw bytes and can blow past an MCP host's per-tool-result
    * token cap.
    */
-  async getPage(pageId) {
-    if (this.knowledgePagesSupported === false) throw new KnowledgePagesUnavailableError();
-    const r = await this.req(
+  async getPage(pageId, opts = {}) {
+    if (this.pagesSupported === false) throw new PagesUnavailableError();
+    const r = await this.pagesReq(
       "GET",
-      this.bankUrl(`/knowledge-base/pages/${encodeURIComponent(pageId)}`)
-    );
-    if (r.status === 404) throw new Error(`knowledge page not found: ${pageId}`);
-    return shapePage(await r.json());
-  }
-  /** Hybrid (BM25 + vector, RRF-fused) server-side search over the bank's knowledge pages.
-   *  Returns page-level hits with a relevance snippet — the real search behind
-   *  hindsight_search_knowledge_pages. */
-  async searchKnowledgePages(query, opts = {}) {
-    if (this.knowledgePagesSupported === false) throw new KnowledgePagesUnavailableError();
-    const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}`;
-    const r = await this.req(
-      "GET",
-      this.bankUrl(`/knowledge-base/search${q}`),
+      `/${encodeURIComponent(pageId)}`,
       void 0,
       [],
       opts.timeoutMs
     );
-    if (await this.pagesUnsupported(r)) throw new KnowledgePagesUnavailableError();
+    if (!r) throw new PagesUnavailableError();
+    if (r.status === 404) throw new Error(`page not found: ${pageId}`);
+    return shapePage(await r.json());
+  }
+  /** Read one mental model's stored content (`{name, content, …}`); no LLM call. */
+  async getMentalModel(id, opts = {}) {
+    const r = await this.req(
+      "GET",
+      // detail=content: the default "full" also carries the reflect trace that built it.
+      this.bankUrl(`/mental-models/${encodeURIComponent(id)}?detail=content`),
+      void 0,
+      [],
+      opts.timeoutMs
+    );
+    if (r.status === 404) throw new Error(`mental model not found: ${id}`);
+    return r.json();
+  }
+  /** Hybrid (BM25 + vector, RRF-fused) server-side search over the bank's pages.
+   *  Returns page-level hits with a relevance snippet — the real search behind
+   *  hindsight_search_pages. */
+  async searchPages(query, opts = {}) {
+    if (this.pagesSupported === false) throw new PagesUnavailableError();
+    const q = `?q=${encodeURIComponent(query)}&limit=${opts.limit ?? this.pageSearchLimit}`;
+    const r = await this.pagesReq("GET", `/search${q}`, void 0, [], opts.timeoutMs);
+    if (!r) throw new PagesUnavailableError();
     if (r.status === 404) return [];
     const j = await r.json();
     return (j.results ?? []).map((x) => ({
@@ -1263,9 +1385,9 @@ var HindsightClient = class {
     }));
   }
   /**
-   * Seed the fixed page taxonomy as knowledge-base pages at the tree root, idempotently.
+   * Seed the fixed page taxonomy as pages at the tree root, idempotently.
    *
-   * Matched by NAME, not id: `/knowledge-base/pages` mints its own `kp-…` id, so a stable
+   * Matched by NAME, not id: `POST /pages` mints its own `kp-…` id, so a stable
    * client-chosen id isn't available to match on (unlike the old mental-model path, which keyed
    * off a slug). Names are unique per folder server-side, which makes them a sound key.
    *
@@ -1274,14 +1396,14 @@ var HindsightClient = class {
    * which is how `pageScopeRule`'s repo name reaches banks seeded by an earlier version.
    */
   async seedPages(pageTrigger = buildPageTrigger(), pagesConfig = {}, customPages = {}) {
-    const pages = pagesFor(this.project, pagesConfig, customPages);
+    const pages = pagesFor(this.project, pagesConfig, customPages, this.pageScope);
     const existing = /* @__PURE__ */ new Map();
     let roots;
     try {
       roots = await this.tree();
     } catch (e) {
-      if (e instanceof KnowledgePagesUnavailableError) {
-        this.log(`[bank] knowledge pages unavailable on ${this.apiUrl}; continuing without pages`);
+      if (e instanceof PagesUnavailableError) {
+        this.log(`[bank] pages unavailable on ${this.apiUrl}; continuing without them`);
         return;
       }
       throw e;
@@ -1304,11 +1426,9 @@ var HindsightClient = class {
         trigger: pageTriggerFor(pageTrigger, this.bank, page.name)
       };
       if (!hit) {
-        const r = await this.req("POST", this.bankUrl("/knowledge-base/pages"), body, [409]);
-        if (await this.pagesUnsupported(r)) {
-          this.log(
-            `[bank] knowledge pages unavailable on ${this.apiUrl}; continuing without pages`
-          );
+        const r = await this.pagesReq("POST", "", body, [409]);
+        if (!r) {
+          this.log(`[bank] pages unavailable on ${this.apiUrl}; continuing without them`);
           return;
         }
         if (r.status === 404) {
@@ -1329,15 +1449,9 @@ var HindsightClient = class {
           );
         }
         if (triggerDrift) patch.trigger = pageTriggerPatch(body.trigger);
-        const r = await this.req(
-          "PATCH",
-          this.bankUrl(`/knowledge-base/nodes/${encodeURIComponent(hit.id)}`),
-          patch
-        );
-        if (await this.pagesUnsupported(r)) {
-          this.log(
-            `[bank] knowledge pages unavailable on ${this.apiUrl}; continuing without pages`
-          );
+        const r = await this.pagesReq("PATCH", `/nodes/${encodeURIComponent(hit.id)}`, patch);
+        if (!r) {
+          this.log(`[bank] pages unavailable on ${this.apiUrl}; continuing without them`);
           return;
         }
         if (r.status === 404) {
@@ -1349,7 +1463,7 @@ var HindsightClient = class {
     }
     const initiatives = await this.resyncInitiativeTriggers(roots, pageTrigger);
     this.log(
-      `[bank] knowledge pages seeded on ${this.bank} (scoped to ${this.project ?? "the shared bank"}): ${created} created, ${updated} re-synced, ${pages.length - created - updated - vanished} unchanged` + (vanished ? `, ${vanished} deleted under us` : "") + (initiatives ? `, ${initiatives} initiative pages re-synced` : "")
+      `[bank] pages seeded on ${this.bank} (scoped to ${this.project ?? "the shared bank"}): ${created} created, ${updated} re-synced, ${pages.length - created - updated - vanished} unchanged` + (vanished ? `, ${vanished} deleted under us` : "") + (initiatives ? `, ${initiatives} initiative pages re-synced` : "")
     );
   }
   /**
@@ -1361,34 +1475,33 @@ var HindsightClient = class {
    * consolidation under the auto-refresh that used to be the default (#3506).
    *
    * Their `name` and `source_query` are written once, from the initiative's own title, and
-   * re-stating either would rebuild a page whose question never changed. The one exception is
-   * the scope clause: a page captured while the clause named the BANK is scoped to a project no
-   * memory is about and comes out empty (#4490), so exactly that clause is swapped for the current
-   * one — the rest of the query, the user's wording included, is kept. The tree read above is
-   * reused rather than re-fetched.
+   * re-stating either would rebuild a page whose question never changed. Two exceptions. The scope
+   * clause: a page captured while the clause named the BANK is scoped to a project no memory is
+   * about and comes out empty (#4490), so exactly that clause is swapped for the current one — the
+   * rest of the query, the user's wording included, is kept. And the question this plugin wrote
+   * before #7007, which let a re-planned page list the dropped plan as current: it is replaced by
+   * the current one, which rebuilds each such page once, on purpose. Pages in subfolders of
+   * Initiatives are included (#6919). The tree read above is reused rather than re-fetched.
    */
   async resyncInitiativeTriggers(roots, pageTrigger) {
     const folder = roots.find(
       (n) => n.kind === "folder" && (n.name || "").toLowerCase() === "initiatives"
     );
     const bankScope = pageScopeRule(this.bank);
+    const scope = pageScopeRule(this.project, this.pageScope);
     let updated = 0;
-    for (const page of folder?.children ?? []) {
-      if (page.kind !== "page") continue;
+    for (const page of pagesUnder(folder?.children ?? [])) {
       const patch = {};
-      const query = page.description?.replace(bankScope, pageScopeRule(this.project));
+      const ours = [initiativeQuery(page.name ?? ""), legacyInitiativeQuery(page.name ?? "")];
+      const query = ours.some((q) => page.description?.startsWith(q)) ? ours[0] + scope : page.description?.replace(bankScope, scope);
       if (query !== page.description) patch.source_query = query;
       if (page.trigger != null) {
         const desired = pageTriggerFor(pageTrigger, this.bank, page.name);
         if (pageTriggerDrifted(page.trigger, desired)) patch.trigger = pageTriggerPatch(desired);
       }
       if (!patch.trigger && !patch.source_query) continue;
-      const r = await this.req(
-        "PATCH",
-        this.bankUrl(`/knowledge-base/nodes/${encodeURIComponent(page.id)}`),
-        patch
-      );
-      if (r.status === 404) continue;
+      const r = await this.pagesReq("PATCH", `/nodes/${encodeURIComponent(page.id)}`, patch);
+      if (!r || r.status === 404) continue;
       updated++;
     }
     return updated;
@@ -1400,8 +1513,13 @@ var HindsightClient = class {
   /**
    * Active-path capture: register a major feature as a per-initiative page + a marker memory.
    * New initiative → creates a page under the Initiatives folder.
-   * Update (relatesToPageId) → no new page; only a marker accruing to the existing page, so an
-   * enhancement or a mid-work plan change lands on the initiative it belongs to.
+   * Update (pageId, or a page under Initiatives with the same title) → no new page; only a marker
+   * accruing to the existing page, so an enhancement or a mid-work plan change lands on the
+   * initiative it belongs to.
+   *
+   * The title match is what stops a second page when the agent lost the id it got back (#6919):
+   * the server's unique name per folder stops catching it once the first page is moved into a
+   * subfolder, so the whole Initiatives subtree is searched, case-insensitively.
    *
    * The marker carries its page id in two places, neither of them a tag (#3641):
    * `metadata.relatedPageId` for provenance (visible on the document, and to a reflect loop that
@@ -1411,47 +1529,59 @@ var HindsightClient = class {
    * vocabulary that exists to be matched with exact set-ops.
    */
   async captureInitiative(args) {
-    let pageId = args.relatesToPageId;
+    let pageId = args.pageId;
+    let folder;
     if (!pageId) {
-      const folderId = await this.ensureFolder("Initiatives");
-      const r = await this.req("POST", this.bankUrl("/knowledge-base/pages"), {
+      folder = findRootFolder(await this.tree().catch(() => []), "Initiatives");
+      pageId = folder && findPageByName(folder.children ?? [], args.title);
+    }
+    const isUpdate = !!pageId;
+    if (!pageId) {
+      const folderId = folder?.id ?? await this.ensureFolder("Initiatives");
+      const r = await this.pagesReq("POST", "", {
         name: args.title,
-        source_query: `Summarize the "${args.title}" initiative: what is being built or changed and why, and its current state \u2014 drawn from the project's memory.` + pageScopeRule(this.project),
+        source_query: initiativeQuery(args.title) + pageScopeRule(this.project, this.pageScope),
         parent_id: folderId,
         tags: ["knowledge:feature-work"],
         max_tokens: PAGE_MAX_TOKENS,
         trigger: pageTriggerFor(args.pageTrigger ?? buildPageTrigger(), this.bank, args.title)
       });
       try {
-        const j = await r.json();
-        pageId = j.page_id ?? j.id;
+        const j = await r?.json();
+        pageId = j?.page_id ?? j?.id;
       } catch {
       }
       pageId ||= `initiative-${this.slugify(args.title)}`;
     }
-    const verb = args.relatesToPageId ? "Update to an existing initiative" : "New initiative";
-    const content = `${verb}: ${args.title}. ${args.summary}`;
-    const markerId = `initiative-marker-${this.slugify(pageId)}${args.relatesToPageId ? "-update" : ""}`;
+    const content = isUpdate ? `Update to an existing initiative: ${args.title}. This is newer than the opening plan and replaces it where they differ: ${args.summary}` : `New initiative: ${args.title}. Its opening plan, as first approved (a later update replaces it where they differ): ${args.summary}`;
+    const markerId = `initiative-marker-${this.slugify(pageId)}${isUpdate ? "-update" : ""}`;
     const tags = [.../* @__PURE__ */ new Set([...args.stamp?.tags ?? [], "knowledge:feature-work"])];
     const context = `initiative marker for [[page:${pageId}]]`;
     await this.retain(content, context, markerId, tags, "document", {
       metadata: { ...args.stamp?.metadata ?? {}, relatedPageId: pageId }
     });
-    return { page_id: pageId };
+    if (!isUpdate) return { page_id: pageId, action: "created" };
+    return {
+      page_id: pageId,
+      action: "updated",
+      // Said only when the agent did not name the page, so it learns the id it lost (#6919).
+      ...args.pageId ? {} : {
+        note: `An initiative page titled "${args.title}" already existed, so this was recorded as an update to it. Pass page_id="${pageId}" on later captures of this initiative.`
+      }
+    };
   }
   /** Find a root folder by name (case-insensitive) or create it; returns its id. Fail-open to undefined. */
   async ensureFolder(name) {
     try {
-      const tree = await (await this.req("GET", this.bankUrl("/knowledge-base/tree"))).json();
-      const hit = (tree.roots || []).find(
-        (n) => n.kind === "folder" && (n.name || "").toLowerCase() === name.toLowerCase()
-      );
+      const r = await this.pagesReq("GET", TREE);
+      const tree = await r?.json();
+      const hit = findRootFolder(tree?.roots ?? [], name);
       if (hit?.id) return hit.id;
     } catch {
     }
     try {
-      const r = await this.req("POST", this.bankUrl("/knowledge-base/folders"), { name });
-      return (await r.json()).id;
+      const r = await this.pagesReq("POST", "/folders", { name });
+      return (await r?.json())?.id;
     } catch {
       return void 0;
     }
@@ -1554,6 +1684,37 @@ import { dirname as dirname4, join as join6 } from "path";
 import { fileURLToPath } from "url";
 var DEFAULT_SEED_LIMIT = 300;
 
+// src/core/session-context.ts
+function parseSessionContext(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const item of value) {
+    if (typeof item !== "string" || !item.trim()) continue;
+    const i = item.indexOf(":");
+    const kind = i < 0 ? "mental_model" : item.slice(0, i).trim();
+    const ref = (i < 0 ? item : item.slice(i + 1)).trim();
+    if (kind !== "mental_model" && kind !== "page" || !ref) {
+      log.warn("config", "ignoring sessionContext entry: expected mental_model:<id> or page:<id>", {
+        entry: item
+      });
+      continue;
+    }
+    out.push({ kind, ref });
+  }
+  return out;
+}
+
+// src/core/transcript-util.ts
+var keptToolInputs = /* @__PURE__ */ new Map();
+function setKeptToolInputs(rules) {
+  keptToolInputs = new Map(
+    Object.entries(rules).map(([tool, rule]) => [
+      tool,
+      typeof rule === "string" ? { field: rule } : { field: rule.field, match: rule.match ? new RegExp(rule.match) : void 0 }
+    ])
+  );
+}
+
 // src/core/config.ts
 var CONFIG_PATH = process.env.HINDSIGHT_CONFIG || join7(homedir3(), ".hindsight", "coding-agent.json");
 var DEFAULT_DAEMON_PORT = 9077;
@@ -1631,9 +1792,9 @@ function resolveCustomPages(raw) {
   }
   return out;
 }
-var DEFAULT_REFLECT_TIMEOUT_MS = 2e4;
+var DEFAULT_REFLECT_TIMEOUT_MS = 15e3;
 var DEFAULT_REFLECT_TOOL_TIMEOUT_MS = 33e4;
-var DEFAULT_INJECT_TIMEOUT_MS = 7e3;
+var DEFAULT_INJECT_TIMEOUT_MS = 5e3;
 var REFLECT_BUDGETS = ["low", "mid", "high"];
 function resolveReflectBudget(raw) {
   const value = raw.reflectBudget;
@@ -1650,6 +1811,12 @@ var OBSERVATION_SCOPE_MODES = [
   "all_combinations",
   "per_source"
 ];
+function resolveApiHeaders(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(
+    Object.entries(raw).filter((e) => typeof e[1] === "string")
+  );
+}
 function resolveObservationScopes(raw) {
   const value = raw;
   if (typeof value === "string")
@@ -1685,6 +1852,7 @@ function resolveAutoInject(raw) {
   if (AUTO_INJECT_MODES.includes(raw.autoInject)) return raw.autoInject;
   return raw.autoReflect === false ? "none" : "reflect";
 }
+var CLOUD_URL = "https://api.hindsight.vectorize.io";
 function resolveConfig(raw = {}) {
   const serverMode = ["cloud", "self-hosted", "daemon"].includes(raw.serverMode) ? raw.serverMode : "cloud";
   const apiPort = raw.apiPort || DEFAULT_DAEMON_PORT;
@@ -1694,8 +1862,9 @@ function resolveConfig(raw = {}) {
     // Daemon mode resolves the URL HERE rather than at each call site: every entry point already
     // builds its client from cfg.apiUrl, so collapsing the mode into that one field means the
     // daemon needs no plumbing through eight separate constructors.
-    apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : raw.apiUrl ?? "https://api.hindsight.vectorize.io",
+    apiUrl: serverMode === "daemon" ? `http://127.0.0.1:${apiPort}` : raw.apiUrl ?? CLOUD_URL,
     apiToken: raw.apiToken || void 0,
+    apiHeaders: resolveApiHeaders(raw.apiHeaders),
     apiPort,
     daemonIdleTimeout: raw.daemonIdleTimeout,
     daemonProfile: raw.daemonProfile || DEFAULT_DAEMON_PROFILE,
@@ -1723,17 +1892,26 @@ function resolveConfig(raw = {}) {
     // set to bound the automatic hook, not to cut off a call the agent is waiting on.
     reflectToolTimeoutMs: raw.reflectToolTimeoutMs || Math.max(raw.reflectTimeoutMs || 0, DEFAULT_REFLECT_TOOL_TIMEOUT_MS),
     injectTimeoutMs: raw.injectTimeoutMs || DEFAULT_INJECT_TIMEOUT_MS,
+    injectQueryMaxChars: raw.injectQueryMaxChars && raw.injectQueryMaxChars >= 1 ? Math.floor(raw.injectQueryMaxChars) : void 0,
     reflectBudget: resolveReflectBudget(raw),
     autoInject: resolveAutoInject(raw),
+    autoInjectEveryTurns: Math.max(0, Math.floor(raw.autoInjectEveryTurns || 0)),
+    writeTools: raw.writeTools !== false,
     pageSearchLimit: raw.pageSearchLimit || DEFAULT_PAGE_SEARCH_LIMIT,
     // Same shape as retainMetadata: an object, or nothing. An array would spread into numeric
     // keys and reach the API as garbage, so it is rejected like any other non-object.
     recallOptions: raw.recallOptions && typeof raw.recallOptions === "object" && !Array.isArray(raw.recallOptions) ? { ...raw.recallOptions } : {},
+    keepToolInputs: keptToolRules(raw.keepToolInputs),
     toolGuideExtra: typeof raw.toolGuideExtra === "string" && raw.toolGuideExtra.trim() ? raw.toolGuideExtra : void 0,
+    sessionContext: parseSessionContext(raw.sessionContext),
+    toolGuideMoments: typeof raw.toolGuideMoments === "string" && raw.toolGuideMoments.trim() ? raw.toolGuideMoments : void 0,
+    // "" is a value here, not a miss: it turns the sentence off.
+    pageScope: typeof raw.pageScope === "string" ? raw.pageScope : void 0,
     // Every turn, not every tenth. The guide is what tells the agent WHEN to reach for memory, and
     // at a cadence of 10 a normal session is told once, on turn 1, and never again. Measured over
     // 40 real Claude Code turns, moving this from 10 to 1 took searches from 15% of turns to 32.5%
-    // with no wording change at all. The cost is the guide's ~2KB re-sent per turn, which caches.
+    // with no wording change at all. Only turn 1 carries the full guide; later turns get a one-line
+    // reminder (#6597), so the cadence costs almost nothing.
     pageRefreshEveryTurns: raw.pageRefreshEveryTurns || 1,
     pageTriggerType: pageTrigger.type,
     pageTriggerCron: pageTrigger.cron,
@@ -1746,9 +1924,12 @@ function resolveConfig(raw = {}) {
     surveyBudgetUsd: raw.surveyBudgetUsd || 2,
     surveyRefreshCommits: raw.surveyRefreshCommits ?? 20,
     gitIngest: ["message", "full", "none"].includes(raw.gitIngest) ? raw.gitIngest : "message",
+    skipOriginators: Array.isArray(raw.skipOriginators) ? raw.skipOriginators.filter((t) => typeof t === "string").map((t) => t.trim()).filter(Boolean) : [],
     // Hostile input is a config typo, not an attack: keep only string entries so a stray number or
     // nested object cannot reach the API as a tag and fail the whole retain.
     retainTags: Array.isArray(raw.retainTags) ? raw.retainTags.filter((t) => typeof t === "string" && t.trim() !== "") : [],
+    recallTags: Array.isArray(raw.recallTags) ? raw.recallTags.filter((t) => typeof t === "string" && t.trim() !== "") : [],
+    recallTagsMatch: TAGS_MATCH_MODES.includes(raw.recallTagsMatch) ? raw.recallTagsMatch : "any",
     // Undefined, not "", when unset or blank: the retain call distinguishes "not configured" (use
     // the built-in default) from a configured value, and an empty context would strip the default.
     retainContext: typeof raw.retainContext === "string" && raw.retainContext.trim() !== "" ? raw.retainContext : void 0,
@@ -1811,10 +1992,16 @@ var ENV_KEYS = {
   reflectTimeoutMs: "HINDSIGHT_REFLECT_TIMEOUT_MS",
   reflectToolTimeoutMs: "HINDSIGHT_REFLECT_TOOL_TIMEOUT_MS",
   injectTimeoutMs: "HINDSIGHT_INJECT_TIMEOUT_MS",
+  injectQueryMaxChars: "HINDSIGHT_INJECT_QUERY_MAX_CHARS",
   reflectBudget: "HINDSIGHT_REFLECT_BUDGET",
   autoInject: "HINDSIGHT_AUTO_INJECT",
+  autoInjectEveryTurns: "HINDSIGHT_AUTO_INJECT_EVERY_TURNS",
+  writeTools: "HINDSIGHT_WRITE_TOOLS",
   pageSearchLimit: "HINDSIGHT_PAGE_SEARCH_LIMIT",
   toolGuideExtra: "HINDSIGHT_TOOL_GUIDE_EXTRA",
+  sessionContext: "HINDSIGHT_SESSION_CONTEXT",
+  toolGuideMoments: "HINDSIGHT_TOOL_GUIDE_MOMENTS",
+  pageScope: "HINDSIGHT_PAGE_SCOPE",
   autoReflect: "HINDSIGHT_AUTO_REFLECT",
   pageRefreshEveryTurns: "HINDSIGHT_PAGE_REFRESH_EVERY_TURNS",
   pageTriggerType: "HINDSIGHT_PAGE_TRIGGER_TYPE",
@@ -1834,6 +2021,8 @@ var ENV_KEYS = {
   // Comma-separated, e.g. HINDSIGHT_RETAIN_TAGS="project:{gitProject},env:work". A LIST rather than
   // a map, so it flattens cleanly; its sibling retainMetadata stays file-only for the reason above.
   retainTags: "HINDSIGHT_RETAIN_TAGS",
+  recallTags: "HINDSIGHT_RECALL_TAGS",
+  recallTagsMatch: "HINDSIGHT_RECALL_TAGS_MATCH",
   manageBankConfig: "HINDSIGHT_MANAGE_BANK_CONFIG",
   retainExtractionMode: "HINDSIGHT_RETAIN_EXTRACTION_MODE"
 };
@@ -1847,9 +2036,15 @@ var ENV_BOOLEANS = /* @__PURE__ */ new Set([
   "autoSeed",
   "codebaseSurvey",
   "autoUpdate",
-  "manageBankConfig"
+  "manageBankConfig",
+  "writeTools"
 ]);
-var ENV_LISTS = /* @__PURE__ */ new Set(["retainTags", "optInPaths"]);
+var ENV_LISTS = /* @__PURE__ */ new Set([
+  "retainTags",
+  "recallTags",
+  "optInPaths",
+  "sessionContext"
+]);
 var ENV_NUMBERS = /* @__PURE__ */ new Set([
   "apiPort",
   "daemonIdleTimeout",
@@ -1857,8 +2052,10 @@ var ENV_NUMBERS = /* @__PURE__ */ new Set([
   "reflectTimeoutMs",
   "reflectToolTimeoutMs",
   "injectTimeoutMs",
+  "injectQueryMaxChars",
   "pageSearchLimit",
   "pageRefreshEveryTurns",
+  "autoInjectEveryTurns",
   "seedLimit",
   "surveyBudgetUsd",
   "surveyRefreshCommits"
@@ -1888,7 +2085,37 @@ function loadConfig(opts = {}) {
   const withEnv = applyLayer({}, readEnvConfig(), o.harness);
   const raw = applyLayer(withEnv, readRaw(o.path ?? CONFIG_PATH), o.harness);
   if (!raw.harness && o.harness) raw.harness = o.harness;
-  return resolveConfig(raw);
+  const cfg2 = resolveConfig(raw);
+  setKeptToolInputs(cfg2.keepToolInputs);
+  return cfg2;
+}
+function keptToolRules(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out = {};
+  for (const [tool, rule] of Object.entries(value)) {
+    if (typeof rule === "string" && rule) {
+      out[tool] = rule;
+      continue;
+    }
+    const r = rule;
+    const field = r && typeof r === "object" && typeof r.field === "string" ? r.field : "";
+    const match = r && typeof r === "object" && typeof r.match === "string" ? r.match : void 0;
+    try {
+      if (match !== void 0) new RegExp(match);
+    } catch {
+      log.warn(
+        "config",
+        `keepToolInputs.${tool}: invalid regex ${JSON.stringify(match)}, rule ignored`
+      );
+      continue;
+    }
+    if (!field) {
+      log.warn("config", `keepToolInputs.${tool}: needs a field name, rule ignored`);
+      continue;
+    }
+    out[tool] = match === void 0 ? field : { field, match };
+  }
+  return out;
 }
 var BANK_OVERRIDE_EXCLUDED = [
   "bankId",
@@ -1900,9 +2127,23 @@ var BANK_OVERRIDE_EXCLUDED = [
   // only ever arrive too late to matter — strip them rather than let them read as effective.
   "optInOnly",
   "optInPaths",
-  "harness"
+  "harness",
+  // Applied once per process, before any bank is resolved (core/transcript-util.ts): a per-bank
+  // rule could never take effect, so strip it rather than let it read as effective.
+  "keepToolInputs"
 ];
 function applyBankConfig(cfg2, resolvedId, directory) {
+  const out = applyOverrides(cfg2, resolvedId, directory);
+  if (!out.cfg.disabled && !out.cfg.apiToken && out.cfg.apiUrl.replace(/\/+$/, "") === CLOUD_URL) {
+    log.warn(
+      "config",
+      "Hindsight Cloud needs an API key and none is set \u2014 memory is off. Set apiToken in ~/.hindsight/coding-agent.json (or HINDSIGHT_API_TOKEN), or point apiUrl at your own server."
+    );
+    return { cfg: { ...out.cfg, disabled: true }, bankId: out.bankId };
+  }
+  return out;
+}
+function applyOverrides(cfg2, resolvedId, directory) {
   if (directory !== void 0 && !isOptedIn(cfg2, directory))
     return { cfg: { ...cfg2, disabled: true }, bankId: resolvedId };
   const byPath = directory === void 0 ? void 0 : pathSection(cfg2, cfg2.paths, directory);
@@ -1947,24 +2188,31 @@ function resolvePartial(cfg2, patch) {
 
 // src/core/git.ts
 import { execFileSync } from "child_process";
-import { resolve as resolve2 } from "path";
+import { resolve as resolve3 } from "path";
 var US = "";
 var RS = "";
 var GITLOG_HEAD = "gitlog-head:";
 var GITLOG_FORMAT = `--format=%h${US}%ad${US}%an${US}%s${US}%b${RS}`;
 var GITLOG_DIVIDER = "\n\n---\n\n";
-function git(repo, ...args) {
+function runGit(repo, args, env) {
   return execFileSync("git", ["-C", repo, "-c", "log.showSignature=false", ...args], {
     encoding: "utf8",
     maxBuffer: 1 << 28,
     windowsHide: true,
+    env,
     // execFileSync otherwise forwards failed git stderr into the host's TUI,
     // even when callers catch the error. Keep diagnostics on the error instead.
     stdio: ["ignore", "pipe", "pipe"]
   });
 }
+function git(repo, ...args) {
+  return runGit(repo, args);
+}
+function gitLocal(repo, ...args) {
+  return runGit(repo, args, { ...process.env, GIT_NO_LAZY_FETCH: "1" });
+}
 function repoNameOf(repo) {
-  return projectNameOf(resolve2(repo));
+  return projectNameOf(resolve3(repo));
 }
 function gitHeadSha(dir) {
   try {
@@ -1973,10 +2221,17 @@ function gitHeadSha(dir) {
     return null;
   }
 }
+function gitBranch(dir) {
+  try {
+    return git(dir, "symbolic-ref", "--short", "-q", "HEAD").trim() || null;
+  } catch {
+    return gitHeadSha(dir) ? "detached" : null;
+  }
+}
 function commitsSince(dir, sinceSha) {
   if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sinceSha)) return null;
   try {
-    const n = Number.parseInt(git(dir, "rev-list", "--count", `${sinceSha}..HEAD`).trim(), 10);
+    const n = Number.parseInt(gitLocal(dir, "rev-list", "--count", `${sinceSha}..HEAD`).trim(), 10);
     return Number.isFinite(n) ? n : null;
   } catch {
     return null;
@@ -2058,7 +2313,7 @@ ${msg}`;
 function gitLogRecordsSince(repo, baseSha, head) {
   if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(baseSha)) return null;
   try {
-    git(repo, "merge-base", "--is-ancestor", baseSha, head);
+    gitLocal(repo, "merge-base", "--is-ancestor", baseSha, head);
   } catch {
     return null;
   }
@@ -2127,6 +2382,12 @@ async function ingestGitLog(client, repo, opts = { limit: 300 }) {
   const repoName = repoNameOf(repo);
   const n = text.split(GITLOG_DIVIDER).length;
   log3(`[gitlog] ingesting last ${n} commit messages for ${repoName} as ONE document \u2026`);
+  const total = Number(git(repo, "rev-list", "--count", "--no-merges", "HEAD").trim());
+  if (total > n) {
+    log3(
+      `[gitlog] dropping the ${total - n} oldest commit(s): the document holds at most seedLimit (${opts.limit})`
+    );
+  }
   try {
     await retainGitLog(client, repo, text, opts, head);
     log3(`[gitlog] done: ${n} commit messages ingested as 1 document under strategy 'gitlog'`);
@@ -2190,10 +2451,66 @@ async function syncGitLog(client, repo, opts) {
 // src/core/survey.ts
 import { execFileSync as execFileSync2, spawn as realSpawn3 } from "child_process";
 import { createHash as createHash4 } from "crypto";
-import { existsSync as existsSync2 } from "fs";
+import { existsSync as existsSync2, readFileSync as readFileSync4, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4, tmpdir } from "os";
 import { dirname as dirname5, join as join9 } from "path";
 import { fileURLToPath as fileURLToPath2 } from "url";
+
+// node_modules/smol-toml/dist/stringify.js
+var HAS_WELLFORMED = !!"".isWellFormed;
+
+// src/core/retain-stamp.ts
+import { basename as basename2 } from "path";
+var RESERVED_TAG_PREFIX = /^(source|harness):/;
+function branchLookup(ctx) {
+  let branch;
+  return () => branch === void 0 ? branch = ctx.directory && gitBranch(ctx.directory) || ctx.sessionRoot && gitBranch(ctx.sessionRoot) || null : branch;
+}
+function resolversFor(ctx, branchOf) {
+  return {
+    // Worktree-aware like the bank id, so every linked worktree of a repo stamps the SAME name —
+    // otherwise a shared bank ends up with `project:app` and `project:app-wt2` for one repository.
+    gitProject: () => projectNameOf(ctx.directory, ctx.sessionRoot),
+    project: () => ctx.directory ? basename2(ctx.directory) : "unknown",
+    harness: () => ctx.harness,
+    bankId: () => ctx.bankId,
+    sessionId: () => ctx.sessionId ?? "unknown",
+    timestamp: () => (/* @__PURE__ */ new Date()).toISOString(),
+    channel: () => process.env.HINDSIGHT_CHANNEL_ID || "default",
+    user: () => process.env.HINDSIGHT_USER_ID || "anonymous",
+    branch: () => branchOf() ?? "unknown"
+  };
+}
+function buildRetainStamp(cfg2, ctx) {
+  const branchOf = branchLookup(ctx);
+  const base = resolversFor(ctx, branchOf);
+  const cache = /* @__PURE__ */ new Map();
+  const resolvers = Object.fromEntries(
+    Object.entries(base).map(([name, resolve4]) => [
+      name,
+      () => {
+        const hit = cache.get(name);
+        if (hit !== void 0) return hit;
+        const value = resolve4();
+        cache.set(name, value);
+        return value;
+      }
+    ])
+  );
+  const tags = (cfg2.retainTags ?? []).map((t) => applyTemplate(t, resolvers, "retainTags").trim()).filter(Boolean).filter((t) => {
+    if (!RESERVED_TAG_PREFIX.test(t)) return true;
+    log.warn("retain-stamp", "ignoring reserved retainTags entry", { tag: t });
+    return false;
+  });
+  const metadata = {};
+  const current2 = ctx.stampBranch === false ? null : branchOf();
+  if (current2) metadata.branch = current2;
+  for (const [key, value] of Object.entries(cfg2.retainMetadata ?? {})) {
+    metadata[key] = applyTemplate(value, resolvers, "retainMetadata");
+  }
+  const context = cfg2.retainContext?.trim() ? applyTemplate(cfg2.retainContext, resolvers, "retainContext").trim() || void 0 : void 0;
+  return { tags, metadata, context };
+}
 
 // src/core/survey-lease.ts
 import { spawn as realSpawn2 } from "child_process";
@@ -2205,7 +2522,7 @@ import {
   renameSync as renameSync2,
   rmdirSync,
   rmSync,
-  statSync as statSync2,
+  statSync as statSync3,
   unlinkSync,
   utimesSync,
   writeFileSync
@@ -2251,7 +2568,7 @@ function reclaimIfStale(directory, staleMs) {
     return true;
   }
   if (owners.length !== 1) return false;
-  const age = Date.now() - statSync2(join8(directory, owners[0])).mtimeMs;
+  const age = Date.now() - statSync3(join8(directory, owners[0])).mtimeMs;
   if (Math.abs(age) <= staleMs) return false;
   releaseLease({ directory, owner: owners[0] });
   return true;
@@ -2289,12 +2606,12 @@ import { execFileSync as execFileSync3 } from "child_process";
 var DEEPEN_DIFF_TARGET = 300;
 
 // src/harness/registry.ts
-import { readFileSync as readFileSync4 } from "fs";
+import { readFileSync as readFileSync5 } from "fs";
 var jsonChatReader = (harness) => ({
   describe: `${harness} sessions via a normalized JSON export (--conversations file: [{ id, turns:[{role,text,timestamp?}] }])`,
   async read(opts) {
     if (!opts.conversations) return [];
-    return JSON.parse(readFileSync4(opts.conversations, "utf8"));
+    return JSON.parse(readFileSync5(opts.conversations, "utf8"));
   }
 });
 var noRuntimeAdapter = (name, hint) => ({
@@ -2317,8 +2634,8 @@ var HARNESS_NAMES = [
   // DeepSeek Harness loads dist/dsh.js as a native Cordis plugin (src/dsh.ts). Its Claude Code /
   // Codex hook bridges are optional packages, so there is no hook binary to install either.
   "dsh",
-  // pi loads dist/pi.js as an extension (src/pi.ts), and Prime Agent — a fork of pi — loads
-  // dist/prime-agent.js the same way (src/prime-agent.ts). Neither has a hook binary.
+  // pi loads dist/pi.js as an extension (src/pi.ts). Prime Agent 0.10 has neither extensions nor
+  // hooks: its runtime (src/prime-agent.ts) runs inside the MCP server. Neither has a hook binary.
   "pi",
   "prime-agent",
   "claude-code",
@@ -2393,55 +2710,6 @@ async function getHarness(name) {
   );
 }
 
-// src/core/retain-stamp.ts
-import { basename as basename2 } from "path";
-var RESERVED_TAG_PREFIX = /^(source|harness):/;
-function resolversFor(ctx) {
-  return {
-    // Worktree-aware like the bank id, so every linked worktree of a repo stamps the SAME name —
-    // otherwise a shared bank ends up with `project:app` and `project:app-wt2` for one repository.
-    gitProject: () => projectNameOf(ctx.directory, ctx.sessionRoot),
-    project: () => ctx.directory ? basename2(ctx.directory) : "unknown",
-    harness: () => ctx.harness,
-    bankId: () => ctx.bankId,
-    sessionId: () => ctx.sessionId ?? "unknown",
-    timestamp: () => (/* @__PURE__ */ new Date()).toISOString(),
-    channel: () => process.env.HINDSIGHT_CHANNEL_ID || "default",
-    user: () => process.env.HINDSIGHT_USER_ID || "anonymous"
-  };
-}
-function buildRetainStamp(cfg2, ctx) {
-  const hasTags = Boolean(cfg2.retainTags?.length);
-  const hasMetadata = Boolean(cfg2.retainMetadata && Object.keys(cfg2.retainMetadata).length);
-  const hasContext = Boolean(cfg2.retainContext?.trim());
-  if (!hasTags && !hasMetadata && !hasContext) return { tags: [], metadata: {} };
-  const base = resolversFor(ctx);
-  const cache = /* @__PURE__ */ new Map();
-  const resolvers = Object.fromEntries(
-    Object.entries(base).map(([name, resolve3]) => [
-      name,
-      () => {
-        const hit = cache.get(name);
-        if (hit !== void 0) return hit;
-        const value = resolve3();
-        cache.set(name, value);
-        return value;
-      }
-    ])
-  );
-  const tags = (cfg2.retainTags ?? []).map((t) => applyTemplate(t, resolvers, "retainTags").trim()).filter(Boolean).filter((t) => {
-    if (!RESERVED_TAG_PREFIX.test(t)) return true;
-    log.warn("retain-stamp", "ignoring reserved retainTags entry", { tag: t });
-    return false;
-  });
-  const metadata = {};
-  for (const [key, value] of Object.entries(cfg2.retainMetadata ?? {})) {
-    metadata[key] = applyTemplate(value, resolvers, "retainMetadata");
-  }
-  const context = hasContext ? applyTemplate(cfg2.retainContext, resolvers, "retainContext").trim() || void 0 : void 0;
-  return { tags, metadata, context };
-}
-
 // src/deepen.ts
 var DIFF_BATCH = 50;
 function arg(name, def) {
@@ -2450,7 +2718,11 @@ function arg(name, def) {
   return process.argv.includes(`--${name}`) ? "true" : def;
 }
 var REPO = arg("repo");
-var cfg0 = loadConfig({ harness: arg("harness") ?? void 0, path: arg("config") });
+var cfg0 = {
+  ...loadConfig({ harness: arg("harness") ?? void 0, path: arg("config") }),
+  ...arg("api-url") ? { apiUrl: arg("api-url") } : {},
+  ...arg("api-token") ? { apiToken: arg("api-token") } : {}
+};
 var BANK = arg("bank") ?? (REPO ? deriveBankIdOrSkip(cfg0, REPO, arg("harness") ?? cfg0.harness) : cfg0.bankId) ?? void 0;
 var resolved0 = BANK ? applyBankConfig(cfg0, BANK, REPO ?? void 0) : { cfg: cfg0, bankId: BANK };
 var cfg = resolved0.cfg;
@@ -2497,6 +2769,7 @@ async function main() {
     const client = new HindsightClient({
       apiUrl: API_URL,
       apiToken: API_TOKEN,
+      headers: cfg.apiHeaders,
       bank: FINAL_BANK,
       // Names the repository in every seeded page's query, so page synthesis can tell this
       // project's decisions from those of a dependency it merely discusses (#3476).
@@ -2507,6 +2780,7 @@ async function main() {
       // `banks.<id>.bank` rename below it can point many repos at one destination, so a renamed
       // bank is not this repo's either. Undefined gives the shared-bank scope (#4490).
       project: PAGE_PROJECT,
+      pageScope: cfg.pageScope,
       maxParallelRetains: cfg.maxParallelRetains,
       observationScopes: cfg.observationScopes,
       // Nobody waits on a background seed, and a 429 it gives up on is history missing from the
@@ -2519,7 +2793,9 @@ async function main() {
       directory: REPO,
       harness: HARNESS,
       bankId: FINAL_BANK,
-      sessionId
+      sessionId,
+      // Imported history: today's checkout is not where those sessions ran.
+      stampBranch: false
     });
     await client.configureBank({
       pageTrigger: buildPageTrigger(cfg),
@@ -2529,8 +2805,8 @@ async function main() {
       extractionMode: cfg.retainExtractionMode,
       defaults: cfg.defaultBankConfig
     });
-    if (client.knowledgePagesSupported === false) {
-      diag(harness.name, "knowledge_pages_unavailable", {
+    if (client.pagesSupported === false) {
+      diag(harness.name, "pages_unavailable", {
         bank: FINAL_BANK,
         apiUrl: client.apiUrl
       });
@@ -2653,3 +2929,42 @@ main().catch((e) => {
   if (lease) releaseLease(lease);
   process.exit(1);
 });
+/*! Bundled license information:
+
+smol-toml/dist/error.js:
+smol-toml/dist/primitive.js:
+smol-toml/dist/date.js:
+smol-toml/dist/extract.js:
+smol-toml/dist/util.js:
+smol-toml/dist/struct.js:
+smol-toml/dist/parse.js:
+smol-toml/dist/stringify.js:
+smol-toml/dist/index.js:
+  (*!
+   * Copyright (c) Squirrel Chat et al., All rights reserved.
+   * SPDX-License-Identifier: BSD-3-Clause
+   *
+   * Redistribution and use in source and binary forms, with or without
+   * modification, are permitted provided that the following conditions are met:
+   *
+   * 1. Redistributions of source code must retain the above copyright notice, this
+   *    list of conditions and the following disclaimer.
+   * 2. Redistributions in binary form must reproduce the above copyright notice,
+   *    this list of conditions and the following disclaimer in the
+   *    documentation and/or other materials provided with the distribution.
+   * 3. Neither the name of the copyright holder nor the names of its contributors
+   *    may be used to endorse or promote products derived from this software without
+   *    specific prior written permission.
+   *
+   * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+   * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+   * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+   * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+   * FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+   * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+   * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+   * CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+   * OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+   * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+   *)
+*/

@@ -119,7 +119,7 @@ bun run packages/session/scripts/generate-openui-prompt.ts
 
 有的 patch 不由 `patchedDependencies` 管理，而是直接覆盖 bun store 里的包产物（机器本地，`bun install` 会还原）。这类 patch 同样必须在升级该包时检查：新版已含等价能力则撤 patch（删代码 flag + 正常升级），未含则按 reference 里的命令重做覆盖。
 
-**当前清单**：`@ant-design/x-markdown` 的 `streaming.incremental` 块级 memo（等上游发版，撤除条件与重做命令见 [references/x-markdown-patch.md](references/x-markdown-patch.md)）。升级该包时必查。
+**当前无机器本地覆盖型 patch。** `@ant-design/x-markdown` 自 2.10.0 已撤仓库级补丁，但仍须核对块级 memo、对象配置与 Marked 兼容性，见 [流式渲染升级检查](references/x-markdown-patch.md)。
 
 ### 第八步：anthropic/claude 包 changelog 检查、回归与机会挖掘
 
@@ -220,8 +220,8 @@ changelog 里涉及下表方向的变化必须重点评估（代码定位 → �
 
 **权威流程载体是随代码走的 [packages/cli/plugins/memory-hindsight/VENDOR-NOTES.md](../../../packages/cli/plugins/memory-hindsight/VENDOR-NOTES.md)（重新 vendor 命令、裁剪清单、版本号），本步以它为准；下述要点是执行时不可漏的检查项：**
 
-1. `npm view @vectorize-io/hindsight-coding-agents version` 对比 VENDOR-NOTES.md 记录的 vendored 版本（当前 0.8.0）
-2. 无新版 → 跳过。有新版 → 按 VENDOR-NOTES「重新 vendor」命令拉包，**只拷裁剪清单内的 7 个 dist 文件 + `skill/SKILL.md`**（其余 ~50 个 harness 入口是其他工具的，不拷）
+1. `npm view @vectorize-io/hindsight-coding-agents version` 对比 VENDOR-NOTES.md 记录的 vendored 版本
+2. 无新版 → 跳过。有新版 → 按 VENDOR-NOTES「重新 vendor」提取裁剪清单内的 7 个 dist 文件；对照上游的日常和配置技能，适配 Mobi 托管入口与隔离语义，不复制上游独立安装指引。
 3. **对照上游 `plugin.json` 的 `hooks` / `mcpServers` 段 diff 本地三件套**（`.claude-plugin/plugin.json` / `hooks/hooks.json` / `.mcp.json`）——它们是上游 dcode 形态清单的 CC 格式改写（`${PLUGIN_ROOT}`→`${CLAUDE_PLUGIN_ROOT}`、入口指向 `claude-*`）。上游若**新增 hook 事件、改 hook 入口、改 mcpServers 配置**，本地改写必须同步，否则新能力静默丢失
 4. 更新 VENDOR-NOTES.md 版本号 + 日期；dist 文件有增减时同步 node-core `bundledPlugins.ts` 资产清单
 5. **验证**（上游 hook 协议版本间有变动史，typecheck 拦不住）：

@@ -28,6 +28,7 @@ import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import type { SkillFrontmatterMeta, SkillInfo, SkillUpdateCheckStatus } from '@mobi/shared'
 import { isSkillShadowed } from '@mobi/shared'
+import type { Translate } from '@/core/config/i18n/translate'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
 import { HEIGHT_PENDING_ATTR } from '@/ui/base/layout/AutoHeightHost'
 import { sheetClass } from '@/ui/base/layout/sheetSurface'
@@ -137,7 +138,7 @@ const Actions = styled.div<{ $token: Token }>`
 `
 
 /** 元数据行构建：undefined 字段整行不出现（「有才显示」收拢在此一处） */
-function metaRows(meta: SkillFrontmatterMeta, t: (k: string, opts?: Record<string, unknown>) => string): { key: string; value: string }[] {
+function metaRows(meta: SkillFrontmatterMeta, t: Translate): { key: string; value: string }[] {
     const rows: { key: string; value: string }[] = []
     if (meta.whenToUse) rows.push({ key: t('settings.skills.detail.whenToUse'), value: meta.whenToUse })
     if (meta.userInvocable === false) rows.push({ key: t('settings.skills.detail.invocation'), value: t('settings.skills.detail.invocationClaudeOnly') })

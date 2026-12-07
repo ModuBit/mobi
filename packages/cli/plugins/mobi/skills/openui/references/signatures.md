@@ -82,7 +82,7 @@ LineChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "
 AreaChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number) — Filled area under lines; use for cumulative totals or volume trends over time
 RadarChart(labels: string[], series: Series[]) — Spider/web chart; use for comparing multiple variables across one or more entities
 HorizontalBarChart(labels: string[], series: Series[], variant?: "grouped" | "stacked", xLabel?: string, yLabel?: string) — Horizontal bars; prefer when category labels are long or for ranked lists
-Series(category: string, values: number[]) — One data series
+Series(category: string, values: number[]) — One data series; use null for a missing value
 - Charts accept column arrays: LineChart(labels, [Series("Name", values)]). Use array pluck: LineChart(data.rows.day, [Series("Views", data.rows.views)])
 - Use Cards to wrap charts with CardHeader for titled sections
 - Chart + Table from same source: use @Sort or @Filter result for both LineChart and Table Col data

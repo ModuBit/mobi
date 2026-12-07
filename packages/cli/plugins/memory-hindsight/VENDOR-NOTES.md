@@ -7,9 +7,10 @@ coding-agent.json 携带；见 `.scratch/agent-memory/spec.md`）。
 ## 来源与裁剪
 
 - 上游：https://github.com/vectorize-io/hindsight （`hindsight-integrations/coding-agents`）
-- vendor 版本：**0.8.2**（2026-10-28，`npm pack @vectorize-io/hindsight-coding-agents`；0.8.0 → 0.8.2
-  升级核对：上游 hooks.json 三事件（SessionStart/UserPromptSubmit/Stop）与超时（30/30/60）无变化，
-  无新增 hook 事件；7 个裁剪文件全部存在；`pageRefreshEveryTurns || 1` 形态 6 入口保留（-1 哨兵有效））
+- vendor 版本：**0.9.1**（2026-12-07；从 `npm pack @vectorize-io/hindsight-coding-agents@0.9.1` 裁剪）
+  - 上游仍使用 SessionStart / UserPromptSubmit / Stop（30 / 30 / 60 秒），MCP 入口仍是 `mcp-server.js`；本地 Claude Code 接线无须改动。
+  - 实测七份 dist 与发布包逐字节一致；六个入口保留 `pageRefreshEveryTurns || 1`，负责注入的路径仍用 `cadence > 0` 判断。
+  - 日常技能改用 `hindsight_{search,list}_pages` / `hindsight_read_page`，更新已有 initiative 用 `page_id`（旧参数仍为兼容别名）。
 - dist 为 tsup 逐入口自包含打包（零运行时依赖，仅 node 内置模块），故按 claude-code 真实
   spawn 链裁剪，仅保留 7 个文件：
   - `claude-hook.js` / `claude-sessionstart-hook.js` / `claude-stop-hook.js` — 三个 CC hook 入口
@@ -26,7 +27,7 @@ coding-agent.json 携带；见 `.scratch/agent-memory/spec.md`）。
   Agent Plugin 形态（`${PLUGIN_ROOT}`），此处改写为 CC 插件格式（`${CLAUDE_PLUGIN_ROOT}`，
   hooks 用 exec form）；**TS 常量单源在 node-core bundledPlugins，repo 文件与常量的一致性由
   bundledPlugins.test 锁定**
-- `skills/hindsight/SKILL.md` — 上游 `skill/SKILL.md` 原样拷贝（生成物，勿手改）
+- `skills/hindsight/SKILL.md` 与 `skills/hindsight-setup/SKILL.md` — 分别以 0.9.1 上游 `skill/hindsight-coding-agent/SKILL.md` 和 `skill/hindsight-coding-agent-setup/SKILL.md` 为参考，适配 Mobi 的设置入口、会话隔离和版本管理；不透传独立 installer 或手动改生成配置的指引。
 
 ## 配置契约（mobi ↔ 插件；**不改 dist 代码**）
 
@@ -49,19 +50,16 @@ coding-agent.json 携带；见 `.scratch/agent-memory/spec.md`）。
 ### 变更生效链路
 
 dist 打进二进制（embeddedAssets）→ daemon 启动时解包到
-`<MOBI_HOME>/runtime/<ver>/plugins/memory-hindsight/`（**探针文件在即跳过重写**）。
-故改配置文件相关逻辑后需重建二进制；已解包的机器要删掉该 runtime 插件目录让它重新释放
-（版本号不变时不会自动重放）。
+`<MOBI_HOME>/runtime/<ver>/plugins/memory-hindsight/`。资产集进 `bundledPluginProbeRelPaths`；
+本次新增设置技能，即使 CLI 版本目录没变，缺少该文件的旧 runtime 也会重新释放整套资产。
+后续如果只换文件内容、资产路径不变，仍须随新的 CLI 发行版本释放。
 
 ## 重新 vendor（升级流程）
 
-```bash
-cd /tmp && rm -rf hs && mkdir hs && cd hs && npm pack @vectorize-io/hindsight-coding-agents
-tar xzf *.tgz
-cp package/dist/{claude-hook,claude-sessionstart-hook,claude-stop-hook,mcp-server,daemon-start,deepen,survey-supervisor}.js <本目录>/dist/
-cp package/skill/SKILL.md <本目录>/skills/hindsight/SKILL.md
-# 同步更新本文件版本号 + bundledPlugins.ts 中 vendored 资产清单（若有文件增减）
-```
+在独立临时目录执行 `npm pack @vectorize-io/hindsight-coding-agents@<目标版本>`，核对发布包的入口和清单，
+逐个提取前述七个 `package/dist/` 文件（`tar -xOf <tarball> package/dist/<入口>.js`），不执行上游安装脚本。
+逐一对照上游的日常/设置技能，在两个本地技能中同步适用内容；更新本文件、插件 manifest 版本和
+`bundledPlugins.ts` 的 `BUNDLED_PLUGIN_ASSET_REL_PATHS`（若增删文件），以及 CLI 的编译期导入表。
 
 升级前必读：CC hook 协议版本间有变动（上游加 hook 事件需重跑 install 的场景），升级后须跑
 memory 插件的 PoC 验证（.scratch/agent-memory/issues/01 验收项），并复核上面「配置契约」一节

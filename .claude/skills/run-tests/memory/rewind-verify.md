@@ -3,7 +3,7 @@ name: rewind-verify
 description: rewind 全链路 E2E — 按钮/ack/dry-run/截断上下文探针/连续 rewind/回填断言/双 tab 同步；进行中窗口抓不到的坑
 metadata:
   type: recipe
-  last_verified: 2026-08-20
+  last_verified: 2026-12-07
 ---
 
 # rewind 全链路验证
@@ -69,7 +69,7 @@ metadata:
 
 - E2E 环境 web 是 vite dev server（`bun run dev`，5175），web 源码改动 HMR 自动生效，**刷新浏览器即可**，无需 rebuild 二进制。
 - dry-run 是 Web→Hub→CLI RPC 透传，链首/假锚点拒绝的 reason 在响应体里，evaluate_script fetch 直接可读，不必看 CLI 日志。
-- 选 "Rewind conversation only"（不恢复文件）链路最短；文件恢复路径按需另验。
+- 选 "Rewind conversation only"（不恢复文件）链路最短。验证「恢复代码并回退」时，在隔离工作区让真实 CLI 的 `Write` 经 UI 审批创建一个此前不存在的临时文件；确认精确内容后，从发起 `Write` 的用户消息回退。以文件不再存在、SQLite 锚点及后缀软删、输入回填与分隔线为断言，不只看确认弹窗收起。该分支已于 2026-12-07 用 Agent SDK 0.3.337 与本地模型桩验证。
 
 ## 相关
 

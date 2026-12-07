@@ -24,6 +24,7 @@
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Goal, Minimize2 } from 'lucide-react'
+import { translateMessage } from '@/core/config/i18n/translate'
 import type { FormattedEvent } from '@/domain/chat'
 import { TurnResultMeta } from './TurnResultMeta'
 
@@ -58,7 +59,7 @@ export function EventText({ formatted, actions }: { formatted: FormattedEvent; a
                         {icon}
                         {/* 片段逐 span 包裹（延续旧渲染结构）：语义片段是可寻址文本单元 */}
                         {line.segments.map((seg, j) => (
-                            <span key={j}>{typeof seg === 'string' ? seg : t(seg.key, seg.params)}</span>
+                            <span key={j}>{typeof seg === 'string' ? seg : translateMessage(t, seg)}</span>
                         ))}
                         {line.timeSuffix !== undefined && <span style={{ marginLeft: 8 }}>{line.timeSuffix}</span>}
                     </div>

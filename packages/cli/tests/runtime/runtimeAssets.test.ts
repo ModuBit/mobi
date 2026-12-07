@@ -19,7 +19,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, statSync, u
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { syncPluginAssets } from '@/runtime/assets';
-import { BUNDLED_PLUGIN_ASSET_REL_PATHS, bundledPluginProbeRelPaths, MEMORY_HINDSIGHT_VENDORED_REL_PATHS, VISUALIZE_SKILL_REL_PATH } from '@mobi/node-core/runtime/bundledPlugins';
+import { BUNDLED_PLUGIN_ASSET_REL_PATHS, bundledPluginProbeRelPaths, VISUALIZE_SKILL_REL_PATH } from '@mobi/node-core/runtime/bundledPlugins';
 import type { EmbeddedAsset } from '#embedded-assets';
 import { projectPath } from '@mobi/node-core/projectPath';
 
@@ -96,6 +96,28 @@ describe('syncPluginAssets（runtime 解包 · inline-artifacts ticket 05）', (
     expect(existsSync(join(runtimeRoot, VISUALIZE_SKILL_REL_PATH))).toBe(true);
   });
 
+  it('同版本的旧 runtime 缺少 Hindsight 设置技能时，刷新整个内置插件', async () => {
+    const oldRoot = mkdtempSync(join(tmpdir(), 'mobi-runtime-assets-test-'));
+    const setupRel = 'plugins/memory-hindsight/skills/hindsight-setup/SKILL.md';
+    const hookRel = 'plugins/memory-hindsight/dist/claude-hook.js';
+    try {
+      const assets = fullMobiAssets();
+      await syncPluginAssets(oldRoot, [
+        ...assets.filter((asset) => asset.relativePath !== setupRel && asset.relativePath !== hookRel),
+        { relativePath: hookRel, sourcePath: skillAsset().sourcePath },
+      ]);
+      expect(existsSync(join(oldRoot, setupRel))).toBe(false);
+      expect(readFileSync(join(oldRoot, hookRel), 'utf-8')).toContain('name: visualize');
+
+      await syncPluginAssets(oldRoot, assets);
+
+      expect(readFileSync(join(oldRoot, setupRel), 'utf-8')).toContain('name: hindsight-coding-agent-setup');
+      expect(readFileSync(join(oldRoot, hookRel))).toEqual(readFileSync(join(projectPath(), hookRel)));
+    } finally {
+      rmSync(oldRoot, { recursive: true, force: true });
+    }
+  });
+
   it('忽略非 plugins/ 前缀的资源（工具段由 unpackTools 负责）', async () => {
     const otherRoot = mkdtempSync(join(tmpdir(), 'mobi-runtime-assets-test-'));
     try {
@@ -109,15 +131,7 @@ describe('syncPluginAssets（runtime 解包 · inline-artifacts ticket 05）', (
   });
 });
 
-describe('vendored 资产清单对齐（embeddedAssets ↔ 常量）', () => {
-  it('embedded asset() 首参的 memory-hindsight 路径集合与常量一致（升级增删文件漏改即红）', () => {
-    // vitest 非 compiled 走 stub 拿不到真实 COMMON_ASSETS，静态提取 bun 版源码的
-    // asset('plugins/memory-hindsight/...') 调用首参——把「保持一致」从注释升为机器检查
-    const src = readFileSync(join(projectPath(), 'src', 'runtime', 'embeddedAssets.bun.ts'), 'utf-8');
-    const embedded = [...src.matchAll(/asset\('(plugins\/memory-hindsight\/[^']+)'/g)].map((m) => m[1]!);
-    expect([...embedded].sort()).toEqual([...MEMORY_HINDSIGHT_VENDORED_REL_PATHS].sort());
-  });
-
+describe('内置插件资产清单对齐（embeddedAssets ↔ 解包探针）', () => {
   it('embedded asset() 首参的插件路径集合与 BUNDLED_PLUGIN_ASSET_REL_PATHS 一致（增删文件漏改常量即红——探针据此自愈）', () => {
     const src = readFileSync(join(projectPath(), 'src', 'runtime', 'embeddedAssets.bun.ts'), 'utf-8');
     for (const [name, rels] of Object.entries(BUNDLED_PLUGIN_ASSET_REL_PATHS)) {

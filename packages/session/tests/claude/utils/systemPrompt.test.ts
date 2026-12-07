@@ -234,7 +234,8 @@ describe('openui 核心段契约（generative-ui 票 02 注入、票 08 分层�
     expect(readFileSync(join(skillPath, 'references', 'examples.md'), 'utf8')).toBe(buildSkillExamples());
     expect(readFileSync(join(skillPath, 'references', 'signatures.md'), 'utf8')).toBe(buildSkillSignatures());
     expect(readFileSync(join(skillPath, 'references', 'app-details.md'), 'utf8')).toBe(buildSkillAppDetails());
-  });
+    // 冷加载完整的 OpenUI 组件库在全量并行测试时实测超过 5 秒；此用例验证内容，不测导入性能。
+  }, 15_000);
 });
 
 describe('openui skill（索引 + references 渐进披露，2026-10-19 拆分）', () => {

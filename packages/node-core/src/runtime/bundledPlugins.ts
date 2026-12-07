@@ -81,7 +81,7 @@ export const MOBI_FORKED_TAP_HOOKS_MANIFEST = JSON.stringify({
 /** memory-hindsight 插件清单（vendored runtime 的接入壳，上游形态见 VENDOR-NOTES.md） */
 export const MEMORY_HINDSIGHT_PLUGIN_MANIFEST = JSON.stringify({
     name: 'memory-hindsight',
-    version: '0.8.0',
+    version: '0.9.1',
     description: 'Hindsight long-term memory (vendored @vectorize-io/hindsight-coding-agents runtime; connect via HINDSIGHT_API_URL / HINDSIGHT_CONFIG)',
     author: { name: 'Maner·Fan' },
     license: 'MIT',
@@ -157,6 +157,17 @@ export const BUNDLED_PLUGIN_ASSET_REL_PATHS: Partial<Record<BundledPluginName, r
         'hooks/register.js',
         'hooks/config.mjs',
     ],
+    'memory-hindsight': [
+        'dist/claude-hook.js',
+        'dist/claude-sessionstart-hook.js',
+        'dist/claude-stop-hook.js',
+        'dist/mcp-server.js',
+        'dist/daemon-start.js',
+        'dist/deepen.js',
+        'dist/survey-supervisor.js',
+        'skills/hindsight/SKILL.md',
+        'skills/hindsight-setup/SKILL.md',
+    ],
 };
 
 /**
@@ -173,18 +184,6 @@ export function bundledPluginProbeRelPaths(): string[] {
             (rels ?? []).map((rel) => `${PLUGIN_ASSET_PREFIX}${name}/${rel}`)),
     ];
 }
-
-/** memory-hindsight vendored 资产的 runtime 相对路径（embedded assets 清单与测试三方对齐用；升级增删文件时同步） */
-export const MEMORY_HINDSIGHT_VENDORED_REL_PATHS = [
-    'plugins/memory-hindsight/dist/claude-hook.js',
-    'plugins/memory-hindsight/dist/claude-sessionstart-hook.js',
-    'plugins/memory-hindsight/dist/claude-stop-hook.js',
-    'plugins/memory-hindsight/dist/mcp-server.js',
-    'plugins/memory-hindsight/dist/daemon-start.js',
-    'plugins/memory-hindsight/dist/deepen.js',
-    'plugins/memory-hindsight/dist/survey-supervisor.js',
-    'plugins/memory-hindsight/skills/hindsight/SKILL.md',
-] as const;
 
 /**
  * 内置插件在当前运行形态下的绝对挂载路径：

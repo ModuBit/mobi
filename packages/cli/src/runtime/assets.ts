@@ -85,7 +85,7 @@ function areToolsUnpacked(unpackedPath: string): boolean {
     return expectedFiles.every((file) => existsSync(file));
 }
 
-function unpackTools(runtimeRoot: string): void {
+async function unpackTools(runtimeRoot: string): Promise<void> {
     const platformDir = getPlatformDir();
     const toolsDir = join(runtimeRoot, 'tools');
     const archivesDir = join(toolsDir, 'archives');
@@ -108,10 +108,9 @@ function unpackTools(runtimeRoot: string): void {
         if (!existsSync(archivePath)) {
             throw new Error(`Archive not found: ${archivePath}`);
         }
-        tar.extract({
+        await tar.extract({
             file: archivePath,
             cwd: unpackedPath,
-            sync: true,
             preserveOwner: false
         });
     }
@@ -201,7 +200,7 @@ export async function ensureRuntimeAssets(): Promise<void> {
         await copyAssetFile(asset, targetPath);
     }
 
-    unpackTools(runtimeRoot);
+    await unpackTools(runtimeRoot);
     await syncPluginAssets(runtimeRoot, embeddedAssets);
     writeFileSync(join(runtimeRoot, 'tools', 'unpacked', UNPACKED_PLATFORM_MARKER), getPlatformDir(), 'utf-8');
     writeFileSync(markerPath, packageJson.version, 'utf-8');

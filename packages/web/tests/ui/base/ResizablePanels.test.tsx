@@ -305,7 +305,8 @@ describe('ResizablePanels', () => {
         )
         const [a, , c] = triple()
         expect(a + c).toBeGreaterThanOrEqual(1)
-        expect(a / c).toBeCloseTo(50 / 20, 9)
+        // jsdom 会舍入 CSSOM 的 flex 系数；这里比较无单位比例，不是浏览器像素验收。
+        expect(a / c).toBeCloseTo(50 / 20, 5)
         cleanup()
 
         // 都展开时份额原样使用（比值不变）

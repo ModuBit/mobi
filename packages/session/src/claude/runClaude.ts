@@ -357,7 +357,7 @@ const MESSAGE_META_FIELDS: ReadonlyArray<{
         permissionMode: {
             get: (s) => s.getPermissionMode(),
             set: (s, v) => s.setPermissionMode(v as PermissionMode),
-            applyLive: (c, v) => c.setPermissionMode(v as PermissionMode),
+            applyLive: async (c, v) => { await c.setPermissionMode(v as PermissionMode) },
         },
         model: {
             get: (s) => s.getModel(),

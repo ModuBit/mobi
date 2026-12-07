@@ -32,7 +32,6 @@ import {
     MEMORY_HINDSIGHT_PLUGIN_MANIFEST,
     MEMORY_HINDSIGHT_HOOKS,
     MEMORY_HINDSIGHT_MCP,
-    MEMORY_HINDSIGHT_VENDORED_REL_PATHS,
     BUNDLED_PLUGIN_ASSET_REL_PATHS,
     PLUGIN_ASSET_PREFIX,
     VISUALIZE_SKILL_REL_PATH,
@@ -86,8 +85,11 @@ describe('bundledPlugins（恒挂载 mobi 聚合 + forked tap + 按需 memory-hi
     });
 
     it('memory-hindsight vendored 资产文件真实存在（防资产清单与源目录脱节）', () => {
-        for (const rel of MEMORY_HINDSIGHT_VENDORED_REL_PATHS) {
-            expect(existsSync(join(projectPath(), PLUGIN_ASSET_PREFIX, rel.slice(PLUGIN_ASSET_PREFIX.length)))).toBe(true);
+        const rels = BUNDLED_PLUGIN_ASSET_REL_PATHS['memory-hindsight'];
+        expect(rels).toContain('skills/hindsight/SKILL.md');
+        expect(rels).toContain('skills/hindsight-setup/SKILL.md');
+        for (const rel of rels ?? []) {
+            expect(existsSync(join(projectPath(), PLUGIN_ASSET_PREFIX, 'memory-hindsight', rel))).toBe(true);
         }
     });
 

@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
+import type { Translate } from '@/core/config/i18n/translate'
 import type { ForkErrorMetadata, Session } from '@/core/data/api/types'
-
-type TFunction = (key: string, options?: Record<string, unknown>) => string
 
 /**
  * fork 会话行的列表呈现（fork-session spec §4.3）：
@@ -31,7 +30,7 @@ type TFunction = (key: string, options?: Record<string, unknown>) => string
 /** 激活失败原因码 → 展示文案（未知码回退通用文案；code 集合见 shared FORK_ERROR_CODES。
  * 三个稳定码各自成文案：transcript 缺失（换机/文件丢失）与父会话回退（需回父会话重新分叉）
  * 恢复方式不同，不得共用） */
-export function resolveForkErrorText(forkError: ForkErrorMetadata, t: TFunction): string {
+export function resolveForkErrorText(forkError: ForkErrorMetadata, t: Translate): string {
     switch (forkError.code) {
         case 'anchor-invalidated':
             return t('session.fork.errorReason.anchorInvalidated')
@@ -66,7 +65,7 @@ const NON_FORK_STATE: ForkSessionRowState = {
  * 激活失败写入 forkError → 徽标转错误态。「是否 fork 行」本身不在此判定——
  * 标题区分走 metadata.name（daemon 落库，sessionUtils 判 forkedFrom/forkFrom）。
  */
-export function resolveForkSessionState(session: Session, t: TFunction): ForkSessionRowState {
+export function resolveForkSessionState(session: Session, t: Translate): ForkSessionRowState {
     const forkFrom = session.metadata?.forkFrom
     const forkError = session.metadata?.forkError
     if (!forkFrom && !session.metadata?.forkedFrom) return NON_FORK_STATE

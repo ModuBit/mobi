@@ -30,3 +30,15 @@ SDK / Claude Code 升级附带的新能力挖掘记录（`/upgrade-deps` 第八�
 | AskUserQuestion 每问 `annotations.unanswered`（`skipped`/`replied_in_chat`/`dismissed`，capability `ask_user_question_unanswered_v1`） | SDK 0.3.312 | 问答卡可显示「已跳过/已关闭」终态，免猜无答复原因 | web AskUserQuestionFooter | 低 | 已立项（2026-10-28，用户拍板；语义=mobi→CLI 答案载荷，只做 skipped；spec/两票在 `.scratch/askuserquestion-unanswered/`，跟进 pending #127） |
 
 另：0.3.309 `extractFromBunfs` 改为按字节校验复用 + 独立临时目录——mobi 编译态直接受益（SDK 升级后不再复用陈旧提取二进制），无需 mobi 侧动作，已随本次升级生效。
+
+---
+
+## 2026-12-07 升级挖掘（来源：Agent SDK 0.3.329–0.3.337 / Claude Code 2.1.329–2.1.337）
+
+完整背景见 [Agent SDK 升级分析](claude-agent-sdk/upgrade-0.3.337.md)。
+
+| 功能名 | 出处 | 对 Mobi 的价值 | 建议落地位置 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| 可处理的启动失败提示 | SDK 0.3.334：结构化启动失败原因 | 区分恢复目标缺失与配置/凭据约束，给出下一步 | session 启动错误 → daemon → Web 会话错误提示 | 高 | 待评估 |
+| 恢复后旧任务关闭的原因 | SDK 0.3.337：`unfinished_at_resume` 和可选 `task_type` | 不误报为用户在这一轮手动停止 | session 事件转换 → daemon runtime → Web 任务面板 | 中 | 待评估 |
+| 已有工具卡的进行中描述 | SDK 0.3.333：`tool_progress.description` | 断线回来仍能看懂长工具在做什么 | session 进度消息 → Web 工具卡，按已有 `tool_use_id` 绑定 | 中 | 待评估 |

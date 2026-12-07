@@ -132,7 +132,7 @@ describe('PdfContinuousView', () => {
         // （居中：以顶部中心为锚缩放，水平居中在缩放后保持）
         const inner = page!.parentElement as HTMLElement
         expect(inner.style.transform).toBe('scale(2)')
-        expect(inner.style.transformOrigin).toBe('top center')
+        expect(inner.style.transformOrigin.split(' ').sort()).toEqual(['center', 'top'])
 
         // 外层 wrapper：absolute 撑满占位 + flex 水平居中 + 顶部对齐（把 Page canvas 居中）
         const outer = inner.parentElement as HTMLElement

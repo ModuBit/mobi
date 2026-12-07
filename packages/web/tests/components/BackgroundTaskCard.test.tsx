@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, cleanup, fireEvent, act } from '@testing-library/react'
+import { render, cleanup, fireEvent, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import type { BackgroundTask } from '@/domain/chat/types'
 
@@ -117,8 +117,9 @@ describe('BackgroundTaskCard 点击守卫内聚（review fix2 C2）', () => {
         expect(onClick).not.toHaveBeenCalled()
     })
 
-    it('两击确认停止：一击进确认态，再点确认钮（隔开 280ms 尾击挡板）后调用 onStop', async () => {
-        vi.useFakeTimers({ shouldAdvanceTime: true })
+    it('两击确认停止：一击进确认态，再点确认钮（隔开 280ms 尾击挡板）后调用 onStop', () => {
+        let now = 0
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
         try {
             const onStop = vi.fn()
             const { container } = render(
@@ -128,14 +129,13 @@ describe('BackgroundTaskCard 点击守卫内聚（review fix2 C2）', () => {
             const trigger = container.querySelector('button[aria-label]') as HTMLElement
             fireEvent.click(trigger)
             // ConfirmMorph 尾击挡板：展开后 280ms 内的确认点击一律吞掉
-            await act(async () => { await vi.advanceTimersByTimeAsync(320) })
-            // 二击：点确认钮（本文件走真实 i18n，确认钮文案为「删除」默认值）
-            const confirmButton = container.querySelector('button[data-autofocus]') as HTMLElement
-            expect(confirmButton).toBeTruthy()
+            now = 320
+            // Motion 可能仍挂着离场 trigger；按按钮文案定位当前确认面。
+            const confirmButton = within(container).getByRole('button', { name: /^(Delete|删除)$/ })
             fireEvent.click(confirmButton)
             expect(onStop).toHaveBeenCalledTimes(1)
         } finally {
-            vi.useRealTimers()
+            clock.mockRestore()
         }
     })
 })

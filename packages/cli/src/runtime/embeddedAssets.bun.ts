@@ -42,6 +42,7 @@ import hindsightDaemonStart from '../../plugins/memory-hindsight/dist/daemon-sta
 import hindsightDeepen from '../../plugins/memory-hindsight/dist/deepen.js' with { type: 'file' };
 import hindsightSurveySupervisor from '../../plugins/memory-hindsight/dist/survey-supervisor.js' with { type: 'file' };
 import hindsightSkillMd from '../../plugins/memory-hindsight/skills/hindsight/SKILL.md' with { type: 'file' };
+import hindsightSetupSkillMd from '../../plugins/memory-hindsight/skills/hindsight-setup/SKILL.md' with { type: 'file' };
 
 export interface EmbeddedAsset {
     relativePath: string;
@@ -60,8 +61,7 @@ const COMMON_ASSETS: EmbeddedAsset[] = [
     asset('tools/archives/ripgrep-LICENSE', ripgrepArchiveLicense),
     asset('tools/licenses/difftastic-LICENSE', difftasticLicense),
     asset('tools/licenses/ripgrep-LICENSE', ripgrepLicense),
-    // 内置插件（各平台共用，故放 COMMON）；清单文件由 syncPluginAssets 从常量写盘。
-    // memory-hindsight vendored 资产清单与 MEMORY_HINDSIGHT_VENDORED_REL_PATHS 保持一致
+    // 内置插件（各平台共用，故放 COMMON）；路径集与 BUNDLED_PLUGIN_ASSET_REL_PATHS 对齐。
     asset('plugins/mobi/skills/visualize/SKILL.md', visualizeSkillMd),
     // openui skill 索引+references（2026-10-19 拆分）；路径集与 BUNDLED_PLUGIN_ASSET_REL_PATHS.mobi 对齐
     asset('plugins/mobi/skills/openui/SKILL.md', openuiSkillMd),
@@ -83,7 +83,8 @@ const COMMON_ASSETS: EmbeddedAsset[] = [
     asset('plugins/memory-hindsight/dist/daemon-start.js', hindsightDaemonStart),
     asset('plugins/memory-hindsight/dist/deepen.js', hindsightDeepen),
     asset('plugins/memory-hindsight/dist/survey-supervisor.js', hindsightSurveySupervisor),
-    asset('plugins/memory-hindsight/skills/hindsight/SKILL.md', hindsightSkillMd)
+    asset('plugins/memory-hindsight/skills/hindsight/SKILL.md', hindsightSkillMd),
+    asset('plugins/memory-hindsight/skills/hindsight-setup/SKILL.md', hindsightSetupSkillMd),
 ];
 
 async function selectEmbeddedAssets(): Promise<EmbeddedAsset[]> {

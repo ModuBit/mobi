@@ -410,22 +410,7 @@ private nextId = 0
 
 ## Plan Mode 特殊处理
 
-Remote 模式对 Claude 的 Plan Mode 有特殊处理：
-
-```mermaid
-flowchart TB
-    SDK["SDK 消息流"] --> Detect["检测 exit_plan_mode tool_use"]
-    Detect --> Track["planModeToolCalls.add(id)"]
-    Track --> Wait["等待 tool_result"]
-    Wait --> Check{"content === PLAN_FAKE_REJECT?"}
-    Check -->|是| Hack["篡改为 'Plan approved'<br/>is_error: false"]
-    Check -->|否| Pass["正常传递"]
-
-    Hack --> SDK["SDK 继续"]
-    Pass --> daemon["发送到 daemon"]
-```
-
-**原因**：Mobi 通过 Web 端控制 Plan Mode 的退出，需要拦截 SDK 默认的 plan rejection 行为。
+`claudeRemoteLauncher` 将 `PermissionHandler` 的模式切换回调接到当前 Query。批准计划时先等待模式切换，再让 SDK 在同一轮继续；不拦截或改写 `ExitPlanMode` 的工具回执。审批细节见 [权限处理](permission.md#exitplanmode)。
 
 ## Ink UI
 

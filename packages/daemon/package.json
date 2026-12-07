@@ -22,27 +22,27 @@
     "test:vitest": "vitest run"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.328",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.337",
     "@mobi/node-core": "workspace:*",
     "@mobi/shared": "workspace:*",
     "@socket.io/bun-engine": "^0.1.2",
-    "cookie": "^2.0.1",
-    "fastify": "^5.12.7",
+    "cookie": "^2.0.2",
+    "fastify": "^5.12.8",
     "fastify-type-provider-zod": "7.0.0",
-    "hono": "^4.13.14",
-    "jose": "^6.2.13",
+    "hono": "^4.13.23",
+    "jose": "^6.3.0",
     "ps-list": "^9.0.0",
-    "skills": "^1.9.0",
+    "skills": "^1.10.1",
     "socket.io": "^4.8.4",
-    "web-push": "^3.6.7",
+    "web-push": "^4.0.0",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "@types/web-push": "^3.6.4",
-    "bun-types": "^1.4.4",
-    "vitest": "^5.0.5"
+    "bun-types": "^1.4.5",
+    "vitest": "^5.1.2"
   },
   "sideEffects": false,
   "description": "Mobi 单机 daemon（原 hub + runner）"

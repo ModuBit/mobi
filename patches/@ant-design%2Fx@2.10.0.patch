@@ -1,0 +1,41 @@
+diff --git a/es/code-highlighter/CodeHighlighter.js b/es/code-highlighter/CodeHighlighter.js
+index 4278f5f88782e6af0a2fc6735f6b3fcc233f3484..03ef52f2a4cce959ba5cf36037e46cccdeb395bb 100644
+--- a/es/code-highlighter/CodeHighlighter.js
++++ b/es/code-highlighter/CodeHighlighter.js
+@@ -17,8 +17,6 @@ const customOneLight = {
+ 
+ // Module-level cache for loaded language highlighters
+ const highlighterCache = new Map();
+-// Full Prism highlighter (cached, loaded on demand)
+-let FullPrismHighlighter = null;
+ const getAsyncHighlighter = lang => {
+   if (!highlighterCache.has(lang)) {
+     const LazyHighlighter = /*#__PURE__*/lazy(async () => {
+@@ -41,14 +39,6 @@ const getAsyncHighlighter = lang => {
+   }
+   return highlighterCache.get(lang);
+ };
+-const getFullPrismHighlighter = () => {
+-  if (!FullPrismHighlighter) {
+-    FullPrismHighlighter = /*#__PURE__*/lazy(() => import('react-syntax-highlighter').then(module => ({
+-      default: props => /*#__PURE__*/React.createElement(module.Prism, props)
+-    })));
+-  }
+-  return FullPrismHighlighter;
+-};
+ 
+ /**
+  * Shallow props comparison that ignores `domNode`. When CodeHighlighter is
+@@ -94,10 +84,8 @@ const InternalCodeHighlighter = /*#__PURE__*/React.forwardRef((props, ref) => {
+   const [hashId, cssVarCls] = useStyle(prefixCls);
+   const contextConfig = useXComponentConfig('codeHighlighter');
+ 
+-  // Get the appropriate highlighter component
+-  // - prismLightMode = true (default): Use PrismLight with async language loading
+-  // - prismLightMode = false: Use full Prism (all languages included)
+-  const Highlighter = prismLightMode ? lang ? getAsyncHighlighter(lang) : SyntaxHighlighter : getFullPrismHighlighter();
++  // mobi patch（perf 基线 #2）：不引入全量 Prism，让 light 模式和预注册语言留在关键路径。
++  const Highlighter = prismLightMode && lang ? getAsyncHighlighter(lang) : SyntaxHighlighter;
+ 
+   // ============================ Early Returns ============================
+   if (!children) {

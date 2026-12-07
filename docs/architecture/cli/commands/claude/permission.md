@@ -123,13 +123,9 @@ Web 返回 answers → buildAskUserQuestionUpdatedInput() / buildRequestUserInpu
 
 ### ExitPlanMode
 
-Plan 模式退出采用"假拒绝"策略：
+用户批准后，`PermissionHandler` 更新会话权限模式，并等待运行中的 Query 调用 `setPermissionMode`。未指定有效模式时回退到 `default`。宿主不消费 SDK 返回的控制回执；审批路径记录切换失败，不把回执当作工具执行结果。
 
-```
-用户批准 → queue.unshift(PLAN_FAKE_RESTART) → resolve({ behavior: 'deny', message: PLAN_FAKE_REJECT })
-```
-
-SDK 收到 `deny` 后停止当前轮次，但 `PLAN_FAKE_RESTART` 已插入消息队列，下一轮以新模式继续。`claudeRemoteLauncher` 会拦截 `PLAN_FAKE_REJECT` 的 `tool_result`，将其替换为 `"Plan approved"`。
+随后向 SDK 返回 `allow`，计划在同一轮继续，不注入重启消息，也不改写工具回执。用户拒绝时返回 `deny`，并将反馈交给模型。
 
 ## 白名单与权限透传
 

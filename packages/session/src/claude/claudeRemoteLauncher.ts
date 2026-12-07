@@ -595,7 +595,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
 
         const permissionHandler = new PermissionHandler(session, {
             // mode 变更时通知运行中 SDK Query 动态切换 permissionMode（见 permissionHandler 说明）
-            onApplyPermissionMode: (mode) => this.queryControlRef?.current?.setPermissionMode(mode),
+            onApplyPermissionMode: async (mode) => { await this.queryControlRef?.current?.setPermissionMode(mode); },
         });
         this.permissionHandler = permissionHandler;
 

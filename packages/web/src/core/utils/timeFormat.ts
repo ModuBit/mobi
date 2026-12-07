@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-/** i18n t 函数类型（避免引入 react-i18next 依赖） */
-type TFunction = (key: string, options?: Record<string, unknown>) => string
+import type { Translate } from '@/core/config/i18n/translate'
 
 /**
  * 格式化相对时间（国际化版本）
@@ -23,7 +22,7 @@ type TFunction = (key: string, options?: Record<string, unknown>) => string
  * @param t i18n 翻译函数
  * @returns 相对时间字符串，如 "3分钟前"、"2小时前"、"3天前"
  */
-export function formatRelativeTime(timestamp: number, t?: TFunction): string {
+export function formatRelativeTime(timestamp: number, t?: Translate): string {
     const now = Date.now()
     const diff = now - timestamp
 

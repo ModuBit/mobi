@@ -15,11 +15,9 @@
  */
 
 import type { AgentReasoningBlock, ChatBlock, ToolCallBlock } from '@/domain/chat'
+import type { Translate } from '@/core/config/i18n/translate'
 import { capitalize } from '@/core/utils/sessionUtils'
 import { parseMCPToolName, formatMCPServerDisplay, getFileToolTarget, getInputString, truncate } from '@/core/lib/toolInputUtils'
-
-/** 最小翻译函数签名（结构上兼容 i18next 的 t，保持 domain 层纯净可测） */
-export type Translate = (key: string, opts?: Record<string, unknown>) => string
 
 type ToolCategory = 'shell' | 'read' | 'glob' | 'grep' | 'webfetch' | 'websearch' | 'write' | 'edit'
 

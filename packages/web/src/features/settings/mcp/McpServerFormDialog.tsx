@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import { Plus, X } from 'lucide-react'
 import { extractHttpDetail, McpEditRecoverySchema, mcpWriteTarget, type McpEditRecovery, type McpServerInfo } from '@mobi/shared'
+import { translateMessage } from '@/core/config/i18n/translate'
 import { useMcpCreate, useMcpEdit } from '@/core/data/hooks/queries/useMcp'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
@@ -356,7 +357,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
     const transportOptions = WRITABLE_TRANSPORTS.map(value => ({ value, label: value }))
 
     /** 校验错误 → 展示文案（单语义 key + 插值参数，全组件唯一 t() 消费点） */
-    const errText = (e: McpFormFieldError | undefined) => (e ? t(e.key, e.params) : undefined)
+    const errText = (e: McpFormFieldError | undefined) => e ? translateMessage(t, e) : undefined
 
     // ── 确认步（编辑专属：明示「清除已保存的 OAuth 授权」官方语义后才执行） ──
     if (isEdit && phase === 'confirm') {
@@ -454,7 +455,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                         disabled={isPending}
                         spellCheck={false}
                     />
-                    {errors.json && <ErrorText $token={token}>{t(errors.json.key, errors.json.params)}</ErrorText>}
+                    {errors.json && <ErrorText $token={token}>{errText(errors.json)}</ErrorText>}
                 </>
             ) : draft.transport === 'stdio' ? (
                 <>

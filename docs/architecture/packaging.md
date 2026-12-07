@@ -116,12 +116,14 @@ mobi [args]
         → 此分支被 tree-shake 排除
 
 [首次运行] ensureRuntimeAssets()
-    检测 ~/.mobi/runtime/{version}/.runtime-version
-    版本不匹配 → 复制嵌入资产 → 解压 tar → 写入版本标记
+    复制嵌入资产 → 等待工具 tar 解包 → 释放内置插件 → 写平台与版本标记
 
 [后续运行]
-    版本匹配 → 跳过解压 → 直接使用已解压的工具
+    版本匹配且工具、插件探针完整 → 直接复用
+    任一探针缺失 → 检查并补齐相应资产
 ```
+
+内置插件探针由 `bundledPluginProbeRelPaths()` 从清单与交付资产集派生。Hindsight 的七个 dist 入口和两个技能都参与检查；同版本目录缺少新增技能时，整组内置插件资产重新释放，避免新旧 hook 混用。
 
 ## Daemon Web 资产服务
 

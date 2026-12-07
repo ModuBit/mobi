@@ -22,10 +22,10 @@
 
 import { App } from 'antd'
 import type { RetainedWorktree } from '@mobi/shared'
+import type { Translate } from '@/core/config/i18n/translate'
 import { Button } from '@/ui/base/interactive/button/Button'
 
 type NotificationApi = ReturnType<typeof App.useApp>['notification']
-type Translate = (key: string, options?: Record<string, unknown>) => string
 
 const NOTICE_KEY = 'session-retained-worktree'
 

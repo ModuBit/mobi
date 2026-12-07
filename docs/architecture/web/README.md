@@ -167,6 +167,7 @@ packages/web/src/
 │   ├── config/                 应用配置
 │   │   ├── i18n/               国际化
 │   │   │   ├── index.ts        i18next 配置
+│   │   │   ├── translate.ts    翻译函数契约；仅在有插值参数时传 options
 │   │   │   └── locales/        en.json, zh.json
 │   │   └── theme/              主题系统
 │   │       ├── tokens.ts       浅色/深色主题 token（Shadcn 风格）

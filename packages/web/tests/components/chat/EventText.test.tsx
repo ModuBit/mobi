@@ -36,6 +36,18 @@ beforeAll(async () => {
 const renderEvent = (event: AgentEvent) =>
     render(<ConfigProvider><EventText formatted={formatEvent(event)} /></ConfigProvider>)
 
+describe('formatEvent aborted', () => {
+    afterEach(cleanup)
+
+    it.each([
+        [undefined, '会话已中断'],
+        [2, '会话已中断 · 2 条消息仍会执行'],
+    ] as const)('渲染中断提示（仍排队：%s）', (stillQueuedCount, text) => {
+        renderEvent({ type: 'aborted', numTurns: null, stillQueuedCount })
+        expect(screen.getByText(text)).toBeInTheDocument()
+    })
+})
+
 describe('formatEvent turn-result', () => {
     afterEach(cleanup)
 
