@@ -334,6 +334,67 @@ describe('SessionMessageRuntimeProjector', () => {
         expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
     })
 
+    const oldWorkflow = {
+        task_id: 'wf', task_type: 'local_workflow', run_id: '001', tool_use_id: 'old-tool', description: '审查',
+    }
+    const unfinishedWorkflow = {
+        task_id: 'wf', task_type: 'local_workflow', tool_use_id: 'old-tool',
+        reason: 'unfinished_at_resume', status: 'stopped', summary: '恢复时未找到结束记录',
+    }
+
+    test.each(['stopped', 'failed'])('恢复通知无 run_id 时，将旧 Workflow 收尾为 %s 并清理活跃集合', (status) => {
+        const tracker = new BackgroundTaskTracker()
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        project(makeSystemContent('task_started', oldWorkflow))
+        project(makeSystemContent('background_tasks_changed', { tasks: [oldWorkflow] }))
+        expect(tracker.hasActive(sessionId)).toBe(true)
+
+        // CLI 重连而 daemon 不重启：连接级证据重建，SQLite 和共享活跃集合仍保留。
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        const publications = project(makeSystemContent('task_notification', { ...unfinishedWorkflow, status }))
+
+        expect(publications).toHaveLength(2)
+        expect(publications[0]?.backgroundTasks).toMatchObject([{
+            taskId: 'wf', toolName: 'Workflow', status, summary: unfinishedWorkflow.summary, workflow: { runId: '001' },
+        }])
+        expect(publications[1]?.backgroundTasks).toBeUndefined()
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+        expect(tracker.hasActive(sessionId)).toBe(false)
+        expect(project(makeSystemContent('task_notification', { ...unfinishedWorkflow, status }))).toEqual([])
+    })
+
+    test.each(['task_started', 'background_tasks_changed'])('从 %s 已观察到新 run 时，旧恢复通知不结束新 run', (startEvent) => {
+        const tracker = new BackgroundTaskTracker()
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        project(makeSystemContent('task_started', oldWorkflow))
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        const newRun = { ...oldWorkflow, run_id: '002' }
+        // 故意保留相同的 task_id 和 tool_use_id，防止仅靠 ID 匹配而误停。
+        project(makeSystemContent(startEvent, startEvent === 'task_started' ? newRun : { tasks: [newRun] }))
+
+        expect(project(makeSystemContent('task_notification', unfinishedWorkflow))).toEqual([])
+        expect(storedRuntimeState()?.backgroundTasks).toMatchObject([
+            { taskId: 'wf', status: 'running', workflow: { runId: '002' } },
+        ])
+    })
+
+    test('恢复通知只清理匹配的旧条目，不影响其他活跃任务', () => {
+        const tracker = new BackgroundTaskTracker()
+        const other = { ...oldWorkflow, task_id: 'other', tool_use_id: 'other-tool' }
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        project(makeSystemContent('background_tasks_changed', { tasks: [oldWorkflow, other] }))
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+
+        expect(project(makeSystemContent('task_notification', { ...unfinishedWorkflow, tool_use_id: 'wrong-tool' }))).toEqual([])
+        expect(project(makeSystemContent('task_notification', { ...unfinishedWorkflow, reason: undefined }))).toEqual([])
+        expect(project(makeSystemContent('task_notification', { ...unfinishedWorkflow, task_id: 'unknown' }))).toEqual([])
+        project(makeSystemContent('task_notification', unfinishedWorkflow))
+        expect(storedRuntimeState()?.backgroundTasks).toMatchObject([
+            { taskId: 'wf', status: 'stopped' }, { taskId: 'other', status: 'running' },
+        ])
+        expect([...tracker.getActive(sessionId)]).toEqual(['other'])
+    })
+
     test('无运行状态变化的普通消息不写库、不产生发布', () => {
         const seqBefore = store.sessions.getSession(sessionId)?.seq
 

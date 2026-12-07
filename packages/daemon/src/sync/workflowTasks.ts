@@ -119,38 +119,61 @@ function applyLiveWorkflowSnapshot(tasks: BackgroundTaskItem[], snapshot: unknow
     return next
 }
 
+type WorkflowProjection = { tasks: BackgroundTaskItem[]; closedOnResume?: string }
+
+/** 恢复补记的终态没有 run_id，不是当前进程发出的普通终态。 */
+function isUnfinishedWorkflowNotice(data: Record<string, unknown>): boolean {
+    return data.subtype === 'task_notification'
+        && data.reason === 'unfinished_at_resume'
+        && data.task_type === LOCAL_WORKFLOW_TASK_TYPE
+        && data.run_id === undefined
+}
+
 /** 为 Workflow 保留整次运行与子代理的从属关系。`null` 表示交给普通后台任务路径。 */
 export function projectWorkflowTasks(
     tasks: BackgroundTaskItem[],
     content: unknown,
     now: number,
-): BackgroundTaskItem[] | null {
+    tasksObservedOnConnection: { has(taskId: string): boolean },
+): WorkflowProjection | null {
     const output = unwrapOutputMessage(content)
     if (output?.role !== 'agent' || output.data.type !== 'system') return null
     const { data } = output
     if (data.subtype === 'background_tasks_changed' && Array.isArray(data.tasks)) {
-        return applyLiveWorkflowSnapshot(tasks, data.tasks, now)
+        return { tasks: applyLiveWorkflowSnapshot(tasks, data.tasks, now) }
     }
-    if (data.subtype === 'task_started' && data.task_type === LOCAL_WORKFLOW_TASK_TYPE) return upsertWorkflow(tasks, data, now)
+    if (data.subtype === 'task_started' && data.task_type === LOCAL_WORKFLOW_TASK_TYPE) {
+        return { tasks: upsertWorkflow(tasks, data, now) }
+    }
+    const closingOnResume = isUnfinishedWorkflowNotice(data)
     const current = tasks.find(task => task.toolName === 'Workflow' && task.taskId === data.task_id)
-    if (!current) return null
-    if (nonEmpty(data.run_id) !== current.workflow?.runId) return tasks
+    if (!current) return closingOnResume ? { tasks } : null
+    if (closingOnResume) {
+        // 只收旧库里仍活跃的条目。当前连接一旦见过该任务的启动或活跃快照，就不能用无轮次通知关掉它。
+        const toolUseId = nonEmpty(data.tool_use_id)
+        if (current.status !== 'running' || tasksObservedOnConnection.has(current.taskId)
+            || (toolUseId && current.toolUseId && toolUseId !== current.toolUseId)
+            || (data.status !== 'stopped' && data.status !== 'failed')) return { tasks }
+    } else if (nonEmpty(data.run_id) !== current.workflow?.runId) return { tasks }
     if (data.subtype === 'task_progress' && current.status === 'running') {
         const progress = readProgress(data.workflow_progress)
-        if (!progress) return tasks
-        return tasks.map(task => task !== current ? task : { ...task, workflow: { ...task.workflow, progress } })
+        if (!progress) return { tasks }
+        return { tasks: tasks.map(task => task !== current ? task : { ...task, workflow: { ...task.workflow, progress } }) }
     }
-    if (data.subtype !== 'task_notification' && data.subtype !== 'task_updated') return tasks
+    if (data.subtype !== 'task_notification' && data.subtype !== 'task_updated') return { tasks }
     const patch = isObject(data.patch) ? data.patch : undefined
     const status = data.subtype === 'task_notification' ? data.status : patch?.status
     switch (status) {
         case 'failed': case 'completed': case 'stopped': case 'killed':
-            return tasks.map(task => task !== current ? task : {
-                ...task, status: status === 'killed' ? 'stopped' : status,
-                summary: nonEmpty(data.summary ?? patch?.summary) ?? task.summary,
-                completedAt: task.completedAt ?? now,
-            })
+            return {
+                tasks: tasks.map(task => task !== current ? task : {
+                    ...task, status: status === 'killed' ? 'stopped' : status,
+                    summary: nonEmpty(data.summary ?? patch?.summary) ?? task.summary,
+                    completedAt: task.completedAt ?? now,
+                }),
+                ...(closingOnResume ? { closedOnResume: current.taskId } : {}),
+            }
         default:
-            return tasks
+            return { tasks }
     }
 }

@@ -135,7 +135,10 @@ export class SessionMessageRuntimeProjector {
         if (startedTaskInfo) this.feedTaskInfo(startedTaskInfo.taskId, startedTaskInfo)
         for (const id of extractExcludedTaskStartedIds(content)) this.filteredTaskIds.add(id)
 
-        const workflowTasks = projectWorkflowTasks(existingRuntimeState.backgroundTasks ?? [], content, this.now())
+        const workflowProjection = projectWorkflowTasks(
+            existingRuntimeState.backgroundTasks ?? [], content, this.now(), this.taskInfoCache,
+        )
+        const workflowTasks = workflowProjection?.tasks ?? null
         const backgroundTaskDelta = workflowTasks === null ? extractBackgroundTaskDeltasFromMessageContent(
             content,
             this.backgroundToolUseIds,
@@ -304,7 +307,10 @@ export class SessionMessageRuntimeProjector {
             this.now(),
             namespace,
         )
-        if (updated) publications.push({ ...existingRuntimeState })
+        if (updated) {
+            if (workflowProjection?.closedOnResume) this.backgroundTaskTracker.remove(sessionId, workflowProjection.closedOnResume)
+            publications.push({ ...existingRuntimeState })
+        }
 
         if (updated && shouldAutoClearBackgroundTasks && existingRuntimeState.backgroundTasks) {
             delete existingRuntimeState.backgroundTasks

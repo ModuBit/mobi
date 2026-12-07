@@ -245,6 +245,8 @@ flowchart LR
 
 一次 `local_workflow` 在 `runtimeState.backgroundTasks` 占一条。活跃集合 `background_tasks_changed` 可补建漏收的启动或移除已不活跃的运行；`task_progress.workflow_progress` 校验后只保留展示和控制所需的阶段、子代理 ID 与状态，不复制 prompt 或结果。以当前任务的生命周期 `run_id` 拦截旧运行事件，进度直接更新已持久化的条目，不依赖投影器连接级集合。停止调用只返回受理，终态通过 SDK 事件更新。
 
+恢复时 SDK 可能先发一条不带 `run_id` 的 `unfinished_at_resume` 通知。只有 SQLite 中仍活跃、当前连接未见到启动或活跃快照的同一 Workflow 才按该通知收尾；双方都有 `tool_use_id` 时必须一致。终态写入后，从 rewind 闸门的活跃集合移除该任务，再走既有终态发布及清理流程。不为未知任务补卡，不影响已有新 run 的任务。
+
 ## 代码入口
 
 ```

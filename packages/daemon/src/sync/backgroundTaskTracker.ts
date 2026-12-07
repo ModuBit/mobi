@@ -17,8 +17,8 @@
 /**
  * 活跃后台任务集合——rewind 闸门的权威数据源。
  *
- * 写侧：SessionMessageRuntimeProjector 解析 background_tasks_changed 后整体替换
- * （replace 语义，SDK 权威集合）；读侧：rewind API 路由在受理前查询
+ * 写侧：SessionMessageRuntimeProjector 按 background_tasks_changed 整体替换，恢复补记终态时单独移除已收尾任务；
+ * 读侧：rewind API 路由在受理前查询
  * 「该会话是否有在途后台任务」（前台 running 由 CLI 侧闸门把守）。
  *
  * 已知限制（设计接受，不设防）：CLI 断线重连窗口内集合可能失真——
@@ -39,6 +39,12 @@ export class BackgroundTaskTracker {
         set.clear()
         for (const id of list) set.add(id)
         this.active.set(sessionId, set)
+    }
+
+    /** 恢复补记的终态不会伴随活跃快照，只移除已确认收尾的旧任务。 */
+    remove(sessionId: string, taskId: string): void {
+        const tasks = this.active.get(sessionId)
+        if (tasks?.delete(taskId) && tasks.size === 0) this.active.delete(sessionId)
     }
 
     /** 该会话当前活跃集合（无记录时共享空集只读引用；每次调用现取，后续 replace 即可见） */
