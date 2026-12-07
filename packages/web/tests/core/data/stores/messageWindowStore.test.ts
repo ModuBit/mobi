@@ -11,7 +11,7 @@ import {
     isMessageGapPending,
     getRenderedGapSessions,
     GAP_FILL_MAX_PAGES,
-    GAP_FETCH_TIMEOUT_MS,
+    PAGE_FETCH_TIMEOUT_MS,
     GAP_RESYNC_RETRY_DELAYS_MS,
     fetchOlderMessages,
     ingestIncomingMessages,
@@ -671,7 +671,7 @@ describe('缺口补拉（断连期间落库的行必须补齐，窗口不得留�
 
             const p = syncMessageGap(api, 's1')
             expect(list).toHaveBeenCalledTimes(1)
-            await vi.advanceTimersByTimeAsync(GAP_FETCH_TIMEOUT_MS - 1)
+            await vi.advanceTimersByTimeAsync(PAGE_FETCH_TIMEOUT_MS - 1)
             let settled = false
             void p.then(() => { settled = true })
             await vi.advanceTimersByTimeAsync(0)
@@ -1022,7 +1022,8 @@ describe('fetchOlder / generation', () => {
         const api = makeApi([page])
         const list = vi.spyOn(api.messages, 'list')
         const fetching = fetchOlderMessages(api, 's1', controller.signal)
-        expect(list).toHaveBeenCalledWith('s1', { beforeSeq: 3 }, { signal: controller.signal })
+        // 取消经转发到达请求（每页自带超时信号，传给 api 的不是调用方的 signal 本身）
+        expect(list).toHaveBeenCalledWith('s1', { beforeSeq: 3 }, { signal: expect.any(AbortSignal) })
         expect(getMessageWindowState('s1').isLoadingMore).toBe(true)
         controller.abort()
         await fetching
@@ -1030,6 +1031,51 @@ describe('fetchOlder / generation', () => {
         expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['latest'])
 
         await fetchOlderMessages(makeApi([page]), 's1')
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['older', 'latest'])
+    })
+
+    it('上滚游标取时间线上最老一行的 seq：窗口含位置跳变行（seq 小、位置在尾部）时不取最小 seq', async () => {
+        // 跳变行 j：排队时分的 seq 很小，被消费后 position 跳到队尾
+        const jumped = { ...msg('j', 2), positionAt: 900, createdAt: 900 } as DecryptedMessage
+        await fetchLatestMessages(makeApi([
+            { messages: [msg('a', 5), msg('b', 6), jumped], page: { hasMore: true, nextBeforeSeq: 2 } },
+        ]), 's1')
+        expect(getMessageWindowState('s1').oldestSeq).toBe(5)
+
+        // 以最小 seq（2）为游标，服务端返回的是 j 之前已经加载过的那一段——上滚永远翻不出更早的行
+        const list = vi.fn().mockResolvedValue({ data: { messages: [msg('old', 4)], page: { hasMore: false, nextBeforeSeq: 4 } } })
+        await fetchOlderMessages({ messages: { list } } as unknown as MobiApi, 's1')
+
+        expect(list).toHaveBeenCalledWith('s1', { beforeSeq: 5 }, expect.anything())
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['old', 'a', 'b', 'j'])
+        expect(getMessageWindowState('s1').oldestSeq).toBe(4)
+    })
+
+    it('上滚请求挂死 → 超时后归还分页锁，可再次上滚', async () => {
+        vi.useFakeTimers()
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        await fetchLatestMessages(makeApi([
+            { messages: [msg('latest', 3)], page: { hasMore: true, nextBeforeSeq: 3 } },
+        ]), 's1')
+        const hanging = {
+            messages: {
+                list: vi.fn((...args: unknown[]) => new Promise((_resolve, reject) => {
+                    // 只在信号取消时落定：模拟连接已死但无人回 RST 的黑洞请求
+                    const opts = args[2] as { signal?: AbortSignal } | undefined
+                    opts?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+                })),
+            },
+        } as unknown as MobiApi
+
+        const fetching = fetchOlderMessages(hanging, 's1')
+        expect(getMessageWindowState('s1').isLoadingMore).toBe(true)
+        await vi.advanceTimersByTimeAsync(PAGE_FETCH_TIMEOUT_MS - 1)
+        expect(getMessageWindowState('s1').isLoadingMore).toBe(true)
+        await vi.advanceTimersByTimeAsync(1)
+        await fetching
+        expect(getMessageWindowState('s1').isLoadingMore).toBe(false)
+
+        await fetchOlderMessages(makeApi([{ messages: [msg('older', 2)], page: { hasMore: false, nextBeforeSeq: 2 } }]), 's1')
         expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['older', 'latest'])
     })
 })
@@ -1308,6 +1354,62 @@ describe('reconcileLatestMessages（rewind 超时对账）', () => {
         await pending
 
         expect(getMessageWindowState('s1').messages).toEqual([])
+    })
+
+    /** 响应被扣住的 api：等到 release 才回页——期间可往窗口里灌实时行 */
+    function heldApi() {
+        let release!: (value: unknown) => void
+        const api = { messages: { list: () => new Promise(resolve => { release = resolve }) } } as unknown as MobiApi
+        const page = (messages: DecryptedMessage[]) => release({ data: { messages, page: { hasMore: false, nextBeforeSeq: null } } })
+        return { api, page }
+    }
+
+    it('等待响应期间入窗的实时行不被整窗替换冲掉', async () => {
+        _internal.updateState('s1', prev => _internal.buildState(prev, { messages: [msg('a', 3)], hasFetchedLatest: true }))
+        const { api, page } = heldApi()
+        const pending = reconcileLatestMessages(api, 's1')
+        // 响应未回：rewind 之后的新回复经 SSE 到达
+        ingestIncomingMessages('s1', [msg('live', 9)])
+        page([msg('a', 3)])
+        await pending
+
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['a', 'live'])
+    })
+
+    it('等待期间被实时更新过的行以本地为准（响应是发起那一刻的旧快照）', async () => {
+        const fresh = { ...msg('a', 3), content: { role: 'agent', content: { type: 'text', text: 'fresh' } } } as DecryptedMessage
+        _internal.updateState('s1', prev => _internal.buildState(prev, { messages: [msg('a', 3)], hasFetchedLatest: true }))
+        const { api, page } = heldApi()
+        const pending = reconcileLatestMessages(api, 's1')
+        ingestIncomingMessages('s1', [fresh])
+        page([msg('a', 3)])
+        await pending
+
+        expect(getMessageWindowState('s1').messages.map(m => m.content)).toEqual([fresh.content])
+    })
+
+    it('请求前就在窗口里、且等待期间没变过的行仍以响应为准（服务端已删的照样移除）', async () => {
+        _internal.updateState('s1', prev => _internal.buildState(prev, { messages: [msg('a', 3), msg('stale', 4)], hasFetchedLatest: true }))
+        const { api, page } = heldApi()
+        const pending = reconcileLatestMessages(api, 's1')
+        ingestIncomingMessages('s1', [msg('live', 9)])
+        page([msg('a', 3)])
+        await pending
+
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toEqual(['a', 'live'])
+    })
+
+    it('非订阅确认下发起的对账：补记的欠账前沿取「响应顶部」，不被等待期间入窗的实时行推高', async () => {
+        // beforeEach 只 reset：订阅未确认，对账快照盖不住之后的缺口 → 必须欠账
+        _internal.updateState('s1', prev => _internal.buildState(prev, { messages: [msg('a', 3)], hasFetchedLatest: true }))
+        const { api, page } = heldApi()
+        const pending = reconcileLatestMessages(api, 's1')
+        ingestIncomingMessages('s1', [msg('live', 9)])
+        page([msg('a', 3), msg('b', 4)])
+        await pending
+
+        // 实时行到得比快照晚，它后面是连续的；没保证连续的是「快照顶部 → 实时行」之间
+        expect(_internal.getState('s1').pendingGap?.anchorAt).toBe(4)
     })
 })
 

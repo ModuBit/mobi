@@ -51,15 +51,16 @@ export const EXPAND_WINDOW = 800
 export const GAP_FILL_MAX_PAGES = 5
 
 /**
- * 缺口补拉单页请求的超时。
+ * 「屏幕上已有内容」的消息拉取（缺口补拉、上滚翻页）单页请求的超时。
  *
- * 只给缺口补拉设超时（首拉 / 上滚翻页沿用不超时）：手机唤醒瞬间的第一个请求常被
- * 静默黑洞——连接已死但无人回 RST，axios 默认不超时，请求会挂到 TCP 重传放弃
- * （十几分钟起）。挂死的请求会一直占着在途位（见 fetchLatestMessages 的在途去重），
- * 把这一次补拉拖成永不完成；而首拉被误超时会让慢网络下的会话页落成空列表，
- * 两害相权，超时只加在「屏幕上已有内容、失败可重试」的缺口补拉上。
+ * axios 默认不超时：手机唤醒瞬间的第一个请求常被静默黑洞——连接已死但无人回 RST，
+ * 请求会挂到 TCP 重传放弃（十几分钟起）。挂死的请求会一直占着在途位（缺口补拉）或分页锁
+ * （上滚，之后的上滚全被 isLoadingMore 挡住、加载态常驻），所以每页各自带超时。
+ *
+ * 首拉（fetchLatestMessages）不设：它被误超时会让慢网络下的会话页落成空列表，而挂死
+ * 只是骨架态多停一会儿，两害相权取其轻。
  */
-export const GAP_FETCH_TIMEOUT_MS = 30_000
+export const PAGE_FETCH_TIMEOUT_MS = 30_000
 
 /**
  * 缺口补拉失败后的退避重试间隔（逐次拉长，用尽即止）。
@@ -304,8 +305,17 @@ function buildState(prev: InternalState, updates: Partial<MessageWindowState>): 
     return next
 }
 
-/** 求 messages 中最小 seq（仅 fetchLatest/fetchOlder 调用，流式期不触发） */
+/**
+ * 上滚游标：窗口里时间线上最靠前（positionAt, seq 最小）的已落库行的 seq。
+ *
+ * 不能取最小 seq：排队消息被消费后位置跳到队尾而 seq 不变，最小 seq 可能落在窗口尾部——
+ * 以它为游标，服务端返回的是已经加载过的最新一段，上滚永远翻不出更早的行。
+ * 窗口里没有能定位到时间线的行（缺 seq / positionAt）时回退到最小 seq。
+ * 仅 fetchLatest/fetchOlder 调用，流式期不触发。
+ */
 function computeOldestSeq(messages: DecryptedMessage[]): number | null {
+    const bottom = timelineBottom(messages, false)
+    if (bottom !== null) return bottom.seq
     let oldest: number | null = null
     for (const m of messages) {
         if (typeof m.seq === 'number' && (oldest === null || m.seq < oldest)) oldest = m.seq
@@ -466,6 +476,22 @@ function maxOf(a: number | null, b: number | null): number | null {
     return Math.max(a, b)
 }
 
+/**
+ * 带超时的单页拉取（理由见 PAGE_FETCH_TIMEOUT_MS）。调用方的取消信号转发到本页：
+ * 取消与超时一样让请求立即落定，不留给传输层异步 reject。
+ */
+function listPageWithTimeout(api: MobiApi, sessionId: string, beforeSeq: number | undefined, external?: AbortSignal): ReturnType<MobiApi['messages']['list']> {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), PAGE_FETCH_TIMEOUT_MS)
+    const onAbort = () => controller.abort(external?.reason)
+    external?.addEventListener('abort', onAbort, { once: true })
+    if (external?.aborted) onAbort()
+    return api.messages.list(sessionId, { beforeSeq }, { signal: controller.signal }).finally(() => {
+        clearTimeout(timer)
+        external?.removeEventListener('abort', onAbort)
+    })
+}
+
 // ──────────────────────────────────────────────────────────────
 // 连接级缺口登记（SSEProvider 上报断连 / 订阅确认）
 // ──────────────────────────────────────────────────────────────
@@ -526,7 +552,7 @@ function settleGap(next: InternalState, prev: InternalState, inSync: boolean, st
 }
 
 /**
- * 拉取首页消息并补齐缺口的共用实现。两个入口只差在途语义与超时：
+ * 拉取首页消息并补齐缺口的共用实现。两个入口只差在途语义：
  * - `refresh`（fetchLatestMessages）：首拉 / 操作后刷新，沿用 isLoading 锁 + 在途去重，不设超时
  * - `gap`（syncMessageGap）：缺口补拉。在途请求只有在「快照不早于当前订阅」时才复用，
  *   否则让位（登记新 generation，旧请求返回时自会判废）；每页各自带超时
@@ -561,18 +587,10 @@ function loadLatest(api: MobiApi, sessionId: string, mode: 'refresh' | 'gap'): P
     // 衔接锚点 = 断连前沿：有欠账取欠账定格的前沿（重连后入窗的实时行已把窗口尾部推高，不能用）；
     // 否则窗口此前连续，取此刻窗口的时间线前沿
     const anchorAt = prev.pendingGap ? prev.pendingGap.anchorAt : timelineFrontier(prev.messages)
-    // 单页拉取。缺口补拉的每页各自带超时（只给 gap：理由见 GAP_FETCH_TIMEOUT_MS）——
+    // 单页拉取：缺口补拉的每页各自带超时（只给 gap：理由见 PAGE_FETCH_TIMEOUT_MS）——
     // 多页补拉不共享总预算，慢网络下翻页不会被整体拖垮后从头重来
     const listPage = mode === 'gap'
-        ? async (beforeSeq: number | undefined) => {
-            const controller = new AbortController()
-            const timer = setTimeout(() => controller.abort(), GAP_FETCH_TIMEOUT_MS)
-            try {
-                return await api.messages.list(sessionId, { beforeSeq }, { signal: controller.signal })
-            } finally {
-                clearTimeout(timer)
-            }
-        }
+        ? (beforeSeq: number | undefined) => listPageWithTimeout(api, sessionId, beforeSeq)
         : (beforeSeq: number | undefined) => api.messages.list(sessionId, { beforeSeq })
 
     // 先登记在途、后启动请求：请求若同步失败（list 直接抛错），finally 里的在途清理要能找到
@@ -719,13 +737,21 @@ export async function fetchOlderMessages(api: MobiApi, sessionId: string, signal
     signal?.addEventListener('abort', releasePage, { once: true })
     try {
         signal?.throwIfAborted()
-        const res = await api.messages.list(sessionId, { beforeSeq: prev.oldestSeq }, { signal })
+        const res = await listPageWithTimeout(api, sessionId, prev.oldestSeq, signal)
         // 自动恢复已结束：即使传输恰好已完成，也不能把取消的一页补进窗口。
         signal?.throwIfAborted()
         if (!isCurrentGeneration(sessionId, 'older', gen)) return
         updateStateForGeneration(sessionId, 'older', gen, p => {
-            const merged = mergeMessages(filterWithdrawn(sessionId, res.data.messages), p.messages)
-            return _internal.buildState(p, { messages: merged, hasMore: res.data.page.hasMore, isLoadingMore: false, oldestSeq: computeOldestSeq(merged) })
+            const rows = filterWithdrawn(sessionId, res.data.messages)
+            // 游标行之前已无行（服务端按页内最小 seq 报的 hasMore 在含位置跳变行时偏保守）：
+            // 以实际返回为准，否则每次上滚都空转一次
+            const merged = mergeMessages(rows, p.messages)
+            return _internal.buildState(p, {
+                messages: merged,
+                hasMore: rows.length === 0 ? false : res.data.page.hasMore,
+                isLoadingMore: false,
+                oldestSeq: computeOldestSeq(merged),
+            })
         })
     } catch (err) {
         if (!signal?.aborted) console.error('[messageWindowStore] fetchOlder failed', sessionId, err)
@@ -870,6 +896,9 @@ function cloneSnapshotEnvelope(content: unknown, blocks: SnapshotBlock[]): unkno
 export async function reconcileLatestMessages(api: MobiApi, sessionId: string): Promise<void> {
     const prev = _internal.getState(sessionId)
     if (prev.isLoading) return
+    // 请求发起时的窗口快照（行 id → 行对象）。响应只覆盖到发起那一刻的落库状态：等待期间
+    // 入窗、或被实时事件换新（行对象引用变了）的行比响应新，整窗替换时要把它们留下
+    const before = new Map(prev.messages.map(m => [m.id, m]))
     const gen = beginAsyncGeneration(sessionId, 'latest', {})
     const startEpoch = gapEpoch
     const startSubscribed = subscribed
@@ -880,16 +909,21 @@ export async function reconcileLatestMessages(api: MobiApi, sessionId: string): 
             // 服务端真相为主体；本地乐观行（未提交，服务端必然无行）merge 回来防丢输入——
             // sending/queued/failed 都可能尚未在服务端落行（queued = 运行中排队，POST 消费在途）。
             // 乐观行同样过撤回墓碑闸门：重入窗口的已撤回行不得借对账复活
-            const localPending = filterWithdrawn(sessionId, p.messages.filter(m => m.status === 'sending' || m.status === 'queued' || m.status === 'failed'))
-            const messages = reuseUnchangedMessages(p.messages, mergeMessages(filterWithdrawn(sessionId, res.data.messages), localPending))
+            const localPending = p.messages.filter(m => m.status === 'sending' || m.status === 'queued' || m.status === 'failed')
+            // 等待响应期间入窗 / 被实时更新的行（rewind 之后的新回复、流式快照……）
+            const arrived = p.messages.filter(m => before.get(m.id) !== m)
+            const serverRows = filterWithdrawn(sessionId, res.data.messages)
+            const messages = reuseUnchangedMessages(p.messages, mergeMessages(serverRows, filterWithdrawn(sessionId, [...localPending, ...arrived])))
             // hasMore 必须跟随响应更新：替换后窗口只剩一页，沿用旧值 false 会让
             // 已加载的更早历史永远无法再加载（fetchOlderMessages 的 !prev.hasMore 守卫）
             const next = _internal.buildState(p, replaceWindowAndTrim(p, messages, res.data.page.hasMore))
             // 窗口已整体换成服务端最新页：断连前的旧前沿随之作废（更早历史降为按需加载）。
-            // 发起于订阅确认之后且期间未再断连 → 与实时流衔接；否则以新窗口的时间线前沿欠账
+            // 发起于订阅确认之后且期间未再断连 → 与实时流衔接；否则以「窗口覆盖到这里」欠账——
+            // 取响应顶部与发起前前沿的较大者，不含等待期间入窗的实时行（它们到得比快照晚，
+            // 其后连续；没保证连续的是快照顶部到它们之间）
             return startSubscribed && subscribed && startEpoch === gapEpoch
                 ? { ...next, pendingGap: null }
-                : { ...next, pendingGap: { epoch: startEpoch, anchorAt: timelineFrontier(next.messages) } }
+                : { ...next, pendingGap: { epoch: startEpoch, anchorAt: maxOf(timelineFrontier(serverRows), timelineFrontier(prev.messages)) } }
         })
     } catch (err) {
         // 对账失败保持现状（超时兜底按原路径收尾），留日志诊断
