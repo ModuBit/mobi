@@ -22,6 +22,7 @@ import { SnapshotSync } from '../../../src/sync/snapshotSync'
 import { Store } from '../../../src/store'
 import type { StoredMessage, StoredSession } from '../../../src/store/types'
 import type { SyncEvent } from '../../../src/sync/syncEngine'
+import type { RuntimeState } from '@mobi/shared/types'
 
 /** 构造最小 StoredSession mock（仅含必要字段） */
 function makeStoredSession(sid: string): StoredSession {
@@ -637,5 +638,71 @@ describe('update-metadata：sdkMetadata 变更 → sdk-metadata-refreshed 补发
         emitUpdateMetadata(fakeSocket, sid, version, { path: '/tmp/x', host: 'h2' })
 
         expect(store.sessions.getSession(sid)!.updatedAt).toBe(before)
+    })
+})
+
+describe('sdk-process-started：同一连接内 SDK 进程边界', () => {
+    const oldWorkflow = {
+        task_id: 'wf', task_type: 'local_workflow', run_id: '001', tool_use_id: 'old-tool', description: '审查',
+    }
+    const unfinishedWorkflow = {
+        task_id: 'wf', task_type: 'local_workflow', tool_use_id: 'old-tool',
+        reason: 'unfinished_at_resume', status: 'stopped', summary: '恢复时未找到结束记录',
+    }
+    const system = (subtype: string, data: Record<string, unknown>) => ({
+        role: 'agent', content: { type: 'output', data: { type: 'system', subtype, ...data } },
+    })
+
+    function setup(sessionOk = true) {
+        const store = new Store(':memory:')
+        const sid = store.sessions.getOrCreateSession('sdk-process', { path: '/tmp/sdk-process' }, null, 'default').id
+        const tracker = new BackgroundTaskTracker()
+        const fakeSocket = makeFakeSocket()
+        const deps: SessionHandlersDeps = {
+            store,
+            resolveSessionAccess: (id: string) => {
+                const session = store.sessions.getSession(id)
+                return sessionOk && session ? { ok: true as const, value: session } : { ok: false as const, reason: 'not-found' as const }
+            },
+            emitAccessError: () => {},
+            backgroundTaskTracker: tracker,
+            snapshotSync: new SnapshotSync(),
+        }
+        registerSessionHandlers(fakeSocket as unknown as Parameters<typeof registerSessionHandlers>[0], deps)
+        const send = (event: string, payload: unknown) => fakeSocket.emit(event, payload)
+        const backgroundTasks = () =>
+            (store.sessions.getSession(sid)?.runtimeState as RuntimeState | undefined)?.backgroundTasks
+        return { sid, tracker, backgroundTasks, send }
+    }
+
+    test('新进程上报后，恢复通知收尾上个进程留下的 Workflow 并放行 rewind 闸门', () => {
+        const { sid, tracker, backgroundTasks, send } = setup()
+        send('session-message', { sid, message: system('task_started', oldWorkflow) })
+        send('session-message', { sid, message: system('background_tasks_changed', { tasks: [oldWorkflow] }) })
+        expect(tracker.hasActive(sid)).toBe(true)
+
+        send('sdk-process-started', { sid })
+        send('session-message', { sid, message: system('task_notification', unfinishedWorkflow) })
+
+        expect(backgroundTasks()).toBeUndefined()
+        expect(tracker.hasActive(sid)).toBe(false)
+    })
+
+    test('没有进程上报时同一通知不收尾（任务仍属当前进程）', () => {
+        const { sid, backgroundTasks, send } = setup()
+        send('session-message', { sid, message: system('task_started', oldWorkflow) })
+        send('session-message', { sid, message: system('task_notification', unfinishedWorkflow) })
+
+        expect(backgroundTasks()).toMatchObject([{ taskId: 'wf', status: 'running' }])
+    })
+
+    test('会话无访问权的进程上报不动投影器', () => {
+        const { sid, backgroundTasks, send } = setup()
+        send('sdk-process-started', { sid: 'not-registered' })
+        send('sdk-process-started', { sid: 42 })
+
+        send('session-message', { sid, message: system('task_started', oldWorkflow) })
+        send('session-message', { sid, message: system('task_notification', unfinishedWorkflow) })
+        expect(backgroundTasks()).toMatchObject([{ taskId: 'wf', status: 'running' }])
     })
 })

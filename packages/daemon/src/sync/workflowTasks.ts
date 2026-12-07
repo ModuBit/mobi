@@ -121,12 +121,15 @@ function applyLiveWorkflowSnapshot(tasks: BackgroundTaskItem[], snapshot: unknow
 
 type WorkflowProjection = { tasks: BackgroundTaskItem[]; closedOnResume?: string }
 
-/** 恢复补记的终态没有 run_id，不是当前进程发出的普通终态。 */
-function isUnfinishedWorkflowNotice(data: Record<string, unknown>): boolean {
-    return data.subtype === 'task_notification'
-        && data.reason === 'unfinished_at_resume'
-        && data.task_type === LOCAL_WORKFLOW_TASK_TYPE
-        && data.run_id === undefined
+/**
+ * 恢复补记的终态：由恢复后的进程发出（SDK 只在这时带 reason），没有 run_id——不是当前进程发出的
+ * 普通终态。两种原因语义相同：`unfinished_at_resume`（transcript 里没有结束记录）带 task_type；
+ * `worker_restart`（worker 重启后任务失联）不带 task_type，是不是 Workflow 只能由库里的条目认定。
+ */
+function readResumeCloseReason(data: Record<string, unknown>): 'unfinished_at_resume' | 'worker_restart' | null {
+    if (data.subtype !== 'task_notification' || data.run_id !== undefined) return null
+    if (data.reason === 'unfinished_at_resume') return data.task_type === LOCAL_WORKFLOW_TASK_TYPE ? 'unfinished_at_resume' : null
+    return data.reason === 'worker_restart' ? 'worker_restart' : null
 }
 
 /** 为 Workflow 保留整次运行与子代理的从属关系。`null` 表示交给普通后台任务路径。 */
@@ -134,7 +137,7 @@ export function projectWorkflowTasks(
     tasks: BackgroundTaskItem[],
     content: unknown,
     now: number,
-    tasksObservedOnConnection: { has(taskId: string): boolean },
+    tasksSeenBySdkProcess: { has(taskId: string): boolean },
 ): WorkflowProjection | null {
     const output = unwrapOutputMessage(content)
     if (output?.role !== 'agent' || output.data.type !== 'system') return null
@@ -145,13 +148,18 @@ export function projectWorkflowTasks(
     if (data.subtype === 'task_started' && data.task_type === LOCAL_WORKFLOW_TASK_TYPE) {
         return { tasks: upsertWorkflow(tasks, data, now) }
     }
-    const closingOnResume = isUnfinishedWorkflowNotice(data)
+    const resumeClose = readResumeCloseReason(data)
     const current = tasks.find(task => task.toolName === 'Workflow' && task.taskId === data.task_id)
-    if (!current) return closingOnResume ? { tasks } : null
-    if (closingOnResume) {
-        // 只收旧库里仍活跃的条目。当前连接一旦见过该任务的启动或活跃快照，就不能用无轮次通知关掉它。
+    if (!current) {
+        // 明确是 Workflow 的恢复通知指向未知任务：不补卡，也不交给普通路径。worker_restart 不带类型，
+        // 库里没有对应的 Workflow 条目就说明是别的任务——交回普通后台任务路径
+        return resumeClose === 'unfinished_at_resume' ? { tasks } : null
+    }
+    if (resumeClose) {
+        // 只收旧库里仍活跃的条目。当前 SDK 进程一旦见过该任务的启动或活跃快照，就不能用无轮次通知关掉它
+        // （证据按进程划界，见 SessionMessageRuntimeProjector.workflowsSeenBySdkProcess）。
         const toolUseId = nonEmpty(data.tool_use_id)
-        if (current.status !== 'running' || tasksObservedOnConnection.has(current.taskId)
+        if (current.status !== 'running' || tasksSeenBySdkProcess.has(current.taskId)
             || (toolUseId && current.toolUseId && toolUseId !== current.toolUseId)
             || (data.status !== 'stopped' && data.status !== 'failed')) return { tasks }
     } else if (nonEmpty(data.run_id) !== current.workflow?.runId) return { tasks }
@@ -171,7 +179,7 @@ export function projectWorkflowTasks(
                     summary: nonEmpty(data.summary ?? patch?.summary) ?? task.summary,
                     completedAt: task.completedAt ?? now,
                 }),
-                ...(closingOnResume ? { closedOnResume: current.taskId } : {}),
+                ...(resumeClose ? { closedOnResume: current.taskId } : {}),
             }
         default:
             return { tasks }

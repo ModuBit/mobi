@@ -1064,6 +1064,11 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                         onInboundPrompt: handleInboundPrompt,
                         onCacheStatus: (status) => this.reportCacheStatusEvent(status),
                         onQueryReady: (query, { isResume }) => {
+                            // 新的 SDK 进程接管本会话（每轮 query 一次）。此刻早于它的任何 SDK 消息经
+                            // 输出循环转发（attach 编舞里 onQueryReady 先于 startOutputLoop），同一 socket
+                            // 先发先到：daemon 据此作废「本进程已见过该任务」的证据，恢复补记的终态
+                            // 才能收掉之前进程留下的运行
+                            session.client.reportSdkProcessStarted()
                             this.queryRef = query;
                             // 窗口权威值（summary.rawMaxTokens）任何新 query 都取，含 resume——
                             // 猜窗口的链路已删除；resume 只取窗口，静态基线 totalTokens 会

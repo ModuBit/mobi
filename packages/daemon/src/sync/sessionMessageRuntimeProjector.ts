@@ -56,6 +56,9 @@ export type SessionMessageRuntimeProjectionInput = {
  * 每个 CLI Socket 连接必须持有独立实例：实例内的 Map/Set 用来跨消息配对
  * tool_use/tool_result 以及追踪后台任务，其生命周期与连接一致。
  *
+ * 例外是按 SDK 进程划界的状态（workflowsSeenBySdkProcess）：同一连接内 SDK 进程会被重启，
+ * CLI 在每个新进程接管前上报 sdk-process-started，届时由 beginSdkProcess 作废。
+ *
  * project 在完成存储后返回应按顺序发布的状态快照。后台任务全部终态时会返回
  * 两个快照：先是含终态的状态，再是清除 backgroundTasks 后的状态。
  */
@@ -68,6 +71,13 @@ export class SessionMessageRuntimeProjector {
      * 转后台（Bash 120s 超时自动后台化），届时仅 task_updated patch 可依赖，补建条目
      * 据此回填 description/toolName/toolUseId。与连接生命周期一致 */
     private readonly taskInfoCache = new Map<string, BackgroundTaskInfo>()
+    /**
+     * 当前 SDK 进程内见过启动或活跃快照的 Workflow 任务——恢复补记的终态没有 run_id，只能靠
+     * 「发通知的进程没见过它」确认它属于之前的进程。不能借用 taskInfoCache（与连接同寿命）：
+     * 连接不断而 SDK 子进程被重启时（launcher 以 resume 重启），旧进程留下的运行会一直被
+     * 当成「当前进程的」而收不了尾。单独成集合并按进程清空。
+     */
+    private readonly workflowsSeenBySdkProcess = new Set<string>()
     private readonly now: () => number
 
     constructor(
@@ -76,6 +86,11 @@ export class SessionMessageRuntimeProjector {
         options?: { now?: () => number },
     ) {
         this.now = options?.now ?? Date.now
+    }
+
+    /** 新的 SDK 进程开始驱动本会话：此前见过的任务都属于之前的进程（见 workflowsSeenBySdkProcess） */
+    beginSdkProcess(): void {
+        this.workflowsSeenBySdkProcess.clear()
     }
 
     /** 喂入任务元信息：合并而非整体覆盖——background_tasks_changed 不携带 tool_use_id，
@@ -127,16 +142,22 @@ export class SessionMessageRuntimeProjector {
             this.backgroundTaskTracker.replace(sessionId, activeBackgroundIds.ids)
             this.filteredTaskIds.clear()
             for (const id of activeBackgroundIds.filteredIds) this.filteredTaskIds.add(id)
-            for (const [id, info] of activeBackgroundIds.taskInfo) this.feedTaskInfo(id, info)
+            for (const [id, info] of activeBackgroundIds.taskInfo) {
+                this.feedTaskInfo(id, info)
+                this.workflowsSeenBySdkProcess.add(id)
+            }
         }
         // task_started 元信息无条件入缓存（无论前后台判定结果）：前台任务可能中途转后台，
         // 届时不会再有 task_started，缓存是补建回填的唯一信息源
         const startedTaskInfo = extractTaskStartedInfo(content)
-        if (startedTaskInfo) this.feedTaskInfo(startedTaskInfo.taskId, startedTaskInfo)
+        if (startedTaskInfo) {
+            this.feedTaskInfo(startedTaskInfo.taskId, startedTaskInfo)
+            this.workflowsSeenBySdkProcess.add(startedTaskInfo.taskId)
+        }
         for (const id of extractExcludedTaskStartedIds(content)) this.filteredTaskIds.add(id)
 
         const workflowProjection = projectWorkflowTasks(
-            existingRuntimeState.backgroundTasks ?? [], content, this.now(), this.taskInfoCache,
+            existingRuntimeState.backgroundTasks ?? [], content, this.now(), this.workflowsSeenBySdkProcess,
         )
         const workflowTasks = workflowProjection?.tasks ?? null
         const backgroundTaskDelta = workflowTasks === null ? extractBackgroundTaskDeltasFromMessageContent(
@@ -283,6 +304,14 @@ export class SessionMessageRuntimeProjector {
         const shouldAutoClearBackgroundTasks = existingRuntimeState.backgroundTasks
             ?.every(task => task.status !== 'running')
 
+        // 本次投影确认进入终态的后台任务：写库成功后就不在途了。普通终态之后 SDK 会用
+        // background_tasks_changed 重报活跃集合，但恢复补记的终态不伴随活跃快照——不在这里移除，
+        // rewind 闸门会一直拦着（Shell / Monitor / Agent 与 Workflow 同理）
+        const closedTaskIds = [
+            ...(workflowProjection?.closedOnResume ? [workflowProjection.closedOnResume] : []),
+            ...(backgroundTaskDelta?.type === 'completed' ? [backgroundTaskDelta.taskId] : []),
+        ]
+
         if (existingRuntimeState.tasks
             ?.every(task => task.status === 'completed' || task.status === 'deleted')) {
             delete existingRuntimeState.tasks
@@ -308,7 +337,7 @@ export class SessionMessageRuntimeProjector {
             namespace,
         )
         if (updated) {
-            if (workflowProjection?.closedOnResume) this.backgroundTaskTracker.remove(sessionId, workflowProjection.closedOnResume)
+            for (const taskId of closedTaskIds) this.backgroundTaskTracker.remove(sessionId, taskId)
             publications.push({ ...existingRuntimeState })
         }
 

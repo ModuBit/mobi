@@ -87,7 +87,8 @@ export type SessionHandlersDeps = {
     store: Store
     resolveSessionAccess: ResolveSessionAccess
     emitAccessError: EmitAccessError
-    /** 活跃后台任务集合（写侧：background_tasks_changed replace；读侧：rewind API 闸门） */
+    /** 活跃后台任务集合（写侧：SessionMessageRuntimeProjector——background_tasks_changed 整体替换、
+     *  任务终态落库后移除；读侧：rewind API 闸门） */
     backgroundTaskTracker: BackgroundTaskTracker
     /** 快照同步 module：接收已校验的全量/增量帧并维护流生命周期。 */
     snapshotSync: SnapshotSync
@@ -377,6 +378,8 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
             fastModeDisabledReason: FastModeDisabledReasonSchema.optional().catch(undefined),
         }),
         'run-started': z.object({ sid: z.string(), runStartedAt: z.number().finite().positive() }).passthrough(),
+        // SDK 进程边界：判据是「事件到了」本身，载荷只有 sid
+        'sdk-process-started': z.object({ sid: z.string() }),
         // 两个字段都是判据本身，缺一不可（不是「其余字段透传」那一类）
         'receive-readiness': z.object({ sid: z.string(), canReceive: z.boolean() }),
         // CC 内建定时任务/循环自醒（wakeup-source spec）：source 是判据本身
@@ -425,6 +428,9 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
     socket.on('cache-status', (raw) => validateAndForward(factSchemas['cache-status'], raw, (data) => factsSink?.handleCacheStatus?.(data)))
     socket.on('fast-mode-state', (raw) => validateAndForward(factSchemas['fast-mode-state'], raw, (data) => factsSink?.handleFastModeState?.(data)))
     socket.on('run-started', (raw) => validateAndForward(factSchemas['run-started'], raw, (data) => factsSink?.handleRunStarted?.(data)))
+    // 不进 factsSink：它不是落库事实，只给本连接的 runtimeState 投影器划进程边界
+    //（同一连接内 SDK 进程会被重启，投影器里「本进程已见过该任务」的证据据此作废）
+    socket.on('sdk-process-started', (raw) => validateAndForward(factSchemas['sdk-process-started'], raw, () => runtimeProjector.beginSdkProcess()))
     socket.on('receive-readiness', (raw) => validateAndForward(factSchemas['receive-readiness'], raw, (data) => factsSink?.handleReceiveReadiness?.(data)))
     socket.on('wakeup', (raw) => validateAndForward(factSchemas['wakeup'], raw, (data) => factsSink?.handleWakeup?.(data)))
     socket.on('session-end', (raw, ack) => {

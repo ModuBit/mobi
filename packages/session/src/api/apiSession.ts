@@ -325,6 +325,15 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     /**
+     * 上报「新的 SDK 进程开始驱动本会话」。同一连接内 SDK 子进程会被重启（launcher 以 resume 重启），
+     * daemon 的连接级状态需要进程边界才能判断「某条 SDK 消息来自哪个进程」；先于本进程的任何
+     * SDK 消息发出（同一 socket 先发先到）。不落库。
+     */
+    reportSdkProcessStarted(): void {
+        this.channel.report({ kind: 'sdk-process-started' })
+    }
+
+    /**
      * 上报快速模式的 SDK 权威执行态（每轮 result 帧携带；与用户意图的 fastMode 分开）。
      * daemon 落库到 runtimeState.fastModeState / fastModeDisabledReason + SSE 推 web。
      */

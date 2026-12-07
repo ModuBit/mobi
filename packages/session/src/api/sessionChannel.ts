@@ -96,6 +96,8 @@ export type SessionChannelReport =
     | { kind: 'context-usage'; contextUsage: ContextUsage | null }
     /** 轮次起点（running 翻转 false→true 时上报，StatusBar 计时权威） */
     | { kind: 'run-started'; runStartedAt: number }
+    /** 新的 SDK 进程开始驱动本会话（daemon 给连接级状态划进程边界；语义见 shared/socket.ts） */
+    | { kind: 'sdk-process-started' }
     /** 「此刻能不能收消息」的事实（状态翻转才报；写端在 inboundChannel） */
     | { kind: 'receive-readiness'; canReceive: boolean }
     /** prompt cache 状态（null = 清空，首个 result 帧统一清） */
@@ -673,6 +675,9 @@ export class SessionChannel {
                 return
             case 'run-started':
                 this.transport.emit('run-started', { sid: this.sessionId, runStartedAt: event.runStartedAt })
+                return
+            case 'sdk-process-started':
+                this.transport.emit('sdk-process-started', { sid: this.sessionId })
                 return
             case 'receive-readiness':
                 this.transport.emit('receive-readiness', { sid: this.sessionId, canReceive: event.canReceive })

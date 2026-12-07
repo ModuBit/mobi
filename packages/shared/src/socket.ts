@@ -454,6 +454,11 @@ export interface ClientToServerEvents {
     /** CLI 轮次起点上报（running 翻转 false→true 时，daemon 落库到 runtimeState.runStartedAt + SSE 推 web）。
      * StatusBar 计时的权威来源——不随 web 消息窗口化丢失（docs/pending.md #55） */
     'run-started': (data: { sid: string; runStartedAt: number }) => void
+    /** CLI 上报「新的 SDK 进程开始驱动本会话」（每个新进程接管时一次，先于它的任何 SDK 消息到达）。
+     * 同一连接内 SDK 进程会被重启（launcher 以 resume 重启子进程，连接不断），daemon 据此给连接级
+     * 状态划进程边界——目前消费方是 runtimeState 投影器里「本进程已见过该任务」的证据，恢复补记的
+     * 终态（task_notification.reason）靠它辨别任务是否属于之前的进程。不落库 */
+    'sdk-process-started': (data: { sid: string }) => void
     /** CLI 会话恢复（resume/fork）时上报 prompt cache 状态（daemon 落库到 runtimeState.cacheStatus + SSE 推 web）。
      * cacheStatus 为 null 表示清空（首 turn result 到达后 CLI 清除，过期提示只在首轮前有意义） */
     'cache-status': (data: { sid: string; cacheStatus: CacheStatus | null }) => void

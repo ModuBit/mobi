@@ -294,6 +294,20 @@ describe('BackgroundTaskTracker', () => {
         expect(empty.size).toBe(0)
     })
 
+    test('remove 删空后不残留空集条目：与从未写入的会话返回同一个共享空集', () => {
+        const tracker = new BackgroundTaskTracker()
+        tracker.replace('s1', ['a'])
+        tracker.replace('s2', ['b', 'c'])
+        tracker.remove('s1', 'a')
+        tracker.remove('s2', 'c')
+        tracker.remove('s1', 'never-existed')
+
+        expect(tracker.hasActive('s1')).toBe(false)
+        expect(tracker.getActive('s1')).toBe(tracker.getActive('never-written'))
+        expect([...tracker.getActive('s2')]).toEqual(['b'])
+        expect(tracker.hasActive('s2')).toBe(true)
+    })
+
     test('会话间隔离', () => {
         const tracker = new BackgroundTaskTracker()
         tracker.replace('s1', ['a'])

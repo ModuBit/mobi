@@ -1507,7 +1507,8 @@ export async function claudeRemote(
 
     /** attach 后统一段：标记消费 → output style 注入（须先于任何用户消息 push，见
      *  applyStartupOutputStyle 时序注释）→ onQueryReady 交出 interrupt/close 引用 → 启动
-     *  输出循环。async 保持调用方 await 链——onQueryReady 先于任何 push 的顺序不可变 */
+     *  输出循环。async 保持调用方 await 链——onQueryReady 先于任何 push 的顺序不可变；
+     *  也先于本进程任何 SDK 消息的转发（launcher 在其中上报 SDK 进程边界，见 onQueryReady 接线） */
     const attachAndStart = async (q: Query): Promise<void> => {
         response = q
         warmConsumed = true

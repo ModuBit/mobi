@@ -20,6 +20,7 @@ import type { RuntimeState } from '@mobi/shared/types'
 import { Store } from '../../../src/store'
 import { BackgroundTaskTracker } from '../../../src/sync/backgroundTaskTracker'
 import { SessionMessageRuntimeProjector } from '../../../src/sync/sessionMessageRuntimeProjector'
+import { projectWorkflowTasks } from '../../../src/sync/workflowTasks'
 
 function makeSystemContent(subtype: string, extra: Record<string, unknown> = {}): unknown {
     return {
@@ -393,6 +394,69 @@ describe('SessionMessageRuntimeProjector', () => {
             { taskId: 'wf', status: 'stopped' }, { taskId: 'other', status: 'running' },
         ])
         expect([...tracker.getActive(sessionId)]).toEqual(['other'])
+    })
+
+    test('同一连接内 SDK 进程重启（连接未断、投影器不重建）：新进程上报后，上个进程留下的 Workflow 按恢复通知收尾', () => {
+        const tracker = new BackgroundTaskTracker()
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        project(makeSystemContent('task_started', oldWorkflow))
+        project(makeSystemContent('background_tasks_changed', { tasks: [oldWorkflow] }))
+        expect(tracker.hasActive(sessionId)).toBe(true)
+
+        projector.beginSdkProcess()
+        expect(project(makeSystemContent('task_notification', unfinishedWorkflow))).toHaveLength(2)
+
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+        expect(tracker.hasActive(sessionId)).toBe(false)
+    })
+
+    test('进程上报之后才观察到的新 run，恢复通知不结束它', () => {
+        const tracker = new BackgroundTaskTracker()
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        project(makeSystemContent('task_started', oldWorkflow))
+        projector.beginSdkProcess()
+        project(makeSystemContent('task_started', { ...oldWorkflow, run_id: '002' }))
+
+        expect(project(makeSystemContent('task_notification', unfinishedWorkflow))).toEqual([])
+        expect(storedRuntimeState()?.backgroundTasks).toMatchObject([
+            { taskId: 'wf', status: 'running', workflow: { runId: '002' } },
+        ])
+    })
+
+    test.each(['unfinished_at_resume', 'worker_restart'])('恢复通知 %s：普通后台任务收尾后活跃集合同步移除（rewind 闸门放行）', (reason) => {
+        const tracker = new BackgroundTaskTracker()
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        store.sessions.setRuntimeState(sessionId, {
+            backgroundTasks: [{ taskId: 'sh', toolName: 'Bash', description: 'sleep 300', status: 'running', startedAt: 1 }],
+        }, Date.now(), 'default')
+        tracker.replace(sessionId, ['sh'])
+
+        expect(project(makeSystemContent('task_notification', {
+            task_id: 'sh', status: 'stopped', reason, summary: '恢复时未找到结束记录', output_file: '/tmp/sh.out',
+        }))).toHaveLength(2)
+
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+        expect(tracker.hasActive(sessionId)).toBe(false)
+    })
+
+    test('worker_restart 通知（无 task_type）同样收尾上个进程留下的 Workflow', () => {
+        const tracker = new BackgroundTaskTracker()
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+        project(makeSystemContent('task_started', oldWorkflow))
+        projector = new SessionMessageRuntimeProjector(store, tracker)
+
+        expect(project(makeSystemContent('task_notification', {
+            task_id: 'wf', status: 'stopped', reason: 'worker_restart', summary: 'worker 重启', output_file: '/tmp/wf.out',
+        }))).toHaveLength(2)
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+        expect(tracker.hasActive(sessionId)).toBe(false)
+    })
+
+    test('worker_restart 指向的不是 Workflow 条目 → 交回普通后台任务路径；明确是 Workflow 的恢复通知指向未知任务 → 不补卡', () => {
+        const unseen = { has: () => false }
+        const restarted = makeSystemContent('task_notification', { task_id: 'sh', status: 'stopped', reason: 'worker_restart' })
+        expect(projectWorkflowTasks([], restarted, 1, unseen)).toBeNull()
+        expect(projectWorkflowTasks([], makeSystemContent('task_notification', { ...unfinishedWorkflow, task_id: 'unknown' }), 1, unseen)).toEqual({ tasks: [] })
     })
 
     test('无运行状态变化的普通消息不写库、不产生发布', () => {

@@ -122,6 +122,7 @@ socket.on('disconnect', () => {
 | `messages-facts` | 单向 | 交给消息事实 module（见下） | 存储行 publication → `session-update` | publication → onWebappEvent |
 | `run-started` | 单向 | 落库 `runtimeState.runStartedAt`（含时间倒退保护） | `session-update` → 同房间 | onWebappEvent |
 | `receive-readiness` | 单向 | —（**刻意不落库**：随会话进程生灭的「此刻」事实） | —（不广播：每轮翻转，广播只会刷屏） | factsSink.handleReceiveReadiness |
+| `sdk-process-started` | 单向 | —（**不落库**：只作废本连接投影器的进程内证据） | — | 投影器 `beginSdkProcess`（不进 factsSink） |
 
 ### session-message：消息接收
 

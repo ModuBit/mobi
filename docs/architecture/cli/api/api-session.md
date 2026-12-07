@@ -183,6 +183,8 @@ CLI→daemon 的消息事实收敛为单一 socket 事件 `messages-facts`（载
 
 ### 接收就绪上报
 
+`reportSdkProcessStarted()` 通过 `socket.emit('sdk-process-started', { sid })` 上报**新的 SDK 进程开始驱动本会话**。写端在 launcher 的 `onQueryReady` 接线里（每轮 query 一次）：attach 编舞保证它先于该进程任何 SDK 消息的转发，同一 socket 先发先到。daemon 不落库、不广播，只用它给连接级的 runtimeState 投影器划进程边界（见 [daemon socket 文档](../../../daemon/socket/README.md) 的 `sdk-process-started`）。
+
 `reportReceiveReadiness(canReceive)` 通过 `socket.emit('receive-readiness', { sid, canReceive })` 上报**本会话此刻能不能收消息**。它是唯一的 socket 出口，但**写端不在这里**——谁在什么时候翻，由 [`claude/utils/inboundChannel.ts`](/packages/session/src/claude/utils/inboundChannel.ts) 的 `InboundChannel` 决定，因为「sink 装上去」与「上报能收」必须同进同出，而它们的两处触发点（`onAgentMessageSinkReady` 接通 / launch `finally` 断开）在 launcher 里相隔 87 行。
 
 翻转规则两条：
