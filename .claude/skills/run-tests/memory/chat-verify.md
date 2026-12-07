@@ -71,6 +71,12 @@ mobi 没有独立的停止按钮——**停止 = composer 右下角的 send/stop
 
 （旧结论「点 `.click()` 即触发 abort」已修正，见上：先按 `aria-label="停止"` 定位，再发 pointerdown→pointerup。）
 
+## Bash 心跳重连验证
+
+回环模型桩让真实 Bash 在临时工作区写启动标记，再执行约 105 秒的前台命令；浏览器批准后先确认标记，再导航离开、用同一会话 URL 重连。新开有 cookie 的只读 `/api/events?sessionId=…` 连接（不 patch 页面 fetch）检查后续 `tool_progress`：`description` 到达 SSE、`parent_tool_use_id` 对上原调用、`isSidechain: false`，并收到原命令结果。SQLite 对账宿主 PID 与原 `tool_use.input.description`；两处描述相同不能证明前端消费了心跳。
+
+**不同描述对照**：隔离 `MOBI_CLAUDE_PATH` 包装随包 Claude，记录未改的原始帧、只替换目标 Bash 心跳的 `description`，让 SDK → daemon → Web 自己消费。桌面检查只有尾部运行提示变文案、原卡没变，完成后提示消失。慢 `PreToolUse` 配在临时工作区，记录 hook 与 Bash 的真实启动标记：hook 心跳可能先于审批并引用同一个 Bash ID；SSE 能收到不代表应更新工具，不能拿原卡的「正在执行命令」断言 OS 进程已启动。
+
 ## 排队消息（running 中发送）
 
 running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不进主 timeline。停止 / turn 结束后消息被消费 → 翻为主 timeline 的独立 user bubble（经 `messages-submitted` SSE → `markMessagesSubmitted` 把 queueState pending→consumed）。

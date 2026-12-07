@@ -97,6 +97,15 @@ env -u MOBI_API_URL -u MOBI_LISTEN_PORT -u MOBI_LISTEN_HOST -u MOBI_HOME -u MOBI
   bash .claude/skills/run-tests/scripts/e2e-bootstrap.sh   # smoke.sh 同理
 ```
 
+## 给用户起「亲眼看」用的观察环境（2026-12-06 实证）
+
+用户要在自己的浏览器里看动效再裁决时：与长验收同款起法（禁自毁副本 + 孤儿化，副本在 `/tmp/mobi-e2e-view/`：`e2e-bootstrap.sh` 的 `cleanup()` 改成 `return 0`、`MOBI_ROOT` 改绝对路径，连同 `e2e-common.sh` 一起拷），实测跨多次工具调用存活。与验收不同的几点：
+
+- **登录页不支持 URL 带 token**（`LoginPage` 没读 query）——把 token `e2e-test-token-mobi` 给用户手贴，按钮文案中文是「连接」。
+- 全新浏览器里检查器默认收起，给用户的步骤是：会话页 → 头部「打开文件面板」→ 空态卡「终端」→ 键入命令。
+- 素材放 `~/.mobi-e2e/e2e-material/<名>/repo`（homeDir 内、随清理一起删）：`POST /api/workspaces` 建工作区 → `POST /api/sessions/spawn`（带 `workspaceId`）。首启的空库里**没有**自带演示工作区（`workspaces: []`），要自己建。
+- 交付前先按同一步骤在 headless 里走通（`view-smoke.mjs`），顺带把 vite 首次编译预热掉；用户看完后提醒清理（`e2e-cleanup.sh`，孤儿 bash 仍在则先按 PID 停）。
+
 ## 故障恢复
 
 1. cleanup：`bash .claude/skills/run-tests/scripts/e2e-cleanup.sh`

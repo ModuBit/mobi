@@ -4,7 +4,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 
 - [dev 环境重启](dev-env-restart.md) — dev(2223/5174) 停服/迁移/重启 recipe；web 必须 cwd=packages/web 否则 vite 落 5173（2026-09-28 实踩）
 
-- [环境启动](env-bootstrap.md) — bootstrap / cleanup / 就绪判断 / profile 检查 / 端口隔离 / 故障恢复
+- [环境启动](env-bootstrap.md) — bootstrap / cleanup / 就绪判断 / profile 检查 / 端口隔离 / 故障恢复 / **给用户起「亲眼看」用的观察环境（登录页不吃 URL token、空库无演示工作区）**
 - [会话切模型](switch-model.md) — 下拉为空时走 POST /api/sessions/:id/model；CC Switch 本地 proxy 前缀路由 / 模型 ID 取法 / 429 表现
 - [浏览器连接](browser-connect.md) — Chrome DevTools MCP 复用、僵尸进程清理
 - [登录](login.md) — token 输入 + Connect 提交、验证跳转
@@ -98,7 +98,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [文件视图分栏验证](file-view-split-verify.md) — 编辑器↔文件树可收起分栏受信探针：桌面打开链路 / 会话页分隔线加宽检查器（拖 −(聊天宽−360)−4；**带「默认份额」断言的探针要 1760 宽视口**）/ 虚拟列表选行 / 拖拽方向 / 收起态探测点 / 键盘方向语义 / **分隔线命中区间是浏览器开区间（整数坐标即 CSS 范围）** / CSS Modules 哈希类让注入样式空跑 / 移动端完整链路与「弹层已关闭」判据（2026-12-06）
 - [审查视图分栏验证](review-view-split-verify.md) — 清单↔文件树可收起分栏受信探针：独立 git 仓库造 ≥50 行素材（未跟踪目录折叠成一行）/ 打开链路与切「未提交」档 / 节点读取 / **审查树切换只认行首箭头** / 焦点起点=点筛选框 Shift+Tab、失焦点用聊天区空点 / antd Tree 内核随容器宽度逐帧重渲（与底座无关）/ 移动端弹层链路（2026-12-06）
 - [拖拽流畅度探针](drag-fluency-probe.md) — **CDP 鼠标移动按帧对齐：连续拖拽不加 sleep** / ResizeObserver 取渲染真值（flexGrow 不是）/ **指针样本按派发序号配对，event.timeStamp 恒错一格** / 帧节奏判据：与页面周期性停顿（SSE 心跳→setQueryData→整树重渲）重叠的单列、单帧掉拍每段 ≤1 且 ≤34ms / LoAF→CPU profile 时钟对齐与「长帧前一任务」归因 / **fetch-event-source 的 SSE 抓不到 eventSourceMessageReceived**（2026-12-05）
-- [会话页分栏验证](session-split-verify.md) — 聊天↔检查器双可收起分栏受信探针：会话页根即分栏组（收起态分隔线无 `role`，按「聊天面板的下一个兄弟」定位）/ **快拖到限值松手 = 甩动收起相邻栏（走到限值要慢拖 + 松手前停 180ms）** / 两条既有契约的逐帧探针（含负对照）/ 划词引用浮层受信拖选 / 终端闸门（fiber 取 xterm 实例、fit 口径、截图前移开鼠标）/ 键盘全项 / 「有尺寸」≠「看得见」/ 移动端哨兵必须 production 构建（cookie 不分端口、localStorage 按 origin 隔离）/ **探针运行期间别改源码（HMR 插帧）** / 最大化·恢复的终端重排新旧对照（旧实现在 `eb647732`，换入四个文件跑同一脚本：新 25 次 / 旧 1 次，待裁决）（2026-12-06）
+- [会话页分栏验证](session-split-verify.md) — 聊天↔检查器双可收起分栏受信探针：会话页根即分栏组（收起态分隔线无 `role`，按「聊天面板的下一个兄弟」定位）/ **快拖到限值松手 = 甩动收起相邻栏（走到限值要慢拖 + 松手前停 180ms）** / 两条既有契约的逐帧探针（含负对照）/ 划词引用浮层受信拖选 / 终端闸门（fiber 取 xterm 实例、fit 口径、截图前移开鼠标）/ 键盘全项 / 「有尺寸」≠「看得见」/ **screencast 触表看肉眼实际画面（掉不掉帧只认 terminal.mjs 的 pacing 段）** / 移动端哨兵必须 production 构建（cookie 不分端口、localStorage 按 origin 隔离）/ **探针运行期间别改源码（HMR 插帧）** / 最大化·恢复的终端重排新旧对照（旧实现在 `eb647732`，换入四个文件跑同一脚本：新 25 次 / 旧 1 次；用户裁决保持现状，模型差异是已定的行为）（2026-12-06）
 - [分栏目标宽度验证](split-target-width-verify.md) — 会话页检查器 + 检查器内文件树定宽的受信探针：口径变化（不再按比例缩放）/ 逐帧采样「宽度不变」/ 占满态点不到侧栏开关 / 设计断言前先算「目标宽 + 对栏下限」（让位是规格内行为）/ 分栏状态跨 profile 保留 / 素材文件在折叠目录里
 - [分栏开合动画时长](split-open-speed-verify.md) — 真实时钟 + 样式写入流水（**rAF 时间戳卡顿时不可信**）/ 时长定义弹簧不继承速度 / 物理定义弹簧进 restDelta 即停（小位移量不到「剩 1%」）/ dev 模式越线·松手处约 50ms React 长任务 / 负对照做法 / 迁移期回归探针的素材依赖 / **时长断言到 ±2 帧就够，改完先提交再统一验证**（2026-12-06）
 - [断连缺口补拉验证](sse-gap-resync-verify.md) — 双设备断网/恢复的最小 E2E：独立代理入口（同 host 不同端口 → cookie 共享）+ 按 PID 杀代理模拟断网 / 断网前 `import('/src/...store.ts')` 存只读探针直读 store / 网络序列（gap 首页 → `beforeSeq=<页底 seq>` 逐页向前）+ 窗口 seq 集合对照 / 页大小是 100 / 首开撞 vite deps 重优化落 ErrorBoundary reload 即好（2026-12-07）
