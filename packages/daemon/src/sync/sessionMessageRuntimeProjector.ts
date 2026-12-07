@@ -42,6 +42,7 @@ import {
 } from './teams'
 import { extractTodoWriteTodosFromMessageContent } from './todos'
 import { extractGoalStatusFromMessageContent } from './goalStatusProjection'
+import { projectWorkflowTasks } from './workflowTasks'
 
 export type SessionMessageRuntimeProjectionInput = {
     sessionId: string
@@ -134,7 +135,8 @@ export class SessionMessageRuntimeProjector {
         if (startedTaskInfo) this.feedTaskInfo(startedTaskInfo.taskId, startedTaskInfo)
         for (const id of extractExcludedTaskStartedIds(content)) this.filteredTaskIds.add(id)
 
-        const backgroundTaskDelta = extractBackgroundTaskDeltasFromMessageContent(
+        const workflowTasks = projectWorkflowTasks(existingRuntimeState.backgroundTasks ?? [], content, this.now())
+        const backgroundTaskDelta = workflowTasks === null ? extractBackgroundTaskDeltasFromMessageContent(
             content,
             this.backgroundToolUseIds,
             this.backgroundTaskIds,
@@ -142,7 +144,7 @@ export class SessionMessageRuntimeProjector {
             persistedTaskIds,
             this.filteredTaskIds,
             this.taskInfoCache,
-        )
+        ) : null
 
         if (backgroundTaskDelta?.type === 'started') {
             if (backgroundTaskDelta.task.toolUseId) {
@@ -175,6 +177,7 @@ export class SessionMessageRuntimeProjector {
             && taskDeltas.length === 0
             && !teamDelta
             && !backgroundTaskDelta
+            && workflowTasks === null
             && !teamSystemDelta
             && !teamCompletionDelta
             && foregroundChanged === null
@@ -254,7 +257,10 @@ export class SessionMessageRuntimeProjector {
             }
         }
 
-        if (backgroundTaskDelta) {
+        if (workflowTasks !== null) {
+            if (workflowTasks.length > 0) existingRuntimeState.backgroundTasks = workflowTasks
+            else delete existingRuntimeState.backgroundTasks
+        } else if (backgroundTaskDelta) {
             existingRuntimeState.backgroundTasks = applyBackgroundTaskDelta(
                 existingRuntimeState.backgroundTasks,
                 backgroundTaskDelta,

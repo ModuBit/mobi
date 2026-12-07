@@ -20,6 +20,7 @@ export type {
     AgentState,
     AgentStateRequest,
     AttachmentMetadata,
+    BackgroundTaskItem,
     CacheStatus,
     ClearableRuntimeStateField,
     ContextUsage,
@@ -33,6 +34,7 @@ export type {
     SnapshotBlock,
     SnapshotBlockDelta,
     SnapshotDeltaFrame,
+    StopBackgroundTaskRequest,
     SyncEvent,
     TeamMember,
     TeamMessage,
@@ -43,6 +45,9 @@ export type {
     WakeupSource,
     TaskItem,
     UiCommandAction,
+    WorkflowAgent,
+    WorkflowPhase,
+    WorkflowTask,
     WorktreeMetadata
 } from './schemas'
 

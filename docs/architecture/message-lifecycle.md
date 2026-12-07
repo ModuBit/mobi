@@ -121,7 +121,7 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 
 | type | subtype | 说明 | Web 标准化结果 |
 |------|---------|------|---------------|
-| `system` | `task_progress` | 任务执行指标 | `AgentEvent { type: 'agent-progress' }` |
+| `system` | `task_progress` | 任务执行指标；Workflow 阶段/子代理进度另由 daemon 投影到 `runtimeState.backgroundTasks[].workflow` | `AgentEvent { type: 'agent-progress' }`，任务面板读取运行态 |
 | `system` | `task_started` | 后台任务启动 | `AgentEvent { type: 'bg-task-started' }` |
 | `system` | `task_updated` | 后台任务状态变更 | `AgentEvent { type: 'bg-task-updated' }` |
 | `system` | `task_notification` | 任务完成通知 | — |

@@ -435,14 +435,58 @@ export type TaskItem = z.infer<typeof TaskItemSchema>
 
 export const TasksSchema = z.array(TaskItemSchema)
 
+export const LOCAL_WORKFLOW_TASK_TYPE = 'local_workflow'
+
+/** 活跃 Workflow 的 runId；用来拒绝指向同一 taskId 上一个 run 的命令。 */
+export function extractLiveWorkflowRunIds(tasks: unknown): Map<string, string> {
+    const runs = new Map<string, string>()
+    if (!Array.isArray(tasks)) return runs
+    for (const item of tasks) {
+        if (typeof item !== 'object' || item === null) continue
+        const { task_type, task_id, run_id, ambient } = item as Record<string, unknown>
+        if (task_type === LOCAL_WORKFLOW_TASK_TYPE && ambient !== true
+            && typeof task_id === 'string' && task_id && typeof run_id === 'string' && run_id) {
+            runs.set(task_id, run_id)
+        }
+    }
+    return runs
+}
+
+export const WorkflowPhaseSchema = z.object({ index: z.number().int().nonnegative(), title: z.string() })
+export type WorkflowPhase = z.infer<typeof WorkflowPhaseSchema>
+
+export const WorkflowAgentSchema = z.object({
+    index: z.number().int().nonnegative(),
+    label: z.string(),
+    phaseIndex: z.number().int().nonnegative().optional(),
+    agentId: z.string().min(1).optional(),
+    status: z.enum(['queued', 'running', 'completed', 'failed', 'stopped', 'unknown']),
+})
+export type WorkflowAgent = z.infer<typeof WorkflowAgentSchema>
+
+export const WorkflowTaskSchema = z.object({
+    name: z.string().optional(),
+    /** SDK task_* / background_tasks_changed 的 run_id，不是 Workflow 工具返回的脚本重放 ID。 */
+    runId: z.string().min(1).optional(),
+    progress: z.object({ phases: z.array(WorkflowPhaseSchema), agents: z.array(WorkflowAgentSchema) }).optional(),
+})
+export type WorkflowTask = z.infer<typeof WorkflowTaskSchema>
+
+export const StopBackgroundTaskRequestSchema = z.object({
+    taskId: z.string().min(1),
+    workflow: z.object({ runId: z.string().min(1), agentId: z.string().min(1).optional() }).optional(),
+})
+export type StopBackgroundTaskRequest = z.infer<typeof StopBackgroundTaskRequestSchema>
+
 /** 后台任务项 */
 export const BackgroundTaskItemSchema = z.object({
     taskId: z.string(),
     toolUseId: z.string().nullable().optional(),
     /** 'unknown'：task_updated 补建条目无法确证工具类型（patch 不携带 tool_use_id/subagent_type），诚实降级而非冒充 Bash */
-    toolName: z.enum(['Bash', 'Agent', 'Monitor', 'unknown']),
+    toolName: z.enum(['Bash', 'Agent', 'Monitor', 'Workflow', 'unknown']),
     description: z.string(),
     subagentType: z.string().optional(),
+    workflow: WorkflowTaskSchema.optional(),
     /** 'paused'：task_updated patch 可携带 paused（SDKTaskUpdatedMessage.patch.status 联合），枚举无 pending 时 paused 是最近的诚实表达 */
     status: z.enum(['running', 'completed', 'failed', 'stopped', 'paused']),
     /** 是否为后台任务（进入 backgroundTasks 的都是后台任务，恒 true）。SDK 对所有 Bash/Agent 任务都 emit task_started，此标志由 daemon 判定后写入，供 Web 端统一区分前后台渲染。

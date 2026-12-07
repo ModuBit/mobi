@@ -22,7 +22,7 @@
  */
 
 import type { EffortLevel, PermissionMode } from '@mobi/shared/types'
-import { DEFAULT_STOP_KIND, type AgentMessageDelivery, type AgentMessagePushResult, type PermissionAnnotations, type PermissionAnswers, type PermissionUpdate, type SessionKillRequest, type StopKind } from '@mobi/shared'
+import { DEFAULT_STOP_KIND, isObject, type AgentMessageDelivery, type AgentMessagePushResult, type PermissionAnnotations, type PermissionAnswers, type PermissionUpdate, type SessionKillRequest, type StopBackgroundTaskRequest, type StopKind } from '@mobi/shared'
 import type { Server } from 'socket.io'
 import type { RpcRegistry } from '../socket/rpcRegistry'
 import type { RpcRefreshMetadataResponse } from '../executor/executorHost'
@@ -138,6 +138,12 @@ export class RpcGateway {
     // 停止后台任务
     async stopTask(sessionId: string, taskId: string): Promise<void> {
         await this.sessionRpc(sessionId, 'stop-task', { taskId })
+    }
+
+    async stopWorkflowTask(sessionId: string, request: StopBackgroundTaskRequest): Promise<boolean> {
+        // 独立 RPC 避免旧 session 将不认识的单停请求当成整停。
+        const result = await this.sessionRpc(sessionId, 'stop-workflow-task', request)
+        return isObject(result) && result.accepted === true
     }
 
     // 取消 CLI 内存队列中已缓冲的排队消息（两阶段取消的 CLI 侧）

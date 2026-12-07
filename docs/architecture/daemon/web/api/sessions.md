@@ -136,6 +136,12 @@
 ]
 ```
 
+### POST /sessions/:id/stop-task — 停止当前会话的后台任务
+
+- 普通后台任务：`{ taskId }`。
+- Workflow 整停：`{ taskId, workflow: { runId } }`；单停在 `workflow` 内再提供 `agentId`。`taskId` 始终是整次任务，`runId` 取自当前 `backgroundTasks`，不是工具结果中用于重跑脚本的 ID。
+- `200 { ok: true }` 表示已受理。Workflow 和子代理的停止状态以 SDK 推送为准；请求体不合法返回 `400`，目标不再可操作返回 `409`。
+
 ## 归档与保留（session-retention）
 
 会话三态：`online | dormant | archived`（`status` 字段）。归档是用户终态：休眠 + 主列表隐藏 + 禁收发；取消归档回 dormant（不自动唤醒、不恢复置顶）。

@@ -16,7 +16,7 @@
 
 import type { MessageStatus } from '@/core/data/api/types'
 import { MODEL_CHANGE_EVENT_TYPE } from '@mobi/shared'
-import type { CrossSessionMeta, TurnOrigin, WakeupSource, PermissionUpdate, StopKind, UserContentBlock, ContentBlock, NormalizedErrorEvent } from '@mobi/shared'
+import type { BackgroundTaskItem, CrossSessionMeta, TurnOrigin, WakeupSource, PermissionUpdate, StopKind, UserContentBlock, ContentBlock, NormalizedErrorEvent } from '@mobi/shared'
 
 /** 消息元数据。
  *
@@ -110,22 +110,10 @@ export type AgentMetrics = {
     durationMs: number
 }
 
-/** 后台任务状态 */
-export type BackgroundTask = {
-    taskId: string
+/** 面板补齐工具锚点；后台标志仍允许旧客户端存量数据缺省。其余字段直接消费 shared 契约。 */
+export type BackgroundTask = Omit<BackgroundTaskItem, 'toolUseId' | 'isBackground'> & {
     toolUseId: string | null
-    /** 'unknown'：task_updated 补建条目无法确证工具类型（daemon 诚实降级，不冒充 Bash） */
-    toolName: 'Bash' | 'Agent' | 'Monitor' | 'unknown'
-    description: string
-    subagentType?: string
-    /** 'paused'：task_updated patch 可携带 paused；渲染上不视作 running（不挂停止按钮、不转圈） */
-    status: 'running' | 'completed' | 'failed' | 'stopped' | 'paused'
-    /** 是否为后台任务。shared schema 必填（新写入合约），此处可选以兼容存量 DB 记录；渲染时默认按后台处理 */
     isBackground?: boolean
-    metrics?: AgentMetrics
-    summary?: string
-    startedAt: number
-    completedAt?: number
 }
 
 export type ToolUse = {

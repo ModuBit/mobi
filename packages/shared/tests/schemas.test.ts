@@ -469,6 +469,20 @@ describe('BackgroundTaskItemSchema', () => {
         expect(result.isBackground).toBe(true)
     })
 
+    it('解析 Workflow 运行态并保留阶段与子代理', () => {
+        const workflow = {
+            name: 'review', runId: 'run-1',
+            progress: {
+                phases: [{ index: 1, title: '核对' }],
+                agents: [{ index: 1, label: 'A', phaseIndex: 1, agentId: 'a', status: 'stopped' }],
+            },
+        }
+        const state = RuntimeStateSchema.parse({ backgroundTasks: [{
+            taskId: 'wf', toolName: 'Workflow', description: '审查', status: 'running', startedAt: 1, workflow,
+        }] })
+        expect(state.backgroundTasks?.[0]?.workflow).toEqual(workflow)
+    })
+
     it('缺少 isBackground 时默认 true（兼容存量 DB 记录）', () => {
         const task = {
             taskId: 'bg-3',

@@ -71,7 +71,8 @@ flowchart TB
 | `searchSessionFiles` | 搜索会话文件 | `{sessionId}:searchSessionFiles` |
 | `listSessionDirectory` | 列出会话目录 | `{sessionId}:listSessionDirectory` |
 | `refreshMetadata` | 刷新 SDK 元数据 | `{sessionId}:refreshMetadata` |
-| `stopTask` | 停止后台任务 | `{sessionId}:stop-task` |
+| `stopTask` | 停止普通后台任务 | `{sessionId}:stop-task` |
+| `stopWorkflowTask` | 停止指定运行的 Workflow 或其中一个子代理；session 校验活 Query 的 runId，回执不等于已经停止 | `{sessionId}:stop-workflow-task` |
 | `runRipgrep` | 搜索代码 | `{sessionId}:ripgrep` |
 | `cancelCliQueuedMessage` | 取消 CLI 内存队列中缓冲的排队消息（两阶段取消的 CLI 侧） | `{sessionId}:cancel-queued-message` |
 

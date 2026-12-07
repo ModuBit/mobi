@@ -532,10 +532,11 @@ interface TaskItem {
 interface BackgroundTaskItem {
     taskId: string
     toolUseId?: string | null
-    toolName: 'Bash' | 'Agent' | 'Monitor'
+    toolName: 'Bash' | 'Agent' | 'Monitor' | 'Workflow' | 'unknown'
     description: string
     subagentType?: string
-    status: 'running' | 'completed' | 'failed' | 'stopped'
+    workflow?: WorkflowTask
+    status: 'running' | 'completed' | 'failed' | 'stopped' | 'paused'
     /** 是否为后台任务（SDK 对所有 Bash/Agent 任务都 emit task_started，此标志由 daemon 判定后写入） */
     isBackground: boolean
     metrics?: {
@@ -548,6 +549,10 @@ interface BackgroundTaskItem {
     completedAt?: number
 }
 ```
+
+### WorkflowTask
+
+仅 `toolName: 'Workflow'` 的后台任务使用。`name`、`runId`、`progress` 均可缺省；`progress` 由 `phases: { index, title }[]` 和 `agents: { index, label, phaseIndex?, agentId?, status }[]` 组成。子代理状态为 `queued | running | completed | failed | stopped | unknown`。无唯一 `agentId` 的子代理只展示，不提供停止操作。
 
 ## Team
 

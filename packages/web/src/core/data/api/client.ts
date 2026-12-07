@@ -20,7 +20,7 @@ import axios, { type AxiosInstance, type AxiosError } from 'axios'
 import type { Session, DecryptedMessage, MessagesResponse, DaemonStatus, ListDirectoryResponse, ListFilesResponse, PluginInventoryResponse, Workspace, WorkspaceFolder, WorkspaceSessionsResponse, ArchivedSessionsPage, ArchivedBatchResponse, ArchivedBatchItemResult } from './types'
 import type { RedactedMemorySettings, MemorySettingsSubmission, MemoryEndpointCheckResult, RedactedTelemetrySettings, TelemetrySettingsSubmission, MapSettingsSubmission, MapSettingsView, PermissionAnnotations, PermissionAnswers, PermissionMode, PermissionUpdate, RedactedWebToolsConfig, WebToolsConfigSubmission, WebToolProviderId, StopKind, UserMessageContent, ClearableRuntimeStateField, DiffTarget, ReviewActionResult, ReviewCommitsResult, ReviewContentsResult, ReviewFilesResult, ReviewOverview, ReviewPatchResult, UiMessageOrigin, WorktreeListResponse, MergeBackResult, MergeBackRequest, DiscardResult, DeleteSessionResponse, SkillListResponse, SkillInfo, BundledSkillsResponse, SkillDetailResponse, SkillAvailableResponse, SkillRegistrySearchResponse, SkillUpdateCheckResponse, McpServerListResponse, McpStatusResponse, McpServerCreateRequest, McpServerEditRequest, McpServerRemoveRequest, McpServerWriteResponse, McpAuthenticateResponse, McpLoginStartResponse } from '@mobi/shared'
 import type { ReadFileMetaResponse } from '@mobi/shared/fileMeta'
-import { encodeArchivedWorkspaceId } from '@mobi/shared'
+import { encodeArchivedWorkspaceId, type StopBackgroundTaskRequest } from '@mobi/shared'
 
 // 全局 401 处理回调（由外部设置）
 let onUnauthorized: (() => void) | null = null
@@ -185,9 +185,9 @@ export function createMobiApi() {
             abort: (sessionId: string, stopKind?: StopKind) =>
                 client.post(`/api/sessions/${sessionId}/abort`, { stopKind }),
             resume: (sessionId: string) => client.post<{ sessionId: string }>(`/api/sessions/${sessionId}/resume`),
-            // 停止后台任务
-            stopTask: (sessionId: string, taskId: string) =>
-                client.post(`/api/sessions/${sessionId}/stop-task`, { taskId }),
+            // Workflow 的响应只确认派发；实际停止由 runtimeState 报告。
+            stopTask: (sessionId: string, taskId: string, workflow?: StopBackgroundTaskRequest['workflow']) =>
+                client.post(`/api/sessions/${sessionId}/stop-task`, workflow ? { taskId, workflow } : { taskId }),
             // rewind 预检：校验 transcript 锚点存在性 + 文件快照可恢复性（结果驱动确认弹窗三形态）；
             // reason 为 CLI 拒绝原因（链首 /clear 引导等，经 rewindRejectReasonKey 映射文案）；
             // droppedTurns 为丢弃区间轮数（可观测性透出，多轮区间在 CLI 侧省略守卫照常回退；

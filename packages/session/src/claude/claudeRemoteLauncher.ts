@@ -53,7 +53,7 @@ import type { ForkErrorCode } from "@mobi/shared";
 import { discoverCapabilities } from "./utils/capabilityDiscovery";
 import type { LauncherDormancyFacts } from "./utils/dormancyGate";
 import type { LiveCapabilityGetter } from '@mobi/node-core/handlers/commands';
-import { WakeupSourceSchema, extractLiveBackgroundTaskIds, isAbortedTerminalReason, isCancelQueued, shouldStopTasks, type StopKind } from '@mobi/shared';
+import { StopBackgroundTaskRequestSchema, WakeupSourceSchema, extractLiveBackgroundTaskIds, extractLiveWorkflowRunIds, isAbortedTerminalReason, isCancelQueued, shouldStopTasks, type StopKind } from '@mobi/shared';
 import {
     resolveStopAction,
     resolvePostInterruptAction,
@@ -129,6 +129,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
      *  系统消息（sdk.d.ts 明确 REPLACE 语义——每次整体换掉集合，勿增量合并；query 轮结束清空）。
      *  SDK 未提供任务列表查询 API（backgroundTasks() 是「后台化前台任务」开关，返回 boolean），只能自维护 */
     private backgroundTaskIds: ReadonlySet<string> = new Set<string>()
+    private liveWorkflowRuns: ReadonlyMap<string, string> = new Map()
 
     /** 休眠 gate 事实（dormancy spec）：审批待处理数 / 后台任务数（turnRunning 权威在 runClaude） */
     getDormancyFacts(): LauncherDormancyFacts {
@@ -522,6 +523,17 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
             }
         }, { countsAsUserActivity: true });
 
+        // Workflow RPC 单列：daemon 验证子代理归属，此处再查活 Query 上同一次运行，防跨重启/换 run。
+        session.client.rpcHandlerManager.registerHandler('stop-workflow-task', async (params) => {
+            const parsed = StopBackgroundTaskRequestSchema.safeParse(params)
+            const query = this.queryRef
+            if (!parsed.success || !query) return { accepted: false }
+            const { taskId, workflow } = parsed.data
+            if (!workflow || this.liveWorkflowRuns.get(taskId) !== workflow.runId) return { accepted: false }
+            await query.stopTask(workflow.agentId ?? taskId)
+            return { accepted: true }
+        }, { countsAsUserActivity: true });
+
         // 取消排队消息（web → daemon → cli 两阶段取消的 CLI 侧）
         // CLI 是「是否仍可安全取消」的权威：in-flight（已 collectBatch/steal，即将喂 agent）→ 不可取消，
         // 否则会产生幽灵消息。tryCancel 区分 in-flight / 仍在队列 / CLI 未知三种。
@@ -676,7 +688,9 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
          *  SDKSystemMessage 联合尚未收录该 subtype（SDK 0.3.251），走开放形状断言 */
         const trackBackgroundTasks = (message: SDKMessage): void => {
             if (message.type === 'system' && (message as unknown as { subtype?: string }).subtype === 'background_tasks_changed') {
-                this.backgroundTaskIds = extractLiveBackgroundTaskIds((message as unknown as { tasks?: unknown }).tasks)
+                const { tasks } = message as unknown as { tasks?: unknown }
+                this.backgroundTaskIds = extractLiveBackgroundTaskIds(tasks)
+                this.liveWorkflowRuns = extractLiveWorkflowRunIds(tasks)
             }
         }
 
@@ -1225,6 +1239,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     // 轮级状态复位：后台任务集合按「进程重启即清空」语义随轮清空（sdk.d.ts level 信号
                     // 为 per-process）；待注入停止信息与暂存批次标记不跨轮残留
                     this.backgroundTaskIds = new Set<string>();
+                    this.liveWorkflowRuns = new Map();
                     this.pendingAbortInfo = null;
                     this.suppressNextInterruptedResult = false;
                     this.pendingBatchHeld = false;

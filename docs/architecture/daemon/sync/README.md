@@ -241,6 +241,10 @@ flowchart LR
 | `getGitDiffNumstat()` | 获取变更统计 |
 | `getGitDiffFile()` | 获取文件 diff |
 
+### Workflow 后台运行态
+
+一次 `local_workflow` 在 `runtimeState.backgroundTasks` 占一条。活跃集合 `background_tasks_changed` 可补建漏收的启动或移除已不活跃的运行；`task_progress.workflow_progress` 校验后只保留展示和控制所需的阶段、子代理 ID 与状态，不复制 prompt 或结果。以当前任务的生命周期 `run_id` 拦截旧运行事件，进度直接更新已持久化的条目，不依赖投影器连接级集合。停止调用只返回受理，终态通过 SDK 事件更新。
+
 ## 代码入口
 
 ```
@@ -255,7 +259,8 @@ packages/daemon/src/sync/
 ├── sessionMessageFactsProcessor.ts # CLI 消息事实 → 持久化 + 领域 publication
 ├── rpcGateway.ts       # RPC 网关
 ├── aliveTime.ts        # 活跃时间计算
-├── backgroundTasks.ts  # 后台任务增量提取与应用 + background_tasks_changed 活跃集合解析
+├── backgroundTasks.ts  # 普通后台任务增量 + background_tasks_changed 活跃集合解析
+├── workflowTasks.ts    # Workflow 运行态投影、生命周期与停止目标校验
 ├── tasks.ts            # Task 工具增量提取（TaskCreate/TaskUpdate/TaskList/TaskGet）
 ├── teams.ts            # Team 状态增量提取（TeamCreate/TeamDelete/Task tool with team）
 └── todos.ts            # TodoWrite 工具内容提取

@@ -272,6 +272,68 @@ describe('SessionMessageRuntimeProjector', () => {
         expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
     })
 
+    test('Workflow 一次运行占一条，阶段与子代理进度可跨投影器重连，终态不受旧 run 影响', () => {
+        const running = { task_id: 'wf', run_id: '002', task_type: 'local_workflow', description: '审查' }
+        const worker = { type: 'workflow_agent', index: 1, label: 'A', phaseIndex: 1, agentId: 'agent-a' }
+        const progress = (state: string, extra: Record<string, unknown> = {}) => makeSystemContent('task_progress', {
+            task_id: 'wf', run_id: '002', workflow_progress: [
+                { type: 'workflow_phase', index: 1, title: '核对' },
+                { ...worker, state, ...extra },
+                { type: 'workflow_agent', index: 2, label: 'B', state: 'start' },
+                null,
+            ],
+        })
+        project(makeSystemContent('task_started', { ...running, workflow_name: 'review' }))
+        project(makeSystemContent('background_tasks_changed', { tasks: [running] }))
+        project(progress('start'))
+        expect(storedRuntimeState()?.backgroundTasks).toMatchObject([{
+            taskId: 'wf', toolName: 'Workflow', status: 'running',
+            workflow: {
+                name: 'review', runId: '002', progress: {
+                    phases: [{ index: 1, title: '核对' }],
+                    agents: [
+                        { index: 1, label: 'A', phaseIndex: 1, agentId: 'agent-a', status: 'running' },
+                        { index: 2, label: 'B', status: 'running' },
+                    ],
+                },
+            },
+        }])
+        projector = new SessionMessageRuntimeProjector(store, new BackgroundTaskTracker())
+        project(makeSystemContent('background_tasks_changed', { tasks: [running] }))
+        project(makeSystemContent('task_notification', { task_id: 'wf', run_id: '001', status: 'stopped' }))
+        expect(project(progress('error', { skipped: true, promptPreview: '不应进入状态快照' }))).toHaveLength(1)
+        const stoppedChild = storedRuntimeState()?.backgroundTasks?.[0]?.workflow?.progress?.agents[0]
+        expect(stoppedChild).toEqual({ index: 1, label: 'A', phaseIndex: 1, agentId: 'agent-a', status: 'stopped' })
+        expect(storedRuntimeState()?.backgroundTasks?.[0]?.status).toBe('running')
+        const publications = project(makeSystemContent('task_notification', {
+            task_id: 'wf', run_id: '002', status: 'completed',
+        }))
+        expect(publications[0]?.backgroundTasks?.[0]?.status).toBe('completed')
+        expect(publications[0]?.backgroundTasks?.[0]?.workflow?.progress?.agents[0]?.status).toBe('stopped')
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+    })
+
+    test('Workflow 首个快照可补建漏收的启动，换 run 不继承进度，移出集合不假报停止', () => {
+        const snapshot = (run: string) => makeSystemContent('background_tasks_changed', {
+            tasks: [{ task_id: 'wf', run_id: run, task_type: 'local_workflow', description: '审查' }],
+        })
+        project(snapshot('001'))
+        project(makeSystemContent('task_progress', {
+            task_id: 'wf', run_id: '001', workflow_progress: [
+                { type: 'workflow_agent', index: 1, label: 'A', agentId: 'agent-a', state: 'start' },
+            ],
+        }))
+        project(snapshot('002'))
+        project(makeSystemContent('task_started', { task_id: 'wf', task_type: 'local_workflow', run_id: '001' }))
+        expect(storedRuntimeState()?.backgroundTasks).toMatchObject([
+            { taskId: 'wf', description: '审查', toolName: 'Workflow', status: 'running', workflow: { runId: '002' } },
+        ])
+        expect(storedRuntimeState()?.backgroundTasks?.[0]?.workflow?.progress).toBeUndefined()
+        const result = project(makeSystemContent('background_tasks_changed', { tasks: [] }))
+        expect(result).toHaveLength(1)
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+    })
+
     test('无运行状态变化的普通消息不写库、不产生发布', () => {
         const seqBefore = store.sessions.getSession(sessionId)?.seq
 

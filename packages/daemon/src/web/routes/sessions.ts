@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
+import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, StopBackgroundTaskRequestSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
 import { validateHomeDirPath } from '@mobi/shared/pathSecurity'
 import { buildHostMetadata } from '@mobi/node-core/hostMetadata'
 import { MAX_UPLOAD_BYTES } from '@mobi/shared/upload'
@@ -689,10 +689,13 @@ export function createSessionsRoutes(
         const sessionResult = requireSessionFromParam(c, engine, { requireActive: true })
         if (sessionResult instanceof Response) return sessionResult
 
-        const body = await c.req.json().catch(() => ({}))
-        const taskId = z.string().parse(body?.taskId)
+        const parsed = StopBackgroundTaskRequestSchema.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid task stop request' }, 400)
 
-        await engine.stopTask(sessionResult.sessionId, taskId)
+        const { taskId, workflow } = parsed.data
+        if (!await engine.stopTask(sessionResult.sessionId, taskId, workflow)) {
+            return c.json({ error: 'Task target is no longer available' }, 409)
+        }
         return c.json({ ok: true })
     })
 

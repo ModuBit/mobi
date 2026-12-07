@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { DecryptedMessage, EffortLevel, PermissionMode, SDKMetadata, Session, SyncEvent } from '@mobi/shared/types'
+import type { DecryptedMessage, EffortLevel, PermissionMode, RuntimeState, SDKMetadata, Session, StopBackgroundTaskRequest, SyncEvent } from '@mobi/shared/types'
 import type { ExecutorState } from '@mobi/node-core/api/types'
 import { DEFAULT_STOP_KIND, isCancelQueued, reconcileModelChange, type SessionKillRequest, type Workspace, type WorkspaceFolder, type StopKind } from '@mobi/shared'
 import type { RetainedWorktree } from '@mobi/shared'
@@ -48,6 +48,7 @@ import { readRpcFailure } from './rpcFailure'
 import { isExitedLifecycleState } from './lifecycleState'
 import { disposeTranscript } from './transcriptDisposal'
 import { SessionReceiveReadiness } from './sessionReceiveReadiness'
+import { canStopWorkflow } from './workflowTasks'
 import { daemonLogger } from '../logger'
 
 export type { Session, SyncEvent } from '@mobi/shared/types'
@@ -698,12 +699,21 @@ export class SyncEngine {
         }
     }
 
-    // 停止后台任务：转发 CLI 执行 + 受理成功即落 stopped 终态（跨重启后 CLI 侧任务已不存在、
-    // SDK stopTask 静默 no-op，终态事件不会再有——不等事件，见 sessionCache.markBackgroundTaskStopped）
-    async stopTask(sessionId: string, taskId: string): Promise<void> {
+    /** 返回是否受理；Workflow 的终态只认 SDK 事件，不能用 RPC 受理代替。 */
+    async stopTask(sessionId: string, taskId: string, workflow?: StopBackgroundTaskRequest['workflow']): Promise<boolean> {
+        const session = this.store.sessions.getSession(sessionId)
+        const runtime = session?.runtimeState as RuntimeState | null | undefined
+        const task = runtime?.backgroundTasks?.find(item => item.taskId === taskId)
+        // 只接受当前会话的一条后台任务；禁止把 Workflow 子代理 ID 当作普通后台任务直传。
+        if (!session || task?.status !== 'running') return false
+        if (task.toolName === 'Workflow' || workflow) {
+            if (!workflow || !canStopWorkflow(task, workflow)) return false
+            return await this.rpcGateway.stopWorkflowTask(sessionId, { taskId, workflow })
+        }
+        // 普通后台任务保留跨重启兜底：SDK 对已不存在的任务可能静默 no-op。
         await this.rpcGateway.stopTask(sessionId, taskId)
-        const namespace = this.getSession(sessionId)?.namespace
-        if (namespace) this.sessionCache.markBackgroundTaskStopped(sessionId, taskId, namespace)
+        this.sessionCache.markBackgroundTaskStopped(sessionId, taskId, session.namespace)
+        return true
     }
 
     // rewind 预检（Web → daemon → CLI RPC 转发）：锚点存在性 + rewindFiles(dryRun)，结果原样透传给 Web

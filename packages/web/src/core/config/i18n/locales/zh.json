@@ -609,6 +609,30 @@
       "stopping": "停止中",
       "stopped": "已停止"
     },
+    "workflowTask": {
+      "name": "工作流",
+      "otherAgents": "其他代理",
+      "status": {
+        "queued": "排队中",
+        "running": "运行中",
+        "completed": "已完成",
+        "failed": "失败",
+        "stopped": "已停止",
+        "paused": "已暂停",
+        "unknown": "状态未知"
+      },
+      "stopRoot": "停止工作流：{{name}}",
+      "stopAgent": "停止代理：{{name}}",
+      "confirmRoot": "停止 {{name}} 及其正在运行的代理？",
+      "confirmAgent": "仅停止 {{name}}？",
+      "confirmStop": "确认停止",
+      "feedback": {
+        "sending": "正在发送停止请求…",
+        "requested": "已请求停止，等待状态更新",
+        "timedOut": "未收到停止确认",
+        "failed": "未能确认停止请求"
+      }
+    },
     "runningTasks": {
       "panelTitle": "运行中任务",
       "agentRunning": "运行中"

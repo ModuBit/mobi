@@ -40,6 +40,7 @@ function makeEngine(opts: {
     renameOnline: boolean
     emitDelayMs?: number
     onlineMethods?: string[]
+    rpcReply?: unknown
     executorHost?: LocalExecutor
 }): EngineHandle {
     const store = new Store(':memory:')
@@ -52,7 +53,7 @@ function makeEngine(opts: {
                 await new Promise(r => setTimeout(r, opts.emitDelayMs))
             }
             emitCalls.push(payload)
-            return { ok: true }
+            return opts.rpcReply ?? { ok: true }
         },
     }
     const sockets = new Map<string, unknown>([['sock-1', fakeSocket]])
@@ -86,6 +87,55 @@ function makeEngine(opts: {
         },
     }
 }
+
+describe('SyncEngine.stopTask — Workflow', () => {
+    function withWorkflow(rpcReply: unknown = { accepted: true }) {
+        const h = makeEngine({ renameOnline: false, onlineMethods: ['stop-task', 'stop-workflow-task'], rpcReply })
+        const { id } = h.engine.getOrCreateSession('tag-workflow-stop', { path: '/tmp/workflow' }, null, 'default')
+        h.store.sessions.setRuntimeState(id, { backgroundTasks: [{
+            taskId: 'workflow-root', toolName: 'Workflow', status: 'running', description: '审查', startedAt: 1,
+            workflow: { runId: 'run-1', progress: { phases: [], agents: [
+                { index: 1, agentId: 'agent-a', label: 'A', status: 'running' },
+                { index: 2, agentId: 'agent-b', label: 'B', status: 'completed' },
+                { index: 3, agentId: 'ambiguous', label: 'C', status: 'running' },
+                { index: 4, agentId: 'ambiguous', label: 'D', status: 'running' },
+            ] } },
+        }] }, Date.now(), 'default')
+        return { ...h, id }
+    }
+
+    test('整停和单停都给 session 明确目标，受理回执不改运行态', async () => {
+        const h = withWorkflow()
+        try {
+            for (const agentId of ['agent-a', undefined]) {
+                const workflow = { runId: 'run-1', agentId }
+                expect(await h.engine.stopTask(h.id, 'workflow-root', workflow)).toBe(true)
+                expect(h.emitCalls.at(-1)).toEqual({ method: `${h.id}:stop-workflow-task`, params: { taskId: 'workflow-root', workflow } })
+            }
+            expect(h.store.sessions.getSession(h.id)?.runtimeState).toMatchObject({ backgroundTasks: [{ status: 'running' }] })
+        } finally { h.cleanup() }
+    })
+
+    test('拒绝过期 run、终态/不属于该工作流/重复的子代理及无 run 的调用', async () => {
+        const h = withWorkflow()
+        try {
+            for (const workflow of [
+                undefined, { runId: 'run-old' }, { runId: 'run-1', agentId: 'agent-b' },
+                { runId: 'run-1', agentId: 'foreign' }, { runId: 'run-1', agentId: 'ambiguous' },
+            ]) expect(await h.engine.stopTask(h.id, 'workflow-root', workflow)).toBe(false)
+            expect(await h.engine.stopTask(h.id, 'agent-a')).toBe(false)
+            expect(h.emitCalls).toEqual([])
+        } finally { h.cleanup() }
+    })
+
+    test('session 否定受理不当作已停止', async () => {
+        const h = withWorkflow({ accepted: false })
+        try {
+            expect(await h.engine.stopTask(h.id, 'workflow-root', { runId: 'run-1' })).toBe(false)
+            expect(h.store.sessions.getSession(h.id)?.runtimeState).toMatchObject({ backgroundTasks: [{ status: 'running' }] })
+        } finally { h.cleanup() }
+    })
+})
 
 describe('SyncEngine.renameSession', () => {
     test('sessionCache 更新后 fire-and-forget 同步 rename-session RPC 到 CLI', async () => {

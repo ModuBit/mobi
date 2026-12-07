@@ -32,17 +32,27 @@ vi.hoisted(() => {
 })
 
 import { render } from '@testing-library/react'
-import { cleanup, fireEvent, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { TasksPanel } from '@/features/composer/TasksPanel'
 import type { MobiApi } from '@/core/data/api/client'
+import type { BackgroundTask } from '@/domain/chat/types'
+import type { WorkflowTask } from '@mobi/shared'
+import en from '@/core/config/i18n/locales/en.json'
+
+const { status: workflowStatuses, feedback: workflowFeedback, ...workflowLabels } = en.chat.workflowTask
+const workflowTranslations: Record<string, string> = Object.fromEntries([
+    ...Object.entries(workflowLabels),
+    ...Object.entries(workflowStatuses).map(([key, text]) => [`status.${key}`, text]),
+    ...Object.entries(workflowFeedback).map(([key, text]) => [`feedback.${key}`, text]),
+])
 
 // mock i18next
 vi.mock('react-i18next', () => ({
     initReactI18next: { type: '3rdParty', init: vi.fn() },
     useTranslation: () => ({
-        t: (key: string) => {
+        t: (key: string, options?: { name?: string }) => {
             const map: Record<string, string> = {
                 'chat.runningTasks.panelTitle': 'Running Tasks',
                 'chat.team.panelTitle': 'Team',
@@ -53,7 +63,10 @@ vi.mock('react-i18next', () => ({
                 'chat.clearState.confirm': '确认清理',
                 'chat.clearState.cancel': '取消',
             }
-            return map[key] ?? key
+            const workflowEntry = key.startsWith('chat.workflowTask.')
+                ? workflowTranslations[key.slice('chat.workflowTask.'.length)]
+                : undefined
+            return (workflowEntry ?? map[key] ?? key).replace('{{name}}', options?.name ?? '')
         },
     }),
 }))
@@ -119,7 +132,7 @@ function makeAgentBlock(id: string) {
     }
 }
 
-function makeBgTask(taskId: string, overrides: Partial<import('@/domain/chat/types').BackgroundTask> = {}) {
+function makeBgTask(taskId: string, overrides: Partial<BackgroundTask> = {}) {
     return {
         taskId,
         toolUseId: 'toolu-1',
@@ -275,6 +288,206 @@ describe('TasksPanel 后台任务点击（批次 B，spec D5）', () => {
         const card = document.querySelector('[data-testid="bg-task-card-bt-ok"]') as HTMLElement
         expect(card).toBeTruthy()
         expect(card.style.cursor).toBe('pointer')
+    })
+})
+
+describe('TasksPanel Workflow', () => {
+    const sessionId = 'workflow-test-session'
+    const taskId = 'workflow-task'
+    const runId = 'workflow-run'
+    const progress: NonNullable<WorkflowTask['progress']> = {
+        phases: [{ index: 0, title: 'Collect' }, { index: 1, title: 'Review' }],
+        agents: [
+            { index: 0, label: 'Collector', phaseIndex: 0, agentId: 'collector', status: 'running' },
+            { index: 1, label: 'Reviewer', phaseIndex: 1, agentId: 'reviewer', status: 'queued' },
+            { index: 2, label: 'Reporter', phaseIndex: 42, status: 'unknown' },
+        ],
+    }
+    const stopTask = vi.fn<MobiApi['sessions']['stopTask']>()
+    const onOpenToolUseId = vi.fn()
+    const panel = () => (
+        <TasksPanel sessionId={sessionId} api={{ ...mockApi, sessions: { ...mockApi.sessions, stopTask } }}
+            onOpenToolUseId={onOpenToolUseId} onClear={async () => {}} />
+    )
+    const makeWorkflow = () => ({
+        ...makeBgTask(taskId),
+        toolName: 'Workflow' as const,
+        workflow: { name: 'Release checks', runId, progress: { ...progress, agents: [...progress.agents] } },
+    })
+    const rootStop = () => screen.getByRole('button', { name: 'Stop workflow: Release checks' })
+    const childStop = () => screen.getByRole('button', { name: 'Stop agent: Collector' })
+    const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Release checks' }))
+    const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Confirm stop' }))
+    async function publish(tasks: BackgroundTask[]) {
+        const { useBackgroundTasksStore } = await loadStores()
+        act(() => useBackgroundTasksStore.getState().setTasks(sessionId, tasks))
+    }
+
+    beforeEach(() => {
+        stopTask.mockReset()
+        onOpenToolUseId.mockClear()
+    })
+
+    afterEach(async () => {
+        await publish([])
+        vi.useRealTimers()
+    })
+
+    it('只计一个顶层任务；展开后按阶段展示子项，也保留无法归组的子项', async () => {
+        await publish([makeWorkflow()])
+        render(panel(), { wrapper })
+        expect(screen.getByText('1', { exact: true })).toBeInTheDocument()
+        const disclosure = screen.getByRole('button', { name: 'Release checks' })
+        expect(disclosure).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByText('Collector')).not.toBeInTheDocument()
+        disclosure.focus()
+        expand()
+        expect(disclosure).toHaveFocus()
+        expect(disclosure).toHaveAttribute('aria-expanded', 'true')
+        expect(within(screen.getByRole('group', { name: 'Collect' })).getByText('Collector')).toBeVisible()
+        expect(within(screen.getByRole('group', { name: 'Review' })).getByText('Reviewer')).toBeVisible()
+        expect(screen.getByText('Reporter')).toBeVisible()
+        expect(screen.getByText('1', { exact: true })).toBeInTheDocument()
+        expect(onOpenToolUseId).not.toHaveBeenCalled()
+        expand()
+        expect(screen.queryByText('Collector')).not.toBeInTheDocument()
+    })
+
+    it('缺少进度时只提供根停止；缺 runId 时不降级成普通停止请求', async () => {
+        const task = makeWorkflow()
+        await publish([{ ...task, workflow: { name: 'Release checks', runId } }])
+        render(panel(), { wrapper })
+        expect(rootStop()).toBeEnabled()
+        expect(screen.queryByRole('button', { name: 'Release checks' })).not.toBeInTheDocument()
+        await publish([{ ...task, workflow: { name: 'Release checks', progress: task.workflow.progress } }])
+        expand()
+        expect(screen.getByText('Collector')).toBeVisible()
+        expect(screen.queryByRole('button', { name: /^(Stop workflow|Stop agent):/ })).not.toBeInTheDocument()
+        expect(stopTask).not.toHaveBeenCalled()
+    })
+
+    it('子停止要求根和子都在运行，且标识存在并在整次运行中唯一', async () => {
+        const task = makeWorkflow()
+        task.workflow.progress = {
+            phases: progress.phases,
+            agents: [
+                ...progress.agents,
+                { index: 3, label: 'Duplicate', agentId: 'collector', status: 'completed' },
+                { index: 4, label: 'No ID', agentId: '', status: 'running' },
+            ],
+        }
+        await publish([task])
+        render(panel(), { wrapper })
+        expand()
+        expect(screen.queryByRole('button', { name: /^Stop agent:/ })).not.toBeInTheDocument()
+        await publish([{ ...makeWorkflow(), status: 'completed' }])
+        expect(screen.getByText('Collector')).toBeVisible()
+        expect(screen.queryByRole('button', { name: /^(Stop workflow|Stop agent):/ })).not.toBeInTheDocument()
+    })
+
+    it('分别请求子与根停止；HTTP 受理不改运行态，运行时事件先到也不会被晚响应覆盖', async () => {
+        let acknowledgeChild!: (value: Awaited<ReturnType<MobiApi['sessions']['stopTask']>>) => void
+        stopTask.mockReturnValueOnce(new Promise(resolve => { acknowledgeChild = resolve }))
+        stopTask.mockResolvedValue({} as Awaited<ReturnType<MobiApi['sessions']['stopTask']>>)
+        const task = makeWorkflow()
+        await publish([task])
+        render(panel(), { wrapper })
+        expand()
+        fireEvent.click(childStop())
+        expect(stopTask).not.toHaveBeenCalled()
+        expect(screen.getByRole('button', { name: 'Confirm stop' })).toHaveFocus()
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Confirm stop' }), { key: 'Escape' })
+        expect(childStop()).toHaveFocus()
+        expect(stopTask).not.toHaveBeenCalled()
+        fireEvent.click(childStop())
+        confirm()
+        expect(stopTask).toHaveBeenNthCalledWith(1, sessionId, taskId, { runId, agentId: 'collector' })
+        expect(childStop()).toHaveAttribute('aria-disabled', 'true')
+        expect(rootStop()).not.toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(rootStop())
+        await act(async () => { confirm() })
+        expect(stopTask).toHaveBeenNthCalledWith(2, sessionId, taskId, { runId })
+        expect(screen.getByText('Stop requested; waiting for update')).toBeVisible()
+        expect(screen.getAllByText('Running')).toHaveLength(2)
+        expect(screen.queryByText('Stopped')).not.toBeInTheDocument()
+
+        const next = {
+            ...task,
+            workflow: { ...task.workflow, progress: { ...task.workflow.progress, agents: task.workflow.progress.agents.map(agent =>
+                agent.index === 0 ? { ...agent, status: 'stopped' as const } : agent) } },
+        }
+        await publish([next])
+        await act(async () => { acknowledgeChild({} as Awaited<ReturnType<MobiApi['sessions']['stopTask']>>) })
+        expect(screen.getByText('Stopped')).toBeVisible()
+        expect(screen.queryByText('Sending stop request…')).not.toBeInTheDocument()
+        expect(rootStop()).toHaveAttribute('aria-disabled', 'true')
+        await publish([{ ...next, status: 'completed' }])
+        expect(screen.getByText('Completed')).toBeVisible()
+        expect(screen.queryByText('Stop requested; waiting for update')).not.toBeInTheDocument()
+    })
+
+    it('子项进度暂时缺失不代表停止；同一运行的进度恢复后仍等待确认', async () => {
+        stopTask.mockResolvedValue({} as Awaited<ReturnType<MobiApi['sessions']['stopTask']>>)
+        const task = makeWorkflow()
+        await publish([task])
+        render(panel(), { wrapper })
+        expand()
+        fireEvent.click(childStop())
+        await act(async () => { confirm() })
+        await publish([{ ...task, workflow: { name: task.workflow.name, runId } }])
+        expect(screen.queryByRole('button', { name: /^Stop agent:/ })).not.toBeInTheDocument()
+        await publish([task])
+        expect(childStop()).toHaveAttribute('aria-disabled', 'true')
+        expect(screen.getByText('Stop requested; waiting for update')).toBeVisible()
+        expect(screen.queryByText('Stopped')).not.toBeInTheDocument()
+    })
+
+    it('同一任务切换 runId 后不会发出此前准备的停止请求', async () => {
+        stopTask.mockResolvedValue({} as Awaited<ReturnType<MobiApi['sessions']['stopTask']>>)
+        const task = makeWorkflow()
+        await publish([task])
+        render(panel(), { wrapper })
+        fireEvent.click(rootStop())
+        expect(screen.getByRole('button', { name: 'Confirm stop' })).toBeVisible()
+        await publish([{ ...task, workflow: { ...task.workflow, runId: 'new-run' } }])
+        expect(screen.queryByRole('button', { name: 'Confirm stop' })).not.toBeInTheDocument()
+        expect(screen.getByRole('group', { name: 'Release checks' })).toHaveFocus()
+        expect(stopTask).not.toHaveBeenCalled()
+        fireEvent.click(rootStop())
+        await act(async () => { confirm() })
+        expect(stopTask).toHaveBeenCalledExactlyOnceWith(sessionId, taskId, { runId: 'new-run' })
+    })
+
+    it('面板重新打开仍显示等待；无运行时确认时诚实超时并允许重试', async () => {
+        vi.useFakeTimers()
+        stopTask.mockResolvedValue({} as Awaited<ReturnType<MobiApi['sessions']['stopTask']>>)
+        await publish([makeWorkflow()])
+        const view = render(panel(), { wrapper })
+        fireEvent.click(rootStop())
+        await act(async () => { confirm() })
+        view.unmount()
+        render(panel(), { wrapper })
+        expect(screen.getByText('Stop requested; waiting for update')).toBeVisible()
+        fireEvent.click(rootStop())
+        expect(stopTask).toHaveBeenCalledTimes(1)
+        act(() => vi.advanceTimersByTime(10_000))
+        expect(screen.getByText('No stop confirmation received')).toBeVisible()
+        expect(screen.getByText('Running')).toBeVisible()
+        expect(rootStop()).not.toHaveAttribute('aria-disabled', 'true')
+        fireEvent.click(rootStop())
+        await act(async () => { confirm() })
+        expect(stopTask).toHaveBeenCalledTimes(2)
+    })
+
+    it('请求失败不伪造终态，显示未确认并可再试', async () => {
+        stopTask.mockRejectedValue(new Error('dispatch unavailable'))
+        await publish([makeWorkflow()])
+        render(panel(), { wrapper })
+        fireEvent.click(rootStop())
+        await act(async () => { confirm() })
+        expect(screen.getByText('Could not confirm the stop request')).toBeVisible()
+        expect(screen.getByText('Running')).toBeVisible()
+        expect(rootStop()).not.toHaveAttribute('aria-disabled', 'true')
     })
 })
 

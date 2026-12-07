@@ -618,6 +618,30 @@
       "stopping": "Stopping",
       "stopped": "Stopped"
     },
+    "workflowTask": {
+      "name": "Workflow",
+      "otherAgents": "Other agents",
+      "status": {
+        "queued": "Queued",
+        "running": "Running",
+        "completed": "Completed",
+        "failed": "Failed",
+        "stopped": "Stopped",
+        "paused": "Paused",
+        "unknown": "Unknown"
+      },
+      "stopRoot": "Stop workflow: {{name}}",
+      "stopAgent": "Stop agent: {{name}}",
+      "confirmRoot": "Stop {{name}} and its active agents?",
+      "confirmAgent": "Stop only {{name}}?",
+      "confirmStop": "Confirm stop",
+      "feedback": {
+        "sending": "Sending stop request…",
+        "requested": "Stop requested; waiting for update",
+        "timedOut": "No stop confirmation received",
+        "failed": "Could not confirm the stop request"
+      }
+    },
     "runningTasks": {
       "panelTitle": "Running Tasks",
       "agentRunning": "running"

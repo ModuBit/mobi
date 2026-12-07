@@ -38,6 +38,7 @@ import { useBackgroundTasks } from '@/core/data/stores/backgroundTasksStore'
 import { useTeamMembers, useTeamName } from '@/core/data/stores/teamAgentsStore'
 import { AgentCard } from './AgentCard'
 import { BackgroundTaskCard } from './BackgroundTaskCard'
+import { WorkflowTaskCard } from './WorkflowTaskCard'
 import { TeamAgentCard } from './TeamAgentCard'
 import type { BackgroundTask } from '@/domain/chat/types'
 import type { ForegroundTaskItem, TeamMember } from '@mobi/shared/types'
@@ -199,6 +200,9 @@ export function TasksPanel({
                     />
                 )
             case 'bg-task':
+                if (item.task.toolName === 'Workflow') {
+                    return <WorkflowTaskCard key={`workflow:${sessionId}:${item.task.taskId}`} task={item.task} sessionId={sessionId} api={api} />
+                }
                 return (
                     <BackgroundTaskCard
                         key={`bg:${item.task.taskId}`}
