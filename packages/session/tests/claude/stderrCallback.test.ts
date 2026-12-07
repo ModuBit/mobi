@@ -63,7 +63,7 @@ function minimalOpts() {
     }
 }
 
-describe('Options.stderr 实时捕获（spec 批次 G U-20）', () => {
+describe('SDK 运行时诊断', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         mockedStartup.mockReset()
@@ -96,5 +96,31 @@ describe('Options.stderr 实时捕获（spec 批次 G U-20）', () => {
             '[claude stderr]',
             `${'x'.repeat(4096)}…[truncated]`,
         )
+    })
+
+    it.each([
+        [{ source: 'user', reason: 'stop', via: 'client' }, 'source=user reason=stop via=client'],
+        [{ source: 'system', reason: 'permission_denied' }, 'source=system reason=permission_denied'],
+    ] as const)('Interrupt 只记录归因字段，不改变会话状态：%o', async (attribution, fields) => {
+        const opts = minimalOpts()
+        const warmRef = { query: vi.fn().mockReturnValue(emptyQuery()), close: vi.fn() }
+        mockedStartup.mockResolvedValue(warmRef as never)
+
+        await claudeRemote(...splitRemoteArgs(opts))
+
+        const callbacks = mockedStartup.mock.calls[0]?.[0].options?.hooks?.Interrupt?.flatMap(m => m.hooks)
+        expect(callbacks).toHaveLength(1)
+        const replies = await Promise.all((callbacks ?? []).map(callback => callback({
+            hook_event_name: 'Interrupt',
+            session_id: 'fixture-session',
+            transcript_path: '/private/fixture-transcript.jsonl',
+            cwd: '/private/fixture-cwd',
+            ...attribution,
+        }, undefined, { signal: new AbortController().signal })))
+
+        expect(replies).toEqual([{}])
+        expect(vi.mocked(logger.info).mock.calls.filter(([message]) => message.startsWith('[interrupt]')))
+            .toEqual([[`[interrupt] claude-code.observed ${fields}`]])
+        expect(opts.onMessage).not.toHaveBeenCalled()
     })
 })

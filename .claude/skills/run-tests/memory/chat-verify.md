@@ -3,7 +3,7 @@ name: chat-verify
 description: 对话交互 / 等待轮询 / 权限审批 / 排队消息 / 停止 abort / 渲染验证 / 触发工具折叠分组
 metadata:
   type: recipe
-  last_verified: 2026-10-27
+  last_verified: 2026-12-07
 ---
 
 # 对话与验证
@@ -53,6 +53,8 @@ mobi 没有独立的停止按钮——**停止 = composer 右下角的 send/stop
 ```
 
 （是否 `.click()` 也能触发未单独验证；别再用裸元素位置/className 猜按钮。）
+
+**回环验证停止日志（2026-12-07）**：模型桩送 `message_start`、`content_block_start` 和一段可见 `text_delta`，暂扣结束帧。浏览器等正文出现后受信点击「停止」，桩的流 `cancel()` 证明请求真的被取消。隔离 `logs/*-cli.log` 应各有一条 `[interrupt] mobi.request` 和 `[interrupt] claude-code.observed`；续发正常轮应成功且不增加中断日志。bootstrap 拼接 `/health`，桩写 `server.url.origin`，不要写带尾斜杠的 `toString()`。
 
 **成功断言三件套**：UI 输出尾部出现「已截断」徽标；会话尾行「会话已中断 · 13.2s」；DB 最新 result 帧 `content.data.terminal_reason === 'aborted_streaming'`（同时 `subtype: 'error_during_execution'`、`is_error: true`，`content.data` 就是 SDK 原始 result，字段在顶层）。abort 后 SDK 仍会下发 `prompt_suggestion`，看到它不代表 turn 正常完成。刷新页面历史与「已截断」标记照常恢复。
 

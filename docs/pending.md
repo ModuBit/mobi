@@ -1527,3 +1527,11 @@ setInterval + clear + unref + 错误隔离；MCP OAuth（TTL timer + sweep）与
 
 共享核心：时间源注入（`now()` fake clock，`SupervisorDeps.now` 先例）供测试。
 首个消费者：mcp-mgmt 票 07（OAuth pending TTL/sweep）；现有 6 处渐进迁移不强制。
+
+## 136. Code Mode（脚本编排工具调用）暂缓接入（2026-12-07）
+
+**裁决**：暂缓，不做 UI，不默认开启，不立产品接入项。来源见 [上游候选台账](upstream-suggestions.md#执行效率与任务控制)。
+
+**已验证**：Agent SDK 0.3.337 / 随包 Claude Code 2.1.337。在隔离回环端点下，`query()` 和 `startup()` 均做开关对照；初始化工具清单与模型请求均未出现 `REPL`。这只说明该环境没有启用 Code Mode；官方直连及收益未验证，未调用真实模型。上游使用文档不支持网关，不以回环结果推断官方直连不能用。
+
+**重启评估条件**：有独立的受支持模型和官方直连测试环境，或上游明确开放拟用的网关/宿主路径。先确认真实执行 `REPL`；再用同一只读批量任务对照结果正确性、模型请求数、输入 token 和耗时。只有收益成立，才评估 Web 子调用、审批、中断和同模式恢复。

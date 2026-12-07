@@ -219,7 +219,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
      * 仍无输出则撤回最后 push 的用户消息（withdrawn fact），并抑制 aborted 灰行注入（spec D6/§5.2）。
      */
     private async handleAbortRequest(stopKind: StopKind): Promise<void> {
-        logger.debug(`[remote]: doAbort stopKind=${stopKind}`)
+        logger.info(`[interrupt] mobi.request stopKind=${stopKind}`)
         if (!this.queryRef) {
             await this.abort()   // Query 未创建：现状不变
             return

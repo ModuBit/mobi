@@ -1364,6 +1364,16 @@ export async function claudeRemote(
                     return { continue: true }
                 }],
             }],
+            // 只记录 Claude Code 的归因：source=user 也可能是 SDK 发起，不代表用户点击。
+            Interrupt: [{
+                hooks: [async (input) => {
+                    if (input.hook_event_name === 'Interrupt') {
+                        const { source, reason, via } = input;
+                        logger.info(`[interrupt] claude-code.observed source=${source} reason=${reason}${via ? ` via=${via}` : ''}`);
+                    }
+                    return {};
+                }],
+            }],
         },
     }
 

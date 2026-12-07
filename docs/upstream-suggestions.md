@@ -4,6 +4,64 @@ SDK / Claude Code 升级附带的新能力挖掘记录（`/upgrade-deps` 第八�
 
 字段：功能名 / 出处 / 对 mobi 的价值 / 建议落地位置 / 优先级 / 状态 + 来源版本区间。采纳后立项跟进在 `docs/pending.md`，终态后回写此处状态。
 
+## 2026-12-07 升级挖掘与能力追溯
+
+追溯范围：Agent SDK **0.3.323–0.3.337**、Claude Code **2.1.323–2.1.337**；实际升级跨过 SDK 0.3.329–0.3.337。来源：[SDK changelog](https://github.com/anthropics/claude-agent-sdk-typescript/blob/main/CHANGELOG.md)、[Claude Code releases](https://github.com/anthropics/claude-code/releases)。2.1.324 只查到 SDK 的 parity 记录，没有独立 CLI 发布条目，不补推断。
+
+以下按主题列候选，不是实施清单。**优先级是建议，状态是事实或验证边界**；有产品价值但上游只开放了特定入口的，也保留并标明限制。常规修复、纯终端样式调整和 Mobi 已随升级直接获得且无需接入的行为，不另立建议。
+
+### 执行效率与任务控制
+
+| 功能名 | 出处 | 对 Mobi 的价值 | 建议落地位置 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| **Code Mode（脚本编排工具调用）** | [Claude Code 2.1.323](https://github.com/anthropics/claude-code/releases/tag/v2.1.323) 首发；[2.1.332](https://github.com/anthropics/claude-code/releases/tag/v2.1.332) 修 SDK/headless 中断恢复；[官方支持范围](https://code.claude.com/docs/en/code-mode) | 批量读、查、筛选不必每步来回问模型，只送必要结果，有机会降低输入 token 和耗时 | 先验 session 的 `startup` / `query` 是否启用 `REPL`，再验 Web 子调用、审批和恢复；同任务对照测收益 | 高 | **暂缓**，见 [pending #136](pending.md#136-code-mode脚本编排工具调用暂缓接入2026-12-07)。SDK 0.3.337 / CLI 2.1.337 回环环境开关前后均无 `REPL`；官方直连及收益未测。不做 UI、不默认开启 |
+| 工作流内只停止一个 agent | CLI 2.1.333 支持停止单个工作流 agent，其余继续；官方终端 `/workflows` 可选择目标 | 大型审查或迁移中只停卡住的分支，不丢其他成果 | 并入下一项：按 `task_progress.workflow_progress` 的子代理 `agentId` 控制，须以真实进度确认目标停止，不以 RPC 成功代替 | 中 | **已并入第 3 项，不单独立项**；已接入任务面板，回环 E2E 确认仅取消 A，B 正常完成，A 显示「已停止」且整次运行仍可 `completed` |
+| 统一查看仍在运行的后台工作 | CLI 2.1.329 `/tasks` 汇总 shell、monitor、MCP、agent、workflow 和计划任务，纳入会话级任务与 `/loop` 唤醒 | 用户离开聊天再回来，能看清哪些工作还在跑、哪些可以单独停止 | 复用 daemon runtime → Web 现有任务面板；首版只补当前会话正在跑的 Workflow，一次运行占一条，阶段和子代理按需展开；待触发的 `/loop` 及历史不算运行中 | 中 | **Workflow 已接入**（SDK 0.3.337 / CLI 2.1.337，隔离浏览器 E2E）：刷新后能读到运行状态和阶段/子代理进度，单停只取消目标，整停取消两支并收到 `stopped`。MCP 回环未触发 `mcp_task`，未纳入；真实 provider 未验 |
+| 后台 Shell 超时与子代理限额等待 | CLI 2.1.336 新增 `BASH_DEFAULT_BACKGROUND_TIMEOUT_MS`，为 SDK 和云会话单独延长后台命令的默认时限；retry watchdog 可限制部分子代理等额度的时长 | 长测试可单独放宽后台时限，不拖长前台等待；子代理限额等待可另作验证 | 现有 `settings.cli.json` → `claudeEnv` 可透传，无须新增配置入口；若要在 Web 区分超时与手动停止，须保留 SDK 的终态摘要 | 中 | **后台 Shell 已实测；裁决：保持默认值**（SDK 0.3.337 / CLI 2.1.337，隔离回环）：不传单次 `timeout`，未设变量时在 30 分钟停止，临时设后台默认 40 分钟时同一命令在 30 分 45 秒自然完成（未测 40 分钟边界）。两组默认前台等待均约 120 秒，到点原进程转后台继续跑。显式短超时与默认超时均实测停止 Shell 及子进程。单任务回放中，Mobi 在 `task_updated: killed` 后清掉活动条目，未投影随后 `task_notification` 的超时摘要。retry watchdog 未测 |
+| 子代理进度摘要的成本开关 | SDK 0.3.323 明列 `CLAUDE_CODE_DISABLE_AGENT_PROGRESS_SUMMARIES`（0.3.318 已可用）；CLI 2.1.328 / 2.1.330 / 2.1.335 有多种终端渠道降成本说明 | 给大量并发子代理任务留出省 token 的选项，同时保留需要远程进度的默认体验 | session 进度配置；按 provider 对照摘要请求数、用量和缺失后的 UI | 中 | **本轮跳过**：保留 Mobi 已启用的摘要，不做开关或成本对照；终端降成本是否覆盖 SDK 未验证 |
+| 中断来源诊断 | SDK 0.3.335 `Interrupt` hook；CLI 同版 mod `session.stop` 新增 `source` / `via` | 排查是谁发起中断，以及 Claude Code 为什么结束主对话轮 | 会话日志分别记 `[interrupt] mobi.request`（停止档位）与 `[interrupt] claude-code.observed`（`source` / `reason` / 可选 `via`）；不改变停止回执、界面或后台任务终态 | 中 | **已接入日志**：隔离浏览器点击停止，实测两条日志分别记 `stopKind=turn` 和 `source=user reason=stop via=client`；原轮中断、次轮正常完成。`user` 不代表用户亲点；`system` 及缺省 `via` 只覆盖单测，未做真实来源对照 |
+| 恢复后旧任务关闭的原因 | SDK 0.3.337 `task_notification.reason=unfinished_at_resume` 和可选 `task_type` | 不误报为用户在这一轮手动停止 | session 事件转换 → daemon runtime → Web 任务面板 | 中 | 待评估；已有任务通知链，未接新原因 |
+| 工具和 hook 的进行中描述 | SDK 0.3.323 长 hook 发 `tool_progress`；0.3.333 Bash、PowerShell、Agent、Monitor 心跳新增 `description` | 重连回来能知道在等哪个工具或 hook，而不是只看转圈 | session 进度消息 → Web 工具卡；hook 等待没有可匹配工具行时单独呈现 | 中 | 部分接入；不要假定 `hook-` ID 能绑定普通工具卡 |
+| Shell 耗时与前台子代理输出 | SDK 0.3.334 `task_notification.duration_ms`；0.3.331 补前台子代理 `output_file` | 区分工具实际执行时间与聊天总耗时，失败时更快找到输出 | session 事件转换 → Web 任务详情，输出路径经现有文件访问边界 | 中 | 待核实字段是否已透传；不直接暴露路径或重算耗时 |
+| 跨会话待投递的状态和结果 | CLI 2.1.332 增加 held 消息的 Always deliver 选项；2.1.333 提示未答过期 | 发送方能区分已发、等待接收方决定和已过期，不把等待误读为送达 | session 跨会话消息 → daemon → Web 投递状态；先核对与 Mobi 自有跨会话通道的边界 | 中 | 待验证；不把官方会话选项直接套到 Mobi 投递策略 |
+
+### MCP、Skills 与插件
+
+| 功能名 | 出处 | 对 Mobi 的价值 | 建议落地位置 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| **MCP 提供的 Skills** | [CLI 2.1.332](https://github.com/anthropics/claude-code/releases/tag/v2.1.332) beta，官方命令菜单以 `server:skill` 展示 | 让连接器提供的技能可发现、可调用，还能看清它来自哪个服务器 | session `supportedCommands()` → node-core capability catalog → Web `/` 菜单；和磁盘技能启停分开 | 高 | 待验证；先查是否已透传、能否调用、断开后是否撤下 |
+| 技能内联命令执行前检查 | SDK / CLI 0.3.332 / 2.1.332 `PreSkillShellCommand`；CLI 2.1.325 已调整计划任务中技能审批 | 区分「调用技能」和「允许它在加载时执行命令」，给远程用户可见的检查点 | session 进程内 hook → 现有权限或诊断链；先确认回调能控制什么 | 高 | 待评估；不假定现有 Bash 工具卡会自动接到这一请求 |
+| MCP 连接拒绝原因与工具缺失解释 | CLI 2.1.329 `/mcp` 显示 HTTP MCP 服务端 JSON-RPC 错误；2.1.323 显示因 schema 被跳过的工具 | 用户能区分需要登录、服务端拒绝、部分工具不可用 | 先核对 SDK 状态是否带相应原因，再接 daemon MCP API 和 Web 服务详情 | 中 | 待验证；官方终端显示不代表 SDK 有同样字段 |
+| MCP 管理策略变化提示 | SDK 0.3.326 `managed_mcp_arrived`；2.1.326 CLI 提示用户 MCP 停载与重启需求 | 告诉用户工具是被组织配置停载，不是普通断线或凭据过期 | session informational → daemon MCP 详情 → Web 提示 | 中 | 待验证事件字段与生命周期；不擅自修改组织配置 |
+| 插件更新的忙碌保护与首次加载状态 | SDK 0.3.325 `reloadPlugins({ refuseIfBusy })`；CLI 2.1.335 SDK 首次下载可能尚未载入、2.1.337 改善外部安装后加载 | 避免在工具运行中热切换，也不把「装了」误报成「当前会话已生效」 | session Query 控制 → daemon 插件管理 → Web 显示安装与载入两态 | 中 | 待验证；首次启动、重载、下次启动分别测 |
+| 插件兼容性、依赖与组织锁定 | CLI 2.1.323 `engines["claude-code"]`，2.1.331 `optionalDependencies`，2.1.335 `requiredByOrganization`；SDK 0.3.325 `plugin_errors.managed_lock` | 安装失败或禁用受限时给出版本、依赖或组织原因，不反复尝试同一个操作 | daemon 插件模型与校验 → Web 插件详情；以实际 CLI/SDK 数据为准 | 中 | 待评估；先查现有清单和失败输出，不自造依赖解析器 |
+| Git 地址直接安装插件 | CLI 2.1.337 `/plugin install <git address>` | 用户可从明确仓库地址安装，不必先配置 marketplace | 若产品采纳，daemon 调官方安装入口，Web 展示来源和安装确认 | 中 | 需产品决策；当前明确有终端入口，不能当作 Web 已支持 |
+
+### 权限、配置和可观测性
+
+| 功能名 | 出处 | 对 Mobi 的价值 | 建议落地位置 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| **可处理的启动失败提示** | SDK 0.3.325 `invalid_config_file`，0.3.331 `sideload_flags_disabled`，0.3.334 `resume_target_not_found` 与 Consumer Terms 两类原因 | 区分配置无效、组织不允许、目标丢失和需要到受支持入口确认，给正确下一步 | session 启动错误 → daemon → Web 会话错误提示；路径和错误原文按现有权限处理 | 高 | 待评估 |
+| **权限规则没保存时给明确回执** | SDK 0.3.333 补发规则保存失败；CLI 2.1.332 `/permissions` 可拒绝重启时无效的规则 | 明确区分「本次允许」和「以后仍允许」，避免用户误以为下次不会再问 | session 审批结果 → daemon → Web 权限卡；用真实跨轮和重启测试核对本地兜底 | 高 | 待评估；不能据此删掉 Mobi 双轨兜底 |
+| **Auto 没完成审查与明确拒绝分开显示** | SDK 0.3.337 `permission_denials[].auto_mode_unchecked`，未检查可产生 `is_error: true` 并抛错 | 告诉用户是判断没完成，还是规则明确禁止；不要把整轮错误当作普通工具拒绝 | session 结果归一化 → Web 回合结果和权限详情 | 高 | 两种行为已在本地桩验证；Web 呈现待核实 |
+| 会话配置、组织 hook 和 hook 执行失败提示 | SDK 0.3.325 `hook_no_verdict`，0.3.329 `managed_hooks_not_loaded`，0.3.330 `settings_not_in_effect`；0.3.328 为 MCP hook 增加 `onFailure: "block"` | 让用户知道设置没生效或检查没完成，而不是把工具继续执行当作检查通过 | session 按提示类别归一化，Web 状态/诊断显示；强制阻断策略仍由部署方配置 | 高 | 待评估；没有 verdict 不等于拒绝，也不等于检查通过 |
+| 宿主代答的权限分类与实际模式回执 | SDK 0.3.336 `decisionClassification: "config"`；0.3.332 `setPermissionMode` 可返回当前模式 | 日志不会把配置放行写成用户亲自批准；切换不符时有可核对事实 | session 权限处理和运行时配置；先核对回执缺省及失败，不直接拿回执替代产品状态 | 中 | 模式切换已兼容，分类与诊断待评估 |
+| 已恢复会话中的延后工具是否续跑 | SDK 0.3.328 `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` | 让宿主判断恢复会话是否该继续之前没跑完的工具，而不是让用户以为只恢复了对话 | session 恢复策略；分别验证休眠唤醒、普通恢复和回退 | 中 | 需产品决策；不建议全局关闭既有续跑行为 |
+| 原生会话的归档与详情读写 | SDK 0.3.325 `archiveSession` / `unarchiveSession` / `archived`；0.3.326 `/core` 导出 `getSessionInfo` | 对接外部 Claude 会话时区分原生已归档和 Mobi 已归档，减少两边列表不一致 | daemon 会话目录与原生会话桥接 | 中 | Mobi 已有自己的归档；需先决定是否做跨产品同步，不整体替换 |
+| 会话路由记录 | SDK 0.3.337 transcript/session store `api-request-route`，fork 会复制 | 判断历史会话可能走过哪个 provider，辅助排查恢复和收费口径，不从模型名猜 | session transcript 诊断或 Web 会话详情；只显示可确认的历史线索 | 中 | 回环已看到该帧；不是逐请求账单，也不应暴露凭据 |
+| 模型上下文与自动压缩解释 | CLI 2.1.323 未识别模型窗口默认变化，2.1.325 扩大最大窗口设置覆盖；SDK/CLI 0.3.334 / 2.1.334 部分 1M 模型自动压缩默认接近 400K | 解释「模型标称 1M，为什么提前压缩」，避免误导网关模型 | 复用 session context usage → Web 上下文提示；分别读模型上限、有效窗口和触发点 | 高 | 部分接入；有现有水位与显式刻度，默认阈值和滚动发布不得写死 |
+| 限额精度、计价分档与追踪 | SDK 0.3.335 `get_usage.utilization_precise`；CLI 2.1.334 拓展 `modelPricing` 的缓存写入/长提示分档；2.1.331 增加 GenAI 用量 trace 属性 | 更准确解释限额、缓存价格和实际请求用量，不误称为账单 | session/provider 用量采集 → Web 用量；OTel 单独评估，不默认采集正文 | 中 | 待验证各字段来源与 provider 支持，不能互相换算 |
+| Mods 的状态、结构事件和工具审计 | CLI 2.1.332 `rewritten_by_plugin`（SDK 0.3.332）；2.1.333 named rows、transcript 状态、`session.load` 和工具 traits | 已有 mod 集成可更准确关联结构事件、标明结果被改写，并让状态随恢复/分叉/回退一致 | 内置 mod 与 session 事件桥接；Web 只消费有稳定协议的字段 | 中 | 待验证哪些事件实际到达 SDK；终端渲染钩子不直接搬到 Web |
+
+### 有上游能力，但本轮不建议直接接入
+
+| 功能名 | 出处 | 对 Mobi 的价值 | 建议落地位置 | 优先级 | 状态 |
+|---|---|---|---|---|---|
+| CLI 图表与 Artifact 上传/发布 | CLI 2.1.330 内置 easel；2.1.323 / 2.1.333 增加 DOCX 支持及资产大小；2.1.337 最近打开信息 | 自动把工具数据变成图表，或从会话发布文档 | 先和 Mobi 现有 OpenUI、inline artifacts 对照；仅在明确有缺口时考虑桥接 | 低 | 上游账户和发布边界与本地 Mobi 产物不同，不引入第二套默认链路 |
+| 企业账号、Gateway 与云 Connector 管理 | CLI 2.1.330 企业登录，2.1.335 `mcp add --web`，2.1.336 组织策略、代理与身份提供者扩展 | 有企业组织、SSO 或云 Connector 需求时减少配置割裂 | daemon provider/认证与 MCP 管理；先确认目标用户和已有账户流 | 低 | 受企业/收费计划和产品端限制；不是本地 MCP 能力的通用升级 |
+| 运行中的 skill 转后台 | CLI 2.1.337 文档列出 Desktop、云和 Remote Control，第三方 provider 除外 | 启动长技能后能继续聊天 | session 任务控制 → Web 操作入口；先核 SDK/headless 是否有契约 | 低 | 已见官方特定入口，Mobi 支持未验证，不用后台 shell 冒充 |
+| `getCcrEvent().processing_at` | SDK 0.3.331，browser SDK/CCR 事件 | 可测云端中继何时开始处理 | 仅云端中继诊断 | 低 | Mobi 当前本地 Query 路径不能把它当排队计时来源 |
+
 ---
 
 ## 2026-10-09 升级挖掘（来源：agent-sdk 0.3.284~0.3.295 / CC 2.1.284~2.1.295）
@@ -30,15 +88,3 @@ SDK / Claude Code 升级附带的新能力挖掘记录（`/upgrade-deps` 第八�
 | AskUserQuestion 每问 `annotations.unanswered`（`skipped`/`replied_in_chat`/`dismissed`，capability `ask_user_question_unanswered_v1`） | SDK 0.3.312 | 问答卡可显示「已跳过/已关闭」终态，免猜无答复原因 | web AskUserQuestionFooter | 低 | 已立项（2026-10-28，用户拍板；语义=mobi→CLI 答案载荷，只做 skipped；spec/两票在 `.scratch/askuserquestion-unanswered/`，跟进 pending #127） |
 
 另：0.3.309 `extractFromBunfs` 改为按字节校验复用 + 独立临时目录——mobi 编译态直接受益（SDK 升级后不再复用陈旧提取二进制），无需 mobi 侧动作，已随本次升级生效。
-
----
-
-## 2026-12-07 升级挖掘（来源：Agent SDK 0.3.329–0.3.337 / Claude Code 2.1.329–2.1.337）
-
-完整背景见 [Agent SDK 升级分析](claude-agent-sdk/upgrade-0.3.337.md)。
-
-| 功能名 | 出处 | 对 Mobi 的价值 | 建议落地位置 | 优先级 | 状态 |
-|---|---|---|---|---|---|
-| 可处理的启动失败提示 | SDK 0.3.334：结构化启动失败原因 | 区分恢复目标缺失与配置/凭据约束，给出下一步 | session 启动错误 → daemon → Web 会话错误提示 | 高 | 待评估 |
-| 恢复后旧任务关闭的原因 | SDK 0.3.337：`unfinished_at_resume` 和可选 `task_type` | 不误报为用户在这一轮手动停止 | session 事件转换 → daemon runtime → Web 任务面板 | 中 | 待评估 |
-| 已有工具卡的进行中描述 | SDK 0.3.333：`tool_progress.description` | 断线回来仍能看懂长工具在做什么 | session 进度消息 → Web 工具卡，按已有 `tool_use_id` 绑定 | 中 | 待评估 |
