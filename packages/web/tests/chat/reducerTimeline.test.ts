@@ -491,6 +491,43 @@ describe('reduceTimeline', () => {
         })
     })
 
+    it.each(['Bash', 'Agent'])('%s 最终耗时挂到原卡，早于工具结果到达也保留', (name) => {
+        const outcome: TracedMessage = {
+            id: 'timing', localId: null, createdAt: 2000, role: 'event', isSidechain: false,
+            content: { type: 'task-duration', toolUseId: 'finished-id', durationMs: 4392 },
+        }
+        const result = reduceTimeline([
+            createToolCallMessage('finished-id', name, {}, { createdAt: 1000 }),
+            createToolCallMessage('other-id', name, {}, { createdAt: 1100 }),
+            outcome,
+            createToolResultMessage('finished-id', 'done', { createdAt: 9000 }),
+        ], {
+            permissionsById: new Map(), groups: new Map(), consumedGroupIds: new Set(),
+            titleChangesByToolUseId: new Map(), emittedTitleChangeToolUseIds: new Set(), hiddenToolUseIds: new Map(),
+        })
+        expect(result.blocks.map(block => block.kind)).toEqual(['tool-call', 'tool-call'])
+        expect(result.toolBlocksById.get('finished-id')?.tool.executionDurationMs).toBe(4392)
+        expect(result.toolBlocksById.get('other-id')?.tool.executionDurationMs).toBeUndefined()
+        expect(result.toolBlocksById.get('finished-id')?.tool.state).toBe('completed')
+    })
+
+    it('子代理里的 Shell 可以消费会话时间线上的最终耗时，不串到父 Agent', () => {
+        const agent = createToolCallMessage('agent', 'Agent', {}, { createdAt: 1000 })
+        const shell = createToolCallMessage('child-shell', 'Bash', {}, { createdAt: 1200 })
+        const outcome: TracedMessage = {
+            id: 'child-timing', localId: null, createdAt: 2000, role: 'event', isSidechain: false,
+            content: { type: 'task-duration', toolUseId: 'child-shell', durationMs: 455 },
+        }
+        const { toolBlocksById } = reduceTimeline([agent, outcome], {
+            permissionsById: new Map(), consumedGroupIds: new Set(), titleChangesByToolUseId: new Map(),
+            emittedTitleChangeToolUseIds: new Set(), hiddenToolUseIds: new Map(),
+            groups: new Map([[agent.id, [shell, createToolResultMessage('child-shell', 'done', { createdAt: 1700 })]]]),
+        })
+        const parent = toolBlocksById.get('agent')
+        expect(parent?.tool.executionDurationMs).toBeUndefined()
+        expect(parent?.children[0]).toMatchObject({ id: 'child-shell', tool: { executionDurationMs: 455 } })
+    })
+
     describe('tool-use-summary 挂载', () => {
         it('挂到 preceding_tool_use_ids 最后一个 block 的 summary', () => {
             const toolCallA = createToolCallMessage('tool-a', 'Read', { file_path: 'a.ts' }, { createdAt: 1000 })

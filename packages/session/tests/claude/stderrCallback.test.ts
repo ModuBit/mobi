@@ -98,6 +98,26 @@ describe('SDK 运行时诊断', () => {
         )
     })
 
+    it('普通 Shell 取执行完成回调的耗时，转后台占位结果不计时', async () => {
+        const report = vi.fn()
+        const warmRef = { query: vi.fn().mockReturnValue(emptyQuery()), close: vi.fn() }
+        mockedStartup.mockResolvedValue(warmRef as never)
+        await claudeRemote(...splitRemoteArgs({ ...minimalOpts(), onForegroundShellDuration: report }))
+
+        const hooks = mockedStartup.mock.calls[0]?.[0].options?.hooks
+        const after = hooks?.PostToolUse?.[0]?.hooks[0]
+        const failure = hooks?.PostToolUseFailure?.[0]?.hooks[0]
+        expect(after).toBeDefined()
+        expect(failure).toBeDefined()
+        const info = { session_id: 'fixture-session', transcript_path: '/tmp/fixture', cwd: '/tmp/work', tool_name: 'Bash', tool_input: {} }
+        const options = { signal: new AbortController().signal }
+        await after?.({ ...info, hook_event_name: 'PostToolUse', tool_use_id: 'fg', duration_ms: 323, tool_response: { stdout: 'ok' } }, undefined, options)
+        await after?.({ ...info, hook_event_name: 'PostToolUse', tool_use_id: 'bg', duration_ms: 60, tool_response: { backgroundTaskId: 'task-1' } }, undefined, options)
+        await after?.({ ...info, hook_event_name: 'PostToolUse', tool_name: 'Read', tool_use_id: 'read', duration_ms: 20, tool_response: {} }, undefined, options)
+        await failure?.({ ...info, hook_event_name: 'PostToolUseFailure', tool_use_id: 'failed', duration_ms: 312, error: 'Exit code 7' }, undefined, options)
+        expect(report.mock.calls).toEqual([[{ toolUseId: 'fg', durationMs: 323 }], [{ toolUseId: 'failed', durationMs: 312 }]])
+    })
+
     it.each([
         [{ source: 'user', reason: 'stop', via: 'client' }, 'source=user reason=stop via=client'],
         [{ source: 'system', reason: 'permission_denied' }, 'source=system reason=permission_denied'],

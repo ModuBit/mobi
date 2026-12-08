@@ -49,7 +49,7 @@ import { buildAppendSystemPrompt } from "./utils/systemPrompt";
 import type { PermissionResult } from "@mobi/node-core/claudeSdk/types";
 import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUIHints } from "@mobi/shared";
-import { isAbortedTerminalReason, type CommandLifecycleState } from "@mobi/shared";
+import { isAbortedTerminalReason, isObject, isTimedShellTool, type CommandLifecycleState, type TaskExecutionDuration } from "@mobi/shared";
 import { BUNDLED_PLUGINS, buildBundledPluginOptions } from "@mobi/node-core/runtime/bundledPlugins";
 import { getClaudeExecutablePath } from "@mobi/node-core/claudeSdk/claudeExecutable";
 import { wrapCommand, cleanupSandbox, spawnWithTimeout } from "../modules/sandbox/sandboxManager";
@@ -1064,6 +1064,8 @@ export interface RemoteSessionEvents {
     /** SessionStart(resume/fork) 缓存过期观测回调（null = 无需上报，见 buildCacheStatusFromSessionStart）。
      *  恒同步调用、不阻塞 SDK 主流程；launcher 转 reportCacheStatus 上报 daemon */
     onCacheStatus?: (status: CacheStatus | null) => void
+    /** 已退出的前台 Shell 实测耗时；转后台的最终值只认任务结束通知。 */
+    onForegroundShellDuration?: (timing: TaskExecutionDuration) => void
     /** 用户消息 push 给 SDK 后上报 (localId → nativeId) 绑定。
      *  origin 标注 push 来源（批次 A 撤回语义）：'turn' = 新 turn 首 push（缺省），
      *  'steer' = turn 运行中的 steer sink push——launcher 据此决定是否复位 hasOutput（C1） */
@@ -1209,6 +1211,17 @@ export async function claudeRemote(
     const baseConfig = params.getSessionConfig()
     // 先解析 claude 可执行路径（dev 模式返回 undefined，由 SDK 自动 require.resolve）
     const claudeExecutable = await getClaudeExecutablePath()
+    // 后台工具的这个回调只量到交接；最终耗时来自后续 task_notification。
+    const observeForegroundShellDuration: import('@anthropic-ai/claude-agent-sdk').HookCallback = async (input) => {
+        if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {}
+        if (!isTimedShellTool(input.tool_name) || !input.tool_use_id) return {}
+        if (input.hook_event_name === 'PostToolUse' && isObject(input.tool_response) && input.tool_response.backgroundTaskId) return {}
+        const durationMs = input.duration_ms
+        if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) {
+            events.onForegroundShellDuration?.({ toolUseId: input.tool_use_id, durationMs })
+        }
+        return {}
+    }
     const sdkOptions: Options = {
         cwd: params.path,
         // 开启后 SDK 会把同一 Anthropic message 的多个 content block 作为独立的
@@ -1363,6 +1376,14 @@ export async function claudeRemote(
                     }
                     return { continue: true }
                 }],
+            }],
+            PostToolUse: [{
+                matcher: 'Bash|PowerShell',
+                hooks: [observeForegroundShellDuration],
+            }],
+            PostToolUseFailure: [{
+                matcher: 'Bash|PowerShell',
+                hooks: [observeForegroundShellDuration],
             }],
             // 只记录 Claude Code 的归因：source=user 也可能是 SDK 发起，不代表用户点击。
             Interrupt: [{

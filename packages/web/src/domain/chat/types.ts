@@ -15,7 +15,7 @@
  */
 
 import type { MessageStatus } from '@/core/data/api/types'
-import { MODEL_CHANGE_EVENT_TYPE } from '@mobi/shared'
+import { MODEL_CHANGE_EVENT_TYPE, TASK_DURATION_EVENT_TYPE } from '@mobi/shared'
 import type { BackgroundTaskItem, CrossSessionMeta, TurnOrigin, WakeupSource, PermissionUpdate, StopKind, UserContentBlock, ContentBlock, NormalizedErrorEvent } from '@mobi/shared'
 
 /** 消息元数据。
@@ -75,6 +75,7 @@ export type AgentEvent =
         cacheReadTokens?: number; cacheCreationTokens?: number; model?: string;
         totalInputTokens?: number; cacheHitRate?: number }
     | { type: 'agent-progress'; toolUseId: string; metrics: AgentMetrics; summary?: string }
+    | { type: typeof TASK_DURATION_EVENT_TYPE; toolUseId: string; durationMs: number }
     // 工具心跳按原调用关联，校准耗时并携带可选的运行描述。
     | { type: 'tool-progress'; toolUseId: string; elapsedSeconds: number; toolName: string; description?: string }
     // tool_use_summary：SDK 对一组工具执行结果的人话摘要，挂到对应工具卡片
@@ -241,6 +242,8 @@ export type ChatToolCall = {
     startedAt: number | null
     completedAt: number | null
     description: string | null
+    /** SDK 确认的此次执行最终耗时；不等于卡片存活时长或整轮耗时。 */
+    executionDurationMs?: number
     /** 工具心跳的运行文案，与原调用描述和 Agent 阶段摘要分开。 */
     runningDescription?: string
     result?: unknown

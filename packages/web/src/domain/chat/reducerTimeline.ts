@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { errorSeverity, hasCrossSessionOrigin, MODEL_CHANGE_EVENT_TYPE, type ErrorCategory } from '@mobi/shared'
+import { errorSeverity, hasCrossSessionOrigin, isAgentToolName, isTimedShellTool, MODEL_CHANGE_EVENT_TYPE, TASK_DURATION_EVENT_TYPE, type ErrorCategory } from '@mobi/shared'
 import type { AgentEvent, AgentEventBlock, ChatBlock, CompactSummaryBlock, CustomBlock, EventDisplay, MessageMeta, SystemNoticeBlock, ToolCallBlock, ToolPermission } from './types'
 import type { TracedMessage } from './tracer'
 import { createCliOutputBlock, isCliOutputText, mergeCliOutputBlocks, extractStandaloneStdout } from './reducerCliOutput'
@@ -95,6 +95,17 @@ function replaceBlockById(
     }
 }
 
+/** 任务通知走会话流、调用可能在子代理时间线；按工具 ID 建一次索引，子时间线复用。 */
+function collectExecutionDurations(messages: readonly TracedMessage[]): Map<string, number> {
+    const durations = new Map<string, number>()
+    for (const msg of messages) {
+        if (msg.role !== 'event' || msg.content.type !== TASK_DURATION_EVENT_TYPE) continue
+        const { toolUseId, durationMs } = msg.content as Extract<AgentEvent, { type: typeof TASK_DURATION_EVENT_TYPE }>
+        durations.set(toolUseId, durationMs)
+    }
+    return durations
+}
+
 /**
  * 归约时间线
  * 将追踪后的消息转换为聊天块
@@ -108,7 +119,8 @@ export function reduceTimeline(
         titleChangesByToolUseId: Map<string, string>
         emittedTitleChangeToolUseIds: Set<string>
         hiddenToolUseIds: Map<string, string>
-    }
+    },
+    executionDurations = collectExecutionDurations(messages),
 ): { blocks: ChatBlock[]; toolBlocksById: Map<string, ToolCallBlock>; hasReadyEvent: boolean } {
     const blocks: ChatBlock[] = []
     const toolBlocksById = new Map<string, ToolCallBlock>()
@@ -125,6 +137,7 @@ export function reduceTimeline(
 
     for (const msg of messages) {
         if (msg.role === 'event') {
+            if (msg.content.type === TASK_DURATION_EVENT_TYPE) continue
             if (msg.content.type === 'ready') {
                 hasReadyEvent = true
                 continue
@@ -447,7 +460,7 @@ export function reduceTimeline(
                         const sidechain = context.groups.get(msg.id) ?? null
                         if (sidechain && sidechain.length > 0) {
                             context.consumedGroupIds.add(msg.id)
-                            const child = reduceTimeline(sidechain, context)
+                            const child = reduceTimeline(sidechain, context, executionDurations)
                             hasReadyEvent = hasReadyEvent || child.hasReadyEvent
                             const taskBlock = { ...block, children: child.blocks }
                             replaceBlockById(blocks, blockIndexById, c.id, taskBlock)
@@ -536,6 +549,7 @@ export function reduceTimeline(
                     // tool-result 携带的 Agent 完成指标
                     if (c.agentMetrics) {
                         completedBlock.tool.agentMetrics = c.agentMetrics
+                        if (c.agentMetrics.durationMs > 0) completedBlock.tool.executionDurationMs = c.agentMetrics.durationMs
                     }
                     // tool-result 携带的原生 diff patch（Edit/MultiEdit/Write，真实文件行号）
                     if (c.structuredPatch) {
@@ -568,5 +582,15 @@ export function reduceTimeline(
         }
     }
 
+    // SDK 完成通知可能晚于异步交接，也可能先于 tool_result。耗时只附着已落定的原工具卡。
+    for (const [toolUseId, block] of toolBlocksById) {
+        const durationMs = executionDurations.get(toolUseId)
+        if (durationMs === undefined || block.tool.state === 'pending' || block.tool.state === 'running') continue
+        if (!isTimedShellTool(block.tool.name) && !isAgentToolName(block.tool.name)) continue
+        if (block.tool.executionDurationMs !== undefined) continue // 前台 Agent 的工具结果优先
+        const updated = { ...block, tool: { ...block.tool, executionDurationMs: durationMs } }
+        replaceBlockById(blocks, blockIndexById, toolUseId, updated)
+        toolBlocksById.set(toolUseId, updated)
+    }
     return { blocks: mergeCliOutputBlocks(blocks), toolBlocksById, hasReadyEvent }
 }

@@ -49,7 +49,7 @@ import type {
     SessionPauseTrigger,
     WakeupSource,
 } from '@mobi/shared'
-import { classifyMessage, isMobiSentCrossSession, toCrossSessionMeta } from '@mobi/shared'
+import { buildTaskDurationLine, classifyMessage, isMobiSentCrossSession, readTaskNotificationDuration, toCrossSessionMeta } from '@mobi/shared'
 import { AgentStateSchema, CliMessagesResponseSchema, MetadataSchema, UserMessageSchema } from '@mobi/node-core/api/types'
 import type {
     AgentState,
@@ -514,6 +514,17 @@ export class SessionChannel {
                 : { nativeId: body.uuid, nativeSessionId: body.session_id || undefined },
             category,
         })
+
+        const timing = readTaskNotificationDuration(body)
+        if (timing) {
+            // 原始通知仍沿用短暂分类；历史只需回放可挂到工具卡的耗时，不算 native 锚点。
+            this.transport.emit('session-message', {
+                sid: this.sessionId,
+                localId: `task-duration:${body.uuid}`,
+                category: 'persistent',
+                message: { role: 'agent', content: { type: 'output', data: buildTaskDurationLine(timing) } },
+            })
+        }
 
         if (body.type === 'summary' && 'summary' in body && 'leafUuid' in body) {
             this.updateMetadata((metadata) => ({

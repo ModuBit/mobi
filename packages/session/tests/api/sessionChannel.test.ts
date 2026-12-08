@@ -125,6 +125,40 @@ describe('SessionChannel：sendClaudeSessionMessage 的 native 锚 claim', () =>
         expect(payload.localId).toBe('uuid-real')
     })
 
+    it.each([
+        ['Shell', { duration_ms: 4392 }, 4392],
+        ['Agent', { usage: { duration_ms: 69691, total_tokens: 25, tool_uses: 0 } }, 69691],
+    ])('回放只保留 %s 完成耗时，不把诊断帧变成历史消息', (_name, fields, durationMs) => {
+        const { channel, emitted } = makeHarness()
+        channel.sendClaudeSessionMessage({
+            type: 'system', subtype: 'task_notification', uuid: 'sdk-terminal',
+            task_id: 'task-1', tool_use_id: 'tool-1', status: 'completed',
+            output_file: '/private/sdk/task.output', summary: 'SDK 原始摘要', ...fields,
+        } as never)
+        expect(emitted).toHaveLength(2)
+        expect(emitted[0]?.payload).toMatchObject({ category: 'ephemeral', localId: 'sdk-terminal' })
+        expect(emitted[1]).toEqual({
+            event: 'session-message', payload: {
+                sid: 'session-1', localId: 'task-duration:sdk-terminal', category: 'persistent',
+                message: { role: 'agent', content: { type: 'output', data: {
+                    type: 'system', subtype: 'mobi_task_duration', toolUseId: 'tool-1', durationMs,
+                } } },
+            },
+        })
+    })
+
+    it('恢复补记和缺失耗时的任务不合成执行时长', () => {
+        const { channel, emitted } = makeHarness()
+        for (const fields of [{ reason: 'unfinished_at_resume', duration_ms: 4500 }, {}]) {
+            channel.sendClaudeSessionMessage({
+                type: 'system', subtype: 'task_notification', uuid: 'sdk-terminal',
+                task_id: 'task-1', tool_use_id: 'tool-1', status: 'stopped', ...fields,
+            } as never)
+        }
+        expect(emitted).toHaveLength(2)
+        expect(emitted.every(event => (event.payload as { category: string }).category === 'ephemeral')).toBe(true)
+    })
+
     it('mobiSyntheticUuid 行不 claim metadata.nativeId（uuid 非 transcript 锚，谎报会让 Web 把它当 fork 落点）', () => {
         const { channel, emitted } = makeHarness()
         channel.sendClaudeSessionMessage({

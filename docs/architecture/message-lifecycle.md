@@ -132,6 +132,8 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 
 **persistent（默认，完整保留）**：所有未命中上述黑名单的消息，包括 `assistant`、`user`、`system:init`、`system:compact_boundary`、`system:api_error`、`system:api_retry` 等。
 
+**工具完成耗时**：前台 Agent 的 `tool_use_result.totalDurationMs` 随原工具结果保存。普通前台 Shell 取执行后回调的 `duration_ms`，带后台任务 ID 的交接回调不记最终值。后台 Shell / Agent 取 `task_notification` 的顶层 / `usage.duration_ms`，恢复补记或缺字段不估算。后两路以 `system:mobi_task_duration` 持久化原调用 ID 与耗时，不把临时通知（含输出路径）改成历史正文，不新增可见消息行。
+
 ### 分类在管线中的位置
 
 ```

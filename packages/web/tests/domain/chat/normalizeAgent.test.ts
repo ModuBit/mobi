@@ -1149,6 +1149,14 @@ describe('normalizeAgentRecord', () => {
         }
     })
 
+    it('持久化任务耗时只归一为原调用的完成耗时，不变成新的聊天行', () => {
+        const result = normalizeAgentRecord(
+            baseParams.messageId, baseParams.localId, baseParams.createdAt,
+            { type: 'output', data: { type: 'system', subtype: 'mobi_task_duration', toolUseId: 'tool-1', durationMs: 69691 } },
+        )
+        expect(result?.content).toEqual({ type: 'task-duration', toolUseId: 'tool-1', durationMs: 69691 })
+    })
+
     it('tool_progress 产出 tool-progress 事件（toolUseId 取自 parent_tool_use_id）', () => {
         const result = normalizeAgentRecord(
             baseParams.messageId, baseParams.localId, baseParams.createdAt,

@@ -77,6 +77,10 @@ mobi 没有独立的停止按钮——**停止 = composer 右下角的 send/stop
 
 **不同描述对照**：隔离 `MOBI_CLAUDE_PATH` 包装随包 Claude，记录未改的原始帧、只替换目标 Bash 心跳的 `description`，让 SDK → daemon → Web 自己消费。桌面检查只有尾部运行提示变文案、原卡没变，完成后提示消失。慢 `PreToolUse` 配在临时工作区，记录 hook 与 Bash 的真实启动标记：hook 心跳可能先于审批并引用同一个 Bash ID；SSE 能收到不代表应更新工具，不能拿原卡的「正在执行命令」断言 OS 进程已启动。
 
+## 工具完成耗时
+
+回环桩给前后台 Bash 不同时长（如 1.7 秒和 6 秒），实际批准执行。完成后展开「运行 N 个命令」，耗时在原工具行，不是整轮脚注。对账 `mobi_task_duration` 的 `toolUseId` / `durationMs` 与行上数值；后台 Bash 以终态通知为准，不能用交接回调的几十毫秒。刷新再展开，值仍应存在。验真正的前台 Agent 要单独调用，并确认 `tool_use_result.status=completed` 且带 `totalDurationMs`；混合同一批调用时，即便设置 `run_in_background:false` 也可能收到 `async_launched`，不能把输入当运行证据。
+
 ## 排队消息（running 中发送）
 
 running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不进主 timeline。停止 / turn 结束后消息被消费 → 翻为主 timeline 的独立 user bubble（经 `messages-submitted` SSE → `markMessagesSubmitted` 把 queueState pending→consumed）。

@@ -53,7 +53,7 @@ import type { ForkErrorCode } from "@mobi/shared";
 import { discoverCapabilities } from "./utils/capabilityDiscovery";
 import type { LauncherDormancyFacts } from "./utils/dormancyGate";
 import type { LiveCapabilityGetter } from '@mobi/node-core/handlers/commands';
-import { StopBackgroundTaskRequestSchema, WakeupSourceSchema, extractLiveBackgroundTaskIds, extractLiveWorkflowRunIds, isAbortedTerminalReason, isCancelQueued, shouldStopTasks, type StopKind } from '@mobi/shared';
+import { buildTaskDurationLine, StopBackgroundTaskRequestSchema, WakeupSourceSchema, extractLiveBackgroundTaskIds, extractLiveWorkflowRunIds, isAbortedTerminalReason, isCancelQueued, shouldStopTasks, type StopKind } from '@mobi/shared';
 import {
     resolveStopAction,
     resolvePostInterruptAction,
@@ -1063,6 +1063,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     const events: RemoteSessionEvents = {
                         onInboundPrompt: handleInboundPrompt,
                         onCacheStatus: (status) => this.reportCacheStatusEvent(status),
+                        onForegroundShellDuration: (timing) => {
+                            const line = { ...buildTaskDurationLine(timing), uuid: `shell-duration:${timing.toolUseId}`, mobiSyntheticUuid: true }
+                            this.session.client.sendClaudeSessionMessage(line as RawJSONLines);
+                        },
                         onQueryReady: (query, { isResume }) => {
                             // 新的 SDK 进程接管本会话（每轮 query 一次）。此刻早于它的任何 SDK 消息经
                             // 输出循环转发（attach 编舞里 onQueryReady 先于 startOutputLoop），同一 socket

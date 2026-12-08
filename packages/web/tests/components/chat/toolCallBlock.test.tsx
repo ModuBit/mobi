@@ -149,6 +149,18 @@ describe('ToolCallRenderer 审批中（pending）渲染', () => {
         expect(screen.queryByText(/Deny/i)).not.toBeInTheDocument()
     })
 
+    it.each(['Bash', 'Agent'])('%s 在原卡标题行只展示一次最终耗时，不用实时指标替代', name => {
+        const block = makeWriteBlock()
+        block.tool.name = name
+        block.tool.state = 'completed'
+        block.tool.executionDurationMs = 4392
+        if (name === 'Agent') block.tool.agentMetrics = { tokens: 25, toolUses: 1, durationMs: 2500 }
+        render(<ToolCallRenderer block={block} metadata={null} sessionId="s1" />)
+        const title = screen.getByTestId('tool-call-title').textContent ?? ''
+        expect(title.match(/4\.4s/g)).toHaveLength(1)
+        expect(title).not.toContain('2.5s')
+    })
+
     it('completed 状态渲染结果（非 pending）', () => {
         const block = makeWriteBlock({ state: 'completed' })
         block.tool.result = 'wrote 1 line'

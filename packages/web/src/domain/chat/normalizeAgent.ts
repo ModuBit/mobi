@@ -15,7 +15,7 @@
  */
 
 import type { AgentEvent, AgentMetrics, NormalizedAgentContent, NormalizedMessage, StructuredPatch, SystemNoticeLevel, ToolResult, ToolResultPermission, MessageMeta } from './types'
-import { asNumber, asString, classifyError, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseGoalStatusAttachment, parseModelChangeLine, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
+import { asNumber, asString, classifyError, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseGoalStatusAttachment, parseModelChangeLine, parseTaskDurationLine, TASK_DURATION_EVENT_TYPE, TASK_DURATION_SYSTEM_SUBTYPE, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
 import { isClaudeChatVisibleMessage } from '@mobi/shared/messageClassification'
 import { calcCacheHitRate } from '@/core/lib/cacheHitRate'
 
@@ -776,6 +776,10 @@ const outputHandlers = new Map<string, OutputHandler>([
     ['attachment', handleAttachmentOutput],
     ['system:task_progress', handleTaskProgressOutput],
     ['system:task_notification', handleTaskNotificationOutput],
+    [`system:${TASK_DURATION_SYSTEM_SUBTYPE}`, (data, ctx) => {
+        const timing = parseTaskDurationLine(data)
+        return timing ? createEventMessage(ctx, { type: TASK_DURATION_EVENT_TYPE, ...timing }) : null
+    }],
     ['system:task_started', handleBgTaskStartedOutput],
     ['system:task_updated', handleBgTaskUpdatedOutput],
     ['tool_progress', handleToolProgressOutput],

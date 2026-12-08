@@ -74,7 +74,7 @@ API 历史路径中，`isSidechain` 标记被清除（`isSidechain: false`），
 
 **文件**：`features/chat/blocks/toolCallBlock.tsx`
 
-所有 tool-call block 的统一渲染入口，使用 Ant Design X 的 `<Think>` 组件实现折叠/展开。
+所有 tool-call block 的统一渲染入口，使用 Ant Design X 的 `<Think>` 组件实现折叠/展开。前台 Agent 的原工具结果耗时优先；后台 Agent 的最终耗时和 Shell 的执行耗时按原调用 ID 补到同行指标，不覆盖整轮耗时。Shell 成组时展开原组即可看到每条命令的耗时。
 
 ```
 ┌─ Think (可折叠) ──────────────────────────────┐

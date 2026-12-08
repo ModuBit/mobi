@@ -33,7 +33,7 @@ import { CrossfadeText } from '@/ui/base/motion/CrossfadeText'
 import { ToolRowItems } from '@/ui/shared/ToolRowItems'
 import { Markdown } from '@/ui/base/markdown/Markdown'
 import { getAgentPrompt } from '@/features/chat/tool-card/index'
-import { formatAgentMetrics } from '@/core/lib/metricsFormat'
+import { formatAgentMetrics, formatDuration } from '@/core/lib/metricsFormat'
 import { useTranslation } from 'react-i18next'
 
 /** 预览卡片最大高度 */
@@ -282,6 +282,11 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
     const { token } = antTheme.useToken()
     const tool = block.tool
     const isLoading = tool.state === 'running'
+    const duration = tool.executionDurationMs
+    const metricsLabel = [
+        duration !== undefined ? formatDuration(duration) : '',
+        tool.agentMetrics ? formatAgentMetrics(duration === undefined ? tool.agentMetrics : { ...tool.agentMetrics, durationMs: 0 }) : '',
+    ].filter(Boolean).join(' · ')
     const hasPermission = tool.permission && tool.permission.status === 'pending'
     // 流式期间 block 引用随 SSE 帧更替，memo 化避免每帧重跑 presentation 推导
     // （inferToolRow 含行数 split 与 URI 构造，乘以工具行数放大）
@@ -388,9 +393,9 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
                                 {tool.description.length > 60 ? `${tool.description.slice(0, 60)}...` : tool.description}
                             </span>
                         )}
-                        {tool.agentMetrics && (
+                        {metricsLabel && (
                             <span style={{ fontSize: 11, color: token.colorTextQuaternary, fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', flexShrink: 0 }}>
-                                {formatAgentMetrics(tool.agentMetrics)}
+                                {metricsLabel}
                             </span>
                         )}
                     </div>
