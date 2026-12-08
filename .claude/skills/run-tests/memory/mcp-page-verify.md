@@ -1,9 +1,9 @@
 ---
 name: mcp-page-verify
-description: MCP 管理页 E2E：假 needs-auth server 造法（自包含 OAuth 拓扑）/ D→C 降级链路探针 / needs-auth vs failed 判定差异
+description: MCP 管理页 E2E：OAuth 授权降级、单轮拨测、服务端拒绝与工具过滤样本
 metadata:
   type: recipe
-  last_verified: 2026-11-23
+  last_verified: 2026-12-08
 ---
 
 # MCP 管理页验证
@@ -37,6 +37,14 @@ CLI 拨测对 HTTP MCP 端点的状态判定链（实测，决定假 server 怎�
 - 用 `CLAUDE_CONFIG_DIR` 指向临时配置目录，再走 `e2e-bootstrap.sh`。stdio 夹具启动时记录自己的 PID 和父 PID，收到 `initialize` 后等 7 秒再响应，随后正常响应 `tools/list`。不用个人真实配置。
 - 进入 MCP 管理页：先见「拨测中」，再见「已连接」，且日志只增加一条启动记录。点个人页「重新检测」后再增加一条，仍能到「已连接」。只看徽标不能证明没有重复启动。
 - 切到系统 tab 点「刷新清单」：DevTools 网络面板只新增 `/api/mcp/servers`，不新增 `/api/mcp/status`；系统行不显示拨测徽标。
+
+## 服务端拒绝与工具过滤样本
+
+- **服务端原话**：回环 HTTP 服务在 `initialize` 返回 HTTP 200 + JSON-RPC `error`（样本 code `-32017`、唯一 `message`），不是死端口或 OAuth。对照 SDK `mcpServerStatus().error`、管理 API 与详情「失败原因」须逐字一致。只验证普通非插件服务。
+- **工具被跳过**：另一回环服务正常握手，`tools/list` 返回一个合规工具和一个顶层 `inputSchema.properties` 含 `bad field` 的工具。SDK 0.3.337 / CLI 2.1.337 的真实状态仍为 `connected`，只列合规工具；独立 SDK query 的 `--debug-file` 明确记录跳过项和字段名规则。勿只凭工具列表变短推断原因。
+- **验证同轮能否采集**：隔离 profile 用 `MOBI_CLAUDE_PATH` 指向临时包装，只给带本轮 `--mcp-config` 的真实 Claude 进程加 `--debug-file <私有目录内文件>`，版本查询直接交给同版真实二进制。不改 SDK stdout；旁读首次带 `tools` 的状态帧时，对应进程的日志已写入原因，且最终私有目录被 keeper 回收。浏览器点「重新检查」各开一轮；把夹具字段从 `bad field` 改成 `good_field`，保持配置不变，再检查工具恢复、旧原因不残留，另用正常服务作阴性对照。
+- **正式浏览器验收**：`MOBI_CLAUDE_PATH` 直接指向真实 CLI 2.1.337，不用临时包装。断言管理 API 返回 `connected`、合规工具和结构化 `skippedTools`；展开后对应数量、名称、原因均可见。夹具修正参数后点「重新检查」，本轮工具恢复，旧诊断在 `previousServers` 和终态均无残留。检查夹具收到的请求不含模型请求或 `tools/call`，以及隔离临时目录不残留 `skipped-tools.log`。
+- 用隔离 `HOME` / `CLAUDE_CONFIG_DIR`、假 key 和回环服务。若用 `env -i` 启动测试，`PATH` 须包含同版 `claude` 可执行文件所在目录：管理拨测先查 CLI 版本，SDK 自带二进制能跑不等于 daemon 能在 `PATH` 找到它。对桌面和 390px 分别导航、点开详情，再断言文字，勿跨视口复用已展开节点。
 
 ## 页面结构坑
 

@@ -120,12 +120,23 @@ const ToolName = styled.div<{ $token: Token }>`
     font-size: 13px;
     font-weight: 500;
     color: ${p => p.$token.colorText};
+    overflow-wrap: anywhere;
 `
 
 const ToolDesc = styled.div<{ $token: Token }>`
     font-size: 12px;
     line-height: 1.5;
     color: ${p => p.$token.colorTextTertiary};
+    overflow-wrap: anywhere;
+`
+
+// 跳过原因是排错所需的信息，不降成普通描述的次要色阶。
+const SkippedToolsLabel = styled(SectionLabel)`
+    color: ${p => p.$token.colorTextSecondary};
+`
+
+const SkippedToolReason = styled(ToolDesc)`
+    color: ${p => p.$token.colorTextSecondary};
 `
 
 /** 操作区（actions 槽）：按钮横排，收在详情末尾 */
@@ -151,6 +162,7 @@ export function McpServerDetail({ server, status, actions, provider, runtimeName
 
     const configRows = configEchoRows(server.config)
     const tools = status?.status === 'connected' ? status.tools : undefined
+    const skippedTools = status?.status === 'connected' ? status.skippedTools : undefined
     const pendingApproval = server.approval === 'pending' || server.approval === 'rejected'
 
     return (
@@ -210,7 +222,7 @@ export function McpServerDetail({ server, status, actions, provider, runtimeName
                 </Section>
             )}
 
-            {(tools || status?.status === 'connected') && (
+            {status?.status === 'connected' && (!skippedTools?.length || tools?.length !== 0) && (
                 <Section>
                     <SectionLabel $token={token}>{t('settings.mcp.detail.tools')}</SectionLabel>
                     {!tools ? (
@@ -225,6 +237,24 @@ export function McpServerDetail({ server, status, actions, provider, runtimeName
                     ) : (
                         <HintText $token={token}>{t('settings.mcp.detail.noTools')}</HintText>
                     )}
+                </Section>
+            )}
+
+            {!!skippedTools?.length && (
+                <Section>
+                    <SkippedToolsLabel $token={token}>{t('settings.mcp.detail.skippedTools', { count: skippedTools.length })}</SkippedToolsLabel>
+                    {skippedTools.map(tool => (
+                        <ToolItem key={tool.name}>
+                            <ToolName $token={token}>{tool.name}</ToolName>
+                            <SkippedToolReason $token={token}>
+                                {tool.reason === 'invalid-parameter-name'
+                                    ? tool.parameter
+                                        ? t('settings.mcp.detail.invalidParameterNamed', { parameter: tool.parameter })
+                                        : t('settings.mcp.detail.invalidParameterName')
+                                    : t('settings.mcp.detail.invalidInputSchema')}
+                            </SkippedToolReason>
+                        </ToolItem>
+                    ))}
                 </Section>
             )}
 

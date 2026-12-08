@@ -11,7 +11,7 @@
 - `src/executor/` — 同进程执行器（spawn 管线 / controlServer / worktree / spawnDedup / doctor）
 - `src/plugins/` — 插件只读定义清单：市场安装、技能目录和 Mobi 自带注册；插件、技能和 MCP 管理页共用，拨测只读取本轮私有快照
 - `src/skills/skillRemoval.ts` — 仅卸载选定作用域的 Claude Code 技能条目：链接只卸链接，保留共享源、其他 agent 条目和安装登记；共享技能根拒绝卸载
-- `src/mcp/` — MCP 管理域：配置扫描、同轮逐行状态、启动准入与进程回收、CLI 写面、OAuth 方案 D/C；见 [MCP 管理 API](../../docs/architecture/daemon/web/api/mcp.md)
+- `src/mcp/` — MCP 管理域：配置扫描、同轮逐行状态与工具跳过诊断、启动准入与进程回收、CLI 写面、OAuth 方案 D/C；见 [MCP 管理 API](../../docs/architecture/daemon/web/api/mcp.md)
 - `scripts/generate-embedded-web-assets.ts` — web 静态资产嵌入生成（build:exe 调）
 
 ## 测试

@@ -255,6 +255,48 @@ describe('createMcpStatusService — 缓存与拨测流转', () => {
         expect([opened, closed]).toEqual([1, 1])
     })
 
+    test('本轮仅发布仍不可用的诊断，重新检查不沿用上轮诊断', async () => {
+        fixture = makeFixture()
+        let opened = 0
+        const finishRefresh = Promise.withResolvers<void>()
+        const skipped = { name: 'missing_tool', reason: 'invalid-input-schema' } as const
+        const svc = createMcpStatusService({
+            roots: { claudeJsonPath: fixture.claudeJsonPath, claudeConfigDir: fixture.claudeDir },
+            versionProber: async () => 'test',
+            openProbe: async () => {
+                const first = ++opened === 1
+                return {
+                    sample: async () => {
+                        if (!first) await finishRefresh.promise
+                        return [{ name: 'user-srv', status: 'connected', tools: first ? [{ name: 'available' }] : [{ name: 'missing_tool' }] }]
+                    },
+                    readSkippedTools: async () => new Map([['user-srv', first ? [skipped, { ...skipped, name: 'available' }] : [skipped]]]),
+                    close: () => {},
+                }
+            },
+        })
+        const view: McpProbeView = { kind: 'global' }
+        try {
+            await svc.getStatus(view)
+            await settle()
+            expect(await svc.getStatus(view)).toMatchObject({ phase: 'resolved', servers: [{ status: 'connected', skippedTools: [skipped] }] })
+            const refreshing = await svc.getStatus(view, { refresh: true })
+            expect(refreshing.phase).toBe('pending')
+            if (refreshing.phase !== 'pending') throw new Error('expected pending round')
+            expect(refreshing.previousServers?.[0]?.tools).toEqual([{ name: 'available' }])
+            expect(refreshing.previousServers?.[0]?.skippedTools).toBeUndefined()
+            finishRefresh.resolve()
+            await settle()
+            // 日志曾记录 missing_tool，但新清单已经明确它可用。
+            const resolved = await svc.getStatus(view)
+            expect(resolved).toMatchObject({ phase: 'resolved', servers: [{ status: 'connected', tools: [{ name: 'missing_tool' }] }] })
+            expect(resolved.servers?.[0]?.skippedTools).toBeUndefined()
+        } finally {
+            finishRefresh.resolve()
+            await svc.stop()
+        }
+    })
+
     test('旧轮尚在回收时，同视角替代轮等待，关停也等待实际回收', async () => {
         fixture = makeFixture()
         const firstClosing = Promise.withResolvers<void>()

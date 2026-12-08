@@ -20,6 +20,7 @@ import type { McpServerInfo } from '@mobi/shared'
 import { childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
 import { buildMemoryManagedConfig, resolveSessionMemory } from '../config/memorySettings'
 import type { PluginSnapshot } from '../plugins'
+import { planSkippedToolDiagnostics } from './mcpProbeDiagnostics'
 import { readMcpProbePolicy } from './mcpProbePolicy'
 import { readSystemMcpMemory, type McpProbeView, type McpScanRoots } from './mcpScanner'
 
@@ -30,6 +31,7 @@ export interface ProbeExecution {
     options: ProbeQueryOptions
     files: [string, string][]
     explicitOrdinary: ReadonlySet<string>
+    skippedToolDiagnostics?: ReturnType<typeof planSkippedToolDiagnostics>
 }
 
 /** 由 SDK 的同源解析器报告 MDM／远端缓存等真实策略；不运行策略脚本。 */
@@ -180,6 +182,7 @@ export function prepareProbeExecution(input: {
     files.push(['mcp.json', JSON.stringify({ mcpServers: Object.fromEntries(ordinary) })])
     return {
         targets, files, explicitOrdinary: new Set(ordinary.keys()),
+        skippedToolDiagnostics: planSkippedToolDiagnostics(version, privateRoot, targets),
         options: {
             env, plugins, persistSession: false, settingSources: directorySource ? ['user'] : [], settings: join(privateRoot, 'settings.json'),
             extraArgs: { 'mcp-config': join(privateRoot, 'mcp.json') }, strictMcpConfig: !allowedIds.size,

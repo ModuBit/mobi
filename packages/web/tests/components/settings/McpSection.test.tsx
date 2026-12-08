@@ -620,6 +620,23 @@ describe('McpSection（票 03：行详情展开）', () => {
         expect(within(detail).getByText('settings.mcp.detail.noTools')).toBeTruthy()
     })
 
+    it('已连接但工具全部跳过时，详情解释原因，不误报未提供工具或连接失败', () => {
+        mockByScope()
+        vi.mocked(useMcpStatus).mockReturnValue({ phase: 'resolved', statuses: [{
+            name: 'context7', scope: 'user', status: 'connected', tools: [],
+            skippedTools: [{ name: 'skipped_tool', reason: 'invalid-parameter-name', parameter: 'bad field' }],
+        }] })
+        renderSection()
+        expect(within(rowOf('context7')).getByText('settings.mcp.status.connected')).toBeVisible()
+        fireEvent.click(rowOf('context7'))
+        const detail = within(screen.getByTestId('mcp-server-detail'))
+        expect(detail.getByText('settings.mcp.detail.skippedTools:{"count":1}')).toBeVisible()
+        expect(detail.getByText('skipped_tool')).toBeVisible()
+        expect(detail.getByText('settings.mcp.detail.invalidParameterNamed:{"parameter":"bad field"}')).toBeVisible()
+        expect(detail.queryByText('settings.mcp.detail.noTools')).toBeNull()
+        expect(detail.queryByText('settings.mcp.detail.error')).toBeNull()
+    })
+
     it('同轮已连接行可先展开，未知工具不冒充空列表，随后补上工具', () => {
         mockByScope()
         vi.mocked(useMcpStatus).mockReturnValue({ phase: 'pending', statuses: [

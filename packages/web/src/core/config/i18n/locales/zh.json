@@ -1292,6 +1292,10 @@
         "config": "配置",
         "tools": "工具",
         "noTools": "未提供工具",
+        "skippedTools_other": "{{count}} 个工具被跳过",
+        "invalidParameterNamed": "参数名「{{parameter}}」不符合要求。只允许 1–64 个英文字母、数字、下划线、点或连字符。",
+        "invalidParameterName": "有参数名不符合要求。只允许 1–64 个英文字母、数字、下划线、点或连字符。",
+        "invalidInputSchema": "工具的输入参数定义不符合 Claude API 的要求。",
         "runtimeName": "运行时名称",
         "toolsUnknown": "工具尚未取得",
         "security": "安全提示"

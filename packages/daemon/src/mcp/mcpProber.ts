@@ -29,6 +29,7 @@ import { daemonLogger } from '../logger'
 import { claudeProjectConfig, defaultMcpScanRoots, scanConfiguredInventory, scanPluginInventory, type McpProbeView, type McpScanRoots } from './mcpScanner'
 import { openHeadlessMcpQuery } from './headlessMcpQuery'
 import { MCP_PROBE_HANDOFF, MCP_PROBE_HANDOFF_LIMIT, MCP_PROBE_KEEPER_COMMAND, MCP_PROBE_REAP_FAILED, stageProbeFiles } from './mcpProbeKeeper'
+import { readMcpSkippedTools, type McpSkippedToolsByServer } from './mcpProbeDiagnostics'
 import { prepareProbeExecution, readProbeMachinePolicy, type ProbeExecution } from './mcpProbeLaunch'
 import { waitForMcpOperation } from './mcpOperation'
 
@@ -43,6 +44,7 @@ type ProbeLaunch = {
 }
 type OpenProbe = (cwd: string, signal: AbortSignal, launch: ProbeLaunch) => Promise<{
     sample(): Promise<McpServerStatus[]>
+    readSkippedTools?(): Promise<McpSkippedToolsByServer>
     close(): void | Promise<void>
 }>
 
@@ -168,6 +170,11 @@ const openProbe: OpenProbe = async (cwd, signal, launch) => {
         const { q, close } = await openHeadlessMcpQuery(cwd, signal, undefined, undefined, verifyBeforeSpawn, execution?.plan.options)
         return { sample: () => q.mcpServerStatus(), close }
     }
+    const diagnostics = execution?.plan.skippedToolDiagnostics
+    const options = execution && diagnostics ? {
+        ...execution.plan.options,
+        extraArgs: { ...execution.plan.options.extraArgs, 'debug-file': diagnostics.path },
+    } : execution?.plan.options
     const handoff = execution ? JSON.stringify(execution.plan.files) : undefined
     if (handoff && Buffer.byteLength(handoff) > MCP_PROBE_HANDOFF_LIMIT) throw new Error('拨测配置超过大小上限')
     let release: (() => Promise<void>) | undefined
@@ -201,10 +208,14 @@ const openProbe: OpenProbe = async (cwd, signal, launch) => {
             if (!pid || !stdin || !stdout) throw new Error('无法启动 MCP 拨测守护进程')
             // SDK 只拥有流，不直接杀 keeper；否则会跳过进程组回收。
             return Object.assign(child, { pid, stdin, stdout, kill: relinquish })
-        }, verifyBeforeSpawn, execution?.plan.options)
-        return { sample: () => q.mcpServerStatus(), close: async () => {
-            try { close() } finally { await release?.() }
-        } }
+        }, verifyBeforeSpawn, options)
+        return {
+            sample: () => q.mcpServerStatus(),
+            readSkippedTools: diagnostics && (() => readMcpSkippedTools(diagnostics.path, diagnostics.names)),
+            close: async () => {
+                try { close() } finally { await release?.() }
+            },
+        }
     } catch (error) {
         await release?.()
         throw error
@@ -272,13 +283,26 @@ async function sampleTargets(
         const row = latest.get(targetKey(target))
         return row && row.status !== 'pending' ? row : statusRow(target, unobserved)
     })
-    function collect(sample: McpServerStatus[]) {
-        for (const row of alignStatusRows(sample, targets, launch.execution?.plan.explicitOrdinary)) {
+    async function collect(sample: McpServerStatus[], readSkippedTools?: () => Promise<McpSkippedToolsByServer>) {
+        const rows = alignStatusRows(sample, targets, launch.execution?.plan.explicitOrdinary)
+        const skipped = readSkippedTools && rows.some(row => !row.pluginInstanceId && row.status === 'connected' && row.tools)
+            ? await waitForMcpOperation(readSkippedTools(), signal).catch(() => undefined) : undefined
+        for (const row of rows) {
             const key = statusRowKey(row.scope, row.name, row.pluginInstanceId)
             const previous = latest.get(key)
-            // 缺行不重置确认结果。明确报告连接重新处于 pending 则丢弃此前工具。
-            if (row.status === 'connected' && row.tools === undefined && previous?.status === 'connected') {
-                row.tools = previous.tools
+            if (row.status === 'connected') {
+                // 新清单权威；缺清单的连接快照才保留同轮已有数据。
+                if (row.tools === undefined && previous?.status === 'connected') {
+                    row.tools = previous.tools
+                    row.skippedTools = previous.skippedTools
+                } else if (row.tools && !row.pluginInstanceId) {
+                    const declared = skipped?.get(row.name)
+                    if (declared?.length) {
+                        const available = new Set(row.tools.map(tool => tool.name))
+                        const missing = declared.filter(tool => !available.has(tool.name))
+                        if (missing.length) row.skippedTools = missing
+                    }
+                }
             }
             latest.set(key, row)
         }
@@ -289,13 +313,13 @@ async function sampleTargets(
         publish(snapshot('pending'))
         signal.throwIfAborted()
         if (deps.prober) {
-            collect(await waitForMcpOperation(deps.prober(cwd), signal))
+            await collect(await waitForMcpOperation(deps.prober(cwd), signal))
         } else {
             opening = (deps.openProbe ?? openProbe)(cwd, signal, launch)
             const session = await waitForMcpOperation(opening, signal)
             for (;;) {
                 signal.throwIfAborted()
-                collect(await waitForMcpOperation(session.sample(), signal))
+                await collect(await waitForMcpOperation(session.sample(), signal), session.readSkippedTools)
                 if (targets.every(target => {
                     const row = latest.get(targetKey(target))
                     return row && row.status !== 'pending' && (row.status !== 'connected' || row.tools !== undefined)
@@ -496,7 +520,10 @@ export function createMcpStatusService(deps: McpStatusDeps = {}): McpStatusServi
                 return sameConfig.response
             }
             // 换配置或显式失效后绝不沿用历史；未确认的行也不算上次结果。
-            const previousServers = sameConfig?.response.servers?.filter(row => row.status !== 'pending' && row.status !== 'undetermined')
+            // 同配置可暂留连接/工具快照，但跳过原因只属于产生它的那一轮。
+            const previousServers = sameConfig?.response.servers
+                ?.filter(row => row.status !== 'pending' && row.status !== 'undetermined')
+                .map(({ skippedTools: _oldDiagnostics, ...row }) => row)
             const initial: McpStatusResponse = {
                 phase: 'pending', servers: [],
                 ...(previousServers?.length && { previousServers }),

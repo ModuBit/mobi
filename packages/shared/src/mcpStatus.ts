@@ -38,6 +38,13 @@ export const McpStatusToolSchema = z.object({
 })
 export type McpStatusTool = z.infer<typeof McpStatusToolSchema>
 
+/** 只下发能归因的工具和结构化原因，不透传 CLI 日志正文。 */
+export const McpSkippedToolSchema = z.discriminatedUnion('reason', [
+    z.object({ name: z.string(), reason: z.literal('invalid-parameter-name'), parameter: z.string().optional() }),
+    z.object({ name: z.string(), reason: z.literal('invalid-input-schema') }),
+])
+export type McpSkippedTool = z.infer<typeof McpSkippedToolSchema>
+
 /** 单个 server 的拨测状态行（与清单按 name+scope 对齐；清单外行由 daemon 丢弃不猜） */
 export const McpStatusRowSchema = z.object({
     /** server 名（CC 配置键原样，与 McpServerInfo.name 同一事实源） */
@@ -52,6 +59,8 @@ export const McpStatusRowSchema = z.object({
     error: z.string().optional(),
     /** 缺失 = 未取得；空数组 = 已确认没有工具。 */
     tools: z.array(McpStatusToolSchema).optional(),
+    /** 只记录本轮明确被跳过且仍不可用的工具；缺失不表示检查确认无跳过。 */
+    skippedTools: z.array(McpSkippedToolSchema).optional(),
 })
 export type McpStatusRow = z.infer<typeof McpStatusRowSchema>
 

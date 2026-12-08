@@ -1301,6 +1301,11 @@
         "config": "Configuration",
         "tools": "Tools",
         "noTools": "No tools provided",
+        "skippedTools_one": "{{count}} tool skipped",
+        "skippedTools_other": "{{count}} tools skipped",
+        "invalidParameterNamed": "The parameter name “{{parameter}}” is invalid. Use 1–64 ASCII letters, digits, underscores, periods, or hyphens.",
+        "invalidParameterName": "A parameter name is invalid. Use 1–64 ASCII letters, digits, underscores, periods, or hyphens.",
+        "invalidInputSchema": "The tool’s input schema does not meet Claude API requirements.",
         "runtimeName": "Runtime name",
         "toolsUnknown": "Tools not yet available",
         "security": "Security note"
