@@ -16,10 +16,11 @@
 
 import { useRef, useState } from 'react'
 import { theme as antTheme } from 'antd'
-import { ArrowLeft, ArrowUpRight } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import type { PluginInstance } from '@/core/data/api/types'
+import { usePluginCompatibility } from '@/core/data/hooks/queries/usePlugins'
 import { HoverGlideLayer } from '@/ui/base/motion/GlideLayer'
 import { ManageRow, ManageRowTag } from '../blocks/ManageRow'
 import { SettingGroupCard } from '../blocks/SettingGroupCard'
@@ -34,6 +35,23 @@ const CardArea = styled.div`
     position: relative;
 `
 
+const VersionWarning = styled(CapabilityHint)`
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--ant-color-warning-border);
+    background: var(--ant-color-warning-bg);
+    color: var(--mobi-ink);
+
+    svg {
+        flex: none;
+        margin-block-start: 2px;
+        color: var(--ant-color-warning-text);
+    }
+`
+
 export function PluginDetail({ plugin, workspaceId, installationScopes }: {
     plugin: PluginInstance
     workspaceId: string
@@ -42,6 +60,8 @@ export function PluginDetail({ plugin, workspaceId, installationScopes }: {
     const { t } = useTranslation()
     const { token } = useToken()
     const { instanceId } = plugin
+    const compatibility = usePluginCompatibility(workspaceId, plugin)
+    const incompatibility = compatibility.isSuccess && !compatibility.isFetching ? compatibility.data.incompatibility : null
     /** 只挂在技能卡上：滑移层按它定位，MCP 卡的行没有整行动作、不参与悬停 */
     const skillsCardRef = useRef<HTMLDivElement>(null)
     const [skillTarget, setSkillTarget] = useState<{ instanceId: string; definitionKey: string } | null>(null)
@@ -77,6 +97,12 @@ export function PluginDetail({ plugin, workspaceId, installationScopes }: {
                         ? <CapabilityCode>{plugin.manifestName}</CapabilityCode> : undefined}
                 />
             </SettingGroupCard>
+            {incompatibility && (
+                <VersionWarning role="alert">
+                    <TriangleAlert size={15} aria-hidden="true" />
+                    <span>{t('settings.plugins.versionIncompatible', incompatibility)}</span>
+                </VersionWarning>
+            )}
             <section aria-labelledby="plugin-installation-heading">
                 <h3 id="plugin-installation-heading" className="mb-2 text-sm font-medium">{t('settings.plugins.installation.title')}</h3>
                 <CapabilityHint as="ul" className="list-disc space-y-1 ps-5">

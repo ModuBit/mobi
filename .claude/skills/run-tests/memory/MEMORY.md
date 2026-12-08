@@ -78,6 +78,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [entrypoint 与 sweep 豁免验证](retention-entrypoint-verify.md) — 四组 E2E（收发/唤醒/权限/MCP）+ 离线 sweep 豁免验法；env -i 裸环境、桩 API 延迟 60s、Write 提示词才触发审批（2026-10-30）
 - [Tooltip 验证与诊断](tooltip-verify.md) — tooltip 生命周期观测（dispatchEvent hook 抓互斥广播）/ CDP hover 超时两坑（折叠分组隐形行、合成 PointerEvent 退路）/ 受控封装×Radix delayed-open timer 自毁已修 + **jsdom 测不出 stale closure 必须真机**（2026-11-03）
 - [会话保留期验证](retention-verify.md) — 归档/删除/豁免全链路：spawn+messages body schema、Radix 菜单指针序列、archived 页、批量门槛 native setter、409/transcript+墓碑断言（2026-11-03）
+- [插件详情版本拒绝](plugin-compatibility-verify.md) — 真实 CLI 的 Git 市场已装缓存改范围；复制时重写两份绝对路径索引；个人详情与正常对照，明暗按应用实际主题验
 - [Skills 管理页验证](skills-page-verify.md) — 开关 API 断言绕开 settings.json 读权限 / CLI 非交互预检（CLAUDE_CONFIG_DIR 隔离）/ 内置首采观测点 / composer 预填查 .tiptap 非 textarea / 页内 fetch 替代 curl cookie（2026-11-12）
 - [单选件验证](radio-widget-verify.md) — RadioGroup/RadioCards/自管 Radio 探针与双档配色；无会话 worktree 素材；圆点居中几何断言（2026-11-17）
 - [加载态 skeleton 验证](loading-skeleton-verify.md) — react-query+axios 走 XHR 非.fetch；navigate_page initScript 注入 XHR 延迟抓骨架态（URL 写错静默不生效）；**会话历史两分支：空列表骨架 / SSE 先到顶部历史行**；缓存热态绕法（2026-11-17）

@@ -22,6 +22,7 @@
 - `GET /api/plugins?workspaceId=global|system|<id>` 返回当前归属的 `instances`（市场安装、目录插件或 Mobi 自带插件），供 Plugin、Skills、MCP 三页查询。实例 ID 与子项 `definitionKey` 联合定位；响应提供定义、启用意图、读取缺口和可选的展示分组，不运行 CLI 或探测连接。清单级读取缺口只返回 `incomplete: true`，不下发路径或原始诊断。
 - 同一工作区的 project/local 两条市场安装登记，在插件 ID、已知版本、定义根、定义来源和启用状态一致且内容读全时，共用 `displayGroupId`。两条记录仍分别返回；此字段只用于展示，不能用于 Skill 正文读取、连接状态归因或决定启动哪个 MCP。不同定义根或版本不合组。
 - 市场插件的安装登记不代表启用。适用设置层可确定、但完整插件 ID 在 `enabledPlugins` 中没有条目时，按已验证的 Claude Code 2.1.289 / 2.1.328 默认判为 `disabled`；上层设置不可读、冲突或值无效时仍可返回 `unknown`。该判定不改变安装归属，也不应用于目录或系统插件。
+- `GET /api/plugins/compatibility?instanceId=...&workspaceId=global|system|<id>` 只检查当前视角下归属明确的安装（省略 `workspaceId` 为个人）。缺 ID 返回 400，视角内无该实例返回 404。成功返回 `{ incompatibility: { requiredRange, currentVersion } | null }`、`Cache-Control: no-store`。只对已定位缓存根的市场安装按需读取 `claude plugin list --json`；同视角并发复用、限制进程数量、时长及输出，不启动聊天、不拨测 MCP。只有结构化版本拒绝能按完整 ID、归属、版本、安装根与本地声明对齐时才报告。同 ID 有多条 CLI 安装记录时不归因；本地目录豁免、未知格式及读取失败都不显示提示。`null` 不等于兼容，也不影响启用意图。
 - `GET /api/plugins/skill-detail?workspaceId=global|system|<id>&instanceId=...&definitionKey=...` 按需读取当前归属下已识别的 `SKILL.md`，返回 `{ body, meta }`，成功响应为 `Cache-Control: no-store`。不接受文件路径、不回退同名项、不启动 CLI 或 MCP；明确停用的插件仍可从插件详情查正文。缺安装 ID 或定义键返回 400；指定归属下无该 Skill 或正文不可读返回 404。
 - `GET /api/mcp/servers?workspaceId=global|system|<id>` 返回 `{ servers, unreadableFiles?, incompletePlugins? }`。配置损坏或不可读取时保留其他层、报告跳过的文件；文件不存在不报错。
 - 个人视角读 user 定义。项目视角用工作区主目录，按 `local > project > user` 裁决，只展示 local/project 行；user 定义只参与冲突判定。系统视角显示自带插件的能力及静态宿主 MCP（`mobi-core`、`mobi-apps`）；仅前者按系统默认环境自动拨测，不读取工作区或把结果写到项目视角。

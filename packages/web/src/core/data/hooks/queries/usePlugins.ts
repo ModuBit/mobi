@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { MCP_SCOPE_GLOBAL, type PluginListInstance } from '@mobi/shared'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
@@ -23,6 +24,17 @@ export function usePlugins(workspaceId: string) {
     return useQuery({
         queryKey: queryKeys.plugins(workspaceId),
         queryFn: async ({ signal }) => (await api.plugins.list(workspaceId, signal)).data,
+    })
+}
+
+export function usePluginCompatibility(workspaceId: string, { instanceId, source }: Pick<PluginListInstance, 'instanceId' | 'source'>) {
+    const api = useMobiApi()
+    return useQuery({
+        queryKey: queryKeys.pluginCompatibility(workspaceId, instanceId),
+        queryFn: source !== 'marketplace' ? skipToken
+            : async ({ signal }) => (await api.plugins.compatibility(instanceId, workspaceId === MCP_SCOPE_GLOBAL ? undefined : workspaceId, signal)).data,
+        staleTime: 0,
+        retry: false,
     })
 }
 

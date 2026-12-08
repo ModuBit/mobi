@@ -21,7 +21,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Router
 import '@testing-library/jest-dom/vitest'
 import { App as AntdApp } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { McpServerInfo, McpStatusRow } from '@mobi/shared'
+import type { McpServerInfo, McpStatusRow, PluginCompatibilityResponse } from '@mobi/shared'
 
 /** 票 05 写面 + 票 08 OAuth 面 mutation 桩（流程用例覆盖 reject / 断言入参；vi.hoisted 先于工厂） */
 const { mockCreateAsync, mockEditAsync, mockRemoveAsync, mockAuthorizeAsync, mockClearAuthAsync, mockLoginStartAsync, mockPastebackAsync } = vi.hoisted(() => ({
@@ -42,7 +42,17 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
     useWorkspaces: vi.fn(),
 }))
-vi.mock('@/core/data/hooks/queries/usePlugins', () => ({
+const { mockGet } = vi.hoisted(() => ({
+    mockGet: vi.fn(async (_url: string, _config: { params: { instanceId: string; workspaceId?: string } }): Promise<{ data: PluginCompatibilityResponse }> => ({
+        data: { incompatibility: null },
+    })),
+}))
+
+vi.mock('axios', () => ({
+    default: { create: () => ({ get: mockGet, interceptors: { response: { use: vi.fn() } } }) },
+}))
+vi.mock('@/core/data/hooks/queries/usePlugins', async importOriginal => ({
+    ...await importOriginal<typeof import('@/core/data/hooks/queries/usePlugins')>(),
     usePlugins: vi.fn(() => ({ data: { instances: [] }, isPending: false, isError: false })),
     usePluginSkillDetail: (view: string, target: { instanceId: string; definitionKey: string } | null) => ({
         data: view === 'global' && target?.instanceId === 'install-a' && target.definitionKey === 'guide'
@@ -219,6 +229,63 @@ function mockPlugins(getInstances: (view: string) => PluginInstance[]) {
         data: { instances: getInstances(view) }, isPending: false, isError: false, dataUpdatedAt: 100,
     }) as ReturnType<typeof usePlugins>)
 }
+
+describe('插件版本兼容性', () => {
+    const endpoint = '/api/plugins/compatibility'
+    const warning = /settings\.plugins\.versionIncompatible/
+    const incompatibility = { requiredRange: '>=2.1.0', currentVersion: '2.0.0' }
+
+    it('列表不检查；打开个人插件详情才显示版本要求，且不改变启用意图', async () => {
+        mockByScope()
+        mockPlugins(() => [DOCS_PLUGIN, { ...DOCS_PLUGIN, instanceId: 'install-b', displayName: 'Other' }])
+        mockGet.mockResolvedValueOnce({ data: { incompatibility } })
+        await router.navigate({ to: '/settings/plugins' })
+        renderSection()
+        expect(mockGet).not.toHaveBeenCalled()
+        expect(screen.queryByText(warning)).toBeNull()
+
+        fireEvent.click(screen.getByRole('link', { name: /Docs/ }))
+        expect(await screen.findByRole('alert')).toHaveTextContent(warning)
+        expect(screen.getByRole('alert')).toHaveTextContent(incompatibility.requiredRange)
+        expect(screen.getByRole('alert')).toHaveTextContent(incompatibility.currentVersion)
+        expect(screen.getByText('settings.plugins.intent.enabled')).toBeVisible()
+        expect(screen.getByText('settings.plugins.openIn.mcp')).toBeVisible()
+        expect(mockGet).toHaveBeenCalledWith(endpoint, expect.objectContaining({ params: { instanceId: 'install-a' } }))
+
+        await act(async () => { await router.navigate({ to: '/settings/plugins', search: { instanceId: 'install-b' } }) })
+        await waitFor(() => expect(mockGet).toHaveBeenCalledWith(endpoint, expect.objectContaining({ params: { instanceId: 'install-b' } })))
+        expect(screen.queryByText(warning)).toBeNull()
+
+        fireEvent.click(screen.getByRole('link', { name: 'settings.plugins.backToList' }))
+        expect(await screen.findByRole('link', { name: /Docs/ })).toBeVisible()
+        expect(mockGet).toHaveBeenCalledTimes(2)
+        expect(screen.queryByText(warning)).toBeNull()
+    })
+
+    it('同一安装实例在不同工作区的诊断隔离，切换时不沿用旧告警', async () => {
+        mockByScope()
+        mockPlugins(() => [{ ...DOCS_PLUGIN, scope: 'project' }])
+        mockGet.mockResolvedValueOnce({ data: { incompatibility } })
+        await router.navigate({ to: '/settings/plugins', search: { workspaceId: 'ws-1', instanceId: 'install-a' } })
+        renderSection()
+        expect(await screen.findByText(warning)).toBeVisible()
+        expect(mockGet).toHaveBeenCalledWith(endpoint, expect.objectContaining({ params: { instanceId: 'install-a', workspaceId: 'ws-1' } }))
+
+        await act(async () => { await router.navigate({ to: '/settings/plugins', search: { workspaceId: 'ws-2', instanceId: 'install-a' } }) })
+        await waitFor(() => expect(mockGet).toHaveBeenCalledWith(endpoint, expect.objectContaining({ params: { instanceId: 'install-a', workspaceId: 'ws-2' } })))
+        expect(screen.queryByText(warning)).toBeNull()
+    })
+
+    it('系统插件不请求版本诊断', async () => {
+        mockByScope()
+        mockPlugins(() => [{ ...DOCS_PLUGIN, scope: 'system', source: 'bundled' }])
+        await router.navigate({ to: '/settings/plugins', search: { workspaceId: 'system', instanceId: 'install-a' } })
+        renderSection()
+        expect(screen.getByText('settings.plugins.installation.system')).toBeVisible()
+        expect(mockGet).not.toHaveBeenCalled()
+        expect(screen.queryByText(warning)).toBeNull()
+    })
+})
 
 describe('McpSection（票 03：tabs + 列表 + 状态徽标）', () => {
     it('插件 MCP 从插件清单成行，连接后才显示工具，不提供配置写面或 OAuth 入口', () => {

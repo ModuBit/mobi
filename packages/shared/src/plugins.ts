@@ -58,6 +58,12 @@ export const PluginListResponseSchema = z.object({
 export type PluginListResponse = z.infer<typeof PluginListResponseSchema>
 export type PluginListInstance = PluginListResponse['instances'][number]
 
+/** 只报告已确认的不加载原因；null 表示没有可归因的诊断，不代表兼容。 */
+export const PluginCompatibilityResponseSchema = z.object({
+    incompatibility: z.object({ requiredRange: z.string(), currentVersion: z.string() }).nullable(),
+})
+export type PluginCompatibilityResponse = z.infer<typeof PluginCompatibilityResponseSchema>
+
 /** 插件详情无独立 Skill 行数据或写能力，只有按需读取的正文和元数据。 */
 export const PluginSkillDetailResponseSchema = SkillDetailResponseSchema.pick({ body: true, meta: true })
 export type PluginSkillDetailResponse = z.infer<typeof PluginSkillDetailResponseSchema>

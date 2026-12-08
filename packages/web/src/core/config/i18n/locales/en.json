@@ -1195,6 +1195,7 @@
       "targetDisabled": "The plugin that provides this item is not enabled. You can still view it in the plugin details.",
       "clearTarget": "Back to the full list",
       "backToList": "Back to plugins",
+      "versionIncompatible": "Claude Code {{currentVersion}} did not load this plugin. It requires {{requiredRange}}.",
       "providedBy": "Provided by {{name}}",
       "invocationUnknown": "Command name could not be confirmed",
       "partial": "Some contents could not be read",

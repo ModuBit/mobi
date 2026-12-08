@@ -104,6 +104,7 @@ export const queryKeys = {
     skillsBundled: ['skills-bundled'] as const,
     /** 当前视角的插件安装清单，三页共用。 */
     plugins: (workspaceId: string) => ['plugins', workspaceId] as const,
+    pluginCompatibility: (workspaceId: string, instanceId: string) => ['plugin-compatibility', workspaceId, instanceId] as const,
     pluginSkillDetail: (workspaceId: string, instanceId?: string, definitionKey?: string) =>
         ['plugin-skill-detail', workspaceId, instanceId, definitionKey] as const,
     /** mcp 查询族根前缀（批量失效所有视角的清单/拨测查询；写面票 04/05 接入时复用） */

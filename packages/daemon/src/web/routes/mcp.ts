@@ -43,6 +43,7 @@ import { Hono, type Context } from 'hono'
 import {
     MCP_SCOPE_GLOBAL,
     PLUGIN_SCOPE_SYSTEM,
+    PluginCompatibilityResponseSchema,
     PluginListResponseSchema,
     PluginSkillDetailResponseSchema,
     McpAuthenticateRequestSchema,
@@ -62,6 +63,7 @@ import { createMcpStatusService, type McpProbeView } from '../../mcp/mcpProber'
 import { createMcpOAuthService, type McpOAuthService } from '../../mcp/mcpOAuth'
 import { addMcpServer, editMcpServer, removeMcpServer, type McpServerWriteInput, type McpWriteOutcome } from '../../mcp/mcpWriter'
 import { MCP_OAUTH_CALLBACK_ROUTE, type McpDeps } from '../../mcp/mcpDeps'
+import { createPluginCompatibilityReader } from '../../plugins/pluginCompatibility'
 
 /** IdP 回调落页（200 HTML，browser 直读）：成功 / 喂回失败 / 已过期三档文案 */
 const OAUTH_CALLBACK_SUCCESS_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>授权成功</title></head><body style="font-family:system-ui,-apple-system,sans-serif;text-align:center;padding-top:18vh"><h2>✅ 授权成功</h2><p>请回到 mobi 查看连接状态，页面稍候会自动刷新。</p></body></html>'
@@ -80,6 +82,7 @@ export function createMcpRoutes(
 ): McpRoutesAssembly {
     const app = new Hono<WebAppEnv>()
     const scanRoots = (): McpScanRoots => deps.scanRoots ?? defaultMcpScanRoots()
+    const readCompatibility = createPluginCompatibilityReader(deps.listInstalledPlugins)
     const statusService = createMcpStatusService({
         ...deps.status,
         roots: deps.scanRoots,
@@ -143,6 +146,26 @@ export function createMcpRoutes(
             return displayGroupId ? { ...instance, displayGroupId } : instance
         })
         return c.json(PluginListResponseSchema.parse({ instances: visible, ...(incomplete && { incomplete: true }) }))
+    }))
+
+    app.get('/plugins/compatibility', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, async (_engine, view) => {
+        const instanceId = c.req.query('instanceId')
+        if (!instanceId) return c.json({ error: 'Missing plugin instance identity' }, 400)
+        const roots = scanRoots()
+        const snapshot = readPluginsForView(roots, view)
+        const { instances, ownedInstanceIds } = snapshot.inventory
+        const instance = ownedInstanceIds.includes(instanceId) && instances.find(row => row.instanceId === instanceId)
+        if (!instance) return c.json({ error: 'Plugin instance not found' }, 404)
+        const root = snapshot.getPluginRoot(instanceId)
+        const result = instance.source === 'marketplace' && root
+            ? await readCompatibility(instance, root, {
+                claudeConfigDir: roots.claudeConfigDir,
+                claudeJsonPath: roots.claudeJsonPath,
+                workspacePath: view.kind === 'workspace' ? view.path : undefined,
+            })
+            : { incompatibility: null }
+        c.header('Cache-Control', 'no-store')
+        return c.json(PluginCompatibilityResponseSchema.parse(result))
     }))
 
     app.get('/plugins/skill-detail', (c) => withView(c, c.req.query('workspaceId') ?? MCP_SCOPE_GLOBAL, (_engine, view) => {

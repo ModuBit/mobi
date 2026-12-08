@@ -107,6 +107,7 @@ export async function setupTestApp(
             scanRoots: opts.mcp?.scanRoots,
             cliRunner: opts.mcp?.cliRunner,
             claudeExecutablePath: opts.mcp?.claudeExecutablePath,
+            listInstalledPlugins: opts.mcp?.listInstalledPlugins ?? (async () => { throw new Error('plugin compatibility list not injected for test') }),
             status: opts.mcp?.status ?? {
                 prober: async () => {
                     throw new Error('mcp status prober not injected for test')

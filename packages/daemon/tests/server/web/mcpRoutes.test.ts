@@ -28,7 +28,7 @@
  * 冷启动 pending → 轮询 resolved、缓存命中 / refresh=1 强制重拨、清单对齐。
  */
 import { homedir, tmpdir } from 'node:os'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import type { Server } from 'socket.io'
@@ -58,6 +58,8 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
     let wsDir: string
     let claudeDir: string
     let claudeJsonPath: string
+    let pluginListing: () => Promise<string | null> = async () => { throw new Error('意外启动插件诊断') }
+    let pluginListCalls = 0
 
     /** 写假 ~/.claude.json（user scope 顶层 + projects[cwd] local scope） */
     function writeClaudeJson(user: Record<string, unknown>, localByCwd: Record<string, Record<string, unknown>>): void {
@@ -118,6 +120,10 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
                 scanRoots: {
                     claudeJsonPath,
                     claudeConfigDir: claudeDir,
+                },
+                listInstalledPlugins: () => {
+                    pluginListCalls++
+                    return pluginListing()
                 },
             },
         })
@@ -183,6 +189,73 @@ describe('GET /api/mcp/servers（MCP 读面清单）', () => {
         }
         const res = await app.request('/api/plugins?workspaceId=global', { headers: authHeaders })
         expect(await res.json()).toEqual({ instances: [] })
+    })
+
+    test('插件详情只对可归到该份安装的真实版本拒绝提示；清单和未授权请求不启动 CLI', async () => {
+        const plugins = realpathSync(claudeDir) + '/plugins'
+        const registry = join(plugins, 'installed_plugins.json')
+        const settings = join(claudeDir, 'settings.json')
+        const priorSettings = readFileSync(settings)
+        const id = 'engine-fixture@fixture'
+        const installPath = join(plugins, 'cache', 'fixture', 'engine-fixture', '1.0.0')
+        const manifest = join(installPath, '.claude-plugin', 'plugin.json')
+        mkdirSync(join(installPath, '.claude-plugin'), { recursive: true })
+        const writeManifest = (range: string) => writeFileSync(manifest, JSON.stringify({
+            name: 'engine-fixture', engines: { 'claude-code': range },
+        }))
+        const user = { scope: 'user', installPath, version: '1.0.0' }
+        const putRegistry = (...installs: object[]) => writeFileSync(registry, JSON.stringify({ version: 2, plugins: { [id]: installs } }))
+        putRegistry(user)
+        writeManifest('>=99.0.0')
+        writeFileSync(settings, JSON.stringify({ enabledPlugins: { [id]: true } }))
+        const error = 'Plugin "engine-fixture" not loaded: needs Claude Code >=99.0.0, this is 2.1.337. Run `claude update`'
+        const row = {
+            ...user, id, enabled: true, errors: [error, 'private diagnostic text'],
+            errorDetails: [{ type: 'engine-range-unsatisfied', plugin: 'engine-fixture' }],
+        }
+        pluginListing = async () => JSON.stringify([row])
+        pluginListCalls = 0
+        try {
+            const list = await app.request('/api/plugins', { headers: authHeaders })
+            const [instance] = PluginListResponseSchema.parse(await list.json()).instances
+            expect(instance?.enabledIntent).toEqual({ state: 'enabled' })
+            const url = `/api/plugins/compatibility?${new URLSearchParams({ instanceId: instance!.instanceId })}`
+            expect((await app.request(url)).status).toBe(401)
+            expect((await app.request(`/api/plugins/compatibility`, { headers: authHeaders })).status).toBe(400)
+            expect((await app.request(`${url}&workspaceId=${workspaceId}`, { headers: authHeaders })).status).toBe(404)
+            expect(pluginListCalls).toBe(0)
+
+            const request = () => app.request(url, { headers: authHeaders })
+            const result = await request()
+            expect(result.status).toBe(200)
+            expect(result.headers.get('Cache-Control')).toBe('no-store')
+            expect(await result.json()).toEqual({ incompatibility: { requiredRange: '>=99.0.0', currentVersion: '2.1.337' } })
+            expect(pluginListCalls).toBe(1)
+
+            for (const lines of [
+                [{ ...row, errors: undefined, errorDetails: undefined }],
+                [{ ...row, errors: undefined, errorDetails: undefined, notes: [error], noteDetails: [{ type: 'engine-range-exempt', plugin: 'engine-fixture' }] }],
+                [{ ...row, errorDetails: [] }],
+                [{ ...row, scope: 'project', projectPath: wsDir }],
+                [{ ...row, installPath: join(plugins, 'other-copy') }],
+                [{ ...row, version: '2.0.0' }],
+                [{ ...row, id: 'engine-fixture@other-market' }],
+                [row, { ...row, scope: 'project', projectPath: wsDir, version: '2.0.0' }],
+            ]) {
+                pluginListing = async () => JSON.stringify(lines)
+                expect(await (await request()).json()).toEqual({ incompatibility: null })
+            }
+            // 真实 CLI 还可能从安装缓存里的旧副本读到错误，不能只信匹配的列表行。
+            writeManifest('>=2.1.323')
+            pluginListing = async () => JSON.stringify([row])
+            expect(await (await request()).json()).toEqual({ incompatibility: null })
+            writeManifest('>=99.0.0')
+            pluginListing = async () => { throw new Error('private CLI failure') }
+            expect(await (await request()).json()).toEqual({ incompatibility: null })
+        } finally {
+            rmSync(registry, { force: true })
+            writeFileSync(settings, priorSettings)
+        }
     })
 
     test('没有拨测时也列出插件 MCP；作用域隔离、manifest 名及配置覆盖独立于连接状态', async () => {

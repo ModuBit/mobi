@@ -42,7 +42,7 @@
 | `src/mapSettings.ts` | 地图设置（高德两种 key 分开存）+ 三档模式推导 `deriveMapMode`（interactive / static / none）与锁内合并写 |
 | `src/errorPresentation.ts` | 错误分类与呈现单一来源：classifyError / presentError / 上下文满状态机 / 重置时间与请求 ID 提取（web 渲染与未来 daemon 遥测共用） |
 | `src/archivedScope.ts` | 归档范围（workspaceId 三态）wire 编码单源：`ARCHIVED_WORKSPACE_NONE` 哨兵 + `encodeArchivedWorkspaceId` / `decodeArchivedWorkspaceId`（daemon 路由与 web client/hook 共用，禁止再写字面量） |
-| `src/plugins.ts` | 插件只读清单协议（安装实例、归属、能力定义与读取缺口） |
+| `src/plugins.ts` | 插件只读清单协议（安装实例、归属、能力定义与读取缺口）及详情版本不兼容诊断 |
 | `src/index.ts` | Barrel export |
 
 ## 测试

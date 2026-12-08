@@ -1186,6 +1186,7 @@
       "targetDisabled": "提供此条目的插件未启用，仍可在插件详情中查看。",
       "clearTarget": "返回完整列表",
       "backToList": "返回插件列表",
+      "versionIncompatible": "Claude Code {{currentVersion}} 未加载此插件：插件要求 {{requiredRange}}。",
       "providedBy": "由 {{name}} 提供",
       "invocationUnknown": "无法确认调用名称",
       "partial": "部分内容无法读取",

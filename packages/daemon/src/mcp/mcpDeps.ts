@@ -26,6 +26,7 @@
  * 两层互相引用成环（depcruise no-circular）。
  */
 import type { McpAuthenticateResult } from '@mobi/node-core/claudeSdk/types'
+import type { ListInstalledPlugins } from '../plugins/pluginCompatibility'
 import type { McpCliRunner } from './mcpWriter'
 import type { McpScanRoots } from './mcpScanner'
 import type { McpStatusDeps } from './mcpProber'
@@ -115,6 +116,8 @@ export interface McpOAuthDeps {
 export type McpDeps = {
     /** 扫描根 fixture（缺省生产值由路由内部解析） */
     scanRoots?: McpScanRoots
+    /** 插件详情诊断的只读 CLI 清单；测试注入不会启动真实进程。 */
+    listInstalledPlugins?: ListInstalledPlugins
     /** 写面 CLI 执行器 seam（票 04；测试注入 fake 零进程，缺省生产 Bun.spawn） */
     cliRunner?: McpCliRunner
     /** 写面可执行路径桩（票 04；缺省 = getClaudeExecutablePath 语义） */
