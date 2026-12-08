@@ -64,6 +64,7 @@ export function MobileSessionItem({ session, active, onClick, onLongPress }: Mob
             onTouchStart={longPress.onTouchStart}
             onTouchEnd={longPress.onTouchEnd}
             onTouchMove={longPress.onTouchMove}
+            onTouchCancel={longPress.onTouchCancel}
         >
             <SessionStatusDot session={session} />
             <SessionName $token={token} $inactive={inactive}>{displayName}</SessionName>

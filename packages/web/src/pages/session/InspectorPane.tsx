@@ -59,6 +59,64 @@ const PanelSlot = styled(TabStripPanel)`
     min-height: 0;
 `
 
+/** 批量关闭多个未保存文件时的紧凑文件清单卡 */
+const UnsavedFileList = styled.ul`
+    list-style: none;
+    margin: 12px 0 0;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    max-height: 200px;
+    overflow-y: auto;
+`
+
+const UnsavedFileItem = styled.li`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
+    font-size: var(--text-sm);
+    color: var(--foreground);
+
+    & + & {
+        border-top: 1px solid var(--border-subtle);
+    }
+`
+
+const UnsavedFileLabel = styled.span`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 auto;
+`
+
+const UnsavedFilePath = styled.span`
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+`
+
+const UnsavedDot = styled.span`
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mobi-warning);
+    flex: none;
+`
+
+/** 未保存确认框的快照条目（随确认框留档至离场动画播完，避免关框时高度塌陷或文字闪变） */
+interface PendingUnsavedTab {
+    id: string
+    /** 单文件确认时展示的短名 */
+    name: string
+    /** 批量清单展示的工作区相对路径（区分不同目录下的同名文件） */
+    filePath?: string
+}
+
 /** 页签条 + 面板的纵向容器（撑满检查器） */
 const STRIP_STYLE: CSSProperties = { display: 'flex', flexDirection: 'column', height: '100%' }
 
@@ -123,57 +181,77 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
     const openFileTreeTab = useWorkspaceStore((s) => s.openFileTreeTab)
     const openFileInTab = useWorkspaceStore((s) => s.openFileInTab)
     const closeTab = useWorkspaceStore((s) => s.closeTab)
-    // 关 tab：editable 文件有未保存编辑时弹确认（保存/不保存/取消），其余直接关。
-    // 确认框是自管自适应壳（PC 居中 Dialog / 移动端底部 sheet），三态动作平铺在 footer
-    // 待确认的排成队列：队首是确认框正在问的那个，后面是「关闭其他 / 所有」排下来还没问到的——
-    // 每答一个出队一个，所以多个未保存文件是逐个问，框里点名当前问的是哪个文件
-    const [pendingClose, setPendingClose] = useState<string[]>([])
-    const pendingCloseTabId = pendingClose[0] ?? null
-    const pendingCloseName = tabs.find((t) => t.id === pendingCloseTabId)
+    // 关 tab：有未保存编辑的文件收进一次确认（单个直接点名，多个汇总列表，底部始终只有 3 个按钮），
+    // 其余干净页签立即关闭。confirmOpen 与 pendingClose 分开：关框时保留快照喂离场动画，避免塌陷闪烁
+    const [pendingClose, setPendingClose] = useState<PendingUnsavedTab[]>([])
+    const [confirmOpen, setConfirmOpen] = useState(false)
     const [closingSaving, setClosingSaving] = useState(false)
-    const handleCloseTab = useCallback((tabId: string) => {
-        const api = getEditorApi(tabId)
-        if (!api?.isDirty()) {
-            closeTab(sessionId, tabId)
-            return
-        }
-        setPendingClose((queue) => [...queue, tabId])
-    }, [closeTab, sessionId])
+    const isBatchUnsaved = pendingClose.length > 1
+    /** 页签上显示的名字。关闭按钮的无障碍名称与它同源——光一个「×」读屏读不出关的是哪个页签 */
+    const tabDisplayName = useCallback((tab: InspectorTabEntry): string => {
+        if (tab.mode === 'file') return tab.fileName ?? ''
+        if (tab.mode === 'terminal') return terminalTabName(tab, t)
+        return t(tab.mode === 'review' ? 'session.inspector.review' : 'session.inspector.openFile')
+    }, [t])
+    const handleDiscardAndClose = useCallback(() => {
+        const list = pendingClose
+        setConfirmOpen(false)
+        for (const item of list) closeTab(sessionId, item.id)
+    }, [pendingClose, closeTab, sessionId])
     const handleSaveAndClose = useCallback(async () => {
-        const tabId = pendingCloseTabId
-        const api = tabId ? getEditorApi(tabId) : undefined
-        // 这个页签已经没有编辑器了（已被别处关掉）：没什么可保存，直接出队
-        if (!tabId || !api) {
-            setPendingClose((queue) => queue.slice(1))
-            return
-        }
+        const list = pendingClose
+        if (list.length === 0) return
         setClosingSaving(true)
+        // 先全部跑完再统一关框与关页签：保存途中弹窗内容不动，避免闪变；
+        // 保存失败（冲突 / 业务错误）的页签保留不关，防静默丢数据
+        const savedIds: string[] = []
+        let failed = 0
         try {
-            const { ok } = await api.saveNow()
-            // 出队放在成败判定之前：无论成败这一个都问完了，后面的照常问
-            setPendingClose((queue) => queue.slice(1))
-            if (!ok) {
-                // 保存失败（冲突 / 业务错误）→ 不关 tab：避免静默丢弃用户编辑。
-                // 关掉确认框（让用户回到编辑器看 conflict/error 反馈），tab 保留，message 提示。
-                message.error(t('files.saveFailed', '保存失败，请处理后重试'))
-                return
+            for (const item of list) {
+                const api = getEditorApi(item.id)
+                if (!api) continue
+                if (!api.isDirty()) {
+                    savedIds.push(item.id)
+                    continue
+                }
+                try {
+                    const { ok } = await api.saveNow()
+                    if (ok) savedIds.push(item.id)
+                    else failed += 1
+                } catch {
+                    failed += 1
+                }
             }
-            closeTab(sessionId, tabId)
+            setConfirmOpen(false)
+            for (const tabId of savedIds) closeTab(sessionId, tabId)
+            if (failed > 0) {
+                message.error(t('files.saveFailed', '保存失败，请处理后重试'))
+            }
         } finally {
             setClosingSaving(false)
         }
-    }, [pendingCloseTabId, closeTab, sessionId, message, t])
+    }, [pendingClose, closeTab, sessionId, message, t])
     /** 关 tab 的唯一入口（按批）：终端先清缓存实例（dispose 发 terminal:close 杀 PTY + 断 socket），
-     *  再逐个走未保存确认 / 关闭。页签上的 × 与页签菜单里的「关闭当前 / 其他 / 所有」都从这里进。
+     *  干净页签立即关闭，未保存的收成一批弹一次确认。页签上的 × 与页签菜单里的「关闭当前 / 其他 / 所有」都从这里进。
      *  切换 tab 不走此处，PTY 保留（keepalive）。 */
     const closeTabsWithCleanup = useCallback((closing: readonly InspectorTabEntry[]) => {
+        const dirty: PendingUnsavedTab[] = []
         for (const tab of closing) {
             if (tab.mode === 'terminal' && tab.terminalId) {
                 clearCachedInstance(`terminal:${sessionId}:${tab.terminalId}`)
             }
-            handleCloseTab(tab.id)
+            const api = getEditorApi(tab.id)
+            if (!api?.isDirty()) {
+                closeTab(sessionId, tab.id)
+            } else {
+                dirty.push({ id: tab.id, name: tabDisplayName(tab), filePath: tab.filePath })
+            }
         }
-    }, [sessionId, handleCloseTab])
+        if (dirty.length > 0) {
+            setPendingClose(dirty)
+            setConfirmOpen(true)
+        }
+    }, [sessionId, closeTab, tabDisplayName])
     const closeTabWithCleanup = useCallback((tab: InspectorTabEntry) => closeTabsWithCleanup([tab]), [closeTabsWithCleanup])
     const setActiveTab = useWorkspaceStore((s) => s.setActiveTab)
     const openTerminalTab = useWorkspaceStore((s) => s.openTerminalTab)
@@ -259,13 +337,6 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                 onOpenFile={(filePath, fileName) => openFileInTab(sessionId, tab.id, filePath, fileName)}
             />
         )
-    }
-
-    /** 页签上显示的名字。关闭按钮的无障碍名称与它同源——光一个「×」读屏读不出关的是哪个页签 */
-    const tabDisplayName = (tab: InspectorTabEntry): string => {
-        if (tab.mode === 'file') return tab.fileName ?? ''
-        if (tab.mode === 'terminal') return terminalTabName(tab, t)
-        return t(tab.mode === 'review' ? 'session.inspector.review' : 'session.inspector.openFile')
     }
 
     /** 页签菜单（PC 右键 / 手机长按呼出）：关闭当前 / 其他 / 所有。文件页签顶上一行给完整路径——
@@ -380,20 +451,41 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                 （create 被拒 → session_waking 提示 + 自动重试 + 手动「重连」按钮，
                 重发 create 即触发 daemon 唤醒），再盖一层恢复引导是重复门控 */}
             <AdaptiveDialog
-                open={pendingCloseTabId !== null}
-                // 遮罩 / Esc / 关闭钮收起 = 取消当前这一个（留下它，队列里后面的照常问）。
-                // footer 的按钮不走这里：确认框是受控的，出队由各按钮自己做
-                onOpenChange={(next) => { if (!next && !closingSaving) setPendingClose((queue) => queue.slice(1)) }}
-                title={t('files.unsavedTitle', '有未保存的修改')}
+                open={confirmOpen}
+                // 遮罩 / Esc / 关闭钮收起 = 取消本次关闭，未保存的页签全部保留
+                onOpenChange={(next) => { if (!next && !closingSaving) setConfirmOpen(false) }}
+                title={isBatchUnsaved
+                    ? t('files.unsavedBatchTitle', { count: pendingClose.length })
+                    : t('files.unsavedTitle', '有未保存的修改')}
                 width={420}
-                body={(
+                body={isBatchUnsaved ? (
                     <>
-                        {/* 点名是哪个文件：批量关闭时同一个框会连着问好几个文件，不点名分不清在问谁 */}
-                        {pendingCloseName && (
-                            <p style={{ margin: 0, fontWeight: 600, wordBreak: 'break-all' }}>{tabDisplayName(pendingCloseName)}</p>
+                        <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                            {t('files.unsavedBatchBody', '如果不保存，这些修改将会丢失。')}
+                        </p>
+                        <UnsavedFileList>
+                            {pendingClose.map((item) => {
+                                const displayPath = item.filePath || item.name
+                                return (
+                                    <UnsavedFileItem key={item.id}>
+                                        <UnsavedFileLabel>
+                                            <FileTypeBadge path={item.filePath ?? ''} size={14} />
+                                            <UnsavedFilePath title={displayPath}>{displayPath}</UnsavedFilePath>
+                                        </UnsavedFileLabel>
+                                        <UnsavedDot aria-hidden="true" />
+                                    </UnsavedFileItem>
+                                )
+                            })}
+                        </UnsavedFileList>
+                    </>
+                ) : (
+                    <>
+                        {pendingClose[0]?.name && (
+                            <p style={{ margin: 0, fontWeight: 600, wordBreak: 'break-all' }}>{pendingClose[0].name}</p>
                         )}
-                        {/* 点了名就在文件名下面留一道缝：两行贴着排会读成一句话 */}
-                        <p style={{ margin: pendingCloseName ? '6px 0 0' : 0 }}>{t('files.unsavedBody', '关闭前是否保存？')}</p>
+                        <p style={{ margin: pendingClose[0]?.name ? '6px 0 0' : 0 }}>
+                            {t('files.unsavedBody', '关闭前是否保存？')}
+                        </p>
                     </>
                 )}
                 footer={(
@@ -401,20 +493,19 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                         <Button
                             variant="danger"
                             disabled={closingSaving}
-                            onClick={() => {
-                                const tabId = pendingCloseTabId
-                                setPendingClose((queue) => queue.slice(1))
-                                if (tabId) closeTab(sessionId, tabId)
-                            }}
+                            onClick={handleDiscardAndClose}
                         >
-                            {t('files.discardClose', '不保存关闭')}
+                            {isBatchUnsaved
+                                ? t('files.discardAll', '全部不保存')
+                                : t('files.discardClose', '不保存关闭')}
                         </Button>
-                        {/* 取消 = 这个页签留着；队列里后面的未保存文件照常问 */}
-                        <Button variant="secondary" disabled={closingSaving} onClick={() => setPendingClose((queue) => queue.slice(1))}>
+                        <Button variant="secondary" disabled={closingSaving} onClick={() => setConfirmOpen(false)}>
                             {t('files.cancel', '取消')}
                         </Button>
                         <Button variant="primary" loading={closingSaving} onClick={() => { void handleSaveAndClose() }}>
-                            {t('files.saveAndClose', '保存并关闭')}
+                            {isBatchUnsaved
+                                ? t('files.saveAll', '全部保存')
+                                : t('files.saveAndClose', '保存并关闭')}
                         </Button>
                     </>
                 )}

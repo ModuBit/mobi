@@ -98,10 +98,6 @@ const EDGE_FADE_WIDTH = 35
 /** 起拖阈值（px）：没超过它就还是「点」，超过才算拖——否则手抖一下就把点击吃了 */
 const DRAG_THRESHOLD = 4
 
-/** 长按呼出页签菜单的位移容差（px）：手指按住时难免微抖，没超过不算「在滑」。
- *  与原生触摸的滑移阈值同量级——手指滑到能让页签条滚起来时，必然已经超过它 */
-const LONG_PRESS_SLOP = 8
-
 /** 轨道与行右端槽位（extra）之间的呼吸间距。`fill` 时轨道吃满余量，但**不吃这道缝**——
  *  贴住「+」会显得是同一个控件（检查器页签条上试过），留一点才好读成「轨道到头了，右边是动作」 */
 const TRACK_TO_EXTRA_GAP = 8
@@ -683,7 +679,7 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
         setMenuState({ pressAndHold, anchor: { element, point, onElementGone: focusSelected } })
         setMenuOpen(true)
     }, [focusSelected])
-    const longPress = useLongPress(() => openMenu(true), { slop: LONG_PRESS_SLOP })
+    const longPress = useLongPress(() => openMenu(true))
     const activate = () => {
         if (!disabled) setValue(value)
     }

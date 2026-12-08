@@ -89,33 +89,36 @@ describe('useLongPress', () => {
         expect(screen.getByTestId('log')).toHaveAttribute('data-clicked')
     })
 
-    it('不给容差：手指一动就取消（既有调用方的行为）', () => {
+    it('缺省带位移容差：手指微抖不打断长按，滑出去才是在滑（那一下是在滚动）', () => {
         const onLongPress = vi.fn()
         render(<Harness onLongPress={onLongPress} />)
+        const target = screen.getByTestId('target')
+
+        touch('touchstart', target, 10)
+        touch('touchmove', target, 13)
+        act(() => { vi.advanceTimersByTime(500) })
+        expect(onLongPress).toHaveBeenCalledTimes(1)
+
+        // 长按后紧跟的那次 click 被吞：点一下把它消耗掉，免得带进下一段
+        touch('touchend', target, 13)
+        act(() => { target.click() })
+        expect(screen.getByTestId('log')).not.toHaveAttribute('data-clicked')
+
+        touch('touchstart', target, 10)
+        touch('touchmove', target, 40)
+        act(() => { vi.advanceTimersByTime(1000) })
+        expect(onLongPress).toHaveBeenCalledTimes(1)
+    })
+
+    it('显式给 0：一动就取消', () => {
+        const onLongPress = vi.fn()
+        render(<Harness onLongPress={onLongPress} slop={0} />)
         const target = screen.getByTestId('target')
 
         touch('touchstart', target, 10)
         touch('touchmove', target, 11)
         act(() => { vi.advanceTimersByTime(1000) })
         expect(onLongPress).not.toHaveBeenCalled()
-    })
-
-    it('给了容差：容差内的微抖不打断长按，超过才是在滑', () => {
-        const onLongPress = vi.fn()
-        render(<Harness onLongPress={onLongPress} slop={8} />)
-        const target = screen.getByTestId('target')
-
-        touch('touchstart', target, 10)
-        touch('touchmove', target, 17)
-        act(() => { vi.advanceTimersByTime(500) })
-        expect(onLongPress).toHaveBeenCalledTimes(1)
-
-        touch('touchend', target, 17)
-        act(() => { target.click() })
-        touch('touchstart', target, 10)
-        touch('touchmove', target, 19)
-        act(() => { vi.advanceTimersByTime(1000) })
-        expect(onLongPress).toHaveBeenCalledTimes(1)
     })
 
     it('浏览器接管触摸（touchcancel）时撤掉长按', () => {

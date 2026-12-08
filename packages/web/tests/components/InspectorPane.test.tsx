@@ -386,33 +386,94 @@ describe('InspectorPane', () => {
         expect(s.expanded).toBe(false)
     })
 
-    it('批量关闭遇到多个未保存文件：逐个确认（框里点名是哪个文件）；取消只留下那一个，后面的照常问', async () => {
-        // a、b、c 三个文件页签都有未保存编辑
-        vi.mocked(getEditorApi).mockImplementation((tabId: string) => ({ isDirty: () => true, saveNow: vi.fn() }))
+    it('单个未保存文件关闭：走单文件文案，不显示批量按钮', async () => {
+        vi.mocked(getEditorApi).mockReturnValue({ isDirty: () => true, saveNow: vi.fn() })
         useWorkspaceStore.getState().setExpanded('s1', true)
         useWorkspaceStore.getState().openFileTab('s1', 'a.md', 'a.md')
-        useWorkspaceStore.getState().openFileTab('s1', 'b.md', 'b.md')
-        useWorkspaceStore.getState().openFileTab('s1', 'c.md', 'c.md')
+        renderWithClient(<InspectorPane sessionId="s1" />)
+
+        fireEvent.click(document.querySelector('[data-tab-close]') as HTMLElement)
+        const dialog = await screen.findByRole('dialog')
+        expect(within(dialog).getByText('files.unsavedTitle')).toBeInTheDocument()
+        expect(within(dialog).getByText('a.md')).toBeInTheDocument()
+        expect(within(dialog).getByText('files.saveAndClose')).toBeInTheDocument()
+        expect(within(dialog).getByText('files.discardClose')).toBeInTheDocument()
+        expect(within(dialog).queryByText('files.saveAll')).toBeNull()
+        expect(within(dialog).queryByText('files.discardAll')).toBeNull()
+    })
+
+    it('批量关闭遇到多个未保存文件：一次汇总列出所有未保存文件；取消则全部保留并收起确认框', async () => {
+        vi.mocked(getEditorApi).mockImplementation(() => ({ isDirty: () => true, saveNow: vi.fn() }))
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTab('s1', 'src/a.md', 'a.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'src/b.md', 'b.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'src/c.md', 'c.md')
         const ids = useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)
         renderWithClient(<InspectorPane sessionId="s1" />)
 
         fireEvent.click(within(openTabMenu(/^a\.md/)).getByText('session.inspector.closeAllTabs'))
 
-        // 第一个问 a
-        let dialog = await screen.findByRole('dialog')
-        expect(within(dialog).getByText('a.md')).toBeInTheDocument()
+        const dialog = await screen.findByRole('dialog')
+        expect(within(dialog).getByText('files.unsavedBatchTitle')).toBeInTheDocument()
+        expect(within(dialog).getByText('src/a.md')).toBeInTheDocument()
+        expect(within(dialog).getByText('src/b.md')).toBeInTheDocument()
+        expect(within(dialog).getByText('src/c.md')).toBeInTheDocument()
+        // 依然只有 3 个动作按钮（全部不保存 / 取消 / 全部保存）
+        expect(within(dialog).getByText('files.discardAll')).toBeInTheDocument()
+        expect(within(dialog).getByText('files.cancel')).toBeInTheDocument()
+        expect(within(dialog).getByText('files.saveAll')).toBeInTheDocument()
+
         fireEvent.click(within(dialog).getByText('files.cancel'))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)).toEqual(ids)
+    })
 
-        // 取消只留下 a，接着问 b
-        await waitFor(() => expect(within(screen.getByRole('dialog')).getByText('b.md')).toBeInTheDocument())
-        fireEvent.click(within(screen.getByRole('dialog')).getByText('files.discardClose'))
+    it('批量关闭多个未保存文件：「全部不保存」一次关闭全部、不调用 saveNow', async () => {
+        const saveNow = vi.fn().mockResolvedValue({ ok: true })
+        vi.mocked(getEditorApi).mockImplementation(() => ({ isDirty: () => true, saveNow }))
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTab('s1', 'a.md', 'a.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'b.md', 'b.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'c.md', 'c.md')
+        renderWithClient(<InspectorPane sessionId="s1" />)
 
-        // 再问 c
-        await waitFor(() => expect(within(screen.getByRole('dialog')).getByText('c.md')).toBeInTheDocument())
-        fireEvent.click(within(screen.getByRole('dialog')).getByText('files.discardClose'))
+        fireEvent.click(within(openTabMenu(/^a\.md/)).getByText('session.inspector.closeAllTabs'))
+        const dialog = await screen.findByRole('dialog')
+        fireEvent.click(within(dialog).getByText('files.discardAll'))
 
-        await waitFor(() => expect(useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)).toEqual([ids[0]]))
-        // 队列问完，确认框收起（离场有动画，等它卸载）
+        await waitFor(() => expect(useWorkspaceStore.getState().getSession('s1').tabs).toHaveLength(0))
+        expect(saveNow).not.toHaveBeenCalled()
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    })
+
+    it('批量关闭多个未保存文件：「全部保存」逐个保存，成功的关闭、保存失败的留下不丢数据', async () => {
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTab('s1', 'a.md', 'a.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'b.md', 'b.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'c.md', 'c.md')
+        const [idA, idB, idC] = useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)
+        const saveA = vi.fn().mockResolvedValue({ ok: true })
+        const saveB = vi.fn().mockResolvedValue({ ok: false })
+        const saveC = vi.fn().mockResolvedValue({ ok: true })
+        const apis: Record<string, { isDirty: () => boolean; saveNow: () => Promise<{ ok: boolean }> }> = {
+            [idA]: { isDirty: () => true, saveNow: saveA },
+            [idB]: { isDirty: () => true, saveNow: saveB },
+            [idC]: { isDirty: () => true, saveNow: saveC },
+        }
+        vi.mocked(getEditorApi).mockImplementation((tabId: string) => apis[tabId])
+        renderWithClient(<InspectorPane sessionId="s1" />)
+
+        fireEvent.click(within(openTabMenu(/^a\.md/)).getByText('session.inspector.closeAllTabs'))
+        const dialog = await screen.findByRole('dialog')
+        fireEvent.click(within(dialog).getByText('files.saveAll'))
+
+        await waitFor(() => {
+            expect(saveA).toHaveBeenCalledTimes(1)
+            expect(saveB).toHaveBeenCalledTimes(1)
+            expect(saveC).toHaveBeenCalledTimes(1)
+        })
+        // a、c 保存成功被关掉；b 保存失败留下来
+        await waitFor(() => expect(useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)).toEqual([idB]))
         await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
 })

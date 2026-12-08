@@ -20,13 +20,19 @@ import { hapticGesture } from '@/core/notifications/haptics'
 /** 默认长按延迟（ms） */
 const DEFAULT_DELAY = 500
 
+/**
+ * 缺省位移容差（px）：手指按住时难免微抖，位移没超过它不算「在滑」，长按照样成立。
+ * 与原生触摸的滑移阈值同量级——手指滑到能让列表 / 页签条滚起来时，必然已经超过它
+ */
+export const DEFAULT_LONG_PRESS_SLOP = 8
+
 /** 长按判定的可调参数 */
 export interface LongPressOptions {
     /** 触摸持续多久算长按（ms），缺省 500 */
     delay?: number
     /**
-     * 位移容差（px）：手指按住时难免微抖，位移没超过它不算「在滑」，长照样成立。
-     * 缺省 0 = 一动就取消（既有调用方的行为）。可横向滚动的容器里务必给——否则手抖一两像素就取消
+     * 位移容差（px）：手指按住时难免微抖，位移没超过它不算「在滑」，长按照样成立。
+     * 缺省 DEFAULT_LONG_PRESS_SLOP；传 0 = 一动就取消
      */
     slop?: number
 }
@@ -34,12 +40,12 @@ export interface LongPressOptions {
 /**
  * 长按手势 hook
  *
- * 触摸指定时长后触发回调；手指移动或抬起时取消（移动是否算数见 `slop`）。
+ * 触摸指定时长后触发回调；手指滑出容差或抬起时取消（移动是否算数见 `slop`）。
  * 长按触发后自动拦截紧随的 click，防止误触（如导航）；长按呼出的是带焦点的浮层（菜单）时，
  * 还要挂上 `onMouseDown`——否则一松手焦点就被挪回按着的元素，浮层因焦点移出而关闭。
  *
  * @example
- * const longPress = useLongPress(() => openMenu(id), { slop: 8 })
+ * const longPress = useLongPress(() => openMenu(id))
  * <div
  *   onTouchStart={longPress.onTouchStart}
  *   onTouchEnd={longPress.onTouchEnd}
@@ -49,7 +55,7 @@ export interface LongPressOptions {
  *   onClick={longPress.withClickGuard(() => navigate(id))}
  * />
  */
-export function useLongPress(onLongPress: () => void, { delay = DEFAULT_DELAY, slop = 0 }: LongPressOptions = {}) {
+export function useLongPress(onLongPress: () => void, { delay = DEFAULT_DELAY, slop = DEFAULT_LONG_PRESS_SLOP }: LongPressOptions = {}) {
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     // 长按已触发标记：用于拦截松手后合成的 click
     const triggeredRef = useRef(false)

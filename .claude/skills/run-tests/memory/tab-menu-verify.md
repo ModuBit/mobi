@@ -69,10 +69,11 @@ E2E_SID=<会话号> E2E_CDP_PORT=9472 bun .scratch/tab-close-menu/e2e/mobile.mjs
 - **给滚动入口打桩时描述符取 `Element.prototype` 上的**（`scrollLeft` 不在 `HTMLDivElement.prototype` 上），取错会让 rAF 采样自己先抛、还把页面搞坏。
 - **headless 页面 `hidden` 时 rAF 不跑**：逐帧采样拿到 0 帧，先看 `visibilityState`（多半是呼出键漏给了浏览器）。
 
-## 已知既有行为（不在页签菜单范围内，已向用户汇报）
+## 已知既有行为与已修记录
 
-- **相邻页签之间直接移过去，后一个页签的路径提示不出现**（A 的提示开着 → 移到 B，B 不弹；离开页签条再回来才弹）。
-  纯悬停即可复现，与停留时长、方向、选中态无关；相邻的图标钮之间没有这个问题。验悬停提示时先离开页签条再悬停。
+- **已修（2026-12-08）· 相邻页签之间直接移过去，后一个页签的路径提示不出现**：
+  根因是全受控 `Tooltip` + `AppTooltip` 各自挂了 0ms 计时器，相邻移动时 Radix 晚响的那枚带着旧 `open=false` 闭包派发 `tooltip.open` 广播，把自己刚打开的面板关掉。已在 `Tooltip.tsx` 加回声关闭守卫并配单测（`tests/ui/Tooltip.test.tsx`）+ 真浏览器双向滑移探针（`verify-followup.mjs`：a→b→c→b→a 不离开页签条）。
+- **已改（2026-12-08）· 多文件未保存确认**：改为一次汇总清单（VS Code 关闭全部样式，底部始终 3 按钮：全部不保存 / 取消 / 全部保存），不再逐个弹框。
 - 桌面 Chrome 触摸模拟下长按不派发 `contextmenu`，所以「contextmenu 抢在计时器前头」「Android 补不补兼容鼠标事件」两条没验到。
 
 ## 未验（仪器盲区）

@@ -23,6 +23,8 @@
  *    hover / 焦点发起的打开请求一律忽略，关闭请求（Escape / 点外）转交消费方。
  *    触发策略统一由 AppTooltip 承担（mouse hover + touch long-press 分流），
  *    上游的 hover 延迟与跨实例「暖窗口」因此随之上移/删除。
+ *    打开请求的回声不算关闭请求：Radix 会把自己的打开当成变化、广播互斥事件，
+ *    本提示的面板听到即关——晚到的打开请求因此会把刚打开的提示关掉（见 watchBroadcasts）。
  * ② z-index 由上游写死的 90 改为 --mobi-z-overlay（与 shadcn 浮层同基线 1080）
  * ③ 阴影 / 底色 / 字号 / 间距 / 圆角全部走 UIARC_ALIAS_VARS 或既有 CSS 变量，
  *    明暗双档自动跟随（上游变量名与本项目同源，无需本地映射块）
@@ -34,7 +36,7 @@
  * 需要点击 / 悬停内容交互的浮层仍用 popover/Popover。
  */
 
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactElement, ReactNode } from 'react'
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
@@ -116,6 +118,37 @@ function TooltipText({ text }: { text: string }) {
     )
 }
 
+/**
+ * Radix 的互斥广播（事件名是 react-tooltip 的内部常量，未导出）：它认为某个提示「打开了」时，
+ * 对 document 派发一次，已挂载的面板听到即关闭。
+ *
+ * 受控打开时 Radix 并不知情——它内建的「延迟打开」计时器可能在提示已经打开之后才响，而计时器闭包里的
+ * open 还是旧值 false，于是它把这次打开当成「变化」报了上来（被忽略），并且广播：面板已经在页面上，
+ * 听到的是自己那一条，提示应声关闭。真机表现：提示弹出十几毫秒就消失（相邻页签之间直接移过去、
+ * 前一个提示正在收场时必现）。
+ *
+ * 这类「回声关闭」的签名：同一次广播里本提示先被关，紧接着（同一拍）才轮到 Radix 报出打开请求。
+ * 所以广播期间收到的关先记着不转发；同一拍里跟着来了打开请求 → 是回声，作废；
+ * 到了微任务还挂着 → 是别的提示打开带出来的，照常转交。
+ */
+const TOOLTIP_OPEN_BROADCAST = 'tooltip.open'
+
+/** 广播派发中。派发是同步的：捕获阶段置位，本轮微任务复位 */
+let broadcasting = false
+let broadcastWatchInstalled = false
+
+function watchBroadcasts(): void {
+    if (broadcastWatchInstalled) return
+    broadcastWatchInstalled = true
+    // window 捕获：先于 Radix 挂在 document（派发目标）上的监听
+    window.addEventListener(TOOLTIP_OPEN_BROADCAST, () => {
+        broadcasting = true
+        queueMicrotask(() => {
+            broadcasting = false
+        })
+    }, { capture: true })
+}
+
 export function Tooltip({
     content,
     children,
@@ -135,6 +168,9 @@ export function Tooltip({
         // 同一次事件派发结束后复位；否则未触发关闭时会残留，吞掉后续 Escape
         window.setTimeout(() => { triggerPressRef.current = false }, 0)
     }
+    // 广播期间收到、归属未定的关（回声还是互斥，见 watchBroadcasts）
+    const broadcastClose = useRef(false)
+    useEffect(watchBroadcasts, [])
 
     return (
         <TooltipPrimitive.Provider>
@@ -144,12 +180,26 @@ export function Tooltip({
                 // 受控打开由 prop 驱动不走 onChange，而该 timer 到点时闭包里的 prop 仍是旧值 false，
                 // setOpen(true) 被判为「值有变化」→ dispatch tooltip.open 互斥广播 → 把自己关掉
                 //（表现为 mouseEnterDelay 0.5s 的 tooltip 打开约 200ms 后自灭）。置 0 让内建打开
-                // 请求立即上抛并被上方 onOpenChange 忽略，timer 即清无残留。
+                // 请求尽快上抛并被下方 onOpenChange 忽略，timer 即清无残留；万一它晚到（消费方
+                // 已经打开之后才响），由 broadcastClose 认出回声
                 delayDuration={0}
                 onOpenChange={(next) => {
-                    if (next) return
+                    if (next) {
+                        // 回声：同一拍里先到的那个关作废
+                        broadcastClose.current = false
+                        return
+                    }
                     if (triggerPressRef.current) {
                         triggerPressRef.current = false
+                        return
+                    }
+                    if (broadcasting) {
+                        broadcastClose.current = true
+                        queueMicrotask(() => {
+                            if (!broadcastClose.current) return
+                            broadcastClose.current = false
+                            onOpenChange?.(false)
+                        })
                         return
                     }
                     onOpenChange?.(false)
