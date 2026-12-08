@@ -244,11 +244,6 @@ export const SessionItem = styled.div<{
     &:has(.session-actions [data-state='open']) .session-action-secondary {
         display: inline-flex;
     }
-    /* 展露操作时给操作组腾出时间戳的空间。 */
-    &:hover .session-time,
-    &:focus-within .session-time {
-        display: none;
-    }
 `
 
 /** 会话正文是独立链接；右侧命令按钮不属于导航。 */
@@ -276,12 +271,22 @@ export const SessionName = styled.span<{ $inactive?: boolean }>`
     opacity: ${props => props.$inactive ? INACTIVE_SESSION_DIM.title : 1};
 `
 
-// 相对时间
-export const TimeLabel = styled.span<{ $token: SidebarToken }>`
-    flex-shrink: 0;
-    font-size: 11px;
-    color: ${props => props.$token.colorTextQuaternary};
-    white-space: nowrap;
+/** 会话行悬停提示：完整标题 + 相对时间。自管 Tooltip 是反色气泡（foreground 底 / background 字），
+ *  时间副行继承前景色并用透明度弱化，明暗双档自动翻转可读 */
+export const SessionTooltipContent = styled.div`
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+`
+
+export const SessionTooltipTitle = styled.div`
+    word-break: break-word;
+`
+
+export const SessionTooltipTime = styled.div`
+    font-size: var(--text-xs);
+    opacity: 0.68;
+    font-variant-numeric: tabular-nums;
 `
 
 // 操作按钮组

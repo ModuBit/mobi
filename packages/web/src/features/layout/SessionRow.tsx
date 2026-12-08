@@ -30,7 +30,8 @@ import { ForkStateBadge } from './ForkStateBadge'
 import { SessionStatusDot } from './SessionStatusDot'
 import type { Session } from '@/core/data/api/types'
 import {
-    SessionItem, SessionLink, SessionName, TimeLabel, SessionActions, ActionButton, RenameRow,
+    SessionItem, SessionLink, SessionName, SessionActions, ActionButton, RenameRow,
+    SessionTooltipContent, SessionTooltipTitle, SessionTooltipTime,
 } from './sidebarWorkspaces.styles'
 
 const { useToken } = antTheme
@@ -126,13 +127,18 @@ export function SessionRow({
     const inactive = !session.active
 
     return (
-        /* 标题 tooltip 锚 = 整行外层块盒（wrapperStyle 真盒包住 SessionItem）：
-           行内 hover 布局变化（时间戳显隐 + 操作按钮组伸缩 ≈60px）发生在盒**内**，
+        /* 标题与时间 tooltip 锚 = 整行外层块盒（wrapperStyle 真盒包住 SessionItem）：
+           行内 hover 布局变化（操作按钮组伸缩）发生在盒**内**，
            锚矩形绝对恒定——锚放行内 flex 位时（上一版），退场瞬间 hover 态撤销、
            锚宽跳变，Popper 在退场动画期间按新锚重定位，tooltip 会横向跳动。
-           操作区单独拦 pointer 传播：悬停按钮时弹的是按钮自身提示，不叠行标题。 */
+           操作区单独拦 pointer 传播：悬停按钮时弹的是按钮自身提示，不叠行提示。 */
         <AppTooltip
-            title={displayName}
+            title={(
+                <SessionTooltipContent>
+                    <SessionTooltipTitle>{displayName}</SessionTooltipTitle>
+                    <SessionTooltipTime>{relativeTime}</SessionTooltipTime>
+                </SessionTooltipContent>
+            )}
             mouseEnterDelay={0.5}
             placement="right"
             wrapperStyle={{ display: 'block' }}
@@ -166,7 +172,6 @@ export function SessionRow({
                     )}
                     {hasUnread && <Badge data-testid={`session-id-badge-${session.id}`} color="#fa541c" dot />}
                 </SessionRouteLink>
-                <TimeLabel $token={token} className="session-time">{relativeTime}</TimeLabel>
                 <SessionActions className="session-actions">
                     {/* 次要按钮（重命名 / 置顶）：仍按 hover 显隐；「更多」是菜单锚点必须常驻，
                         详见 sidebarWorkspaces.styles.ts 的 .session-actions 注释 */}

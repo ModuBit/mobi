@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterContextProvider } from '@tanstack/react-router'
@@ -265,6 +265,38 @@ describe('SessionRow fork 行', () => {
         expect(screen.queryByTestId(/^fork-state-badge/)).toBeNull()
         // 非 fork 行不发起 parent 查询
         expect(sessionsGet).not.toHaveBeenCalled()
+    })
+
+    it('时间不占行内宽度，悬停会话行后放到 tooltip 里与完整标题一起展示', () => {
+        vi.useFakeTimers()
+        try {
+            const fiveMinsAgo = Date.now() - 5 * 60 * 1000
+            renderRow(
+                <SessionRow
+                    {...baseProps}
+                    session={makeSession({
+                        id: 'time-1',
+                        updatedAt: fiveMinsAgo,
+                        metadata: { path: '/p', host: 'h', name: '很长的会话标题用来验证提示' },
+                    })}
+                    onDelete={vi.fn()}
+                />,
+            )
+
+            // 行内不再显示相对时间
+            expect(screen.queryByText('time.minutesAgo')).toBeNull()
+
+            // 鼠标悬停到会话行并越过 0.5s 延迟 → tooltip 里同时出现标题与时间
+            const row = screen.getByText('很长的会话标题用来验证提示').closest('[data-glide-row]') as HTMLElement
+            fireEvent.pointerEnter(row, { pointerType: 'mouse' })
+            act(() => { vi.advanceTimersByTime(600) })
+
+            const tooltip = screen.getByRole('tooltip')
+            expect(tooltip).toHaveTextContent('很长的会话标题用来验证提示')
+            expect(tooltip).toHaveTextContent('time.minutesAgo')
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
 
