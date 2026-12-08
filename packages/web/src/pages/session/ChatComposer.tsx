@@ -94,6 +94,12 @@ export interface ChatComposerHandle {
     updateQuoteComment: (uid: string, comment: string | undefined) => void
     /** 一键清空全部引用（QuoteChipBar 胶囊旁 ×） */
     clearQuotes: () => void
+    /**
+     * 焦点归还入口：临时输入目标（引用评论浮层等）借走焦点后，关闭时把光标交还输入区。
+     * 触屏也可用——调用前提是键盘已为那个临时目标开着，交还只是给已弹出的键盘补回输入目标，
+     * 不属于「主动弹键盘」（发送后触屏刻意不恢复焦点的取舍另见 handleSubmit）
+     */
+    focusComposer: (options?: { preventScroll?: boolean }) => void
 }
 
 
@@ -487,6 +493,7 @@ export function ChatComposer(props: ChatComposerProps) {
         addQuote,
         updateQuoteComment,
         clearQuotes,
+        focusComposer: (options) => shellRef.current?.focus(options),
     }), [handleOpenSketch, sketchSession.openFromBubble, addQuote, updateQuoteComment, clearQuotes])
 
     // 结构化回填（排队消息编辑 / rewind 收尾共用）：text + 附件双桶（占位附件还原，

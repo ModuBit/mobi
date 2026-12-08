@@ -55,7 +55,7 @@ interface QuoteCommentInputProps {
  * 此浮层只负责补充评论。编辑器形态（多行自适应 + 字数上限 + ×/✓ 动作）由共享的
  * {@link CommentField} 收口（与 composer 引用列表卡行内编辑同族）；本组件只承担
  * fixed 定位（锚定选区几何 + 视口钳制，规则在 quoteLayerPlacement）与浮层壳。
- * 关闭路径：× / Esc / 点浮层外（选区保留，见 ChatContainer handleQuoteCommentClose）。
+ * 关闭路径：× / Esc / 点浮层外（选区保留；关闭编排与焦点去向见 useQuoteCommentDraft）。
  */
 export const QuoteCommentInput = memo(function QuoteCommentInput({
     initialComment,

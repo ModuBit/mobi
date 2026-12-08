@@ -75,6 +75,7 @@ import { type RewindDryRunResult } from '@/features/chat/RewindConfirmView'
 import { MessageActionsDrawer, MessageActionsTrigger, type MessageActionTarget } from '@/features/chat/MessageActionsDrawer'
 import { QuoteSelectionPopover, type QuoteSelectionPopoverState } from '@/features/chat/QuoteSelectionPopover'
 import { QuoteCommentInput } from '@/features/chat/QuoteCommentInput'
+import { useQuoteCommentDraft } from '@/features/chat/useQuoteCommentDraft'
 import { SelectionGhost } from '@/features/chat/SelectionGhost'
 import { useMobileQuoteSelection } from '@/features/chat/useMobileQuoteSelection'
 import { useKeyboardViewportSelector } from '@/features/chat/useKeyboardViewport'
@@ -812,13 +813,17 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // ──────────────────────────────────────────────────────────────
     const [quotePopover, setQuotePopover] = useState<QuoteSelectionPopoverState | null>(null)
     // 评论输入浮层：「添加到对话」**即落引用**（composer 已有条目），此浮层只补充评论——
-    // uid 寻址 composer 条目，rects = 捕获时冻结的选区行盒（SelectionGhost 保持选中观感）
-    const [quoteCommentDraft, setQuoteCommentDraft] = useState<{
-        uid: string
-        initialComment?: string
-        rect: DOMRect
-        rects: DOMRect[]
-    } | null>(null)
+    // uid 寻址 composer 条目，rects = 捕获时冻结的选区行盒（SelectionGhost 保持选中观感）。
+    // 关闭编排（显式关闭先把 autoFocus 借走的焦点交还输入区、点外关闭不动焦点）在 hook 内
+    const {
+        draft: quoteCommentDraft,
+        setDraft: setQuoteCommentDraft,
+        close: closeQuoteComment,
+        dismiss: dismissQuoteComment,
+    } = useQuoteCommentDraft({
+        // preventScroll：composer 贴视口底恒可见，滚动取消路径上更不能让聚焦抢滚动
+        returnFocusTo: () => composerHandleRef.current?.focusComposer({ preventScroll: true }),
+    })
 
     // 判定收口：非空选区 → 判定器裁决 → 浮层三态（可添加 / 超长禁用 / 达上限禁用）。
     // 来源/归属类拒绝不弹不打扰（spec：静默失败体验差仅对可解释的原因豁免）
@@ -869,15 +874,16 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // 评论保存 = 补写 composer 条目（trim 空串 = 维持无评论）+ 清选区（引用已确认，使命完成）
     const handleQuoteCommentSave = useCallback((comment: string | undefined) => {
         if (quoteCommentDraft) composerHandleRef.current?.updateQuoteComment(quoteCommentDraft.uid, comment)
-        setQuoteCommentDraft(null)
+        // 清选区必须在归还焦点**之前**：close 会把焦点连同选区交还输入区，之后再清会把
+        // 刚恢复的光标一并抹掉（焦点在输入区、却没有选区——桌面打字落到开头，真机输入法
+        // 没有插入点）；此时原生选区还停在评论框一侧，清的正是要清的那一份
         window.getSelection()?.removeAllRanges()
-    }, [quoteCommentDraft])
+        closeQuoteComment()
+    }, [quoteCommentDraft, closeQuoteComment])
 
-    // 评论关闭（× / Esc / 点浮层外 / 滚动）= 只关浮层：**引用保留（无评论态）+ 选区保留**
-    //（用户可重新划选或再次点开同片段补评论，摘高亮是打断感的主要来源）
-    const handleQuoteCommentClose = useCallback(() => {
-        setQuoteCommentDraft(null)
-    }, [])
+    // 评论浮层关闭（× / Esc / 点浮层外 / 滚动）= 只关浮层：**引用保留（无评论态）+ 选区保留**
+    //（用户可重新划选或再次点开同片段补评论，摘高亮是打断感的主要来源）；焦点去向见
+    // useQuoteCommentDraft（显式关闭交还输入区，点外关闭交给浏览器）
 
     // 引用浮层（add 态）开着时选区被清（点击它处）或用户滚动即关闭（选区几何已失效，浮层不跟随）；
     // Esc 同样收起。scroll 不冒泡，capture 监听才能截获内层滚动容器的滚动。
@@ -932,7 +938,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // 则「按 Enter 换行」被误判为页面滚动直接关浮层（2026-09-22 实测，现象恰似确认）
     useEffect(() => {
         if (!quoteCommentDraft) return
-        const close = () => setQuoteCommentDraft(null)
+        // 点浮层外：不移交焦点——焦点归宿交给浏览器对这次按下的默认行为
+        const close = () => dismissQuoteComment()
         const onMouseDown = (e: MouseEvent) => {
             const target = e.target as HTMLElement | null
             if (!target?.closest('[data-quote-layer]')) close()
@@ -940,7 +947,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         const onScroll = (e: Event) => {
             const target = e.target as HTMLElement | null
             if (target?.closest?.('[data-quote-layer="comment"]')) return
-            if (wasUserScroll()) close()
+            if (wasUserScroll()) closeQuoteComment()
         }
         document.addEventListener('mousedown', onMouseDown)
         window.addEventListener('scroll', onScroll, true)
@@ -948,7 +955,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
             document.removeEventListener('mousedown', onMouseDown)
             window.removeEventListener('scroll', onScroll, true)
         }
-    }, [quoteCommentDraft, wasUserScroll])
+    }, [quoteCommentDraft, wasUserScroll, dismissQuoteComment, closeQuoteComment])
 
     // 「⋯」入口：footer 触发按钮按 bubble item key 从索引取目标（点击等价原长按打开 Drawer）
     const openActionsByItemKey = useCallback((key: string) => {
@@ -1779,7 +1786,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                         initialComment={quoteCommentDraft.initialComment}
                         rect={quoteCommentDraft.rect}
                         onSave={handleQuoteCommentSave}
-                        onClose={handleQuoteCommentClose}
+                        onClose={closeQuoteComment}
                     />
                 </>
             )}

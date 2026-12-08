@@ -1,9 +1,9 @@
 ---
 name: quote-verify
-description: 引用特性 E2E 验证——划选 popover / 评论浮层 / composer QuoteChipBar / 气泡引用组 / 点击定位 / 出向标注 / 降级矩阵的 recipe 与合成事件坑
+description: 引用特性 E2E 验证——划选 popover / 评论浮层（含关闭后焦点归还输入框）/ composer QuoteChipBar / 气泡引用组 / 点击定位 / 出向标注 / 降级矩阵的 recipe 与合成事件坑
 metadata:
   type: recipe
-  last_verified: 2026-11-17
+  last_verified: 2026-12-09
 ---
 
 # 引用特性验证
@@ -21,6 +21,17 @@ metadata:
 4. **发送后**：气泡内引用**收起为 chip**（2026-09-23 起，图片/附件/引用统一挪到 bubble header）：`[data-testid="user-quote-chip"]` → click 开 `[data-testid="user-quote-list"]` → 点 `user-quote-item-N` 定位源消息；落库断言 `sqlite3 ~/.mobi-e2e/mobi.db`：user 消息 `$.role='user'`，`content[0].type='quote'` 含 messageId/role/excerpt/comment
 5. **模型收到引用的硬证据**：下一条 assistant 消息的 `thinking` 会复述引用与评论内容（XML prompt 被 SDK 正常解析；落库的是结构化 blocks，XML 原文不落库）
 6. **点击定位**：引用条目 `.click()` → 源消息 `[data-quote-message-id]` 锚 → 带 offsets 时走片段高亮（`CSS.highlights` 注册 `quote-fragment-flash`，**2400ms 后摘除，断言与截图都要在窗口内**；2026-09-28 前为 1200ms 整段闪烁）；无 offsets / 解析失败兜底整段 `.quote-locate-flash`；源消息在视口顶时 scrollTop 保持 0 是正常的
+
+## 评论浮层关闭后的焦点归还（2026-12-09）
+
+真机 bug「选中文本 → 添加到对话后输入不了（键盘在）」的根因：评论浮层 autoFocus 借走焦点，关闭时任由它卸载 → 焦点落 body，Android 键盘不跟收。修复 = 显式关闭（✓ / × / Esc / 滚动）**先交还输入区再卸载**（`useQuoteCommentDraft`）；点外关闭刻意不动焦点。回归判据（CDP，桌面与 390 touch 仿真各走一遍）：
+
+- **状态探针**：`document.activeElement === document.querySelector('.ProseMirror')` 且 `window.getSelection().anchorNode` 在编辑器内、`.ProseMirror.editor.view.focused === true`，随后 `type_text` 一个字符核对落点
+- **五条路径**：× 关闭 / ✓ 保存（受信 click snapshot uid）/ Esc（`press_key`）/ 滚动（`window` 派发 `touchmove` 后对 `.chat-scroll-container` 派发 `scroll`）→ 焦点回输入区；点外（受信 click 气泡）→ 焦点落在浏览器决定的元素、**不得**是输入区；浮层开着时受信 click 输入区 → 浏览器自己聚焦
+- **光标原位**：草稿中间留光标（`ArrowLeft` 两次）→ 加引用 → 保存 → 再打一个字符，应插在原位
+- **坑**：保存回调里的 `removeAllRanges()` 必须排在归还焦点**之前**——反过来会把刚恢复的选区抹掉（焦点在输入区但 `rangeCount === 0`，桌面打字落到开头）
+- **坑**：`emulate` 切视口整页重载，页面上的探针函数全丢，切完要重装；探针/截图落盘只收工作区内路径（`/tmp` 被拒），截图直接看返回图
+- **未验**：Android 真机键盘（焦点移交后是否不收、能否直接打字）——桌面 CDP 模拟不了输入法，须用户真机复验
 
 ## 片段高亮（2026-09-28 全链路验证）
 
