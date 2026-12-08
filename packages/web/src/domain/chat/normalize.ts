@@ -88,6 +88,8 @@ export function normalizeDecryptedMessage(message: DecryptedMessage): Normalized
         }
         const normalized = normalizeAgentRecord(message.id, message.localId, message.createdAt, record.content, record.meta as MessageMeta | undefined)
         if (normalized) {
+            // 投递回执只认持久化系统行，不消费展示用的临时快照。
+            if (snapshot && normalized.role === 'cross-session-delivery') return null
             return { ...normalized, status: message.status, originalText: message.originalText, snapshot, messageId }
         }
         // normalizeAgentRecord 对 output 消息已充分识别（visible 判定 + handler 注册表）。

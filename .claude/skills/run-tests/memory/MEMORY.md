@@ -38,7 +38,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [真实大会话注入](real-session-seed.md) — prod→e2e 拷库（messages 必须显式列 position_at）做消息窗口化/fill 级联验证
 - [turn-diff 验证](turn-diff-verify.md) — 卡片对表/审查tab/归档断言全链路（hydration 口径：ref/全文目录/oversized 可展开/sidechain 卡）；展开行须 CDP click；E2E 不需要构建二进制
 - [上下文水位验证](waterline-verify.md) — assistant usage 落库断言 / contextUsage=四项和瞬时水位 / 圆环 svg[role=button] 双端断言 / 两把尺子别混
-- [跨会话消息可见性验证](cross-session-visibility-verify.md) — hook 观测落库+标签全链路 / 审批窗口入站消息被 CC 丢弃的坑 / 未 prompt 场景须真机验证
+- [跨会话消息可见性验证](cross-session-visibility-verify.md) — 接收端 hook 落库和标签；原生发送卡用共享隔离配置 + 真实 SDK，验证暂扣/放行/拒收/过期与假通知反例
 - [远程桌面观看验证](desktop-stream-verify.md) — fake-rfb 起停 / watch 全链路 / 抢占·关流·断开清理观测点 / 裸 token 401 的坑
 - [Bun WS bufferedAmount 陷阱](bun-ws-bufferedamount-trap.md) — 只增不减、排空轮询必死锁；背压用字节差值护栏
 - [Workflow 任务面板验收](workflow-task-verify.md) — 回环模型桩控子代理流 + 真实 SDK / 浏览器；审批走请求批准；刷新仍有层级，按实际 cancel 与 SDK 终态验单停/整停

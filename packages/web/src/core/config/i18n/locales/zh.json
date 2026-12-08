@@ -513,6 +513,13 @@
       "statusDone": "完成",
       "statusError": "出错",
       "statusRunning": "运行中",
+      "crossSessionDelivery": {
+        "inbox": "已进入对方收件箱",
+        "held": "待对方放行",
+        "released": "对方已放行",
+        "refused": "对方已拒收",
+        "expired": "已过期"
+      },
       "waitingForApproval": "需要你确认",
       "proposedEditTitle": "允许修改这个文件？",
       "proposedWriteTitle": "允许写入这个文件？",

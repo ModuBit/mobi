@@ -15,7 +15,7 @@
  */
 
 import type { AgentEvent, AgentMetrics, NormalizedAgentContent, NormalizedMessage, StructuredPatch, SystemNoticeLevel, ToolResult, ToolResultPermission, MessageMeta } from './types'
-import { asNumber, asString, classifyError, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseGoalStatusAttachment, parseModelChangeLine, parseTaskDurationLine, TASK_DURATION_EVENT_TYPE, TASK_DURATION_SYSTEM_SUBTYPE, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
+import { asNumber, asString, classifyError, CROSS_SESSION_DELIVERY_SUBTYPE, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseCrossSessionDeliveryLine, parseGoalStatusAttachment, parseModelChangeLine, parseTaskDurationLine, readNativeSendMessageId, TASK_DURATION_EVENT_TYPE, TASK_DURATION_SYSTEM_SUBTYPE, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
 import { isClaudeChatVisibleMessage } from '@mobi/shared/messageClassification'
 import { calcCacheHitRate } from '@/core/lib/cacheHitRate'
 
@@ -278,6 +278,12 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
     let hasInterruptedText = false
 
     if (Array.isArray(messageContent)) {
+        const rawToolUseResult = getField(data, 'tool_use_result')
+        const toolUseResult = isObject(rawToolUseResult) ? rawToolUseResult : null
+        const toolResultCount = rawToolUseResult === undefined ? 0 : messageContent.filter(
+            (block) => isObject(block) && block.type === 'tool_result',
+        ).length
+        let toolResultIndex = 0
         for (const block of messageContent) {
             if (!isObject(block) || typeof block.type !== 'string') continue
             if (block.type === 'text' && typeof block.text === 'string') {
@@ -288,9 +294,11 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
                 continue
             }
             if (block.type === 'tool_result') {
-                const rawData = data as Record<string, unknown>
-                const rawToolUseResult = getField<Record<string, unknown>>(rawData, 'tool_use_result')
-                const toolUseResult = isObject(rawToolUseResult) ? rawToolUseResult : null
+                // 合并结果按 tool_result 槽位一一对应；多结果无对应数组时不能把行级 ID 贴给任一调用。
+                const index = toolResultIndex++
+                const nativeResult = Array.isArray(rawToolUseResult)
+                    ? (rawToolUseResult.length === toolResultCount ? rawToolUseResult[index] : undefined)
+                    : (toolResultCount === 1 ? toolUseResult : undefined)
                 const permissions = normalizeToolResultPermissions(block.permissions)
 
                 // 从 tool_use_result 提取 Agent 完成指标
@@ -313,7 +321,10 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
                     agentMetrics,
                     extractStructuredPatches(toolUseResult),
                 )
-                if (result) blocks.push(result)
+                if (result) {
+                    const sendMessageId = nativeResult && !result.is_error ? readNativeSendMessageId(nativeResult) : undefined
+                    blocks.push(sendMessageId ? { ...result, sendMessageId } : result)
+                }
             }
         }
     }
@@ -779,6 +790,17 @@ const outputHandlers = new Map<string, OutputHandler>([
     [`system:${TASK_DURATION_SYSTEM_SUBTYPE}`, (data, ctx) => {
         const timing = parseTaskDurationLine(data)
         return timing ? createEventMessage(ctx, { type: TASK_DURATION_EVENT_TYPE, ...timing }) : null
+    }],
+    [`system:${CROSS_SESSION_DELIVERY_SUBTYPE}`, (data, ctx) => {
+        const receipt = parseCrossSessionDeliveryLine(data)
+        return receipt ? {
+            id: ctx.messageId,
+            localId: ctx.localId,
+            createdAt: ctx.createdAt,
+            role: 'cross-session-delivery',
+            isSidechain: false,
+            content: receipt,
+        } : null
     }],
     ['system:task_started', handleBgTaskStartedOutput],
     ['system:task_updated', handleBgTaskUpdatedOutput],

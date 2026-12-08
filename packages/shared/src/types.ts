@@ -15,6 +15,7 @@
  */
 
 export type { PluginListInstance, PluginListResponse } from './plugins'
+export type { CrossSessionDelivery, CrossSessionDeliveryStatus } from './crossSessionDelivery'
 
 export type {
     AgentState,

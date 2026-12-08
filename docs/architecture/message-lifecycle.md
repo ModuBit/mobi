@@ -65,6 +65,8 @@ SDK 类型集**持续演进**（加法式新增），mobi 分类采用黑名单�
   - 观测路径**跳过带 `from-session-id` 的信封**（`classifyInboundTurn` 返回 null）：否则同一封信封会落两行（投递路径一行 + 观测路径一行）
   - 这个不变量（mobi 投递过的消息在目标侧只记一次、且不再进 SDK）由**一处判据 `isMobiDelivered` 守三个出口**（2026-09-13 架构评审候选 #2）：daemon 的 CLI 房间回灌（`sync/messageService.ts` 直接问判据，**不再有 `skipCliEcho` 标志**）、CLI 重连 backfill 守卫、本观测路径。信封读侧归一成与 meta 同一个 `CrossSessionOrigin` 形状，所以三条出口问的是同一句话——任一处改了判据而另两处没跟上，2026-09-12 实测的「同一封信封落两行、相隔 15ms」就会重现
 
+- **原生 `SendMessage` 发送回执**：发送端只把来源已核实的 `{type:'system', subtype:'mobi_cross_session_delivery', messageId, status}` 写入上述信封，作为持久附注。不写通知正文或收件地址，不声明原生 rewind/fork 锚点。Web 用工具结果的 `msg_id` 关联原调用，不渲染独立聊天行；初始 `success:true` 只表示进入对方收件箱。原生 `informational` 横幅没有 `msg_id`，不参与关联，也不改变原有呈现。
+
 ### ③ web 领域事件（`normalizeAgent.ts` 派生，与 SDK 无对应关系）
 
 `turn-result`（← result）、`compact`/`microcompact`（← compact_boundary 等）、`bg-task-*`（← task_* 系列）、`aborted`、`tool-progress` 等——纯渲染语义，由 ① 的消息**派生**，不回写。例外：`compact-started`/`compact-completed` 不是 SDK 消息派生，而是 CLI 自产 session event（`content.type='event'`，压缩生命周期统一信号——started 由手动 /compact 与 SDK `system:status{compacting}` 双源同汇经 `CompactStartGate` 幂等发出，completed 在 compact result 时发出）。

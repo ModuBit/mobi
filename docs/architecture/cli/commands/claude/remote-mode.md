@@ -187,6 +187,10 @@ startup 预热成功后**不等首条用户消息**即 attach query 并启动 `s
 
 SDK 进程内 hook（`sdkOptions.hooks.UserPromptSubmit`）把入站 prompt 直达 wrapper（`onInboundPrompt` → launcher `handleInboundPrompt`）：`parseInboundCrossSession`（`claude/utils/inboundCrossSession.ts`）按 `source` 字段 + `<cross-session-message>` 信封甄别后，经 `ApiSessionClient.sendInboundCrossSessionMessage` 落库为带 `meta.crossSession = { from }` 的 user 消息（web 端渲染「📨 来自 xxx」标签）。SDK `Options.settings` 内联 `{ crossSessionInbound: "accept" }` 防 headless 默认 hold 吞消息（remote 不落盘 settings 文件，见 ADR 0001）。
 
+### 原生跨会话发送回执
+
+`UserPromptSubmit` 也能观察到本会话发出消息后的投递通知，但不能把 hook 正文当来源证明。`claude/utils/crossSessionDelivery.ts` 只对符合通知格式的 prompt 异步扫原生记录尾窗，按 `session_id`、`prompt_id` 和正文核对同一行，再要求 `promptSource:system`、`rowSource:harness`、`turnOrigin:system`、`isMeta:true`。短窗口内未核实则不生成回执；不等待落盘才返回 hook，也不改投递或审批。仅将消息 ID 与状态上报给发送方会话。
+
 ### 执行流程
 
 ```mermaid

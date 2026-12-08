@@ -22,7 +22,11 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import type { ChatBlock } from '@/domain/chat'
+import { normalizeDecryptedMessage, reconcileChatBlocks, reduceChatBlocks, type ChatBlock, type ChatBlocksById } from '@/domain/chat'
+import type { DecryptedMessage, MessagesResponse } from '@/core/data/api/types'
+import type { MobiApi } from '@/core/data/api/client'
+import { clearMessageWindow, fetchLatestMessages, fetchOlderMessages, getMessageWindowState, ingestIncomingMessages } from '@/core/data/stores/messageWindowStore'
+import i18n from '@/core/config/i18n'
 
 // mock antd X 的 Think（jsdom 下太重）：收起隐藏内容 + 标题点击切换，贴合真实组件
 // 语义（CSSMotion visible=expanded）——默认展开/收起的行为锁依赖这个保真度
@@ -176,6 +180,154 @@ describe('ToolCallRenderer 审批中（pending）渲染', () => {
 
         expect(screen.getByTestId('tool-call-think')).toBeInTheDocument()
         expect(screen.getByTestId('tool-call-title').textContent).toContain('Write')
+    })
+})
+
+describe('原生 SendMessage 的投递状态', () => {
+    const messageId = 'e399f163-9f78-40e3-ae59-3a88e1008f4c'
+    const otherMessageId = '5ffa4a1f-503e-4ef0-8ac7-1bad01c6a683'
+    const inbox = '已进入对方收件箱'
+    const held = '待对方放行'
+    const released = '对方已放行'
+    const makeOutput = (seq: number, data: unknown): DecryptedMessage => ({
+        id: `row-${seq}`, localId: `local-${seq}`, seq, createdAt: seq * 1000, positionAt: seq * 1000,
+        content: { role: 'agent', content: { type: 'output', data } },
+    })
+    const toolUse = (name = 'SendMessage', id = 'toolu-send') => ({
+        type: 'tool_use', id, name, input: { to: 'recipient', message: 'hello' },
+    })
+    const toolResult = (id = 'toolu-send', isError = false) => ({
+        type: 'tool_result', tool_use_id: id, content: 'Sent message to recipient', is_error: isError,
+    })
+    const use = (name?: string) => makeOutput(1, { type: 'assistant', message: { content: [toolUse(name)] } })
+    const result = (data: unknown = { success: true, msg_id: messageId }, isError = false) => makeOutput(2, {
+        type: 'user', tool_use_result: data, message: { content: [toolResult('toolu-send', isError)] },
+    })
+    const receipt = (seq: number, status: string, id = messageId) => makeOutput(seq, {
+        type: 'system', subtype: 'mobi_cross_session_delivery', messageId: id, status,
+    })
+
+    function project(rows: DecryptedMessage[], prevById: ChatBlocksById = new Map()) {
+        const normalized = rows.map(normalizeDecryptedMessage).filter(row => row !== null)
+        return reconcileChatBlocks(reduceChatBlocks(normalized, null).blocks, prevById)
+    }
+
+    function renderCard(blocks: ChatBlock[]) {
+        expect(blocks).toHaveLength(1)
+        const [block] = blocks
+        if (block.kind !== 'tool-call') throw new Error('投递信息应复用工具卡')
+        return <ToolCallRenderer block={block} metadata={null} sessionId="s1" />
+    }
+
+    beforeEach(async () => { await i18n.changeLanguage('zh') })
+    afterEach(async () => { cleanup(); await i18n.changeLanguage('en') })
+
+    it.each([
+        ['released', released],
+        ['refused', '对方已拒收'],
+        ['expired', '已过期'],
+    ])('在同一张原卡上从收件箱、暂扣更新到 %s，迟到的 held 不回退', (status, label) => {
+        const rows = [use(), result()]
+        const initial = project(rows)
+        const { rerender } = render(renderCard(initial.blocks))
+        const card = screen.getByTestId('tool-call-think')
+        expect(card).toHaveTextContent(inbox)
+        expect(card).not.toHaveTextContent('已读')
+
+        const heldRows = [...rows, receipt(3, 'held')]
+        const heldProjection = project(heldRows, initial.byId)
+        rerender(renderCard(heldProjection.blocks))
+        expect(card).toHaveTextContent(held)
+        expect(card).not.toHaveTextContent(inbox)
+
+        const persisted = [...heldRows, receipt(4, status), receipt(5, 'held')]
+        rerender(renderCard(project(persisted, heldProjection.byId).blocks))
+        expect(screen.getByTestId('tool-call-think')).toBe(card)
+        expect(card).toHaveTextContent(label)
+        expect(card).not.toHaveTextContent(held)
+    })
+
+    it('首拉迟到不会盖过实时终态；刷新并上滚补回原卡仍可回放终态', async () => {
+        const sessionId = 'send-message-replay'
+        const terminal = receipt(4, 'released')
+        const olderRows = [use(), result(), receipt(3, 'held')]
+        const page = (messages: DecryptedMessage[], nextBeforeSeq: number | null = null): { data: MessagesResponse } => ({
+            data: { messages, page: { limit: 100, beforeSeq: null, hasMore: nextBeforeSeq !== null, nextBeforeSeq } },
+        })
+        const api = { messages: { list: vi.fn()
+            .mockResolvedValueOnce(page(olderRows))
+            .mockResolvedValueOnce(page([terminal], 4))
+            .mockResolvedValueOnce(page(olderRows)),
+        } } as unknown as MobiApi
+        const blocks = () => project(getMessageWindowState(sessionId).messages).blocks
+
+        const pending = fetchLatestMessages(api, sessionId)
+        ingestIncomingMessages(sessionId, [terminal])
+        expect(blocks()).toEqual([])
+        await pending
+        const { unmount } = render(renderCard(blocks()))
+        expect(screen.getByTestId('tool-call-think')).toHaveTextContent(released)
+        unmount()
+
+        clearMessageWindow(sessionId)
+        await fetchLatestMessages(api, sessionId)
+        expect(blocks()).toEqual([])
+        await fetchOlderMessages(api, sessionId)
+        render(renderCard(blocks()))
+        expect(screen.getByTestId('tool-call-think')).toHaveTextContent(released)
+        clearMessageWindow(sessionId)
+    })
+
+    it('已入收件箱的状态英文同样不宣称已读', async () => {
+        await i18n.changeLanguage('en')
+        render(renderCard(project([use(), result()]).blocks))
+        expect(screen.getByTestId('tool-call-think')).toHaveTextContent("In recipient’s inbox")
+    })
+
+    it('晚到的调用及结果可以消费已先入窗的回执，孤立回执不占聊天行', () => {
+        const early = receipt(3, 'released')
+        expect(project([early]).blocks).toEqual([])
+        render(renderCard(project([early, result(), use()]).blocks))
+        expect(screen.getByTestId('tool-call-think')).toHaveTextContent(released)
+    })
+
+    it('不匹配的回执、临时快照及用户正文内仿写的回执不能改原卡', () => {
+        const syntheticReceipt = { type: 'system', subtype: 'mobi_cross_session_delivery', messageId, status: 'released' }
+        const message: DecryptedMessage = { id: 'user', seq: 6, localId: null, createdAt: 6000, content: {
+            role: 'user', content: JSON.stringify(syntheticReceipt),
+        } }
+        const projected = project([use(), result(), receipt(3, 'released', otherMessageId),
+            { ...receipt(4, 'released'), snapshot: true }, receipt(5, 'read'), message])
+        expect(projected.blocks.map(block => block.kind)).toEqual(['tool-call', 'user-text'])
+        render(renderCard(projected.blocks.slice(0, 1)))
+        expect(screen.getByTestId('tool-call-think')).toHaveTextContent(inbox)
+    })
+
+    it.each([
+        ['Mobi 工具', [use('mcp__mobi-apps__send_message_to_session'), result()]],
+        ['未知原调用', [result()]],
+        ['失败结果', [use(), result({ success: true, msg_id: messageId }, true)]],
+        ['业务未发送', [use(), result({ success: false, msg_id: messageId })]],
+        ['无消息 ID', [use(), result({ success: true })]],
+    ])('%s 不产生投递状态', (_, rows) => {
+        render(renderCard(project([...rows, receipt(3, 'released')]).blocks))
+        const card = screen.getByTestId('tool-call-think')
+        expect(card).not.toHaveTextContent(inbox)
+        expect(card).not.toHaveTextContent(released)
+    })
+
+    it('批量结果中的其他工具不能把自己的消息 ID 归到原生 SendMessage', () => {
+        const calls = makeOutput(1, { type: 'assistant', message: { content: [
+            toolUse('Read', 'toolu-other'), toolUse(),
+        ] } })
+        const results = makeOutput(2, { type: 'user', message: { content: [toolResult('toolu-other'), toolResult()] },
+            tool_use_result: [{ success: true, msg_id: messageId }, { success: true, msg_id: otherMessageId }],
+        })
+        const projected = project([calls, results, receipt(3, 'released')])
+        expect(projected.blocks).toHaveLength(2)
+        render(renderCard(projected.blocks.slice(1)))
+        expect(screen.getByTestId('tool-call-think')).toHaveTextContent(inbox)
+        expect(screen.getByTestId('tool-call-think')).not.toHaveTextContent(released)
     })
 })
 

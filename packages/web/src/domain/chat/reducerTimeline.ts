@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { errorSeverity, hasCrossSessionOrigin, isAgentToolName, isTimedShellTool, MODEL_CHANGE_EVENT_TYPE, TASK_DURATION_EVENT_TYPE, type ErrorCategory } from '@mobi/shared'
+import { errorSeverity, hasCrossSessionOrigin, isAgentToolName, isTimedShellTool, MODEL_CHANGE_EVENT_TYPE, TASK_DURATION_EVENT_TYPE, type CrossSessionDeliveryStatus, type ErrorCategory } from '@mobi/shared'
 import type { AgentEvent, AgentEventBlock, ChatBlock, CompactSummaryBlock, CustomBlock, EventDisplay, MessageMeta, SystemNoticeBlock, ToolCallBlock, ToolPermission } from './types'
 import type { TracedMessage } from './tracer'
 import { createCliOutputBlock, isCliOutputText, mergeCliOutputBlocks, extractStandaloneStdout } from './reducerCliOutput'
@@ -106,6 +106,18 @@ function collectExecutionDurations(messages: readonly TracedMessage[]): Map<stri
     return durations
 }
 
+/** 回执按会话窗口中的持久行重建；终态不被迟到或重放的待放行通知覆盖。 */
+function collectCrossSessionDeliveryStatuses(messages: readonly TracedMessage[]): Map<string, CrossSessionDeliveryStatus> {
+    const statuses = new Map<string, CrossSessionDeliveryStatus>()
+    for (const message of messages) {
+        if (message.role !== 'cross-session-delivery') continue
+        const { messageId, status } = message.content
+        const previous = statuses.get(messageId)
+        if (previous === undefined || previous === 'held') statuses.set(messageId, status)
+    }
+    return statuses
+}
+
 /**
  * 归约时间线
  * 将追踪后的消息转换为聊天块
@@ -121,10 +133,13 @@ export function reduceTimeline(
         hiddenToolUseIds: Map<string, string>
     },
     executionDurations = collectExecutionDurations(messages),
+    deliveryStatuses = collectCrossSessionDeliveryStatuses(messages),
 ): { blocks: ChatBlock[]; toolBlocksById: Map<string, ToolCallBlock>; hasReadyEvent: boolean } {
     const blocks: ChatBlock[] = []
     const toolBlocksById = new Map<string, ToolCallBlock>()
     const blockIndexById = new Map<string, number>()
+    const nativeSendCalls = new Set<string>()
+    const sendMessageIdsByToolUseId = new Map<string, string>()
     let hasReadyEvent = false
 
     // 追踪 compact 事件，用于识别下一条 compact 总结消息
@@ -136,6 +151,7 @@ export function reduceTimeline(
     let lastAssistantModel: string | undefined
 
     for (const msg of messages) {
+        if (msg.role === 'cross-session-delivery') continue
         if (msg.role === 'event') {
             if (msg.content.type === TASK_DURATION_EVENT_TYPE) continue
             if (msg.content.type === 'ready') {
@@ -437,6 +453,7 @@ export function reduceTimeline(
                     }
 
                     const permission = context.permissionsById.get(c.id)?.permission
+                    if (c.name === 'SendMessage') nativeSendCalls.add(c.id)
 
                     let block = ensureToolBlock(blocks, toolBlocksById, c.id, {
                         createdAt: msg.createdAt,
@@ -460,7 +477,7 @@ export function reduceTimeline(
                         const sidechain = context.groups.get(msg.id) ?? null
                         if (sidechain && sidechain.length > 0) {
                             context.consumedGroupIds.add(msg.id)
-                            const child = reduceTimeline(sidechain, context, executionDurations)
+                            const child = reduceTimeline(sidechain, context, executionDurations, deliveryStatuses)
                             hasReadyEvent = hasReadyEvent || child.hasReadyEvent
                             const taskBlock = { ...block, children: child.blocks }
                             replaceBlockById(blocks, blockIndexById, c.id, taskBlock)
@@ -546,6 +563,8 @@ export function reduceTimeline(
                         : c.content
                     completedBlock.tool.completedAt = msg.createdAt
                     completedBlock.tool.state = c.is_error ? 'error' : 'completed'
+                    if (c.sendMessageId && !c.is_error && !msg.snapshot) sendMessageIdsByToolUseId.set(c.tool_use_id, c.sendMessageId)
+                    else if (sendMessageIdsByToolUseId.size > 0) sendMessageIdsByToolUseId.delete(c.tool_use_id)
                     // tool-result 携带的 Agent 完成指标
                     if (c.agentMetrics) {
                         completedBlock.tool.agentMetrics = c.agentMetrics
@@ -589,6 +608,18 @@ export function reduceTimeline(
         if (!isTimedShellTool(block.tool.name) && !isAgentToolName(block.tool.name)) continue
         if (block.tool.executionDurationMs !== undefined) continue // 前台 Agent 的工具结果优先
         const updated = { ...block, tool: { ...block.tool, executionDurationMs: durationMs } }
+        replaceBlockById(blocks, blockIndexById, toolUseId, updated)
+        toolBlocksById.set(toolUseId, updated)
+    }
+    // 先按调用 ID 核对确有同名原生 tool_use，再按消息 ID 挂回执；不依赖到达顺序或审批提示。
+    for (const [toolUseId, messageId] of sendMessageIdsByToolUseId) {
+        if (!nativeSendCalls.has(toolUseId)) continue
+        const block = toolBlocksById.get(toolUseId)
+        if (block?.tool.name !== 'SendMessage' || block.tool.state !== 'completed') continue
+        const updated: ToolCallBlock = {
+            ...block,
+            tool: { ...block.tool, crossSessionDeliveryStatus: deliveryStatuses.get(messageId) ?? 'inbox' },
+        }
         replaceBlockById(blocks, blockIndexById, toolUseId, updated)
         toolBlocksById.set(toolUseId, updated)
     }

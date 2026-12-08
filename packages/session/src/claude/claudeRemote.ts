@@ -67,6 +67,8 @@ import { stripBunDebuggerEnv } from '@mobi/node-core/utils/spawnMobiCli'
 import { isRewindRefusalError, extractRewindRefusalFromResult } from './utils/rewindRefusal'
 import { buildCacheStatusFromSessionStart } from './utils/cacheStatus'
 import type { ForkActivationPlan } from './utils/forkActivation'
+import { observeCrossSessionDelivery } from './utils/crossSessionDelivery'
+import type { CrossSessionDelivery } from '@mobi/shared'
 
 /**
  * 特殊命令处理结果
@@ -1061,6 +1063,8 @@ export interface RemoteSessionEvents {
     /** UserPromptSubmit hook 观测回调：入站 prompt（含跨会话 peer 消息）直达 wrapper，
      *  由 launcher 甄别落库。恒同步调用、不阻塞 SDK 主流程（回调内部自行兜错） */
     onInboundPrompt?: (input: { prompt: string; source?: string }) => void
+    /** 已和原生记录对账的原生 SendMessage 发送端通知。 */
+    onCrossSessionDelivery?: (receipt: CrossSessionDelivery) => void
     /** SessionStart(resume/fork) 缓存过期观测回调（null = 无需上报，见 buildCacheStatusFromSessionStart）。
      *  恒同步调用、不阻塞 SDK 主流程；launcher 转 reportCacheStatus 上报 daemon */
     onCacheStatus?: (status: CacheStatus | null) => void
@@ -1222,6 +1226,8 @@ export async function claudeRemote(
         }
         return {}
     }
+    // SDK 输入、输出与旁路观测共享同一轮的取消边界。
+    const loopAbort = new AbortController()
     const sdkOptions: Options = {
         cwd: params.path,
         // 开启后 SDK 会把同一 Anthropic message 的多个 content block 作为独立的
@@ -1354,6 +1360,12 @@ export async function claudeRemote(
                         // 自己的 push 先行调用过，此处幂等无妨。
                         markInputPushed();
                         events.onInboundPrompt?.({ prompt: input.prompt, source: input.source })
+                        if (events.onCrossSessionDelivery) {
+                            // 必须先让 hook 返回，Claude Code 才能继续写原生记录。
+                            void observeCrossSessionDelivery(input, loopAbort.signal).then((receipt) => {
+                                if (receipt && !loopAbort.signal.aborted) events.onCrossSessionDelivery?.(receipt)
+                            }).catch((error) => logger.debug('[CROSS_SESSION_DELIVERY] 上报通知失败', error))
+                        }
                     }
                     return { continue: true }
                 }],
@@ -1474,10 +1486,6 @@ export async function claudeRemote(
             }
         });
     }
-
-    // 双循环协调：任一退出时 abort 通知另一个终止（提前激活窗口内输出循环的 signal
-    // 已被引用，声明须先于 outputLoopPromise 创建）
-    const loopAbort = new AbortController()
 
     // —— attach 产物：提前激活 / fallback attach / finally 清理三方共享，统一声明
     let warmConsumed = false

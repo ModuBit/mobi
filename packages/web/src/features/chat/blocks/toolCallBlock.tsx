@@ -280,7 +280,9 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
     disableDrawer?: boolean
 }) {
     const { token } = antTheme.useToken()
+    const { t } = useTranslation()
     const tool = block.tool
+    const deliveryStatus = tool.crossSessionDeliveryStatus
     const isLoading = tool.state === 'running'
     const duration = tool.executionDurationMs
     const metricsLabel = [
@@ -391,6 +393,11 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
                         {!titleContainsDescription && !toolPresentation.row?.summary && tool.description && (
                             <span style={{ fontSize: 11, color: token.colorTextTertiary, fontFamily: 'var(--font-mono)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexShrink: 1, minWidth: 0, maxWidth: '40%' }}>
                                 {tool.description.length > 60 ? `${tool.description.slice(0, 60)}...` : tool.description}
+                            </span>
+                        )}
+                        {deliveryStatus && (
+                            <span aria-live="polite" style={{ fontSize: 11, color: token.colorTextSecondary, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                {t(`chat.tool.crossSessionDelivery.${deliveryStatus}`)}
                             </span>
                         )}
                         {metricsLabel && (

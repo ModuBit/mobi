@@ -522,6 +522,13 @@
       "statusDone": "Done",
       "statusError": "Error",
       "statusRunning": "Running",
+      "crossSessionDelivery": {
+        "inbox": "In recipient’s inbox",
+        "held": "Awaiting recipient release",
+        "released": "Released by recipient",
+        "refused": "Refused by recipient",
+        "expired": "Expired"
+      },
       "waitingForApproval": "Needs your confirmation",
       "proposedEditTitle": "Allow changes to this file?",
       "proposedWriteTitle": "Allow writing to this file?",

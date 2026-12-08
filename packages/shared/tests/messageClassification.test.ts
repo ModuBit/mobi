@@ -234,6 +234,12 @@ describe('isClaudeChatVisibleMessage', () => {
         expect(isClaudeChatVisibleMessage({ type: 'system', subtype: 'model_change' })).toBe(true)
     })
 
+    it('原生跨会话回执在历史中保留，并传给 Web 归约器', () => {
+        const receipt = { type: 'system', subtype: 'mobi_cross_session_delivery' }
+        expect(classifyMessage(receipt.type, receipt.subtype)).toBe('persistent')
+        expect(isClaudeChatVisibleMessage(receipt)).toBe(true)
+    })
+
     it('system + 不可见子类型返回 false', () => {
         expect(isClaudeChatVisibleMessage({ type: 'system', subtype: 'init' })).toBe(false)
         expect(isClaudeChatVisibleMessage({ type: 'system', subtype: 'other' })).toBe(false)

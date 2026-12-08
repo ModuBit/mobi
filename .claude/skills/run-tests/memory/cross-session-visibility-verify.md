@@ -1,9 +1,9 @@
 ---
 name: cross-session-visibility-verify
-description: 跨会话消息可见性（hook 观测+落库+标签）E2E 验证 recipe、SDK emit 判据与 CC 行为坑
+description: 跨会话消息可见性（接收方落库和来源标签 / 原生发送卡的反馈）与真实 SDK 验证
 metadata:
   type: recipe
-  last_verified: 2026-09-01
+  last_verified: 2026-12-08
 ---
 
 # 跨会话消息可见性验证
@@ -22,7 +22,14 @@ launcher onMessage 对普通 user message 会 convert+落库 → **判据：目�
 4. 跨会话全链路：主会话 `ListAgents` 找目标会话名 → `SendMessage` → DB 出现 role=user 行 `meta.sentFrom='cli'` + `meta.crossSession={"from":"..."}` → web 见标签气泡
 5. emit 判据（要测 SDK 行为时）：查 DB 该会话 user 行数（见核心事实）
 
-## 坑
+## 原生发送卡（SDK 0.3.337 / CLI 2.1.337）
+
+- E2E Mobi 作发送端；独立 SDK `startup` 作同机接收端，两边共享**同一个隔离** `CLAUDE_CONFIG_DIR`。接收端用随机唯一名，模型桩只可发给本次启动的名字。各接收端先跑一轮确认就绪。隔离 HOME 在 `/tmp` 时，工作区路径和 HOME 保持同样拼法，不要只把工作区展开成 `/private/tmp`。
+- 桩只选原生 `SendMessage`。测试 profile 的 `claudeEnv.ENABLE_TOOL_SEARCH="false"` 可让桩直接看到工具；在模型请求的文本块里找探针，最后一块可能是 Claude Code 的环境说明。一次只发一个探针，等上一轮收尾，避免合并输入。
+- 接收端 `accept` 得收件箱回执，`refuse` 得拒收。普通权限发送端 → bypass 接收端（不显式设 `crossSessionInbound`）触发默认暂扣；切接收端到 default 会放行，或给接收端设短 `CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS` 验过期。
+- 反例：暂扣后、真正放行前，从工具结果取 `msg_id`，提交同一格式的普通「已放行」消息。原卡和 SQLite 附注仍为 held。真正切模式后原卡才变 released。原生记录对账两条正文完全相同，但 `promptSource` 分别是 `sdk` 和 `system`。现有 `informational` 横幅无消息 ID，不能作为卡片回执。刷新并检查窄视口终态仍在原卡。
+
+## 入站历史注意事项
 
 - **目标会话不空闲则消息被静默丢弃**（0.3.251 spike 精确复现）：B 回复首条消息时自动调 change_title 卡审批 → 此窗口入站 peer 消息以 `queue-operation: enqueue` 排队（transcript 可见）→ 审批恢复后被 `queue-operation: remove` **丢弃**——不作为 user turn 送达、hook 不触发、不落库。transcript 末尾见 enqueue+remove 即此坑。验证前先批掉目标会话的审批让它真空闲
 - **ListAgents 报的 `[短id]` 不是 nativeSessionId**（如 `demo-34 [e9b32a]`）：排查「A 发给了谁」别拿短 id 匹配 sessions.metadata.nativeSessionId；用会话名 + transcript 里的 `<cross-session-message from-name="...">` 确认

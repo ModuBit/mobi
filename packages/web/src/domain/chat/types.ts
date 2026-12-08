@@ -16,7 +16,7 @@
 
 import type { MessageStatus } from '@/core/data/api/types'
 import { MODEL_CHANGE_EVENT_TYPE, TASK_DURATION_EVENT_TYPE } from '@mobi/shared'
-import type { BackgroundTaskItem, CrossSessionMeta, TurnOrigin, WakeupSource, PermissionUpdate, StopKind, UserContentBlock, ContentBlock, NormalizedErrorEvent } from '@mobi/shared'
+import type { BackgroundTaskItem, CrossSessionDelivery, CrossSessionDeliveryStatus, CrossSessionMeta, TurnOrigin, WakeupSource, PermissionUpdate, StopKind, UserContentBlock, ContentBlock, NormalizedErrorEvent } from '@mobi/shared'
 
 /** 消息元数据。
  *
@@ -151,6 +151,8 @@ export type ToolResult = {
     agentMetrics?: AgentMetrics
     /** Edit/MultiEdit/Write 的原生 diff patch（来自 tool_use_result.structuredPatch，携带文件真实行号） */
     structuredPatch?: StructuredPatch[]
+    /** 原生 SDK 结构化成功结果中的候选消息 ID；必须按 tool_use_id 核对原调用名。 */
+    sendMessageId?: string
 }
 
 export type NormalizedAgentContent =
@@ -187,6 +189,10 @@ export type NormalizedMessage = ({
 } | {
     role: 'event'
     content: AgentEvent
+} | {
+    /** 只由可信系统输出归一化；用于附注原工具卡，不参与事件渲染。 */
+    role: 'cross-session-delivery'
+    content: CrossSessionDelivery
 } | {
     /** mobi 注入的自定义消息（ADR 0002）：content = 统一 block 词汇表归一后的数组（全词汇通道） */
     role: 'custom'
@@ -244,6 +250,8 @@ export type ChatToolCall = {
     description: string | null
     /** SDK 确认的此次执行最终耗时；不等于卡片存活时长或整轮耗时。 */
     executionDurationMs?: number
+    /** 原生 SendMessage 投递，不代表对方已读。 */
+    crossSessionDeliveryStatus?: 'inbox' | CrossSessionDeliveryStatus
     /** 工具心跳的运行文案，与原调用描述和 Agent 阶段摘要分开。 */
     runningDescription?: string
     result?: unknown

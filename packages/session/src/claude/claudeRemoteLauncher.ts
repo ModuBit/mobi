@@ -53,7 +53,7 @@ import type { ForkErrorCode } from "@mobi/shared";
 import { discoverCapabilities } from "./utils/capabilityDiscovery";
 import type { LauncherDormancyFacts } from "./utils/dormancyGate";
 import type { LiveCapabilityGetter } from '@mobi/node-core/handlers/commands';
-import { buildTaskDurationLine, StopBackgroundTaskRequestSchema, WakeupSourceSchema, extractLiveBackgroundTaskIds, extractLiveWorkflowRunIds, isAbortedTerminalReason, isCancelQueued, shouldStopTasks, type StopKind } from '@mobi/shared';
+import { buildCrossSessionDeliveryLine, buildTaskDurationLine, StopBackgroundTaskRequestSchema, WakeupSourceSchema, extractLiveBackgroundTaskIds, extractLiveWorkflowRunIds, isAbortedTerminalReason, isCancelQueued, shouldStopTasks, type StopKind } from '@mobi/shared';
 import {
     resolveStopAction,
     resolvePostInterruptAction,
@@ -1062,6 +1062,14 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     // 事件汇：module → launcher 的全部回调与能力回投（单 listener 对象）
                     const events: RemoteSessionEvents = {
                         onInboundPrompt: handleInboundPrompt,
+                        onCrossSessionDelivery: (receipt) => {
+                            const line = {
+                                ...buildCrossSessionDeliveryLine(receipt),
+                                uuid: `cross-session-delivery:${receipt.messageId}:${receipt.status}`,
+                                mobiSyntheticUuid: true,
+                            }
+                            this.session.client.sendClaudeSessionMessage(line as RawJSONLines)
+                        },
                         onCacheStatus: (status) => this.reportCacheStatusEvent(status),
                         onForegroundShellDuration: (timing) => {
                             const line = { ...buildTaskDurationLine(timing), uuid: `shell-duration:${timing.toolUseId}`, mobiSyntheticUuid: true }

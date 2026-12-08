@@ -31,6 +31,7 @@
 
 import { MODEL_CHANGE_SYSTEM_SUBTYPE } from './modelChangeLine'
 import { TASK_DURATION_SYSTEM_SUBTYPE } from './taskExecutionDuration'
+import { CROSS_SESSION_DELIVERY_SUBTYPE } from './crossSessionDelivery'
 
 /** 消息分类 */
 export type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
@@ -120,6 +121,7 @@ const VISIBLE_CLAUDE_SYSTEM_SUBTYPES = new Set([
     'task_progress',
     'task_notification',
     TASK_DURATION_SYSTEM_SUBTYPE, // 只更新原工具卡，不渲染独立消息行。
+    CROSS_SESSION_DELIVERY_SUBTYPE, // 只更新原生跨会话发送卡。
     'task_started',
     'task_updated',
     // mobi 合成的模型切换时间线事件（CLI 在程序化切换成功后发）：渲染成系统事件行。

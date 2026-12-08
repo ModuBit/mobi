@@ -506,6 +506,8 @@ flowchart LR
 | `summary` | 会话摘要 |
 | `event` | 系统事件（API 错误、耗时统计） |
 
+原生 `SendMessage` 是工具卡的专属状态：`reducerTimeline.ts` 按工具调用 ID 核对原生工具结果，再按 `msg_id` 归并持久附注。卡片默认标记「已进入对方收件箱」，后续按通知更新；迟到的「等待对方放行」不覆盖终态。孤立附注不渲染，不影响 Mobi 自有发送工具。
+
 ### Agent 消息渲染
 
 Agent 工具（`Task` / `Agent`）是渲染复杂度最高的部分，有内联渲染和 Drawer 详情两条路径，sidechain 子对话通过双数据路径获取。
