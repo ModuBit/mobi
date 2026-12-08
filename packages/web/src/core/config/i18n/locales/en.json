@@ -158,6 +158,10 @@
       "addTab": "Add",
       "terminalLimitReached": "Limit reached ({{max}})",
       "terminalName": "Terminal {{n}}",
+      "closeCurrentTab": "Close tab",
+      "closeOtherTabs": "Close other tabs",
+      "closeAllTabs": "Close all tabs",
+      "tabMenu": "{{name}} tab menu",
       "terminalRenamePlaceholder": "Terminal name"
     },
     "split": {

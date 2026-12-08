@@ -56,6 +56,9 @@
  * - `fill`：外壳吃满行内余量（页签宽度不受影响；与右端槽位之间照常留出间距，不外扩到它身上）
  * - 拖拽滚动：鼠标 / 触屏笔按住横向拖；触摸走浏览器原生滚动（惯性 + 与页面纵向手势协商）；
  *   超过 4px 才算拖，算拖了就吞掉随后那一下 click（否则松手会顺手切页签）
+ * - 页签菜单（`menu`）：PC 右键贴鼠标落点、触屏长按贴页签并压暗其余内容（本页签保持明亮）、
+ *   键盘 ContextMenu 键贴页签。三种呼出都不改选中；菜单是页签的兄弟节点（同样不进 `role="tab"`）；
+ *   长按后松手那一下 click 被吞（不切页签）；菜单把自己关掉后焦点落到选中的页签
  * - `extra` 槽在 tablist **之外**（同一 flex 行的兄弟）——绝不放任何 `role="tab"` 内部，
  *   否则其中的弹层触发器会被 tab 的焦点抢夺链路当场关掉（dropdown-menu 记过这条）
  * - `keepMounted` 面板首次激活后常驻；隐藏一律用 `display:none`，**不用 `hidden` 属性**——
@@ -68,6 +71,7 @@ import {
     Children,
     createContext,
     isValidElement,
+    useCallback,
     useContext,
     useEffect,
     useId,
@@ -76,6 +80,7 @@ import {
     useState,
     type CSSProperties,
     type KeyboardEvent,
+    type MouseEvent,
     type PointerEvent,
     type ReactNode,
 } from 'react'
@@ -85,11 +90,17 @@ import { IconButton } from './IconButton'
 import { LayoutGroup, motion, useReducedMotion, type Transition } from 'motion/react'
 import { spring } from '@/ui/base/motion/presets'
 import { nextFocusAfterClose, resolveTabNavKey } from './tabStripNavigation'
+import { DropdownMenu, type DropdownMenuAnchor, type DropdownItem } from './dropdown-menu/DropdownMenu'
+import { useLongPress } from '@/core/data/hooks/useLongPress'
 
 /** 两端渐隐的宽度（与 Viewport 的 mask 同源） */
 const EDGE_FADE_WIDTH = 35
 /** 起拖阈值（px）：没超过它就还是「点」，超过才算拖——否则手抖一下就把点击吃了 */
 const DRAG_THRESHOLD = 4
+
+/** 长按呼出页签菜单的位移容差（px）：手指按住时难免微抖，没超过不算「在滑」。
+ *  与原生触摸的滑移阈值同量级——手指滑到能让页签条滚起来时，必然已经超过它 */
+const LONG_PRESS_SLOP = 8
 
 /** 轨道与行右端槽位（extra）之间的呼吸间距。`fill` 时轨道吃满余量，但**不吃这道缝**——
  *  贴住「+」会显得是同一个控件（检查器页签条上试过），留一点才好读成「轨道到头了，右边是动作」 */
@@ -194,7 +205,7 @@ const TabList = styled.div`
     padding: 2px;
 `
 
-const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean; $segmented: boolean }>`
+const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean; $segmented: boolean; $menuOpen: boolean }>`
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -242,6 +253,15 @@ const TabDiv = styled.div<{ $selected: boolean; $disabled: boolean; $segmented: 
        在亮档还比 ink 浅一档——见 tokens.ts），所以「强调」在这里的正确表达是最重的墨，
        而不是某个色相；块的存在感交给下面那块滑移的面。 */
     ${(p) => p.$selected && `color: var(--mobi-ink);`}
+
+    /* 页签菜单开着（触屏长按呼出）：其余内容被压暗层盖住，本页签在层上的「洞」里保持明亮。
+       非选中页签平时是「轨道上的裸文字」，洞会连轨道一起露出来——给它与选中块同一副浮起面。
+       阴影描边而非 border：多出 1px 边框会把这个页签挤宽、带得整条页签条抖一下 */
+    ${(p) => p.$menuOpen && !p.$selected && `
+        color: var(--mobi-ink);
+        background: var(--mobi-elevated);
+        box-shadow: inset 0 0 0 1px var(--mobi-hairline), var(--shadow-resting);
+    `}
 
     ${(p) => p.$segmented && `
         /* 不改分段宽高；直接换底色并收展轮廓，不让滑块掠过其它段。 */
@@ -367,6 +387,8 @@ interface TabStripListContextValue {
     viewportRef: React.RefObject<HTMLDivElement | null>
     /** 关闭前登记：关活动 tab 才需要挪焦点，且此刻被关的 tab 还在 DOM 里（可就地算下标） */
     notifyClosed: (value: string, wasSelected: boolean) => void
+    /** 页签自己把自己关掉后焦点无处可回（如从它的菜单里选「关闭」）：落到当前选中的页签上，没有页签就不动 */
+    focusSelected: () => void
 }
 
 const TabStripContext = createContext<TabStripContextValue | null>(null)
@@ -450,6 +472,9 @@ export function TabStripList({ ariaLabel, extra, fill = false, overflowLabels, w
                 if (!wasSelected) return
                 const index = collectTabs(listRef.current).findIndex((t) => t.value === value)
                 if (index >= 0) pendingCloseRef.current = { closedValue: value, closedIndex: index }
+            },
+            focusSelected() {
+                collectTabs(listRef.current).find((t) => t.el.getAttribute('aria-selected') === 'true')?.el.focus()
             },
         }),
         [segmented],
@@ -617,19 +642,70 @@ export interface TabStripTabProps {
      *  切换）——省略 aria-controls 而非指向不存在的元素。别为凑 aria-controls 渲染
      *  空壳 TabStripPanel（那只是把悬空引用换成 display:none 的死元素） */
     panelless?: boolean
+    /**
+     * 页签菜单：给出即启用（右键 / 触屏长按 / 键盘 ContextMenu 键呼出）。菜单说的是「这个页签」，
+     * 项由消费方给；三种呼出都不改选中
+     */
+    menu?: DropdownItem[]
+    /** 菜单的无障碍名称（如「终端 1 的页签菜单」）：没有触发器按钮可供读屏念出，名字只能由它给 */
+    menuLabel?: string
     className?: string
     style?: CSSProperties
 }
 
-export function TabStripTab({ value, children, disabled, onClose, closeLabel, panelless, className, style }: TabStripTabProps) {
+/** 页签菜单的一次呼出：锚点 + 形态（触屏长按来的要压暗其余内容、只留本页签明亮） */
+interface TabMenuState {
+    anchor: DropdownMenuAnchor
+    pressAndHold: boolean
+}
+
+export function TabStripTab({ value, children, disabled, onClose, closeLabel, panelless, menu, menuLabel, className, style }: TabStripTabProps) {
     const { value: selectedValue, setValue, baseId } = useTabStripContext('TabStripTab')
-    const { notifyClosed, segmented } = useTabStripListContext('TabStripTab')
+    const { notifyClosed, segmented, focusSelected } = useTabStripListContext('TabStripTab')
     const selected = selectedValue === value
     const encoded = encodeTabValue(value)
     const reduced = useReducedMotion() ?? false
 
+    const tabRef = useRef<HTMLDivElement | null>(null)
+    // 最近一次按在页签上的是不是手指。浏览器在触屏长按时也会派发 contextmenu（还可能抢在计时器前头），
+    // 菜单的形态得跟着输入来源走，不能见 contextmenu 就当成鼠标右键
+    const touchedRef = useRef(false)
+    // 菜单开着时的锚点与形态。收起后不清：离场动画期间 DropdownMenu 还得留着，关完（onClosed）再卸
+    const [menuState, setMenuState] = useState<TabMenuState | null>(null)
+    const [menuOpen, setMenuOpen] = useState(false)
+    const openMenu = useCallback((pressAndHold: boolean, point?: { x: number; y: number }) => {
+        const element = tabRef.current
+        if (!element) return
+        setMenuState({ pressAndHold, anchor: { element, point, onElementGone: focusSelected } })
+        setMenuOpen(true)
+    }, [focusSelected])
+    const longPress = useLongPress(() => openMenu(true), { slop: LONG_PRESS_SLOP })
+    const activate = () => {
+        if (!disabled) setValue(value)
+    }
+    const menuHandlers = menu && !disabled ? {
+        onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+            touchedRef.current = event.pointerType === 'touch'
+        },
+        onTouchStart: longPress.onTouchStart,
+        onTouchEnd: longPress.onTouchEnd,
+        onTouchMove: longPress.onTouchMove,
+        onTouchCancel: longPress.onTouchCancel,
+        onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
+            // 只认落在页签自身上的：菜单面板 portal 在 body 下，但事件沿 React 树冒泡到这里
+            if (!event.currentTarget.contains(event.target as Node)) return
+            // 浏览器自带的右键菜单一律不弹（含触屏长按触发的那个）
+            event.preventDefault()
+            // 手指：菜单贴页签（长按形态）；鼠标：菜单贴落点
+            openMenu(touchedRef.current, touchedRef.current ? undefined : { x: event.clientX, y: event.clientY })
+        },
+    } : {}
+    const menuHeld = menuOpen && !!menuState?.pressAndHold
+
     return (
+        <>
         <TabDiv
+            ref={tabRef}
             role="tab"
             id={`${baseId}-tab-${encoded}`}
             aria-selected={selected}
@@ -642,12 +718,20 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
             $selected={selected}
             $disabled={!!disabled}
             $segmented={segmented}
+            $menuOpen={menuHeld}
+            data-menu-open={menuHeld ? '' : undefined}
+            aria-haspopup={menu ? 'menu' : undefined}
             className={className}
             style={style}
-            onClick={() => {
-                if (!disabled) setValue(value)
-            }}
+            // 有菜单时长按会呼出菜单：松手那一下 click 得吞掉，否则顺手把页签切了
+            onClick={menu ? longPress.withClickGuard(activate) : activate}
             onKeyDown={(event) => {
+                // 键盘呼出菜单：ContextMenu 键（或 Shift+F10），与系统右键菜单同一组按键
+                if (menu && !disabled && event.target === event.currentTarget && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+                    event.preventDefault()
+                    openMenu(false)
+                    return
+                }
                 // div 没有原生按钮语义（页签里要能放真正的关闭按钮，`<button>` 套 `<button>` 不合法），
                 // 故 Enter/Space 自己补；焦点在关闭按钮上时交给它自己处理
                 if ((event.key === 'Enter' || event.key === ' ') && event.target === event.currentTarget && !disabled) {
@@ -655,6 +739,7 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
                     setValue(value)
                 }
             }}
+            {...menuHandlers}
         >
             {selected && !segmented && (
                 <Selection
@@ -683,6 +768,45 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
                 </button>
             )}
         </TabDiv>
+        {menu && menuState && (
+            <TabContextMenu
+                state={menuState}
+                open={menuOpen}
+                items={menu}
+                label={menuLabel}
+                onClose={() => setMenuOpen(false)}
+                onClosed={() => setMenuState(null)}
+            />
+        )}
+        </>
+    )
+}
+
+/**
+ * 页签菜单本体：TabDiv 的兄弟节点——不落进 `role="tab"`（文件头「extra 槽」那条的同一个原因），
+ * 面板照常 portal 到 body。首次呼出才挂载，离场动画走完（onClosed）即卸载。
+ */
+function TabContextMenu({ state, open, items, label, onClose, onClosed }: {
+    state: TabMenuState
+    open: boolean
+    items: DropdownItem[]
+    label?: string
+    onClose: () => void
+    onClosed: () => void
+}) {
+    return (
+        <DropdownMenu
+            anchor={state.anchor}
+            label={label}
+            items={items}
+            // 贴页签：从页签下方、与页签左缘对齐处弹出（空间不够由菜单自己翻转 / 贴边）
+            side="bottom"
+            align="start"
+            open={open}
+            onOpenChange={(next) => { if (!next) onClose() }}
+            onClosed={onClosed}
+            pressAndHold={state.pressAndHold}
+        />
     )
 }
 

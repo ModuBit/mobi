@@ -125,7 +125,11 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
     const closeTab = useWorkspaceStore((s) => s.closeTab)
     // 关 tab：editable 文件有未保存编辑时弹确认（保存/不保存/取消），其余直接关。
     // 确认框是自管自适应壳（PC 居中 Dialog / 移动端底部 sheet），三态动作平铺在 footer
-    const [pendingCloseTabId, setPendingCloseTabId] = useState<string | null>(null)
+    // 待确认的排成队列：队首是确认框正在问的那个，后面是「关闭其他 / 所有」排下来还没问到的——
+    // 每答一个出队一个，所以多个未保存文件是逐个问，框里点名当前问的是哪个文件
+    const [pendingClose, setPendingClose] = useState<string[]>([])
+    const pendingCloseTabId = pendingClose[0] ?? null
+    const pendingCloseName = tabs.find((t) => t.id === pendingCloseTabId)
     const [closingSaving, setClosingSaving] = useState(false)
     const handleCloseTab = useCallback((tabId: string) => {
         const api = getEditorApi(tabId)
@@ -133,39 +137,44 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
             closeTab(sessionId, tabId)
             return
         }
-        setPendingCloseTabId(tabId)
+        setPendingClose((queue) => [...queue, tabId])
     }, [closeTab, sessionId])
     const handleSaveAndClose = useCallback(async () => {
         const tabId = pendingCloseTabId
         const api = tabId ? getEditorApi(tabId) : undefined
+        // 这个页签已经没有编辑器了（已被别处关掉）：没什么可保存，直接出队
         if (!tabId || !api) {
-            setPendingCloseTabId(null)
+            setPendingClose((queue) => queue.slice(1))
             return
         }
         setClosingSaving(true)
         try {
             const { ok } = await api.saveNow()
+            // 出队放在成败判定之前：无论成败这一个都问完了，后面的照常问
+            setPendingClose((queue) => queue.slice(1))
             if (!ok) {
                 // 保存失败（冲突 / 业务错误）→ 不关 tab：避免静默丢弃用户编辑。
                 // 关掉确认框（让用户回到编辑器看 conflict/error 反馈），tab 保留，message 提示。
-                setPendingCloseTabId(null)
                 message.error(t('files.saveFailed', '保存失败，请处理后重试'))
                 return
             }
-            setPendingCloseTabId(null)
             closeTab(sessionId, tabId)
         } finally {
             setClosingSaving(false)
         }
     }, [pendingCloseTabId, closeTab, sessionId, message, t])
-    /** 关 tab 的唯一入口：终端先清缓存实例（dispose 发 terminal:close 杀 PTY + 断 socket），
-     *  再走通用的关闭流程。切换 tab 不走此处，PTY 保留（keepalive）。 */
-    const closeTabWithCleanup = useCallback((tab: InspectorTabEntry) => {
-        if (tab.mode === 'terminal' && tab.terminalId) {
-            clearCachedInstance(`terminal:${sessionId}:${tab.terminalId}`)
+    /** 关 tab 的唯一入口（按批）：终端先清缓存实例（dispose 发 terminal:close 杀 PTY + 断 socket），
+     *  再逐个走未保存确认 / 关闭。页签上的 × 与页签菜单里的「关闭当前 / 其他 / 所有」都从这里进。
+     *  切换 tab 不走此处，PTY 保留（keepalive）。 */
+    const closeTabsWithCleanup = useCallback((closing: readonly InspectorTabEntry[]) => {
+        for (const tab of closing) {
+            if (tab.mode === 'terminal' && tab.terminalId) {
+                clearCachedInstance(`terminal:${sessionId}:${tab.terminalId}`)
+            }
+            handleCloseTab(tab.id)
         }
-        handleCloseTab(tab.id)
     }, [sessionId, handleCloseTab])
+    const closeTabWithCleanup = useCallback((tab: InspectorTabEntry) => closeTabsWithCleanup([tab]), [closeTabsWithCleanup])
     const setActiveTab = useWorkspaceStore((s) => s.setActiveTab)
     const openTerminalTab = useWorkspaceStore((s) => s.openTerminalTab)
     const openReviewTab = useWorkspaceStore((s) => s.openReviewTab)
@@ -259,9 +268,25 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
         return t(tab.mode === 'review' ? 'session.inspector.review' : 'session.inspector.openFile')
     }
 
+    /** 页签菜单（PC 右键 / 手机长按呼出）：关闭当前 / 其他 / 所有。文件页签顶上一行给完整路径——
+     *  手机上长按原本是用来弹路径提示的，长按归了菜单之后路径改在这里给（PC 的悬停提示照旧） */
+    const tabMenuItems = (tab: InspectorTabEntry): DropdownItem[] => [
+        ...(tab.mode === 'file' && tab.filePath ? [{ key: 'path', caption: tab.filePath }] : []),
+        { key: 'close', label: t('session.inspector.closeCurrentTab'), onSelect: () => closeTabsWithCleanup([tab]) },
+        {
+            key: 'closeOthers',
+            label: t('session.inspector.closeOtherTabs'),
+            // 只剩它一个时没有「其他」
+            disabled: tabs.length < 2,
+            onSelect: () => closeTabsWithCleanup(tabs.filter((other) => other.id !== tab.id)),
+        },
+        { key: 'closeAll', label: t('session.inspector.closeAllTabs'), onSelect: () => closeTabsWithCleanup(tabs) },
+    ]
+
     /** 页签的可见标签 = 上面那个名字 + 一枚类型图标（终端另有就地改名，整体交给 TerminalTabLabel） */
     const renderTabLabel = (tab: InspectorTabEntry): ReactNode => (
-        <AppTooltip title={tab.mode === 'file' ? tab.filePath : ''}>
+        // 触屏长按不再归提示：页签上的长按用来呼出菜单（见 tabMenuItems），路径在那里给
+        <AppTooltip title={tab.mode === 'file' ? tab.filePath : ''} touchLongPress={false}>
             {tab.mode === 'terminal' ? (
                 <TerminalTabLabel
                     tab={tab}
@@ -314,6 +339,8 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                                 value={tab.id}
                                 closeLabel={t('session.inspector.closeTab', { name: tabDisplayName(tab) })}
                                 onClose={() => closeTabWithCleanup(tab)}
+                                menu={tabMenuItems(tab)}
+                                menuLabel={t('session.inspector.tabMenu', { name: tabDisplayName(tab) })}
                             >
                                 {renderTabLabel(tab)}
                             </TabStripTab>
@@ -354,10 +381,20 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                 重发 create 即触发 daemon 唤醒），再盖一层恢复引导是重复门控 */}
             <AdaptiveDialog
                 open={pendingCloseTabId !== null}
-                onOpenChange={(next) => { if (!next && !closingSaving) setPendingCloseTabId(null) }}
+                // 遮罩 / Esc / 关闭钮收起 = 取消当前这一个（留下它，队列里后面的照常问）。
+                // footer 的按钮不走这里：确认框是受控的，出队由各按钮自己做
+                onOpenChange={(next) => { if (!next && !closingSaving) setPendingClose((queue) => queue.slice(1)) }}
                 title={t('files.unsavedTitle', '有未保存的修改')}
                 width={420}
-                body={<p style={{ margin: 0 }}>{t('files.unsavedBody', '关闭前是否保存？')}</p>}
+                body={(
+                    <>
+                        {/* 点名是哪个文件：批量关闭时同一个框会连着问好几个文件，不点名分不清在问谁 */}
+                        {pendingCloseName && (
+                            <p style={{ margin: 0, fontWeight: 600, wordBreak: 'break-all' }}>{tabDisplayName(pendingCloseName)}</p>
+                        )}
+                        <p style={{ margin: 0 }}>{t('files.unsavedBody', '关闭前是否保存？')}</p>
+                    </>
+                )}
                 footer={(
                     <>
                         <Button
@@ -365,13 +402,14 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                             disabled={closingSaving}
                             onClick={() => {
                                 const tabId = pendingCloseTabId
-                                setPendingCloseTabId(null)
+                                setPendingClose((queue) => queue.slice(1))
                                 if (tabId) closeTab(sessionId, tabId)
                             }}
                         >
                             {t('files.discardClose', '不保存关闭')}
                         </Button>
-                        <Button variant="secondary" disabled={closingSaving} onClick={() => setPendingCloseTabId(null)}>
+                        {/* 取消 = 这个页签留着；队列里后面的未保存文件照常问 */}
+                        <Button variant="secondary" disabled={closingSaving} onClick={() => setPendingClose((queue) => queue.slice(1))}>
                             {t('files.cancel', '取消')}
                         </Button>
                         <Button variant="primary" loading={closingSaving} onClick={() => { void handleSaveAndClose() }}>

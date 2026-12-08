@@ -31,6 +31,8 @@
  * 声明会构成自引用（--border: var(--border)）而整体失效。上游 foundation 公共子集
  * （--surface 系/字号/间距/时长/缓动）2026-10-15 起提升到 cssVars.ts :root 单源
  * （UIARC_ALIAS_VARS），此处只声明本组件专有的名字。
+ *  3. 长按呼出形态与说明行（对应 .tsx 本地修改 10）：压暗层 .backdrop、触屏行高（data-density）、
+ *     说明行 .caption。
  * 升级 add --overwrite 会冲掉本头与映射，需按 registry.json localMods 恢复。 */
 
 :where(.trigger, .menu) {
@@ -112,6 +114,18 @@
 .item[data-state="open"] .subChevron { color: var(--text-secondary); transform: translateX(2px); }
 /* 自定义项内容（加载占位 / 滚动哨兵 / 空态）：不是菜单项，因此不带指针态与菜单项内边距 */
 .custom { display: flex; align-items: center; }
+/* 说明行（本地修改 10）：对象名 / 文件路径一类的灰字，不是菜单项。横向内边距与 .item 同列；
+   限宽 + 单行截断——一条长路径不该把整块面板撑开（完整内容在 title） */
+.caption { display: block; min-width: 0; max-width: min(280px, 70vw); padding: 2px 11px 4px; overflow: hidden; color: var(--text-muted); font-size: var(--text-sm); white-space: nowrap; text-overflow: ellipsis; }
+/* 触屏长按呼出的面板：行高放宽到手指可点（44 = 触屏点击区下限）。只在长按形态下挂 data-density */
+.menu[data-density="touch"] .item { min-height: 44px; }
+/* 长按呼出的压暗层（本地修改 10）：盖住其余内容、压在面板之下；层号跟面板同一个来源，恒低一档。
+   锚点元素那块由组件写进 --anchor-hole（clip-path 路径，挖了一个圆角矩形的洞）——被长按的那一个
+   因此在暗层之上保持明亮。不给变量时不裁（整屏压暗）。
+   开合与 .menu 同一套做法：过渡画淡入淡出，离场靠一条空关键帧计时（Radix 等动画结束才卸载 portal） */
+.backdrop { position: fixed; inset: 0; z-index: calc(var(--mobi-z-overlay, 50) - 1); background: var(--mobi-mask-bg); clip-path: var(--anchor-hole, none); transition: opacity var(--duration-fast) var(--ease-standard); }
+@starting-style { .backdrop[data-state="open"] { opacity: 0; } }
+.backdrop[data-state="closed"] { opacity: 0; animation: menu-exit 130ms linear both; pointer-events: none; }
 .separator { height: 1px; margin: var(--space-1) calc(var(--space-1) * -1); background: var(--border-subtle); }
 .destructive { color: var(--danger); }
 .destructive .icon { color: var(--danger); }
@@ -120,4 +134,5 @@
 @media (prefers-reduced-motion: reduce) {
   .trigger, .chevron, .item, .highlight { transition: none; }
   .menu, .menu[data-state="closed"] { transform: none; transition: opacity var(--duration-instant) linear; }
+  .backdrop { transition: opacity var(--duration-instant) linear; }
 }

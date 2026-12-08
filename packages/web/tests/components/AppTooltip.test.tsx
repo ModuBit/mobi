@@ -118,6 +118,22 @@ describe('AppTooltip', () => {
         expect(clickSpy).not.toHaveBeenCalled()
     })
 
+    it('touchLongPress={false}：触屏长按不再归 tooltip（手势让给了别的交互，如页签菜单），悬停照常', () => {
+        render(
+            <AppTooltip title="hello" touchLongPress={false} mouseEnterDelay={0}>
+                <button>btn</button>
+            </AppTooltip>,
+        )
+        const btn = screen.getByRole('button')
+        fireEvent.pointerDown(btn, { pointerType: 'touch' })
+        act(() => vi.advanceTimersByTime(500))
+        expect(screen.queryByTestId('tip')).toBeNull()
+
+        hoverEnter(btn)
+        act(() => vi.runAllTimers())
+        expect(screen.getByTestId('tip')).toBeDefined()
+    })
+
     it('mouse hover 打开后点击 trigger 不关闭（桌面端点击不应关 hover tooltip）', () => {
         const clickSpy = vi.fn()
         render(

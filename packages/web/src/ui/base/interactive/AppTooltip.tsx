@@ -54,6 +54,11 @@ export interface AppTooltipProps {
     open?: boolean
     onOpenChange?: (open: boolean) => void
     /**
+     * 触屏长按是否仍归 tooltip（默认是）。同一手势被别的交互接管时关掉——先例：检查器页签长按呼出菜单。
+     * 只关长按这一路，悬停（鼠标 / 触屏笔）不受影响。
+     */
+    touchLongPress?: boolean
+    /**
      * 覆盖 wrapper 的布局样式（默认 display:contents 无盒）。
      * 「锚定整行/整块」场景必备：contents 无盒时定位锚走 Range 内容联合矩形——
      * 那是**文本几何**，不含盒内空白区，标题截断宽度不同的行会得到参差的锚
@@ -110,6 +115,7 @@ export function AppTooltip(props: AppTooltipProps) {
         open: controlledOpen,
         onOpenChange,
         shouldSkipTarget,
+        touchLongPress = true,
         wrapperStyle,
     } = props
 
@@ -203,7 +209,7 @@ export function AppTooltip(props: AppTooltipProps) {
 
     // touch → long-press（mouse/pen 走 hover，这里 return）
     const handlePointerDown = (e: PointerEvent) => {
-        if (isControlled || e.pointerType !== 'touch') return
+        if (isControlled || !touchLongPress || e.pointerType !== 'touch') return
         if (shouldSkipTarget?.(e.target)) return
         longPressedRef.current = false
         if (holdTimer.current) clearTimeout(holdTimer.current)

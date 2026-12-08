@@ -22,9 +22,10 @@
  */
 
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import { useState } from 'react'
+import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { DropdownMenu } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
+import { DropdownMenu, type DropdownMenuAnchor } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
 
 // jsdom 无 ResizeObserver（组件内 TriggerLabel 依赖）
 beforeAll(() => {
@@ -290,5 +291,178 @@ describe('面板的窄屏贴边与滚动留白', () => {
 
         // 归零时删变量而非写 0px：CSS 靠「未设 ⇒ translate:none」避免面板成为 fixed 后代的包含块
         expect(sub.style.getPropertyValue('--panel-shift-x')).toBe('')
+    })
+})
+
+/**
+ * 外部锚点：右键 / 长按 / 键盘呼出的菜单没有触发器，锚点由调用方给。
+ * - 不渲染触发器，开合完全受控；菜单的无障碍名称取 label（没有触发器可供 aria-labelledby）
+ * - 关闭后焦点回到锚点元素；外点关闭不抢焦点；锚点元素已不在页面里时交给 onElementGone
+ * - 长按形态（pressAndHold）：压暗层盖住其余内容、只给锚点元素留洞，行高放宽（data-density）
+ */
+describe('DropdownMenu 外部锚点（没有触发器的呼出形态）', () => {
+    const items = [{ label: '关闭当前' }, { label: '关闭其他' }]
+
+    // 本 describe 造的锚点元素：用完逐个摘掉（别按 body 的子节点一锅端——那会抢在 RTL 的 cleanup 前拆它的容器）
+    const anchors: HTMLElement[] = []
+
+    /** 页签式的锚点元素：可聚焦（tabIndex=-1）。矩形缺省桩成 (100,20) 起的 80×28——jsdom 不做布局，
+     *  零矩形会被组件的锚点死亡检测当成「已塌掉」而把菜单关掉 */
+    function makeAnchor(rect: { left: number; top: number; width: number; height: number } = { left: 100, top: 20, width: 80, height: 28 }) {
+        const anchor = document.createElement('div')
+        anchor.tabIndex = -1
+        document.body.append(anchor)
+        anchors.push(anchor)
+        const { left, top, width, height } = rect
+        anchor.getBoundingClientRect = () =>
+            ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+        return anchor
+    }
+
+    function Harness({ anchor, pressAndHold, label, onClosed }: {
+        anchor: DropdownMenuAnchor
+        pressAndHold?: boolean
+        label?: string
+        onClosed?: () => void
+    }) {
+        const [open, setOpen] = useState(true)
+        return (
+            <>
+                <button type="button" onClick={() => setOpen(false)}>收起</button>
+                <DropdownMenu
+                    anchor={anchor}
+                    label={label}
+                    onClosed={onClosed}
+                    items={items}
+                    align="start"
+                    open={open}
+                    onOpenChange={setOpen}
+                    pressAndHold={pressAndHold}
+                />
+            </>
+        )
+    }
+
+    afterEach(() => { anchors.splice(0).forEach((anchor) => anchor.remove()) })
+
+    it('不渲染触发器；菜单的无障碍名称取 label', () => {
+        render(<Harness anchor={{ element: makeAnchor() }} label="页签菜单" />)
+
+        const menu = screen.getByRole('menu', { name: '页签菜单' })
+        expect(menu).toHaveAttribute('aria-label', '页签菜单')
+        expect(menu).not.toHaveAttribute('aria-labelledby')
+        // 触发器的活交给一个隐形代理：不进无障碍树，所在那一层不吃指针事件（永远点不到）
+        expect(document.querySelectorAll('[aria-haspopup="menu"]')).toHaveLength(1)
+        const proxy = document.querySelector<HTMLElement>('[data-dropdown-anchor]')!
+        expect(proxy).toHaveAttribute('aria-hidden', 'true')
+        expect(proxy).toHaveAttribute('tabindex', '-1')
+        expect(proxy).toBeDisabled()
+        expect(proxy.parentElement).toHaveStyle({ position: 'fixed', 'pointer-events': 'none' })
+        expect(screen.getAllByRole('menuitem')).toHaveLength(2)
+    })
+
+    it('给 point 时代理落在落点上（1×1，底边压在落点）：菜单贴着它弹 = 贴着鼠标落点弹', async () => {
+        // 元素矩形与落点相去甚远：面板若仍贴元素，位移里不会出现落点坐标
+        const anchor = makeAnchor({ left: 40, top: 300, width: 80, height: 28 })
+        render(<Harness anchor={{ element: anchor, point: { x: 160, y: 48 } }} />)
+
+        // jsdom 不做布局：代理按自己的内联样式报矩形，再让 Radix 重算一次定位
+        const proxy = document.querySelector<HTMLElement>('[data-dropdown-anchor]')!
+        expect(proxy.style.left).toBe('160px')
+        expect(proxy.style.top).toBe('47px')
+        const left = 160, top = 47
+        proxy.getBoundingClientRect = () =>
+            ({ left, top, width: 1, height: 1, right: left + 1, bottom: top + 1, x: left, y: top, toJSON: () => ({}) }) as DOMRect
+        window.dispatchEvent(new Event('resize'))
+
+        // 位移里出现的是落点的 x（160），不是锚点元素的 x（40）。y 不断言：jsdom 没有真实的裁切边界，
+        // Radix 的上下翻转在这里不作数——落点的纵向位置留给真机走查
+        const wrapper = screen.getByRole('menu').parentElement as HTMLElement
+        await waitFor(() => expect(wrapper.style.transform).toContain('160px'))
+    })
+
+    it('不给 point 时代理铺满锚点元素：菜单贴着元素弹', () => {
+        const anchor = makeAnchor({ left: 40, top: 300, width: 80, height: 28 })
+        render(<Harness anchor={{ element: anchor }} />)
+
+        const proxy = document.querySelector<HTMLElement>('[data-dropdown-anchor]')!
+        expect(proxy.style).toMatchObject({ left: '40px', top: '300px', width: '80px', height: '28px' })
+    })
+
+    it('选了菜单项关闭后，焦点回到锚点元素', async () => {
+        const anchor = makeAnchor()
+        render(<Harness anchor={{ element: anchor }} />)
+
+        fireEvent.click(screen.getByText('关闭当前'))
+        await waitFor(() => expect(anchor).toHaveFocus())
+    })
+
+    it('点别处关闭时不抢焦点（焦点留在用户点到的地方）', async () => {
+        const anchor = makeAnchor()
+        render(
+            <>
+                <Harness anchor={{ element: anchor }} />
+                <button type="button">别处</button>
+            </>,
+        )
+
+        // Radix 的外点监听在面板挂载后的下一个宏任务才挂上，先让出这一拍
+        await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0) }))
+        fireEvent.pointerDown(screen.getByText('别处'), { button: 0 })
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+        expect(anchor).not.toHaveFocus()
+    })
+
+    it('锚点元素已不在页面里（如被菜单里的「关闭」关掉）：焦点交给 onElementGone 安置', async () => {
+        const onElementGone = vi.fn()
+        const anchor = makeAnchor()
+        render(<Harness anchor={{ element: anchor, onElementGone }} />)
+
+        anchor.remove()
+        fireEvent.click(screen.getByText('收起'))
+        await waitFor(() => expect(onElementGone).toHaveBeenCalledTimes(1))
+    })
+
+    it('面板关完（离场动画走完、已卸载）后通知 onClosed：调用方此刻卸载本组件才不会截断离场动画', async () => {
+        const onClosed = vi.fn()
+        render(<Harness anchor={{ element: makeAnchor() }} onClosed={onClosed} />)
+
+        expect(onClosed).not.toHaveBeenCalled()
+        fireEvent.click(screen.getByText('收起'))
+        await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1))
+    })
+
+    it('长按形态：压暗层按锚点的可见矩形留洞，面板行高放宽；收起后移除', () => {
+        const anchor = makeAnchor()
+        const { rerender } = render(<Harness key="hold" anchor={{ element: anchor }} pressAndHold />)
+
+        const menu = screen.getByRole('menu')
+        expect(menu).toHaveAttribute('data-density', 'touch')
+        const backdrop = document.querySelector<HTMLElement>('[data-dropdown-backdrop]')!
+        expect(backdrop).toBeInTheDocument()
+        // 整个视口挖掉锚点那块（圆角取不到时是直角）：洞的四个角 = 100,20 → 180,48
+        const clip = backdrop.style.getPropertyValue('--anchor-hole')
+        expect(clip).toContain(`M0 0H${window.innerWidth}V${window.innerHeight}H0Z`)
+        expect(clip).toContain('M100 20V48H180V20Z')
+
+        fireEvent.click(screen.getByText('收起'))
+        expect(document.querySelector('[data-dropdown-backdrop]')).toBeNull()
+
+        // 右键 / 键盘形态没有压暗层，行高也不放宽（换 key 重新挂载 = 重新打开一次）
+        rerender(<Harness key="pointer" anchor={{ element: anchor }} />)
+        expect(screen.getByRole('menu')).not.toHaveAttribute('data-density')
+        expect(document.querySelector('[data-dropdown-backdrop]')).toBeNull()
+    })
+
+    it('caption 项：说明行不是菜单项，不参与键盘漫游', () => {
+        render(
+            <DropdownMenu anchor={{ element: makeAnchor() }} open onOpenChange={() => {}} align="start"
+                items={[{ key: 'path', caption: 'packages/web/src/a.ts' }, { key: 'close', label: '关闭当前' }]} />,
+        )
+
+        const caption = screen.getByText('packages/web/src/a.ts')
+        expect(caption.closest('[role="menuitem"]')).toBeNull()
+        expect(caption).toHaveAttribute('title', 'packages/web/src/a.ts')
+        expect(screen.getAllByRole('menuitem')).toHaveLength(1)
     })
 })

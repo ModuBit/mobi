@@ -44,9 +44,14 @@
 // 塌掉（设置接管隐藏侧栏、hover-only 容器收起、路由切换卸装父容器），rect 归零到视口
 // 原点，仍在退场的菜单会被甩到左上角闪一帧——组件侧已兜底（本地修改 9：锚点死亡检测），
 // 消费方无需再保证触发器常驻布局。
+//  10. 外部锚点（anchor）——右键 / 长按 / 键盘呼出的菜单没有可点的触发器：调用方给锚点（元素 + 可选
+//      的鼠标落点），本组件挂一个隐形的「代理触发器」当定位参照（详见 AnchorProxy 注释）；关闭后焦点回
+//      锚点元素。长按形态（pressAndHold）另出一个压暗层 portal，只给锚点元素留洞、面板行高放宽
+//      （data-density="touch"）。同批新增 caption 说明行（非菜单项）。
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, cloneElement, isValidElement } from "react";
+import { Fragment, forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState, cloneElement, isValidElement } from "react";
+import { createPortal } from "react-dom";
 import type { CSSProperties, FocusEvent, ReactNode, ReactElement, Ref, RefCallback } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -62,6 +67,11 @@ export interface DropdownItem {
    * 加载占位 / 滚动哨兵 / 空态这类东西塞这里，别塞 label——它们不是可选项。
    */
   content?: ReactNode;
+  /**
+   * 说明行（本地修改 10）：对象名、文件路径一类的灰色小字。不是菜单项、不参与键盘漫游；
+   * 单行截断（完整内容落在 title）。与 content 二选一。
+   */
+  caption?: string;
   /** 非空即渲染为二级子菜单（桌面 hover 展开、触屏与键盘 click 展开，关闭即卸载） */
   children?: DropdownItem[];
   /** React key；列表会增删（如分页追加）时必须给，否则用索引 */
@@ -84,7 +94,29 @@ export interface DropdownItem {
 
 /** label 与 trigger 二选一：给 trigger 时用它作触发器，否则渲染上游的「icon + label + chevron」按钮 */
 type DropdownMenuTriggerProps = { label: string; trigger?: ReactNode } | { label?: string; trigger: ReactNode };
-export type DropdownMenuProps = DropdownMenuTriggerProps & {
+/**
+ * 没有触发器时的锚点（本地修改 10）：右键菜单 / 长按菜单 / 键盘呼出这类「先有落点、后有菜单」的形态。
+ */
+export interface DropdownMenuAnchor {
+  /** 锚定的元素：菜单贴着它弹出，关闭后焦点回到它 */
+  element: HTMLElement;
+  /** 改贴这个视口坐标（鼠标右键的落点）：给出时菜单贴坐标弹，不再贴元素 */
+  point?: { x: number; y: number };
+  /** 关菜单时锚点元素已不在页面里（如菜单里的「关闭」把它关掉了）：焦点改由调用方安置 */
+  onElementGone?: () => void;
+}
+/**
+ * 锚点形态：开合必须受控（没有触发器可点）；`label` 此时是菜单的无障碍名称。
+ * `anchor` 在一次打开期间须保持同一引用（组件按它的变化认「又开了一次」，重新量锚点）。
+ */
+type DropdownMenuAnchorProps = {
+  anchor: DropdownMenuAnchor;
+  label?: string;
+  trigger?: undefined;
+  /** 面板关完（离场动画走完、已从页面卸载）后的通知：锚点形态下调用方靠它收摊——此刻卸载本组件才不会截断离场动画 */
+  onClosed?: () => void;
+};
+export type DropdownMenuProps = (DropdownMenuTriggerProps | DropdownMenuAnchorProps) & {
   items: DropdownItem[];
   icon?: ReactNode;
   /** 弹层相对触发器的方位（用 Radix 词汇而非 antd 的 placement，消费方自行换算） */
@@ -97,7 +129,133 @@ export type DropdownMenuProps = DropdownMenuTriggerProps & {
    */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * 触屏长按呼出的呈现：压暗其余内容、只留锚点元素明亮，行高放宽到手指可点。
+   * 只在锚点形态下有意义；右键 / 键盘呼出不传。
+   */
+  pressAndHold?: boolean;
 };
+
+/** 视口坐标下的一个矩形 */
+interface Rect { left: number; top: number; width: number; height: number }
+
+function rectOf(element: HTMLElement): Rect {
+  const { left, top, width, height } = element.getBoundingClientRect();
+  return { left, top, width, height };
+}
+
+/**
+ * 锚点形态的隐形代理触发器（本地修改 10）。Radix 的定位、翻转、贴边校正全绑在触发器上，而右键 /
+ * 长按 / 键盘呼出的菜单没有可点的触发器——于是在 body 下挂一层铺满视口、不吃指针事件的宿主，里面放
+ * 一个透明的小方块充当触发器：菜单贴着它弹，就是贴着落点 / 锚点弹，Radix 那套定位原样可用。
+ * 宿主挂 body 而不就地渲染：fixed 定位的基准是视口，落进带 transform 的祖先里就不是了。
+ * 代理永远不该被点到、也不进无障碍树（aria-hidden）；键盘与焦点去向由 DropdownMenu 自己接管。
+ */
+const AnchorProxy = forwardRef<HTMLButtonElement, { style: CSSProperties }>(function AnchorProxy({ style }, ref) {
+  if (typeof document === "undefined") return null;
+  return createPortal(
+    <div style={{ position: "fixed", inset: 0, pointerEvents: "none" }}>
+      <DropdownPrimitive.Trigger asChild>
+        {/* 一枚真按钮，只是不可见、点不到、禁用且不进 Tab 序：禁用后连程序聚焦也落不上去，
+            焦点去向因此完全由 DropdownMenu 的 onCloseAutoFocus 说了算 */}
+        <button ref={ref} type="button" disabled tabIndex={-1} aria-hidden="true" data-dropdown-anchor="" style={{ opacity: 0, ...style }} />
+      </DropdownPrimitive.Trigger>
+    </div>,
+    document.body,
+  );
+});
+
+/**
+ * 一级面板专属、子菜单没有的入参：外部锚点形态的命名与焦点去向
+ * （Radix 给 Content 的 aria-labelledby 指向触发器 id——没有触发器时得撤掉，改用 aria-label）。
+ */
+interface RootMenuProps {
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  onCloseAutoFocus?: (event: Event) => void;
+  onInteractOutside?: () => void;
+}
+
+/** 锚点元素在压暗层上留下的洞：它当前看得见的那一块（视口坐标） */
+interface AnchorHole { x: number; y: number; width: number; height: number; radius: number }
+
+/** 该轴上 overflow 是否会裁掉越界的内容（visible 之外都会；jsdom 对未设的属性返回空串） */
+function clips(overflow: string): boolean {
+  return overflow !== "" && overflow !== "visible";
+}
+
+/**
+ * 元素当前看得见的那块矩形：自身矩形逐层扣掉会裁切的祖先（滚动容器）的盒，再收进视口。
+ * 页签条是横向滚动容器，被滚出去半截的页签只剩半截在屏上——压暗层的洞只能开在看得见的那部分上。
+ * 完全看不见时返回 null（不开洞）。
+ */
+function visibleRect(element: HTMLElement): AnchorHole | null {
+  const own = element.getBoundingClientRect();
+  const hole: AnchorHole = {
+    x: Math.max(0, own.left),
+    y: Math.max(0, own.top),
+    width: Math.min(own.right, window.innerWidth) - Math.max(0, own.left),
+    height: Math.min(own.bottom, window.innerHeight) - Math.max(0, own.top),
+    radius: parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0,
+  };
+  for (let node = element.parentElement; node && node !== document.body; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const box = node.getBoundingClientRect();
+    // clientLeft/Top 是边框宽：滚动容器裁的是 padding 盒，不是 border 盒
+    if (clips(style.overflowX)) {
+      const left = Math.max(hole.x, box.left + node.clientLeft);
+      const right = Math.min(hole.x + hole.width, box.left + node.clientLeft + node.clientWidth);
+      hole.x = left;
+      hole.width = right - left;
+    }
+    if (clips(style.overflowY)) {
+      const top = Math.max(hole.y, box.top + node.clientTop);
+      const bottom = Math.min(hole.y + hole.height, box.top + node.clientTop + node.clientHeight);
+      hole.y = top;
+      hole.height = bottom - top;
+    }
+  }
+  return hole.width > 0 && hole.height > 0 ? hole : null;
+}
+
+/**
+ * 压暗层的裁切路径：整个视口（顺时针）加上锚点那块圆角矩形（逆时针）——
+ * nonzero 填充规则下走向相反的内圈就是一个洞。
+ */
+function backdropClipPath(hole: AnchorHole | null): string {
+  const viewport = `M0 0H${window.innerWidth}V${window.innerHeight}H0Z`;
+  if (!hole) return `path('${viewport}')`;
+  const radius = Math.max(0, Math.min(hole.radius, hole.width / 2, hole.height / 2));
+  const { x, y, width, height } = hole;
+  const right = x + width;
+  const bottom = y + height;
+  const cut = radius === 0
+    ? `M${x} ${y}V${bottom}H${right}V${y}Z`
+    : `M${x} ${y + radius}V${bottom - radius}A${radius} ${radius} 0 0 0 ${x + radius} ${bottom}`
+      + `H${right - radius}A${radius} ${radius} 0 0 0 ${right} ${bottom - radius}`
+      + `V${y + radius}A${radius} ${radius} 0 0 0 ${right - radius} ${y}`
+      + `H${x + radius}A${radius} ${radius} 0 0 0 ${x} ${y + radius}Z`;
+  return `path('${viewport} ${cut}')`;
+}
+
+/**
+ * 长按呼出时压暗层上的洞：开菜单时量一次，窗口尺寸变化时重量。
+ * 菜单开着时触屏点不到下层、本应用页面自身不滚动，所以不必盯滚动事件。
+ */
+function useAnchorHole(anchor: DropdownMenuAnchor | undefined): AnchorHole | null {
+  const [hole, setHole] = useState<AnchorHole | null>(null);
+  useLayoutEffect(() => {
+    if (!anchor) {
+      setHole(null);
+      return;
+    }
+    const measure = () => setHole(visibleRect(anchor.element));
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [anchor]);
+  return hole;
+}
 
 type Highlight = { top: number; height: number; danger: boolean; glide: boolean };
 
@@ -213,7 +371,7 @@ function usePanelEdgeShift(panel: HTMLDivElement | null): void {
  * 就把整棵 portal 卸掉，`.menu[data-state="closed"]` 的退出动画永远跑不起来
  * （上游把 Content 内联在 Portal 里所以没这层；React 19 起函数组件的 ref 走 props）。
  */
-function MenuLevel({ variant, items, side, align, sideOffset, alignOffset, anchorDead, ref }: { variant: "root" | "sub"; items: DropdownItem[]; side?: MenuSide; align?: MenuAlign; sideOffset: number; alignOffset?: number; anchorDead?: boolean; ref?: RefCallback<HTMLDivElement> }) {
+function MenuLevel({ variant, items, side, align, sideOffset, alignOffset, anchorDead, density, rootProps, ref }: { variant: "root" | "sub"; items: DropdownItem[]; side?: MenuSide; align?: MenuAlign; sideOffset: number; alignOffset?: number; anchorDead?: boolean; /** 触屏长按呼出：行高放宽（CSS 按 data-density 分档） */ density?: "touch"; /** 仅一级面板：外部锚点形态的命名与焦点去向 */ rootProps?: RootMenuProps; ref?: RefCallback<HTMLDivElement> }) {
   const reduced = useReducedMotion();
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const pointer = useRef(false);
@@ -257,6 +415,10 @@ function MenuLevel({ variant, items, side, align, sideOffset, alignOffset, ancho
     if (item.content !== undefined) {
       return <Fragment key={item.key ?? index}>{separator}<div className={styles.custom} style={style}>{item.content}</div></Fragment>;
     }
+    // 说明行：同样不是菜单项，只是有固定观感（灰字、单行截断、完整内容在 title）
+    if (item.caption !== undefined) {
+      return <Fragment key={item.key ?? index}>{separator}<div className={styles.custom} style={style}><span className={styles.caption} title={item.caption}>{item.caption}</span></div></Fragment>;
+    }
     const inner = <>{item.icon && <span className={styles.icon} aria-hidden="true">{item.icon}</span>}{item.label}</>;
     if (item.children?.length) {
       return <Fragment key={item.key ?? index}>{separator}<DropdownPrimitive.Sub>
@@ -284,10 +446,19 @@ function MenuLevel({ variant, items, side, align, sideOffset, alignOffset, ancho
   if (variant === "sub") {
     return <DropdownPrimitive.SubContent ref={setPanel} className={styles.subMenu} data-dropdown-panel sideOffset={sideOffset} alignOffset={alignOffset} collisionPadding={EDGE_PADDING} loop onFocus={onPanelFocus} onPointerMoveCapture={() => { pointer.current = true; }} onKeyDownCapture={() => { pointer.current = false; }} onClick={event => event.stopPropagation()}>{body}</DropdownPrimitive.SubContent>;
   }
-  return <DropdownPrimitive.Content ref={setPanel} className={styles.menu} data-dropdown-panel data-anchor-dead={anchorDead ? "" : undefined} side={side} align={align} sideOffset={sideOffset} alignOffset={alignOffset} collisionPadding={EDGE_PADDING} loop onFocus={onPanelFocus} onPointerMoveCapture={() => { pointer.current = true; }} onKeyDownCapture={() => { pointer.current = false; }} onClick={event => event.stopPropagation()}>{body}</DropdownPrimitive.Content>;
+  return <DropdownPrimitive.Content ref={setPanel} className={styles.menu} data-dropdown-panel data-anchor-dead={anchorDead ? "" : undefined} data-density={density} side={side} align={align} sideOffset={sideOffset} alignOffset={alignOffset} collisionPadding={EDGE_PADDING} loop onFocus={onPanelFocus} onPointerMoveCapture={() => { pointer.current = true; }} onKeyDownCapture={() => { pointer.current = false; }} onClick={event => event.stopPropagation()} {...rootProps}>{body}</DropdownPrimitive.Content>;
 }
 
-export function DropdownMenu({ label, trigger, items, icon, side = "bottom", align = "end", open, onOpenChange }: DropdownMenuProps) {
+export function DropdownMenu(props: DropdownMenuProps) {
+  // props 是「触发器形态 | 锚点形态」的联合，两侧各有些字段对方没有：按名取，别在参数位解构
+  const { items, icon, open, onOpenChange } = props;
+  const trigger = props.trigger;
+  const label = props.label;
+  const anchor = "anchor" in props ? props.anchor : undefined;
+  const onClosed = "onClosed" in props ? props.onClosed : undefined;
+  const side = props.side ?? "bottom";
+  const align = props.align ?? "end";
+  const pressAndHold = props.pressAndHold ?? false;
   const isControlled = open !== undefined;
   const [internalOpen, setInternalOpen] = useState(false);
   const isOpen = isControlled ? open : internalOpen;
@@ -301,8 +472,10 @@ export function DropdownMenu({ label, trigger, items, icon, side = "bottom", ali
   // 与锚点塌掉落在同一提交里——先断观察器就没人看到那一帧了。常驻观察 + 由 rect 自愈归位。
   const triggerNodeRef = useRef<HTMLElement | null>(null);
   const [anchorDead, setAnchorDead] = useState(false);
+  // 锚点形态没有触发器节点：改盯调用方给的锚点元素（换了锚点就重新观察；触发器形态下恒为 null，仍只看挂载那一次）
+  const anchorDeadTarget = anchor?.element ?? null;
   useLayoutEffect(() => {
-    const node = triggerNodeRef.current;
+    const node = anchorDeadTarget ?? triggerNodeRef.current;
     if (!node) return;
     const check = (entry?: ResizeObserverEntry) => {
       const box = entry?.contentRect ?? node.getBoundingClientRect();
@@ -312,7 +485,7 @@ export function DropdownMenu({ label, trigger, items, icon, side = "bottom", ali
     const observer = new ResizeObserver((entries) => check(entries[0]));
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [anchorDeadTarget]);
   useEffect(() => {
     if (anchorDead) {
       if (!isControlled) setInternalOpen(false);
@@ -338,12 +511,60 @@ export function DropdownMenu({ label, trigger, items, icon, side = "bottom", ali
     onOpenChange?.(next);
   }, [isControlled, onOpenChange]);
 
+  // 本地修改 10——代理触发器的矩形（视口坐标）：贴落点时直接由落点算出；贴元素时是锚点元素的边框盒。
+  // 元素会随布局动，开菜单时量一次，窗口尺寸与锚点自身尺寸变化时重量；关着的时候留着上一次的值——
+  // 离场动画期间参照物不能消失，否则面板会被甩回视口原点（见文件头「锚点死亡」那条）
+  const [elementBox, setElementBox] = useState<Rect | null>(null);
+  useLayoutEffect(() => {
+    if (!anchor || anchor.point) return;
+    const element = anchor.element;
+    const measure = () => setElementBox(rectOf(element));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, [anchor]);
+  const proxyStyle: CSSProperties = anchor?.point
+    ? { position: "absolute", left: anchor.point.x, top: anchor.point.y - 1, width: 1, height: 1 }
+    : { position: "absolute", ...(elementBox ?? { left: 0, top: 0, width: 1, height: 1 }) };
+
+  // 锚点形态：Radix 关菜单时的缺省去向是触发器，这里没有——改聚焦锚点元素。
+  // 外点 / 焦点移出导致的关闭不抢焦点（与触发器形态一致：焦点留在用户点到的地方）
+  const interactedOutside = useRef(false);
+  useEffect(() => { if (isOpen) interactedOutside.current = false; }, [isOpen]);
+  const rootProps: RootMenuProps | undefined = anchor ? {
+    // Radix 给 Content 的 aria-labelledby 指向触发器 id：没有触发器时撤掉，免得是个悬空引用
+    "aria-labelledby": undefined,
+    ...(label !== undefined ? { "aria-label": label } : {}),
+    onCloseAutoFocus(event: Event) {
+      event.preventDefault();
+      if (interactedOutside.current) return;
+      if (anchor.element.isConnected) anchor.element.focus();
+      else anchor.onElementGone?.();
+      onClosed?.();
+    },
+    onInteractOutside() { interactedOutside.current = true; },
+  } : undefined;
+  // 长按形态的压暗层：盖住其余内容，锚点元素那块留洞（洞跟着锚点走，见 useAnchorHole）
+  const hole = useAnchorHole(pressAndHold && isOpen && anchor ? anchor : undefined);
+
   return <DropdownPrimitive.Root modal={false} open={isOpen} onOpenChange={handleOpenChange}>
     {/* mobi 本地修改 1：trigger 插槽走 asChild（不挂上游 .trigger 样式——外部触发器自带外观）；未给时保留上游触发器 */}
-    {trigger !== undefined
-      ? <DropdownPrimitive.Trigger asChild>{triggerWithRef}</DropdownPrimitive.Trigger>
-      : <DropdownPrimitive.Trigger className={styles.trigger} type="button">{icon && <span className={styles.triggerIcon} aria-hidden="true">{icon}</span>}<TriggerLabel text={label ?? ""}/><ChevronDown className={styles.chevron} size={15} strokeWidth={1.8} aria-hidden="true"/></DropdownPrimitive.Trigger>}
-    <DropdownPrimitive.Portal><MenuLevel variant="root" items={items} side={side} align={align} sideOffset={6} anchorDead={anchorDead} /></DropdownPrimitive.Portal>
+    {anchor === undefined
+      ? (trigger !== undefined
+        ? <DropdownPrimitive.Trigger asChild>{triggerWithRef}</DropdownPrimitive.Trigger>
+        : <DropdownPrimitive.Trigger className={styles.trigger} type="button">{icon && <span className={styles.triggerIcon} aria-hidden="true">{icon}</span>}<TriggerLabel text={label ?? ""}/><ChevronDown className={styles.chevron} size={15} strokeWidth={1.8} aria-hidden="true"/></DropdownPrimitive.Trigger>)
+      // 锚点形态：没有可点的触发器，定位参照是一个隐形的代理（见 AnchorProxy）
+      : <AnchorProxy style={proxyStyle} ref={setTriggerRef} />}
+    {/* 本地修改 10：长按形态的压暗层走自己的 portal——Radix 的 Portal 只接一个子元素（卸载时机靠
+        子元素身上的动画判定），塞进面板那个 portal 里会让面板的离场动画失效。开合样式同 .menu，靠 data-state */}
+    {pressAndHold && (
+      <DropdownPrimitive.Portal>
+        <div data-dropdown-backdrop="" data-state={isOpen ? "open" : "closed"} className={styles.backdrop} style={{ "--anchor-hole": backdropClipPath(hole) } as CSSProperties} />
+      </DropdownPrimitive.Portal>
+    )}
+    <DropdownPrimitive.Portal><MenuLevel variant="root" items={items} side={side} align={align} sideOffset={6} anchorDead={anchorDead} density={pressAndHold ? "touch" : undefined} rootProps={rootProps} /></DropdownPrimitive.Portal>
   </DropdownPrimitive.Root>;
 }
 

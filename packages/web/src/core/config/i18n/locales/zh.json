@@ -158,6 +158,10 @@
       "addTab": "新建",
       "terminalLimitReached": "已达上限（{{max}}）",
       "terminalName": "终端 {{n}}",
+      "closeCurrentTab": "关闭当前",
+      "closeOtherTabs": "关闭其他",
+      "closeAllTabs": "关闭所有",
+      "tabMenu": "{{name}} 的页签菜单",
       "terminalRenamePlaceholder": "终端名称"
     },
     "split": {

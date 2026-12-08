@@ -20,13 +20,18 @@
  * - 关闭语义：关闭非活动 tab 不改选中；关闭活动 tab 焦点落到顶上的那一项
  * - 面板挂载：默认切走即卸载；keepMounted 首次激活后常驻且非活动 display:none
  * - extra 槽在 tablist 外侧（不在任何 role="tab" 内）——dropdown 触发器落 tab 内会当场关菜单
+ * - 页签菜单（menu）：PC 右键贴鼠标落点、触屏长按贴页签并压暗其余内容、键盘 ContextMenu 键贴页签；
+ *   都不改选中，菜单不在 role=tab 内，长按后松手那一下 click 不切页签
  */
 
-import { describe, it, expect, vi, afterEach } from 'vitest'
+import { describe, it, expect, vi, afterEach, beforeAll, afterAll } from 'vitest'
 import { useState } from 'react'
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react'
+import { render, screen, fireEvent, cleanup, act, within, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { TabStrip, TabStripList, TabStripTab, TabStripPanel } from '@/ui/base/interactive/tabStrip'
+
+// 震动是浏览器能力（长按生效时叫一次），jsdom 没有
+vi.mock('@/core/notifications/haptics', () => ({ hapticGesture: vi.fn() }))
 
 // vitest 未开 globals：渲染型测试必须显式 cleanup，否则 DOM 累积致 getBy* 多元素报错
 afterEach(cleanup)
@@ -619,6 +624,163 @@ describe('TabStrip 结构契约', () => {
             expect(screen.getByRole('tabpanel')).toBeInTheDocument()
         } finally {
             window.matchMedia = original
+        }
+    })
+})
+
+describe('TabStrip 页签菜单（右键 / 长按 / 键盘呼出）', () => {
+    // 菜单走 dropdown-menu：jsdom 没有 ResizeObserver
+    beforeAll(() => {
+        vi.stubGlobal('ResizeObserver', class {
+            observe() {}
+            unobserve() {}
+            disconnect() {}
+        })
+    })
+    afterAll(() => { vi.unstubAllGlobals() })
+
+    // jsdom 没有 TouchEvent：造个普通 Event 把 touches 挂上去——React 按属性名从原生事件上取值
+    const touch = (type: string, el: HTMLElement, x: number) => {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        Object.assign(event, { touches: type === 'touchend' || type === 'touchcancel' ? [] : [{ clientX: x, clientY: 100 }] })
+        act(() => { el.dispatchEvent(event) })
+    }
+    /** jsdom 不做布局：页签矩形给个真值，否则菜单的锚点死亡检测会把它当成「已塌掉」而立刻收起 */
+    const giveRect = (el: HTMLElement) => {
+        el.getBoundingClientRect = () =>
+            ({ left: 100, top: 20, width: 80, height: 28, right: 180, bottom: 48, x: 100, y: 20, toJSON: () => ({}) }) as DOMRect
+    }
+
+    /** 两个页签，各带一份菜单；「关闭当前」真的把页签删掉 */
+    function Harness() {
+        const [value, setValue] = useState('a')
+        const [values, setValues] = useState(['a', 'b'])
+        return (
+            <TabStrip value={values.includes(value) ? value : values[0]} onValueChange={setValue}>
+                <TabStripList ariaLabel="面板页签">
+                    {values.map((v) => (
+                        <TabStripTab
+                            key={v}
+                            value={v}
+                            menuLabel={`${v.toUpperCase()} 的菜单`}
+                            menu={[
+                                { key: 'close', label: '关闭当前', onSelect: () => setValues((prev) => prev.filter((x) => x !== v)) },
+                                { key: 'others', label: '关闭其他' },
+                            ]}
+                        >
+                            {v.toUpperCase()}
+                        </TabStripTab>
+                    ))}
+                </TabStripList>
+            </TabStrip>
+        )
+    }
+
+    it('右键页签：呼出它的菜单，不改选中；浏览器自带的右键菜单不弹；菜单不在 role=tab 里', () => {
+        render(<Harness />)
+        giveRect(tab('B'))
+
+        // 返回 false = defaultPrevented
+        expect(fireEvent.contextMenu(tab('B'), { clientX: 120, clientY: 30 })).toBe(false)
+
+        const menu = screen.getByRole('menu', { name: 'B 的菜单' })
+        expect(within(menu).getByText('关闭当前')).toBeInTheDocument()
+        expect(tab('A')).toHaveAttribute('aria-selected', 'true')
+        expect(tab('B')).toHaveAttribute('aria-haspopup', 'menu')
+        expect(tab('B').contains(menu)).toBe(false)
+        expect(screen.getByRole('tablist').contains(menu)).toBe(false)
+    })
+
+    it('触屏长按：呼出长按形态（本页签保持明亮、其余压暗、行高放宽）；松手那一下 click 不切页签', () => {
+        vi.useFakeTimers()
+        try {
+            render(<Harness />)
+            giveRect(tab('B'))
+
+            touch('touchstart', tab('B'), 120)
+            act(() => { vi.advanceTimersByTime(499) })
+            expect(screen.queryByRole('menu')).toBeNull()
+            act(() => { vi.advanceTimersByTime(1) })
+
+            expect(screen.getByRole('menu', { name: 'B 的菜单' })).toHaveAttribute('data-density', 'touch')
+            expect(document.querySelector('[data-dropdown-backdrop]')).toBeInTheDocument()
+            expect(tab('B')).toHaveAttribute('data-menu-open')
+            expect(tab('A')).not.toHaveAttribute('data-menu-open')
+
+            touch('touchend', tab('B'), 120)
+            fireEvent.click(tab('B'))
+            expect(tab('A')).toHaveAttribute('aria-selected', 'true')
+            // 之后的点击照常切页签（只吞长按后紧跟的那一下）
+            fireEvent.click(tab('B'))
+            expect(tab('B')).toHaveAttribute('aria-selected', 'true')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('手指滑走不算长按（那是在横向滚动页签条）', () => {
+        vi.useFakeTimers()
+        try {
+            render(<Harness />)
+            touch('touchstart', tab('B'), 120)
+            touch('touchmove', tab('B'), 150)
+            act(() => { vi.advanceTimersByTime(2000) })
+            expect(screen.queryByRole('menu')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('键盘：聚焦页签按 ContextMenu 键呼出；Esc 收起后焦点回到页签', async () => {
+        render(<Harness />)
+        giveRect(tab('A'))
+
+        tab('A').focus()
+        fireEvent.keyDown(tab('A'), { key: 'ContextMenu' })
+        expect(screen.getByRole('menu', { name: 'A 的菜单' })).toBeInTheDocument()
+        expect(tab('A')).toHaveAttribute('aria-haspopup', 'menu')
+        // 键盘呼出不是长按形态：不压暗
+        expect(document.querySelector('[data-dropdown-backdrop]')).toBeNull()
+
+        fireEvent.keyDown(screen.getByText('关闭其他'), { key: 'Escape' })
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+        await waitFor(() => expect(tab('A')).toHaveFocus())
+    })
+
+    it('菜单里的「关闭」把本页签自己关掉后：焦点落到当前选中的页签', async () => {
+        render(<Harness />)
+        giveRect(tab('A'))
+
+        tab('A').focus()
+        fireEvent.keyDown(tab('A'), { key: 'ContextMenu' })
+        fireEvent.click(screen.getByText('关闭当前'))
+
+        expect(screen.queryByRole('tab', { name: 'A' })).toBeNull()
+        expect(tab('B')).toHaveAttribute('aria-selected', 'true')
+        await waitFor(() => expect(tab('B')).toHaveFocus())
+    })
+
+    it('没给 menu 的页签不受影响：不宣告 aria-haspopup，长按后点击照常切页签', () => {
+        vi.useFakeTimers()
+        try {
+            const onChange = vi.fn()
+            render(
+                <TabStrip value="a" onValueChange={onChange}>
+                    <TabStripList ariaLabel="面板页签">
+                        <TabStripTab value="a">A</TabStripTab>
+                        <TabStripTab value="b">B</TabStripTab>
+                    </TabStripList>
+                </TabStrip>,
+            )
+            expect(tab('B')).not.toHaveAttribute('aria-haspopup')
+
+            touch('touchstart', tab('B'), 120)
+            act(() => { vi.advanceTimersByTime(2000) })
+            touch('touchend', tab('B'), 120)
+            fireEvent.click(tab('B'))
+            expect(onChange).toHaveBeenCalledWith('b')
+        } finally {
+            vi.useRealTimers()
         }
     })
 })

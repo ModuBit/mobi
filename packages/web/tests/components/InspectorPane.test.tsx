@@ -16,7 +16,7 @@
 
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App as AntdApp } from 'antd'
 import { InspectorPane } from '@/pages/session/InspectorPane'
@@ -323,5 +323,96 @@ describe('InspectorPane', () => {
         await fireEvent.click(saveBtn)
         // 成功 → tab 关闭
         await waitFor(() => expect(useWorkspaceStore.getState().getSession('s1').tabs).toHaveLength(0))
+    })
+
+    /** 页签菜单（右键 / 长按呼出）的用例共用：jsdom 不做布局，页签得有个矩形（否则菜单的锚点死亡检测会立刻收起） */
+    const giveRect = (el: HTMLElement) => {
+        el.getBoundingClientRect = () =>
+            ({ left: 100, top: 20, width: 80, height: 28, right: 180, bottom: 48, x: 100, y: 20, toJSON: () => ({}) }) as DOMRect
+    }
+    /** 右键某个页签，打开它的菜单 */
+    const openTabMenu = (name: RegExp | string) => {
+        const el = screen.getByRole('tab', { name })
+        giveRect(el)
+        fireEvent.contextMenu(el, { clientX: 120, clientY: 30 })
+        return screen.getByRole('menu')
+    }
+
+    it('页签菜单：关闭当前 / 关闭其他 / 关闭所有；文件页签顶上一行是完整路径', () => {
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTab('s1', 'docs/a.md', 'a.md')
+        renderWithClient(<InspectorPane sessionId="s1" />)
+
+        const menu = openTabMenu(/a\.md/)
+        expect(within(menu).getByText('session.inspector.closeCurrentTab')).toBeInTheDocument()
+        expect(within(menu).getByText('session.inspector.closeAllTabs')).toBeInTheDocument()
+        // 只剩一个页签：没有「其他」
+        expect(within(menu).getByText('session.inspector.closeOtherTabs').closest('[role="menuitem"]')).toHaveAttribute('aria-disabled', 'true')
+        // 触屏长按原本用来弹路径提示，如今长按归菜单：路径改在菜单顶上一行给
+        expect(menu.querySelector('[title="docs/a.md"]')).not.toBeNull()
+    })
+
+    it('页签菜单「关闭其他」：其余页签全关（终端照常清理实例），被操作的页签留下并成为当前页签', () => {
+        vi.mocked(clearCachedInstance).mockClear()
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTreeTab('s1')
+        useWorkspaceStore.getState().openTerminalTab('s1')
+        useWorkspaceStore.getState().openTerminalTab('s1')
+        renderWithClient(<InspectorPane sessionId="s1" />)
+
+        const terminals = useWorkspaceStore.getState().getSession('s1').tabs.filter((t) => t.mode === 'terminal')
+        // 操作的是文件树页签（非当前页签）
+        fireEvent.click(within(openTabMenu(/^session\.inspector\.openFile/)).getByText('session.inspector.closeOtherTabs'))
+
+        const s = useWorkspaceStore.getState().getSession('s1')
+        expect(s.tabs.map((t) => t.mode)).toEqual(['tree'])
+        expect(s.activeTabId).toBe(s.tabs[0].id)
+        expect(clearCachedInstance).toHaveBeenCalledTimes(2)
+        for (const terminal of terminals) {
+            expect(clearCachedInstance).toHaveBeenCalledWith(`terminal:s1:${terminal.terminalId}`)
+        }
+    })
+
+    it('页签菜单「关闭所有」→ 检查器收起', () => {
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTreeTab('s1')
+        useWorkspaceStore.getState().openTerminalTab('s1')
+        renderWithClient(<InspectorPane sessionId="s1" />)
+
+        fireEvent.click(within(openTabMenu(/^session\.inspector\.terminalName/)).getByText('session.inspector.closeAllTabs'))
+
+        const s = useWorkspaceStore.getState().getSession('s1')
+        expect(s.tabs).toHaveLength(0)
+        expect(s.expanded).toBe(false)
+    })
+
+    it('批量关闭遇到多个未保存文件：逐个确认（框里点名是哪个文件）；取消只留下那一个，后面的照常问', async () => {
+        // a、b、c 三个文件页签都有未保存编辑
+        vi.mocked(getEditorApi).mockImplementation((tabId: string) => ({ isDirty: () => true, saveNow: vi.fn() }))
+        useWorkspaceStore.getState().setExpanded('s1', true)
+        useWorkspaceStore.getState().openFileTab('s1', 'a.md', 'a.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'b.md', 'b.md')
+        useWorkspaceStore.getState().openFileTab('s1', 'c.md', 'c.md')
+        const ids = useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)
+        renderWithClient(<InspectorPane sessionId="s1" />)
+
+        fireEvent.click(within(openTabMenu(/^a\.md/)).getByText('session.inspector.closeAllTabs'))
+
+        // 第一个问 a
+        let dialog = await screen.findByRole('dialog')
+        expect(within(dialog).getByText('a.md')).toBeInTheDocument()
+        fireEvent.click(within(dialog).getByText('files.cancel'))
+
+        // 取消只留下 a，接着问 b
+        await waitFor(() => expect(within(screen.getByRole('dialog')).getByText('b.md')).toBeInTheDocument())
+        fireEvent.click(within(screen.getByRole('dialog')).getByText('files.discardClose'))
+
+        // 再问 c
+        await waitFor(() => expect(within(screen.getByRole('dialog')).getByText('c.md')).toBeInTheDocument())
+        fireEvent.click(within(screen.getByRole('dialog')).getByText('files.discardClose'))
+
+        await waitFor(() => expect(useWorkspaceStore.getState().getSession('s1').tabs.map((t) => t.id)).toEqual([ids[0]]))
+        // 队列问完，确认框收起（离场有动画，等它卸载）
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     })
 })
