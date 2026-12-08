@@ -3,7 +3,7 @@ name: inspector-tabstrip-verify
 description: 检查器页签条（TabStrip，uiarc 观感）验证 recipe——堆页签造溢出 / 量不收缩与滑动选中块 / 两端渐隐 / reveal 落点 / 关终端页签验 PTY 真被杀
 metadata:
   type: recipe
-  last_verified: 2026-10-17
+  last_verified: 2026-12-08
 ---
 
 # 检查器页签条（TabStrip）验证
@@ -65,10 +65,13 @@ const cands = [...node.querySelectorAll('*')].filter(e => e.textContent.trim() =
 ;(cands[cands.length - 1] ?? node).click()
 ```
 
+- **点文件那一下要受信点击**（2026-12-08）：合成 `leaf.click()` 试过一次只开出一个未选中的新页签、文件树页签还留着；
+  换受信点击（先 `elementFromPoint` 核对命中）稳定「就地转成 file tab 并选中」
 - **页签条空态时没有「+」**：空态走 `InspectorEmptyState` 的动作卡（按钮文字即 `审查` / `终端` / `打开文件`），
   直接按 `textContent.trim() === label` 找按钮点；有 tab 后「+」才出现在行右端
 - 菜单已开时别再对着 `+` 发 pointerdown（会 toggle 关掉），先判 `document.querySelectorAll('[role="menuitem"]').length`
-- 页签是**内存态**，整页 reload（换主题等）会清空，得重堆
+- ~~页签是内存态、整页 reload 会清空~~ **已变（2026-12-08 实测）**：页签（含选中、检查器展开态）存在服务端，跨整页 reload、
+  跨浏览器 profile 都保留。探针的起点要自己收干净——`tab-menu-verify` 的 `resetInspector`（右键第一个页签 →「关闭所有」→ 展开成空态）
 
 ## 2. 量溢出与不收缩
 

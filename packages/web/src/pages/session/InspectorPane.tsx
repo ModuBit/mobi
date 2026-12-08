@@ -392,7 +392,8 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
                         {pendingCloseName && (
                             <p style={{ margin: 0, fontWeight: 600, wordBreak: 'break-all' }}>{tabDisplayName(pendingCloseName)}</p>
                         )}
-                        <p style={{ margin: 0 }}>{t('files.unsavedBody', '关闭前是否保存？')}</p>
+                        {/* 点了名就在文件名下面留一道缝：两行贴着排会读成一句话 */}
+                        <p style={{ margin: pendingCloseName ? '6px 0 0' : 0 }}>{t('files.unsavedBody', '关闭前是否保存？')}</p>
                     </>
                 )}
                 footer={(

@@ -505,6 +505,10 @@ export function TabStripList({ ariaLabel, extra, fill = false, overflowLabels, w
     const [dragging, setDragging] = useState(false)
 
     const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+        // 只认落在视口里的按下。页签菜单的面板 portal 在 body 下，事件却沿 React 树冒泡回这里——
+        // 在菜单项上「按住拖动再松手」是选菜单项的手势，不是拖页签条：记下它会点亮拖动态、
+        // 把指针抓到视口上，松手那一下 click 就落不到菜单项了
+        if (!event.currentTarget.contains(event.target as Node)) return
         draggedRef.current = false
         if (event.pointerType === 'touch' || event.button !== 0) return
         dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startScrollLeft: event.currentTarget.scrollLeft }
@@ -578,7 +582,7 @@ export function TabStripList({ ariaLabel, extra, fill = false, overflowLabels, w
                         /* 焦点进入页签（键盘 Tab 或方向键落到某个页签）时同样把它带进视口 */
                         onFocusCapture={(event) => {
                             if (event.target instanceof HTMLElement && event.target.getAttribute('role') === 'tab') {
-                                revealTab(viewportRef.current, event.target, reduced)
+                                revealTab(viewportRef.current, listRef.current, event.target, reduced)
                             }
                         }}
                     >
@@ -691,6 +695,8 @@ export function TabStripTab({ value, children, disabled, onClose, closeLabel, pa
         onTouchEnd: longPress.onTouchEnd,
         onTouchMove: longPress.onTouchMove,
         onTouchCancel: longPress.onTouchCancel,
+        // 松手时浏览器补发的 mousedown 不改焦点：菜单开着时焦点正在菜单里，挪回页签它就关了
+        onMouseDown: longPress.onMouseDown,
         onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
             // 只认落在页签自身上的：菜单面板 portal 在 body 下，但事件沿 React 树冒泡到这里
             if (!event.currentTarget.contains(event.target as Node)) return
@@ -806,6 +812,11 @@ function TabContextMenu({ state, open, items, label, onClose, onClosed }: {
             onOpenChange={(next) => { if (!next) onClose() }}
             onClosed={onClosed}
             pressAndHold={state.pressAndHold}
+            // 菜单开着、焦点在菜单里时再按呼出键：菜单已经有了，不漏给浏览器——
+            // 漏出去会在它上面再盖一层浏览器自带的右键菜单（与页签自身的呼出键处理对称）
+            onPanelKeyDown={(event) => {
+                if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) event.preventDefault()
+            }}
         />
     )
 }
@@ -873,11 +884,24 @@ function collectTabs(container: HTMLElement | null): TabEntry[] {
  * 手算而不用 `scroll-padding-inline` + `scrollIntoView`：后者会把**祖先滚动容器**一并滚
  * （气泡里的页签条切页签会顺手把聊天滚一下），这里只需要动视口自己。
  */
-function revealTab(viewport: HTMLDivElement | null, tab: HTMLElement | undefined, reduced: boolean): boolean {
+
+/**
+ * 视口还能往右滚多少——按页签列表的**排版盒**算，不看 `scrollWidth`。
+ * 滚动溢出区会把后代身上的 transform 一并算进去，而选中块换位置时是带着位移在飞的（FLIP）：
+ * 关掉选中项左边的页签，它从老位置飞到新位置，那一瞬间 `scrollWidth` 被撑大一截。按撑大的值判
+ * 「右边还有内容」，右端渐隐会闪一下，带进视口的揭示还会把末尾页签往外滚一圈再被弹回
+ * （页签菜单关掉页签后焦点回到选中项，带进视口正好撞在这段飞行里）。页签条多宽只由页签的排版决定。
+ */
+function scrollRange(viewport: HTMLDivElement, list: HTMLElement | null): number {
+    if (!list) return 0
+    // offsetWidth / clientWidth 都是排版度量（取整、不带 transform）：弹层缩放入场期间祖先带着 scale，矩形会跟着缩
+    return Math.max(0, list.offsetWidth - viewport.clientWidth)
+}
+function revealTab(viewport: HTMLDivElement | null, list: HTMLElement | null, tab: HTMLElement | undefined, reduced: boolean): boolean {
     if (!viewport || !tab) return true
     const frame = viewport.getBoundingClientRect()
     const item = tab.getBoundingClientRect()
-    const max = Math.max(0, viewport.scrollWidth - viewport.clientWidth)
+    const max = scrollRange(viewport, list)
     const left = frame.left + (viewport.scrollLeft > 1 ? EDGE_FADE_WIDTH : 0)
     const right = frame.right - (viewport.scrollLeft < max - 1 ? EDGE_FADE_WIDTH : 0)
     const delta = item.left < left ? item.left - left : item.right > right ? item.right - right : 0
@@ -927,7 +951,7 @@ function useStripScroll(
         if (!scroll || !container) return
 
         const syncEdges = () => {
-            const max = Math.max(0, scroll.scrollWidth - scroll.clientWidth)
+            const max = scrollRange(scroll, container)
             const next: ScrollEdges = {
                 // 1px 容差吸收亚像素
                 left: scroll.scrollLeft > 1,
@@ -939,7 +963,7 @@ function useStripScroll(
             syncEdges()
             if (!revealPendingRef.current) return
             const selected = collectTabs(container).find((t) => t.value === selectedRef.current)
-            if (revealTab(scroll, selected?.el, reduced)) revealPendingRef.current = false
+            if (revealTab(scroll, container, selected?.el, reduced)) revealPendingRef.current = false
         }
         measureRef.current = measure
 

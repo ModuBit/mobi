@@ -397,7 +397,26 @@ describe('DropdownMenu 外部锚点（没有触发器的呼出形态）', () => 
         await waitFor(() => expect(anchor).toHaveFocus())
     })
 
-    it('点别处关闭时不抢焦点（焦点留在用户点到的地方）', async () => {
+    it('点别处关闭时不抢焦点（焦点留在用户点到的地方）；面板关完同样通知 onClosed', async () => {
+        const onClosed = vi.fn()
+        const anchor = makeAnchor()
+        render(
+            <>
+                <Harness anchor={{ element: anchor }} onClosed={onClosed} />
+                <button type="button">别处</button>
+            </>,
+        )
+
+        // Radix 的外点监听在面板挂载后的下一个宏任务才挂上，先让出这一拍
+        await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0) }))
+        fireEvent.pointerDown(screen.getByText('别处'), { button: 0 })
+        await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+        expect(anchor).not.toHaveFocus()
+        // 外点关闭是常态路径：不通知的话调用方（TabStripTab 的页签菜单）永远不卸载，隐形代理留在页面里
+        await waitFor(() => expect(onClosed).toHaveBeenCalledTimes(1))
+    })
+
+    it('焦点移出菜单 → 关闭（与其它下拉一致）；关闭时不把焦点拽回来', async () => {
         const anchor = makeAnchor()
         render(
             <>
@@ -408,9 +427,10 @@ describe('DropdownMenu 外部锚点（没有触发器的呼出形态）', () => 
 
         // Radix 的外点监听在面板挂载后的下一个宏任务才挂上，先让出这一拍
         await act(() => new Promise<void>((resolve) => { setTimeout(resolve, 0) }))
-        fireEvent.pointerDown(screen.getByText('别处'), { button: 0 })
+        // 真 focus：Radix 靠配对的 focusout / focusin（带 relatedTarget）判「焦点去了外面」，合成单个 focusin 不算
+        screen.getByText('别处').focus()
         await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
-        expect(anchor).not.toHaveFocus()
+        expect(screen.getByText('别处')).toHaveFocus()
     })
 
     it('锚点元素已不在页面里（如被菜单里的「关闭」关掉）：焦点交给 onElementGone 安置', async () => {

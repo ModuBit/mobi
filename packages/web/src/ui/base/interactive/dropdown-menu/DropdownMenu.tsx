@@ -47,12 +47,13 @@
 //  10. 外部锚点（anchor）——右键 / 长按 / 键盘呼出的菜单没有可点的触发器：调用方给锚点（元素 + 可选
 //      的鼠标落点），本组件挂一个隐形的「代理触发器」当定位参照（详见 AnchorProxy 注释）；关闭后焦点回
 //      锚点元素。长按形态（pressAndHold）另出一个压暗层 portal，只给锚点元素留洞、面板行高放宽
-//      （data-density="touch"）。同批新增 caption 说明行（非菜单项）。
+//      （data-density="touch"）。面板上的按键可经 onPanelKeyDown 接管（焦点在菜单里时；先例：页签菜单
+//      拦下呼出键，不漏给浏览器再盖一层自带的右键菜单）。同批新增 caption 说明行（非菜单项）。
 "use client";
 
 import { Fragment, forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState, cloneElement, isValidElement } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, FocusEvent, ReactNode, ReactElement, Ref, RefCallback } from "react";
+import type { CSSProperties, FocusEvent, KeyboardEventHandler, ReactNode, ReactElement, Ref, RefCallback } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -115,6 +116,8 @@ type DropdownMenuAnchorProps = {
   trigger?: undefined;
   /** 面板关完（离场动画走完、已从页面卸载）后的通知：锚点形态下调用方靠它收摊——此刻卸载本组件才不会截断离场动画 */
   onClosed?: () => void;
+  /** 一级面板上的按键（焦点在菜单里时）：Radix 先调它、再走面板自己的按键处理 */
+  onPanelKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 };
 export type DropdownMenuProps = (DropdownMenuTriggerProps | DropdownMenuAnchorProps) & {
   items: DropdownItem[];
@@ -174,6 +177,7 @@ interface RootMenuProps {
   "aria-labelledby"?: string;
   onCloseAutoFocus?: (event: Event) => void;
   onInteractOutside?: () => void;
+  onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
 }
 
 /** 锚点元素在压暗层上留下的洞：它当前看得见的那一块（视口坐标） */
@@ -539,12 +543,15 @@ export function DropdownMenu(props: DropdownMenuProps) {
     ...(label !== undefined ? { "aria-label": label } : {}),
     onCloseAutoFocus(event: Event) {
       event.preventDefault();
-      if (interactedOutside.current) return;
-      if (anchor.element.isConnected) anchor.element.focus();
-      else anchor.onElementGone?.();
+      if (!interactedOutside.current) {
+        if (anchor.element.isConnected) anchor.element.focus();
+        else anchor.onElementGone?.();
+      }
+      // 外点关闭同样要通知：调用方靠它卸载菜单（不通知的话隐形代理会一直留在页面里）
       onClosed?.();
     },
     onInteractOutside() { interactedOutside.current = true; },
+    onKeyDown: "onPanelKeyDown" in props ? props.onPanelKeyDown : undefined,
   } : undefined;
   // 长按形态的压暗层：盖住其余内容，锚点元素那块留洞（洞跟着锚点走，见 useAnchorHole）
   const hole = useAnchorHole(pressAndHold && isOpen && anchor ? anchor : undefined);

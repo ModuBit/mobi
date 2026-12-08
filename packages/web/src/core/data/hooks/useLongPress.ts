@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useRef, useCallback, useEffect, type TouchEvent } from 'react'
+import { useRef, useCallback, useEffect, type MouseEvent, type TouchEvent } from 'react'
 import { hapticGesture } from '@/core/notifications/haptics'
 
 /** 默认长按延迟（ms） */
@@ -35,7 +35,8 @@ export interface LongPressOptions {
  * 长按手势 hook
  *
  * 触摸指定时长后触发回调；手指移动或抬起时取消（移动是否算数见 `slop`）。
- * 长按触发后自动拦截紧随的 click，防止误触（如导航）。
+ * 长按触发后自动拦截紧随的 click，防止误触（如导航）；长按呼出的是带焦点的浮层（菜单）时，
+ * 还要挂上 `onMouseDown`——否则一松手焦点就被挪回按着的元素，浮层因焦点移出而关闭。
  *
  * @example
  * const longPress = useLongPress(() => openMenu(id), { slop: 8 })
@@ -44,6 +45,7 @@ export interface LongPressOptions {
  *   onTouchEnd={longPress.onTouchEnd}
  *   onTouchMove={longPress.onTouchMove}
  *   onTouchCancel={longPress.onTouchCancel}
+ *   onMouseDown={longPress.onMouseDown}
  *   onClick={longPress.withClickGuard(() => navigate(id))}
  * />
  */
@@ -103,12 +105,24 @@ export function useLongPress(onLongPress: () => void, { delay = DEFAULT_DELAY, s
         }
     }, [])
 
+    /**
+     * 长按刚触发时，不让 mousedown 改焦点。
+     * 松手后浏览器补发的那串鼠标事件是同一次手势的尾巴（与上面被吞的 click 同源）：其中 mousedown 会让焦点
+     * 落到手指按着的元素上（`tabIndex=-1` 也挡不住鼠标聚焦）。长按呼出的是菜单时焦点本来在菜单里，
+     * 这一挪出去，菜单就关了——表现为「长按出菜单，一松手菜单没了」。
+     * 没有长按生效时原样放行，不影响普通的鼠标交互。
+     */
+    const onMouseDown = useCallback((event: MouseEvent<HTMLElement>) => {
+        if (triggeredRef.current) event.preventDefault()
+    }, [])
+
     return {
         onTouchStart,
         onTouchEnd: cancel,
         onTouchMove,
         // 浏览器接管这次触摸（原生滚动起步等）时不再有 touchend：同样要撤掉长按
         onTouchCancel: cancel,
+        onMouseDown,
         withClickGuard,
     }
 }

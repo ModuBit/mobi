@@ -39,6 +39,12 @@ afterEach(cleanup)
 // tab 的可访问名称含标签文字，带关闭按钮时后者的 aria-label 也会算进去——只锚定开头
 const tab = (label: string) => screen.getByRole('tab', { name: new RegExp(`^${label}`) })
 
+/** 桩出页签条的横向尺寸：视口宽 + 页签列表的排版盒宽（溢出量 = 后者 − 前者；两者都是不带 transform 的排版度量） */
+function giveExtent(viewport: HTMLElement, viewportWidth: number, listWidth: number) {
+    Object.defineProperty(viewport, 'clientWidth', { configurable: true, get: () => viewportWidth })
+    Object.defineProperty(viewport.querySelector('[role="tablist"]')!, 'offsetWidth', { configurable: true, get: () => listWidth })
+}
+
 describe('TabStrip 受控与键盘', () => {
     it('受控：点击只上报 onValueChange，选中态不自己改（无内部状态）', () => {
         const onChange = vi.fn()
@@ -114,7 +120,8 @@ describe('TabStrip 受控与键盘', () => {
             </TabStrip>,
         )
         const viewport = container.querySelector<HTMLElement>('[data-dragging]')!
-        Object.defineProperties(viewport, { scrollWidth: { value: 200 }, clientWidth: { value: 100 } })
+        // jsdom 不做布局：桩成「列表 200 / 视口 100」（溢出量按列表的排版盒算，见 giveExtent）
+        giveExtent(viewport, 100, 200)
         fireEvent.scroll(viewport)
         const right = screen.getByRole('button', { name: '向右滚动' })
         right.focus()
@@ -560,30 +567,45 @@ describe('TabStrip 结构契约', () => {
     })
 
     it('两端渐隐由 data-left / data-right 驱动：溢出时右端标真、滚到最左时左端标假', () => {
-        // jsdom 不做布局（clientWidth/scrollWidth 恒 0），量不到溢出——临时桩成「内容 300 / 视口 100」。
-        // 两个属性定义在 Element.prototype 上，故在 HTMLElement.prototype 上影子覆盖，用完删除还原
-        const origClient = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')
-        const origScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth')
-        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 100 })
-        Object.defineProperty(HTMLElement.prototype, 'scrollWidth', { configurable: true, get: () => 300 })
-        try {
-            const { container } = render(
-                <TabStrip value="a" onValueChange={() => {}}>
-                    <TabStripList ariaLabel="面板页签">
-                        <TabStripTab value="a">A</TabStripTab>
-                    </TabStripList>
-                </TabStrip>,
-            )
-            const shell = container.querySelector('[data-tab-strip-row] > div') as HTMLElement
-            expect(shell).toHaveAttribute('data-right', 'true')
-            // scrollLeft 0：左边没有可回的内容，左端不该渐隐
-            expect(shell).toHaveAttribute('data-left', 'false')
-        } finally {
-            if (origClient) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClient)
-            else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth
-            if (origScroll) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScroll)
-            else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollWidth
-        }
+        // jsdom 不做布局（clientWidth / 矩形恒 0），量不到溢出——桩成「列表 300 / 视口 100」再让视重量一次
+        const { container } = render(
+            <TabStrip value="a" onValueChange={() => {}}>
+                <TabStripList ariaLabel="面板页签">
+                    <TabStripTab value="a">A</TabStripTab>
+                </TabStripList>
+            </TabStrip>,
+        )
+        giveExtent(container.querySelector<HTMLElement>('[data-dragging]')!, 100, 300)
+        fireEvent.scroll(screen.getByRole('tablist').parentElement!)
+        const shell = container.querySelector('[data-tab-strip-row] > div') as HTMLElement
+        expect(shell).toHaveAttribute('data-right', 'true')
+        // scrollLeft 0：左边没有可回的内容，左端不该渐隐
+        expect(shell).toHaveAttribute('data-left', 'false')
+    })
+
+    it('选中块飞位移把 scrollWidth 撑大的那一瞬不算溢出：右端不渐隐，带进视口也不白滚一趟', () => {
+        // 关掉选中项左边的页签 → 选中块带着位移从老位置飞到新位置（FLIP）。滚动溢出区会把这段位移算进去，
+        // scrollWidth 短暂变大；但页签列表的排版盒没变（这里桩成列表 100 / 视口 100 = 刚好装下，scrollWidth 虚高到 300）。
+        // 页签菜单关掉页签后焦点回到选中项，带进视口的揭示正好撞在这段飞行里——真机上页签条往外滚 33px 再弹回
+        const { container } = render(
+            <TabStrip value="b" onValueChange={() => {}}>
+                <TabStripList ariaLabel="面板页签">
+                    <TabStripTab value="a">A</TabStripTab>
+                    <TabStripTab value="b">B</TabStripTab>
+                </TabStripList>
+            </TabStrip>,
+        )
+        const viewport = container.querySelector<HTMLElement>('[data-dragging]')!
+        giveExtent(viewport, 100, 100)
+        Object.defineProperties(viewport, { scrollWidth: { value: 300, configurable: true } })
+        const scrollBy = vi.fn()
+        viewport.scrollBy = scrollBy
+
+        fireEvent.scroll(screen.getByRole('tablist').parentElement!)
+        expect(container.querySelector('[data-tab-strip-row] > div')).toHaveAttribute('data-right', 'false')
+
+        tab('B').focus()
+        expect(scrollBy).not.toHaveBeenCalled()
     })
 
     it('未溢出时两端都不渐隐（内容全在视口里，没有「那边还有」可暗示）', () => {
@@ -718,6 +740,26 @@ describe('TabStrip 页签菜单（右键 / 长按 / 键盘呼出）', () => {
         }
     })
 
+    it('长按生效后松手：浏览器补发的那一下 mousedown 不改焦点（焦点一移出菜单，菜单就关了）', () => {
+        vi.useFakeTimers()
+        try {
+            render(<Harness />)
+            giveRect(tab('B'))
+
+            touch('touchstart', tab('B'), 120)
+            act(() => { vi.advanceTimersByTime(2000) })
+            expect(screen.getByRole('menu', { name: 'B 的菜单' })).toBeInTheDocument()
+
+            // 手指抬起后浏览器补发鼠标事件：mousedown 会让焦点落到页签上（tabIndex=-1 也挡不住鼠标聚焦）
+            touch('touchend', tab('B'), 120)
+            expect(fireEvent.mouseDown(tab('B'))).toBe(false)   // false = defaultPrevented
+            // 没有长按生效的页签，mousedown 照常（不影响别处的鼠标交互）
+            expect(fireEvent.mouseDown(tab('A'))).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('手指滑走不算长按（那是在横向滚动页签条）', () => {
         vi.useFakeTimers()
         try {
@@ -747,6 +789,21 @@ describe('TabStrip 页签菜单（右键 / 长按 / 键盘呼出）', () => {
         await waitFor(() => expect(tab('A')).toHaveFocus())
     })
 
+    it('菜单开着、焦点在菜单里时再按呼出键（ContextMenu / Shift+F10）：不漏给浏览器——漏了会在菜单上再盖一层自带的右键菜单', () => {
+        render(<Harness />)
+        giveRect(tab('A'))
+
+        tab('A').focus()
+        fireEvent.keyDown(tab('A'), { key: 'ContextMenu' })
+        const item = screen.getByText('关闭其他')
+        // fireEvent 返回 false = defaultPrevented
+        expect(fireEvent.keyDown(item, { key: 'ContextMenu' })).toBe(false)
+        expect(fireEvent.keyDown(item, { key: 'F10', shiftKey: true })).toBe(false)
+        // 别的按键照旧放行
+        expect(fireEvent.keyDown(item, { key: 'a' })).toBe(true)
+        expect(screen.getByRole('menu', { name: 'A 的菜单' })).toBeInTheDocument()
+    })
+
     it('菜单里的「关闭」把本页签自己关掉后：焦点落到当前选中的页签', async () => {
         render(<Harness />)
         giveRect(tab('A'))
@@ -758,6 +815,26 @@ describe('TabStrip 页签菜单（右键 / 长按 / 键盘呼出）', () => {
         expect(screen.queryByRole('tab', { name: 'A' })).toBeNull()
         expect(tab('B')).toHaveAttribute('aria-selected', 'true')
         await waitFor(() => expect(tab('B')).toHaveFocus())
+    })
+
+    it('菜单里的「按住拖动再松手」照常选中菜单项：面板 portal 在 body 下，事件却沿 React 树冒泡回视口，不能被当成页签条拖拽', () => {
+        render(<Harness />)
+        giveRect(tab('B'))
+
+        fireEvent.contextMenu(tab('B'), { clientX: 120, clientY: 30 })
+        const item = within(screen.getByRole('menu', { name: 'B 的菜单' })).getByText('关闭当前')
+        const pointer = (type: string, x: number) =>
+            Object.assign(new Event(type, { bubbles: true, cancelable: true }), { pointerId: 1, pointerType: 'mouse', button: 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x })
+        const viewport = screen.getByRole('tablist').parentElement as HTMLElement
+
+        item.dispatchEvent(pointer('pointerdown', 20))
+        act(() => { item.dispatchEvent(pointer('pointermove', 80)) })
+        // 被当成拖拽的话：视口点亮拖动态、抓走指针 → 松手那一下 click 落不到菜单项上
+        expect(viewport).not.toHaveAttribute('data-dragging', 'true')
+        item.dispatchEvent(pointer('pointerup', 80))
+        fireEvent.click(item)
+
+        expect(screen.queryByRole('tab', { name: 'B' })).toBeNull()
     })
 
     it('没给 menu 的页签不受影响：不宣告 aria-haspopup，长按后点击照常切页签', () => {
