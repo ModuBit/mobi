@@ -90,6 +90,15 @@
 | `bashInjectContext` | boolean | `true` | `!bash` 本地执行后是否把命令+输出注入 SDK context（`false` = 模型不参与，不耗 token） |
 | `webTools` | object | - | Web 工具配置（provider 启停/凭据/当前选择），由 Web 端经 RPC 读写 |
 
+### 关闭 Claude 后续输入建议
+
+Mobi 默认允许 Claude 在一轮结束后预测下一条输入。**实际生成建议时**，Claude Code 会用会话当前模型发起独立的后台请求，计入用量；[并非每轮都会生成](https://code.claude.com/docs/en/interactive-mode.md#when-claude-code-skips-suggestions)。不使用这些建议时，可以只关闭生成，不改变主对话的模型、权限或提示词。
+
+- **仅当前项目**：在该项目的 `.claude/settings.local.json` 合并 `"promptSuggestionEnabled": false`。
+- **所有 Mobi 会话**：在 `settings.cli.json` 的 `claudeEnv` 中合并 `"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"`。这是 Claude Code 环境变量，优先于项目设置。
+
+用新启动的会话验证，当前运行中的会话不保证立即更新。关闭后不会出现预测下一条输入的建议，不影响斜杠命令补全。
+
 ## 旧 settings.json 自动迁移
 
 升级到拆分版后自动执行一次性迁移，daemon 与会话侧独立进行（同机同 MOBI_HOME 时 daemon 启动统一覆盖）：
