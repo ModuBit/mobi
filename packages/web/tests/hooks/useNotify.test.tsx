@@ -71,7 +71,7 @@ describe('useNotify', () => {
         result.current.success({ message: '标题', description: '正文' })
         expect(showSpy).not.toHaveBeenCalled()
         expect(notificationApi.success).toHaveBeenCalledWith(
-            expect.objectContaining({ message: '标题', description: '正文' }),
+            expect.objectContaining({ title: '标题', description: '正文' }),
         )
     })
 
@@ -81,7 +81,7 @@ describe('useNotify', () => {
         result.current.success({ message: '标题' })
         expect(showSpy).not.toHaveBeenCalled()
         expect(notificationApi.success).toHaveBeenCalledWith(
-            expect.objectContaining({ message: '标题' }),
+            expect.objectContaining({ title: '标题' }),
         )
     })
 
@@ -92,9 +92,9 @@ describe('useNotify', () => {
         result.current.error({ message: 'e', key: 'k2' })
         result.current.info({ message: 'i', key: 'k3' })
         expect(showSpy).not.toHaveBeenCalled()
-        expect(notificationApi.warning).toHaveBeenCalledWith(expect.objectContaining({ message: 'w', key: 'k1' }))
-        expect(notificationApi.error).toHaveBeenCalledWith(expect.objectContaining({ message: 'e', key: 'k2' }))
-        expect(notificationApi.info).toHaveBeenCalledWith(expect.objectContaining({ message: 'i', key: 'k3' }))
+        expect(notificationApi.warning).toHaveBeenCalledWith(expect.objectContaining({ title: 'w', key: 'k1' }))
+        expect(notificationApi.error).toHaveBeenCalledWith(expect.objectContaining({ title: 'e', key: 'k2' }))
+        expect(notificationApi.info).toHaveBeenCalledWith(expect.objectContaining({ title: 'i', key: 'k3' }))
     })
 
     it('destroy 透传不抛错', () => {
@@ -107,7 +107,20 @@ describe('useNotify', () => {
         const { result } = renderHook(() => useNotify(), { wrapper })
         result.current.warning({ message: 'w', placement: 'top', className: 'mobi-conn-notice' })
         expect(notificationApi.warning).toHaveBeenCalledWith(
-            expect.objectContaining({ message: 'w', placement: 'top', className: 'mobi-conn-notice' }),
+            expect.objectContaining({ title: 'w', placement: 'top', className: 'mobi-conn-notice' }),
         )
+    })
+
+    it('标题走 antd v6 的 title，不再带已弃用的 message（开发环境下每条通知打一条弃用报错）', () => {
+        const { result } = renderHook(() => useNotify(), { wrapper })
+        result.current.success({ message: 's' })
+        result.current.warning({ message: 'w' })
+        result.current.error({ message: 'e' })
+        result.current.info({ message: 'i' })
+        for (const type of ['success', 'warning', 'error', 'info'] as const) {
+            const payload = notificationApi[type].mock.calls[0][0] as Record<string, unknown>
+            expect(Object.keys(payload)).not.toContain('message')
+            expect(payload.title).toBe(type === 'success' ? 's' : type === 'warning' ? 'w' : type === 'error' ? 'e' : 'i')
+        }
     })
 })

@@ -69,9 +69,11 @@ export function useNotify(): NotifyAPI {
     const { notification } = App.useApp()
 
     const dispatch = useCallback((type: NotifyType, options: NotifyOptions) => {
+        // 标题走 antd v6 的 title（message 已弃用，传入会在开发环境打弃用报错）；
+        // 对外的选项名仍叫 message，新旧命名的映射只收口在这一处
         notification[type]({
             key: options.key,
-            message: options.message,
+            title: options.message,
             description: options.description,
             duration: options.duration,
             placement: options.placement,
