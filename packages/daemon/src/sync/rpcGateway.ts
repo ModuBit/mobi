@@ -135,6 +135,15 @@ export class RpcGateway {
         return await this.sessionRpc(sessionId, 'refreshMetadata', {}) as RpcRefreshMetadataResponse
     }
 
+    async backgroundTask(sessionId: string, toolUseId: string): Promise<boolean> {
+        const result = await this.sessionRpc(sessionId, 'background-task', { toolUseId })
+        if (typeof result === 'boolean') return result
+        // RPC 处理器用 { error } 回传异常，不是 CLI 明确回复「任务没有转入后台」。
+        throw new Error(isObject(result) && typeof result.error === 'string'
+            ? result.error
+            : 'Invalid background task RPC response')
+    }
+
     // 停止后台任务
     async stopTask(sessionId: string, taskId: string): Promise<void> {
         await this.sessionRpc(sessionId, 'stop-task', { taskId })

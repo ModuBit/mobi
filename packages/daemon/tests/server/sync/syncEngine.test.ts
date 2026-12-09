@@ -137,6 +137,73 @@ describe('SyncEngine.stopTask — Workflow', () => {
     })
 })
 
+describe('SyncEngine.backgroundTask', () => {
+    function withForegroundTasks(rpcReply: unknown) {
+        const h = makeEngine({ renameOnline: false, onlineMethods: ['background-task'], rpcReply })
+        const create = (tag: string) => h.engine.getOrCreateSession(tag, { path: '/tmp/handoff' }, null, 'default').id
+        const id = create('tag-handoff')
+        const otherId = create('tag-handoff-other')
+        const foreground = (toolUseId: string, evidence: Record<string, unknown> = {}) => ({
+            toolUseId, description: toolUseId, startedAt: 1, ...evidence,
+        })
+        const runtimeState = { foregroundTasks: [
+            foreground('bash-use', { taskId: 'bash-task', toolName: 'Bash' }),
+            foreground('agent-use', { taskId: 'agent-task', toolName: 'Agent' }),
+            foreground('old-use'),
+            foreground('no-task-id', { toolName: 'Bash' }),
+            foreground('empty-task-id', { taskId: '', toolName: 'Bash' }),
+            foreground('no-tool-name', { taskId: 'unknown-task' }),
+            foreground('skill-use', { taskId: 'skill-task', toolName: 'Skill' }),
+        ] }
+        h.store.sessions.setRuntimeState(id, runtimeState, Date.now(), 'default')
+        h.store.sessions.setRuntimeState(otherId, { foregroundTasks: [
+            foreground('foreign-use', { taskId: 'foreign-task', toolName: 'Agent' }),
+        ] }, Date.now(), 'default')
+        return { ...h, id, runtimeState }
+    }
+
+    test('只向当前会话传单个 Bash / Agent 工具调用 ID；成功回执不改运行态', async () => {
+        const h = withForegroundTasks(true)
+        try {
+            for (const toolUseId of ['bash-use', 'agent-use']) {
+                expect(await h.engine.backgroundTask(h.id, toolUseId)).toBe(true)
+            }
+            expect(h.emitCalls).toEqual([
+                { method: `${h.id}:background-task`, params: { toolUseId: 'bash-use' } },
+                { method: `${h.id}:background-task`, params: { toolUseId: 'agent-use' } },
+            ])
+            expect(h.store.sessions.getSession(h.id)?.runtimeState).toEqual(h.runtimeState)
+        } finally { h.cleanup() }
+    })
+
+    test('拦截非当前会话前台、只有旧投影、缺少任务标识和非 Bash / Agent 条目', async () => {
+        const h = withForegroundTasks(true)
+        try {
+            for (const id of ['missing', 'foreign-use', 'bash-task', 'old-use', 'no-task-id', 'empty-task-id', 'no-tool-name', 'skill-use']) {
+                expect(await h.engine.backgroundTask(h.id, id)).toBe(false)
+            }
+            expect(h.emitCalls).toEqual([])
+        } finally { h.cleanup() }
+    })
+
+    test('保留 CLI 对刚离开前台的任务返回的 false，不写运行态', async () => {
+        const h = withForegroundTasks(false)
+        try {
+            expect(await h.engine.backgroundTask(h.id, 'bash-use')).toBe(false)
+            expect(h.emitCalls).toHaveLength(1)
+            expect(h.store.sessions.getSession(h.id)?.runtimeState).toEqual(h.runtimeState)
+        } finally { h.cleanup() }
+    })
+
+    test('CLI 错误不伪装为 false 回执', async () => {
+        const h = withForegroundTasks({ error: 'background tasks disabled' })
+        try {
+            await expect(h.engine.backgroundTask(h.id, 'bash-use')).rejects.toThrow('background tasks disabled')
+            expect(h.store.sessions.getSession(h.id)?.runtimeState).toEqual(h.runtimeState)
+        } finally { h.cleanup() }
+    })
+})
+
 describe('SyncEngine.renameSession', () => {
     test('sessionCache 更新后 fire-and-forget 同步 rename-session RPC 到 CLI', async () => {
         const h = makeEngine({ renameOnline: true })

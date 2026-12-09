@@ -263,7 +263,7 @@ packages/web/src/
 │   │           └── ReadDetailView / GlobView / SendMessageView / TeamCreateView …
 │   ├── composer/               消息输入（ChatComposer/ComposerInfoPanel 已上提 pages/session/）
 │   │   ├── MentionDropdown.tsx / SlashCommandDropdown.tsx / AutoComplete.tsx
-│   │   ├── AgentCard.tsx / TasksPanel.tsx / BackgroundTaskCard.tsx / TeamAgentCard.tsx
+│   │   ├── ForegroundTaskCard.tsx / TasksPanel.tsx / BackgroundTaskCard.tsx / TeamAgentCard.tsx
 │   │   ├── WorkflowTaskCard.tsx / WorkflowTaskRow.tsx — 一次运行一条，展开阶段和子代理，整停与单停独立
 │   │   ├── TaskPanel.tsx / TodoPanel.tsx / ElicitationFormCard.tsx / QueuedMessagesBar.tsx
 │   │   └── QuoteChipBar.tsx    引用胶囊（QuoteListCard 视觉词汇见 ui/）

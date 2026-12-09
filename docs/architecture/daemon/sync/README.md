@@ -241,6 +241,10 @@ flowchart LR
 | `getGitDiffNumstat()` | 获取变更统计 |
 | `getGitDiffFile()` | 获取文件 diff |
 
+### 前台任务转入后台
+
+`SyncEngine.backgroundTask()` 按会话 ID 读取当前 `runtimeState.foregroundTasks`。只有 `toolUseId` 一致、带非空 `taskId` 且 `toolName` 为 `Bash` 或 `Agent` 的条目才下发会话级 `background-task` RPC。没有任务身份的旧条目仅供展示。RPC 只传该 `toolUseId`，不改运行态；前台列表的移除、后台列表的加入和后续终态均由 SDK 事件驱动的投影更新。
+
 ### Workflow 后台运行态
 
 一次 `local_workflow` 在 `runtimeState.backgroundTasks` 占一条。活跃集合 `background_tasks_changed` 可补建漏收的启动或移除已不活跃的运行；`task_progress.workflow_progress` 校验后只保留展示和控制所需的阶段、子代理 ID 与状态，不复制 prompt 或结果。以当前任务的生命周期 `run_id` 拦截旧运行事件，进度直接更新已持久化的条目，不依赖投影器连接级集合。停止调用只返回受理，终态通过 SDK 事件更新。

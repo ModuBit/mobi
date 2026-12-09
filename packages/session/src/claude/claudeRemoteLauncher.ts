@@ -20,6 +20,7 @@ import { Session } from "./session";
 import { claudeRemote, commandLifecycleToFact, isReplayUserMessage, sdkStartupFailureReason, type TurnTrackingState, type RemoteRoundParams, type MessageSource, type RemoteSessionEvents } from "./claudeRemote";
 import { classifyInboundTurn } from './utils/inboundCrossSession';
 import { createAgentMessagePushHandler } from './utils/agentMessagePushHandler';
+import { registerBackgroundTaskHandler } from './utils/backgroundTaskRpc';
 import { parseSpecialCommand } from "../parsers/specialCommands";
 import { PermissionHandler } from "./utils/permissionHandler";
 import { Future } from "@mobi/node-core/utils/future";
@@ -514,6 +515,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
         let scanner: Awaited<ReturnType<typeof createSessionScanner>> | null = null;
         // pending promise 跟踪：防止 start() 完成前的重复启动竞争 + cleanup 时序问题
         let scannerPromise: Promise<Awaited<ReturnType<typeof createSessionScanner>>> | null = null;
+
+        registerBackgroundTaskHandler(session.client.rpcHandlerManager, () => this.queryRef);
 
         // 注册 stop-task RPC 处理器，用于远程停止后台任务
         session.client.rpcHandlerManager.registerHandler('stop-task', async (params) => {

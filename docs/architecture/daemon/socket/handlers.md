@@ -122,7 +122,7 @@ socket.on('disconnect', () => {
 | `messages-facts` | 单向 | 交给消息事实 module（见下） | 存储行 publication → `session-update` | publication → onWebappEvent |
 | `run-started` | 单向 | 落库 `runtimeState.runStartedAt`（含时间倒退保护） | `session-update` → 同房间 | onWebappEvent |
 | `receive-readiness` | 单向 | —（**刻意不落库**：随会话进程生灭的「此刻」事实） | —（不广播：每轮翻转，广播只会刷屏） | factsSink.handleReceiveReadiness |
-| `sdk-process-started` | 单向 | —（**不落库**：只作废本连接投影器的进程内证据） | — | 投影器 `beginSdkProcess`（不进 factsSink） |
+| `sdk-process-started` | 单向 | 不落库原始事件；作废旧进程证据，并清除落库的前台任务 | 前台清单变更时发布 `session-updated` SSE | 投影器 `beginSdkProcess`（不进 factsSink） |
 
 ### session-message：消息接收
 
@@ -146,7 +146,7 @@ flowchart TB
 1. `socket.to(room).emit('session-update', ...)` — 广播给同房间的其他 CLI 客户端
 2. `onWebappEvent(...)` — 转发给 SyncEngine，由 SyncEngine 通过 SSE 推送给 Web 端
 
-**runtimeState 投影**：Socket adapter 在消息落库后调用 `SessionMessageRuntimeProjector.project()`。该 module 持有连接级的跨消息配对状态，从消息中提取 todos、tasks、teamState 和 backgroundTasks，按固定顺序合并并持久化。它返回需要发布的状态快照，但不依赖 Socket 或 SSE；后台任务全部终态时，返回顺序为「含终态」→「已清空」的两个快照。
+**runtimeState 投影**：Socket adapter 在消息落库后调用 `SessionMessageRuntimeProjector.project()`。该 module 持有连接级的跨消息配对状态，从消息中提取 todos、tasks、teamState、foregroundTasks 和 backgroundTasks，按固定顺序合并并持久化。它返回需要发布的状态快照，但不依赖 Socket 或 SSE；后台任务全部终态时，返回顺序为「含终态」→「已清空」的两个快照。前台执行证据按 SDK 进程隔离，见[前台任务确认与交接](../../message-lifecycle.md#前台任务确认与交接)。
 
 ### update-metadata / update-state：状态更新
 

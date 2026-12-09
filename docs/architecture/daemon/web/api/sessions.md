@@ -21,6 +21,7 @@
 | POST | `/sessions/:id/upload/replace` | 替换上传文件 | 未归档 |
 | POST | `/sessions/:id/save-file` | 保存文件到会话 | 未归档 |
 | POST | `/sessions/:id/abort` | 中止会话（body 可带 `stopKind`：`turn`/`turn-queue`/`turn-queue-tasks`，缺省 `turn`） | 会话活跃 |
+| POST | `/sessions/:id/background-task` | 将当前会话的一条前台 Bash 或 Agent 任务转入后台 | 未归档 |
 | POST | `/sessions/:id/rewind/dry-run` | rewind 预检 | 会话活跃 + 未归档 |
 | POST | `/sessions/:id/rewind` | 执行 rewind | 会话活跃 + 未归档 |
 | POST | `/sessions/:id/permission-mode` | 设置权限模式 | 未归档 |
@@ -135,6 +136,13 @@
     { "name": "/review", "description": "代码审查", "argumentHint": "" }
 ]
 ```
+
+### POST /sessions/:id/background-task — 将一条前台任务转入后台
+
+- 请求体只允许 `{ "toolUseId": "<工具调用 ID>" }`，ID 不能为空；形状不符或非 JSON 返回 `400`。`taskId` 不是请求参数。
+- daemon 校验当前会话的 `runtimeState.foregroundTasks` 中是否有对应的、已确认的 Bash 或 Agent 任务。`200 { "backgrounded": false }` 表示未找到可操作的前台任务，或 CLI 确认它已不在前台；`true` 表示 CLI 已转入后台。
+- 走会话访问和归档禁写守卫：无访问权限 `403`、会话不存在 `404`、已归档 `409`（`session_archived`）。CLI 或 RPC 故障仍返回错误，不冒充 `false`。
+- 请求不会批量转后台，也不会直接改前台或后台列表；列表以 SDK 事件驱动的运行时投影为准。
 
 ### POST /sessions/:id/stop-task — 停止当前会话的后台任务
 

@@ -32,13 +32,17 @@ function makeSystemContent(subtype: string, extra: Record<string, unknown> = {})
     }
 }
 
-function makeAssistantContent(blocks: Array<Record<string, unknown>>): unknown {
+function makeAssistantContent(
+    blocks: Array<Record<string, unknown>>,
+    extra: Record<string, unknown> = {},
+): unknown {
     return {
         role: 'agent',
         content: {
             type: 'output',
             data: {
                 type: 'assistant',
+                ...extra,
                 message: { content: blocks },
             },
         },
@@ -403,7 +407,7 @@ describe('SessionMessageRuntimeProjector', () => {
         project(makeSystemContent('background_tasks_changed', { tasks: [oldWorkflow] }))
         expect(tracker.hasActive(sessionId)).toBe(true)
 
-        projector.beginSdkProcess()
+        projector.beginSdkProcess(sessionId)
         expect(project(makeSystemContent('task_notification', unfinishedWorkflow))).toHaveLength(2)
 
         expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
@@ -414,7 +418,7 @@ describe('SessionMessageRuntimeProjector', () => {
         const tracker = new BackgroundTaskTracker()
         projector = new SessionMessageRuntimeProjector(store, tracker)
         project(makeSystemContent('task_started', oldWorkflow))
-        projector.beginSdkProcess()
+        projector.beginSdkProcess(sessionId)
         project(makeSystemContent('task_started', { ...oldWorkflow, run_id: '002' }))
 
         expect(project(makeSystemContent('task_notification', unfinishedWorkflow))).toEqual([])
@@ -615,24 +619,178 @@ describe('SessionMessageRuntimeProjector', () => {
         expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
     })
 
-    test('前台 Agent 中途转后台（task_started is_backgrounded）时移除前台条目，避免双渲染', () => {
+    test.each([true, false])('前台 Agent 经 task_started 转后台：此前原生前台已确认=%s', (confirmed) => {
         project(makeAssistantContent([
             { type: 'tool_use', id: 'fg-move', name: 'Agent', input: { description: '将转后台' } },
         ]))
-        expect(storedRuntimeState()?.foregroundTasks).toHaveLength(1)
+        const task = {
+            task_id: 'bt-move', tool_use_id: 'fg-move', task_type: 'local_agent',
+            description: '将转后台', subagent_type: 'Explore',
+        }
+        if (confirmed) project(makeSystemContent('task_started', { ...task, is_backgrounded: false }))
+        expect(storedRuntimeState()?.foregroundTasks?.[0]?.taskId).toBe(confirmed ? 'bt-move' : undefined)
 
-        // 同一 toolUseId 的任务经 task_started（is_backgrounded=true）转后台
-        const publications = project(makeSystemContent('task_started', {
-            task_id: 'bt-move',
-            tool_use_id: 'fg-move',
-            task_type: 'local_agent',
-            is_backgrounded: true,
-            description: '将转后台',
-        }))
+        const publications = project(makeSystemContent('task_started', { ...task, is_backgrounded: true }))
 
         expect(publications).toHaveLength(1)
+        expect(publications[0]?.foregroundTasks).toBeUndefined()
+        expect(publications[0]?.backgroundTasks).toMatchObject([{ taskId: 'bt-move', toolUseId: 'fg-move', toolName: 'Agent' }])
+    })
+
+    function foregroundUse(name: string, id = 'toolu-handoff', extra: Record<string, unknown> = {}): unknown {
+        return makeAssistantContent([{ type: 'tool_use', id, name, input: { description: '检查任务' } }], extra)
+    }
+
+    function foregroundStart(extra: Record<string, unknown> = {}): unknown {
+        return makeSystemContent('task_started', {
+            task_id: 'task-handoff', tool_use_id: 'toolu-handoff', task_type: 'local_bash',
+            description: '检查任务', is_backgrounded: false, ...extra,
+        })
+    }
+
+    test.each(['Bash', 'Agent'])('实录顺序：原生启动确认 %s，转后台快照原子替换，随后工具结果不清后台任务', (toolName) => {
+        const isAgent = toolName === 'Agent'
+        const start = foregroundStart(isAgent ? { task_type: 'local_agent', subagent_type: 'Explore' } : {})
+        const use = foregroundUse(toolName)
+        project(use)
+        const provisional = storedRuntimeState()?.foregroundTasks
+        if (isAgent) expect(provisional?.[0]).toHaveProperty('toolUseId', 'toolu-handoff')
+        else expect(provisional).toBeUndefined()
+        expect(provisional?.[0]?.taskId).toBeUndefined()
+        expect(provisional?.[0]?.toolName).toBeUndefined()
+
+        expect(project(start)).toHaveLength(1)
+        expect(storedRuntimeState()?.foregroundTasks).toMatchObject([
+            { toolUseId: 'toolu-handoff', taskId: 'task-handoff', toolName, description: '检查任务' },
+        ])
+        expect(project(use)).toEqual([])
+        expect(project(start)).toEqual([])
+
+        project(makeSystemContent('background_tasks_changed', {
+            tasks: [{ task_id: 'task-handoff', task_type: isAgent ? 'local_agent' : 'local_bash' }],
+        }))
+        const moved = project(makeSystemContent('task_updated', {
+            task_id: 'task-handoff', patch: { is_backgrounded: true },
+        }))
+        expect(moved).toHaveLength(1)
+        expect(moved[0]?.foregroundTasks).toBeUndefined()
+        expect(moved[0]?.backgroundTasks).toMatchObject([
+            { toolUseId: 'toolu-handoff', taskId: 'task-handoff', toolName, status: 'running' },
+        ])
+        project(makeUserContent([{ type: 'tool_result', tool_use_id: 'toolu-handoff' }]))
+        project(makeResultContent())
+        const finished = project(makeSystemContent('task_updated', {
+            task_id: 'task-handoff', patch: { status: 'completed' },
+        }))
+        expect(finished[0]?.backgroundTasks?.[0]?.status).toBe('completed')
+        expect(finished[1]?.backgroundTasks).toBeUndefined()
+        project(use)
+        project(start)
+        project(makeSystemContent('task_updated', { task_id: 'task-handoff', patch: { is_backgrounded: true } }))
         expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
-        expect(storedRuntimeState()?.backgroundTasks?.[0]?.taskId).toBe('bt-move')
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+    })
+
+    test.each(['Skill', 'Monitor', 'PowerShell', 'Task'])('即使原生任务看似前台，%s 也不确认', (toolName) => {
+        project(foregroundUse(toolName))
+        project(foregroundStart({ task_type: 'local_agent' }))
+        expect(storedRuntimeState()?.foregroundTasks?.some(task => task.taskId || task.toolName)).not.toBe(true)
+    })
+
+    test('只接受主链、同一次调用和明确前台的启动', () => {
+        project(foregroundUse('Agent', 'toolu-raw-sidechain', { parent_tool_use_id: 'parent' }))
+        project(foregroundUse('Bash', 'toolu-sidechain', { isSidechain: true }))
+        project(foregroundUse('Bash', 'toolu-parent', { parentToolUseId: 'parent' }))
+        project(foregroundUse('Bash'))
+        for (const id of ['toolu-other', 'toolu-raw-sidechain', 'toolu-sidechain', 'toolu-parent']) {
+            project(foregroundStart({ task_id: `task-${id}`, tool_use_id: id }))
+        }
+        project(foregroundStart({ is_backgrounded: undefined }))
+        project(foregroundStart({ is_backgrounded: 'false' }))
+        project(foregroundStart({ task_id: '' }))
+        project(foregroundStart({ parent_tool_use_id: 'parent' }))
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+    })
+
+    test('原生启动先到也能配对，必须等主链工具名确认', () => {
+        expect(project(foregroundStart())).toEqual([])
+        expect(project(foregroundUse('Bash'))[0]?.foregroundTasks).toMatchObject([
+            { taskId: 'task-handoff', toolUseId: 'toolu-handoff', toolName: 'Bash' },
+        ])
+    })
+
+    test.each(['tool_result', 'task_updated', 'task_notification', 'result'])('前台终态 %s 清理条目，迟到启动不复活', (event) => {
+        const use = foregroundUse('Agent')
+        const start = foregroundStart({ task_type: 'local_agent' })
+        project(use)
+        project(start)
+        expect(storedRuntimeState()?.foregroundTasks?.[0]?.taskId).toBe('task-handoff')
+        switch (event) {
+            case 'tool_result': project(makeUserContent([{ type: 'tool_result', tool_use_id: 'toolu-handoff', is_error: true }])); break
+            case 'task_updated': project(makeSystemContent(event, { task_id: 'task-handoff', patch: { status: 'killed' } })); break
+            case 'task_notification': project(makeSystemContent(event, { task_id: 'task-handoff', status: 'completed' })); break
+            case 'result': project(makeResultContent()); break
+        }
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+        project(start)
+        project(use)
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+    })
+
+    test('原生终态早于启动，或工具结果早于前台确认，都不产生过期条目', () => {
+        project(foregroundUse('Bash'))
+        project(makeSystemContent('task_notification', { task_id: 'task-handoff', status: 'failed' }))
+        expect(project(foregroundStart())).toEqual([])
+        project(foregroundUse('Bash', 'toolu-done'))
+        project(makeUserContent([{ type: 'tool_result', tool_use_id: 'toolu-done', is_error: true }]))
+        expect(project(foregroundStart({ task_id: 'task-other', tool_use_id: 'toolu-done' }))).toEqual([])
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+    })
+
+    test('原生终态早于后台化，不重建已结束的前台任务', () => {
+        project(foregroundUse('Bash'))
+        project(foregroundStart())
+        project(makeSystemContent('task_notification', { task_id: 'task-handoff', status: 'failed' }))
+
+        expect(project(makeSystemContent('task_updated', {
+            task_id: 'task-handoff', patch: { is_backgrounded: true },
+        }))).toEqual([])
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+        expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+    })
+
+    test('SDK 重启立即撤销旧条目，不跨进程配对尚未确认的两半证据', () => {
+        project(foregroundUse('Bash'))
+        project(foregroundStart())
+        project(foregroundUse('Bash', 'toolu-old'))
+        project(foregroundStart({ task_id: 'task-old-start', tool_use_id: 'toolu-old-start' }))
+        expect(storedRuntimeState()?.foregroundTasks?.[0]?.taskId).toBe('task-handoff')
+
+        projector.beginSdkProcess(sessionId)
+
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+        project(foregroundStart({ task_id: 'task-old', tool_use_id: 'toolu-old' }))
+        project(foregroundUse('Bash', 'toolu-old-start'))
+        expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
+        project(foregroundUse('Bash', 'toolu-fresh'))
+        project(foregroundStart({ task_id: 'task-fresh', tool_use_id: 'toolu-fresh' }))
+        expect(storedRuntimeState()?.foregroundTasks).toMatchObject([{ taskId: 'task-fresh' }])
+    })
+
+    test('连接重建后后台化补建仍携带已确认前台任务的原工具调用 ID', () => {
+        project(foregroundUse('Bash'))
+        project(foregroundStart())
+        projector = new SessionMessageRuntimeProjector(store, new BackgroundTaskTracker())
+
+        const moved = project(makeSystemContent('task_updated', {
+            task_id: 'task-handoff', patch: { is_backgrounded: true },
+        }))
+
+        expect(moved).toHaveLength(1)
+        expect(moved[0]?.foregroundTasks).toBeUndefined()
+        expect(moved[0]?.backgroundTasks).toMatchObject([
+            { taskId: 'task-handoff', toolUseId: 'toolu-handoff', toolName: 'Bash' },
+        ])
     })
 
     describe('goal 派生（mods-goal-channel 票 03）', () => {

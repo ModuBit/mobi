@@ -36,7 +36,8 @@ import { useTranslation } from 'react-i18next'
 import { useForegroundTasks } from '@/core/data/stores/foregroundTasksStore'
 import { useBackgroundTasks } from '@/core/data/stores/backgroundTasksStore'
 import { useTeamMembers, useTeamName } from '@/core/data/stores/teamAgentsStore'
-import { AgentCard } from './AgentCard'
+import { ForegroundTaskCard } from './ForegroundTaskCard'
+import { TaskBackgroundButton } from '@/ui/shared/TaskBackgroundButton'
 import { BackgroundTaskCard } from './BackgroundTaskCard'
 import { WorkflowTaskCard } from './WorkflowTaskCard'
 import { TeamAgentCard } from './TeamAgentCard'
@@ -51,14 +52,14 @@ const spinKeyframes = css`
 
 /** 统一面板条目：前台任务 / 后台任务 / 团队成员 */
 export type TaskListItem =
-    | { kind: 'agent'; task: ForegroundTaskItem }
+    | { kind: 'foreground'; task: ForegroundTaskItem }
     | { kind: 'bg-task'; task: BackgroundTask }
     | { kind: 'team'; member: TeamMember }
 
 /** 条目是否处于活跃态（运行中/前台任务恒运行） */
 function isActive(item: TaskListItem): boolean {
     switch (item.kind) {
-        case 'agent':
+        case 'foreground':
             return true
         case 'bg-task':
             return item.task.status === 'running'
@@ -71,7 +72,7 @@ function isActive(item: TaskListItem): boolean {
 
 /** 同状态内的来源顺序：前台 → 后台 → 团队（保持合并前的视觉顺序） */
 const GROUP_ORDER: Record<TaskListItem['kind'], number> = {
-    agent: 0,
+    foreground: 0,
     'bg-task': 1,
     team: 2,
 }
@@ -102,8 +103,10 @@ export function useTasksPanelItems(sessionId: string) {
     const teamName = useTeamName(sessionId)
 
     const { items, activeCount } = useMemo(() => {
+        // 两份会话镜像在同一快照中交接；短暂交叠时让已有的后台任务占同一个位置和计数。
+        const backgroundToolUseIds = new Set(bgTasks.map(task => task.toolUseId))
         const list: TaskListItem[] = [
-            ...fgTasks.map(task => ({ kind: 'agent' as const, task })),
+            ...fgTasks.filter(task => !backgroundToolUseIds.has(task.toolUseId)).map(task => ({ kind: 'foreground' as const, task })),
             ...bgTasks.map(task => ({ kind: 'bg-task' as const, task })),
             // 无 teamName 时团队卡片无处可挂（与合并前 TeamAgentPanel 的守卫一致）
             ...(teamName ? members.map(member => ({ kind: 'team' as const, member })) : []),
@@ -190,13 +193,17 @@ export function TasksPanel({
 
     const renderCard = (item: TaskListItem) => {
         switch (item.kind) {
-            case 'agent':
+            case 'foreground':
                 return (
-                    <AgentCard
-                        key={`agent:${item.task.toolUseId}`}
-                        name={item.task.description ?? item.task.subagentType ?? 'Agent'}
+                    <ForegroundTaskCard
+                        key={`task:${item.task.toolUseId}`}
+                        name={item.task.description ?? item.task.subagentType ?? item.task.toolName ?? 'Agent'}
                         seed={item.task.toolUseId}
+                        toolName={item.task.toolName}
                         onClick={() => onOpenToolUseId(item.task.toolUseId)}
+                        action={item.task.taskId && item.task.toolName && (
+                            <TaskBackgroundButton sessionId={sessionId} toolUseId={item.task.toolUseId} api={api} />
+                        )}
                     />
                 )
             case 'bg-task':

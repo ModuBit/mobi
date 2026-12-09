@@ -203,6 +203,8 @@ export function createMobiApi() {
             abort: (sessionId: string, stopKind?: StopKind) =>
                 client.post(`/api/sessions/${sessionId}/abort`, { stopKind }),
             resume: (sessionId: string) => client.post<{ sessionId: string }>(`/api/sessions/${sessionId}/resume`),
+            backgroundTask: (sessionId: string, toolUseId: string) =>
+                client.post<{ backgrounded: boolean }>(`/api/sessions/${sessionId}/background-task`, { toolUseId }, { timeout: 15_000 }),
             // Workflow 的响应只确认派发；实际停止由 runtimeState 报告。
             stopTask: (sessionId: string, taskId: string, workflow?: StopBackgroundTaskRequest['workflow']) =>
                 client.post(`/api/sessions/${sessionId}/stop-task`, workflow ? { taskId, workflow } : { taskId }),

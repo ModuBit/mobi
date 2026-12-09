@@ -113,6 +113,7 @@ onSocketDisconnect()
 | `rename-session` | 重命名会话 |
 | `switch-output-style` | 切换 output style |
 | `rewind` / `rewind-dry-run` | 回退轮次（含预检） |
+| `background-task` | 精确指定 `{ toolUseId }` 以转后台；调用当前 Query 的 `backgroundTasks(toolUseId)`，原样返回布尔值；无 Query 时返回 `false`，无有效 ID 则拒绝，禁止无参调用 |
 | `stop-task` | 停止后台任务 |
 | `cancel-queued-message` / `steer-queued-message` | 排队消息取消 / 追加改写 |
 | `killSession` | 停止会话进程 |

@@ -96,6 +96,10 @@ const abortSchema = z.object({
     stopKind: z.enum(STOP_KIND_VALUES).default(DEFAULT_STOP_KIND)
 })
 
+const backgroundTaskSchema = z.strictObject({
+    toolUseId: z.string().refine(id => id.trim().length > 0),
+})
+
 /**
  * 配置切换 apply 的结构化结果（深化候选⑥）：复用 syncEngine 的 OutputStyleSwitchOutcome
  * 形状（accepted:false + confirmed 区分 409（CLI 明确拒绝，副作用确定未发生）与
@@ -679,6 +683,20 @@ export function createSessionsRoutes(
 
         await engine.abortSession(sessionResult.sessionId, stopKind)
         return c.json({ ok: true })
+    })
+
+    app.post('/sessions/:id/background-task', async (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const sessionResult = requireSessionFromParam(c, engine, { requireWritable: true })
+        if (sessionResult instanceof Response) return sessionResult
+
+        const parsed = backgroundTaskSchema.safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: 'Invalid background task request' }, 400)
+
+        const backgrounded = await engine.backgroundTask(sessionResult.sessionId, parsed.data.toolUseId)
+        return c.json({ backgrounded })
     })
 
     // 停止后台任务

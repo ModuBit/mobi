@@ -71,6 +71,7 @@ flowchart TB
 | `searchSessionFiles` | 搜索会话文件 | `{sessionId}:searchSessionFiles` |
 | `listSessionDirectory` | 列出会话目录 | `{sessionId}:listSessionDirectory` |
 | `refreshMetadata` | 刷新 SDK 元数据 | `{sessionId}:refreshMetadata` |
+| `backgroundTask` | 将一个已确认的前台 Bash / Agent 工具调用转入后台，传 `{ toolUseId }`、返回 CLI 的布尔回执 | `{sessionId}:background-task` |
 | `stopTask` | 停止普通后台任务 | `{sessionId}:stop-task` |
 | `stopWorkflowTask` | 停止指定运行的 Workflow 或其中一个子代理；session 校验活 Query 的 runId，回执不等于已经停止 | `{sessionId}:stop-workflow-task` |
 | `runRipgrep` | 搜索代码 | `{sessionId}:ripgrep` |

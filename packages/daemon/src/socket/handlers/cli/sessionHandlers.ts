@@ -428,9 +428,13 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
     socket.on('cache-status', (raw) => validateAndForward(factSchemas['cache-status'], raw, (data) => factsSink?.handleCacheStatus?.(data)))
     socket.on('fast-mode-state', (raw) => validateAndForward(factSchemas['fast-mode-state'], raw, (data) => factsSink?.handleFastModeState?.(data)))
     socket.on('run-started', (raw) => validateAndForward(factSchemas['run-started'], raw, (data) => factsSink?.handleRunStarted?.(data)))
-    // 不进 factsSink：它不是落库事实，只给本连接的 runtimeState 投影器划进程边界
-    //（同一连接内 SDK 进程会被重启，投影器里「本进程已见过该任务」的证据据此作废）
-    socket.on('sdk-process-started', (raw) => validateAndForward(factSchemas['sdk-process-started'], raw, () => runtimeProjector.beginSdkProcess()))
+    // 不进 factsSink：不落库原始事件。投影器据此作废旧进程证据，并发布清除前台条目后的运行态。
+    socket.on('sdk-process-started', (raw) => validateAndForward(factSchemas['sdk-process-started'], raw, ({ sid }) => {
+        const runtimeState = runtimeProjector.beginSdkProcess(sid)
+        if (runtimeState) {
+            publishIntakePublications([{ type: 'runtime-state-updated', sessionId: sid, data: { sid, runtimeState } }])
+        }
+    }))
     socket.on('receive-readiness', (raw) => validateAndForward(factSchemas['receive-readiness'], raw, (data) => factsSink?.handleReceiveReadiness?.(data)))
     socket.on('wakeup', (raw) => validateAndForward(factSchemas['wakeup'], raw, (data) => factsSink?.handleWakeup?.(data)))
     socket.on('session-end', (raw, ack) => {

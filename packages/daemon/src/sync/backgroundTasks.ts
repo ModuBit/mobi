@@ -27,11 +27,19 @@ export type AgentMetrics = {
     durationMs: number
 }
 
+type TaskTerminalStatus = 'completed' | 'failed' | 'stopped'
+
+/** 原生任务终态释义，前后台共用。SDK patch 的 killed 对应已停止。 */
+export function readTaskTerminalStatus(rawStatus: unknown): TaskTerminalStatus | null {
+    if (rawStatus === 'killed') return 'stopped'
+    return rawStatus === 'completed' || rawStatus === 'failed' || rawStatus === 'stopped' ? rawStatus : null
+}
+
 /** 后台任务变更增量 */
 export type BackgroundTaskDelta =
     | { type: 'started'; task: BackgroundTaskItem }
     | { type: 'progress'; taskId: string; metrics: AgentMetrics; summary?: string }
-    | { type: 'completed'; taskId: string; status: 'completed' | 'failed' | 'stopped'; summary?: string }
+    | { type: 'completed'; taskId: string; status: TaskTerminalStatus; summary?: string }
 
 /** 后台工具名称 */
 export type BackgroundToolName = 'Bash' | 'Agent' | 'Monitor'
@@ -387,11 +395,7 @@ export function extractBackgroundTaskDeltasFromMessageContent(
         // SDKTaskUpdatedMessage.patch.status 的终止值是 'killed'（用户停止单个后台任务）——
         // BackgroundTaskItem.status 枚举无 killed，映射为 'stopped'（同义终态），
         // 否则无终态 delta → web 卡片永停 running 转圈、后台集合不清除
-        const rawStatus = subtype === 'task_notification'
-            ? asString(data.status)
-            : asString(patch?.status)
-        const status = rawStatus === 'killed' ? 'stopped' : rawStatus
-        const isTerminal = status === 'completed' || status === 'failed' || status === 'stopped'
+        const status = readTaskTerminalStatus(subtype === 'task_notification' ? data.status : patch?.status)
 
         // task_updated 携带的 SDK 显式后台标记：既是补建/豁免判定信号，也是下方
         // knownTaskIds 过滤的豁免条件。task_notification 无 patch，恒 false
@@ -403,7 +407,7 @@ export function extractBackgroundTaskDeltasFromMessageContent(
 
         // ===== 终局分流（terminal-first）=====
 
-        if (!isTerminal) {
+        if (!status) {
             // 中途后台化补建（spec D3）：前台任务 task_started 时被丢（判前台 return null），
             // 事后转后台经 patch.is_backgrounded 到达且不会再有 task_started——仅对盲区任务补建。
             // 已在 knownTaskIds 中的任务（写侧 started delta 会收录）说明已被 task_started 正常追踪，

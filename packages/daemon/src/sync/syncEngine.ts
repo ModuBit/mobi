@@ -699,6 +699,17 @@ export class SyncEngine {
         }
     }
 
+    /** 当前会话的前台投影决定是否下发；真正的切换及后续状态以 CLI 及 SDK 事件为准。 */
+    async backgroundTask(sessionId: string, toolUseId: string): Promise<boolean> {
+        const session = this.store.sessions.getSession(sessionId)
+        const runtime = session?.runtimeState as RuntimeState | null | undefined
+        const eligible = runtime?.foregroundTasks?.some(item => item.toolUseId === toolUseId
+            && typeof item.taskId === 'string' && item.taskId.trim().length > 0
+            && (item.toolName === 'Bash' || item.toolName === 'Agent'))
+        if (!eligible) return false
+        return await this.rpcGateway.backgroundTask(sessionId, toolUseId)
+    }
+
     /** 返回是否受理；Workflow 的终态只认 SDK 事件，不能用 RPC 受理代替。 */
     async stopTask(sessionId: string, taskId: string, workflow?: StopBackgroundTaskRequest['workflow']): Promise<boolean> {
         const session = this.store.sessions.getSession(sessionId)

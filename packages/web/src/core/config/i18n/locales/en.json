@@ -677,7 +677,11 @@
     },
     "runningTasks": {
       "panelTitle": "Running Tasks",
-      "agentRunning": "running"
+      "agentRunning": "running",
+      "backgroundAction": "Move to background",
+      "backgroundRunning": "Running in background",
+      "backgroundUnavailable": "This task can no longer be moved to the background.",
+      "backgroundFailed": "Could not confirm that the task moved to the background."
     },
     "statusPills": {
       "label": "Status",

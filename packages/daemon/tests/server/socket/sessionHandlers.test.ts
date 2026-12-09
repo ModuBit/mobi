@@ -658,6 +658,7 @@ describe('sdk-process-started：同一连接内 SDK 进程边界', () => {
         const sid = store.sessions.getOrCreateSession('sdk-process', { path: '/tmp/sdk-process' }, null, 'default').id
         const tracker = new BackgroundTaskTracker()
         const fakeSocket = makeFakeSocket()
+        const events: SyncEvent[] = []
         const deps: SessionHandlersDeps = {
             store,
             resolveSessionAccess: (id: string) => {
@@ -667,13 +668,28 @@ describe('sdk-process-started：同一连接内 SDK 进程边界', () => {
             emitAccessError: () => {},
             backgroundTaskTracker: tracker,
             snapshotSync: new SnapshotSync(),
+            onWebappEvent: event => events.push(event),
         }
         registerSessionHandlers(fakeSocket as unknown as Parameters<typeof registerSessionHandlers>[0], deps)
         const send = (event: string, payload: unknown) => fakeSocket.emit(event, payload)
         const backgroundTasks = () =>
             (store.sessions.getSession(sid)?.runtimeState as RuntimeState | undefined)?.backgroundTasks
-        return { sid, tracker, backgroundTasks, send }
+        return { sid, tracker, backgroundTasks, send, store, events }
     }
+
+    test('SDK 进程边界直接发出移除前台资格的运行态，同时保留后台任务', () => {
+        const { sid, send, store, events } = setup()
+        send('session-message', { sid, message: system('task_started', oldWorkflow) })
+        const current = store.sessions.getSession(sid)?.runtimeState as RuntimeState
+        const foregroundTasks = [{ toolUseId: 'tu-old', taskId: 'task-old', toolName: 'Bash', startedAt: 1 }]
+        store.sessions.setRuntimeState(sid, { ...current, foregroundTasks }, Date.now(), 'default')
+        events.length = 0
+
+        send('sdk-process-started', { sid })
+
+        expect(store.sessions.getSession(sid)?.runtimeState).toEqual(current)
+        expect(events).toEqual([{ type: 'session-updated', sessionId: sid, data: { sid, runtimeState: current } }])
+    })
 
     test('新进程上报后，恢复通知收尾上个进程留下的 Workflow 并放行 rewind 闸门', () => {
         const { sid, tracker, backgroundTasks, send } = setup()

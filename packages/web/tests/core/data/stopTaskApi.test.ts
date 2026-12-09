@@ -23,6 +23,16 @@ vi.mock('axios', () => ({
     default: { create: () => ({ post, interceptors: { response: { use: vi.fn() } } }) },
 }))
 
+it('转后台只向指定会话发送一个工具调用 ID', async () => {
+    const { backgroundTask } = createMobiApi().sessions
+    post.mockClear()
+    await backgroundTask('session-1', 'toolu-bash')
+    expect(post).toHaveBeenCalledExactlyOnceWith(
+        '/api/sessions/session-1/background-task', { toolUseId: 'toolu-bash' }, { timeout: 15_000 },
+    )
+    post.mockClear()
+})
+
 it('普通任务、Workflow 根与子项共用停止路由，只在 Workflow 请求中发送额外标识', async () => {
     const { stopTask } = createMobiApi().sessions
     const url = '/api/sessions/session-1/stop-task'

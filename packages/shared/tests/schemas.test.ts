@@ -513,6 +513,21 @@ describe('RuntimeStateSchema with backgroundTasks', () => {
     })
 })
 
+describe('RuntimeStateSchema with foregroundTasks', () => {
+    const provisional = { toolUseId: 'toolu-1', description: '仍在执行', startedAt: 1 }
+
+    it.each(['Bash', 'Agent'])('保留已确认的 %s 字段，同时兼容旧条目', (toolName) => {
+        const foregroundTasks = [provisional, { ...provisional, toolUseId: 'toolu-2', taskId: 'task-1', toolName }]
+        expect(RuntimeStateSchema.parse({ foregroundTasks }).foregroundTasks).toEqual(foregroundTasks)
+    })
+
+    it('只允许已批准的准确工具名', () => {
+        expect(RuntimeStateSchema.safeParse({
+            foregroundTasks: [{ ...provisional, taskId: 'task-1', toolName: 'Skill' }],
+        }).success).toBe(false)
+    })
+})
+
 describe('RuntimeStateSchema permissionMode 枚举漂移防御', () => {
     it('合法值正常解析', () => {
         const result = RuntimeStateSchema.parse({ permissionMode: 'acceptEdits' })

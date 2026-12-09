@@ -145,6 +145,10 @@ flowchart TB
     CallRemote --> Cleanup2
 ```
 
+### 前台任务转入后台
+
+`ClaudeRemoteLauncher` 注册会话级 `background-task` RPC。每次请求都读取当前 Query，把一个明确的 `toolUseId` 传给 `Query.backgroundTasks(toolUseId)`；无有效 ID 时拒绝，无 Query 时返回 `false`。launcher 不缓存目标任务、不调用无参的全部转后台，也不修改后台任务的默认设置。完整请求链路见 [Sessions API](../../../daemon/web/api/sessions.md)。
+
 ### Query 重启单槽
 
 rewind 和 output style 切换都需要结束当前 SDK Query，但后续语义不同：rewind 保留 native sessionId 并在下一轮传入 `resumeSessionAt`，output style 清除 sessionId，以 `/clear` 语义启动新 Query。

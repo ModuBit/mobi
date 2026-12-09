@@ -28,11 +28,7 @@ import {
     type BackgroundTaskInfo,
     type BackgroundToolName,
 } from './backgroundTasks'
-import {
-    applyForegroundTaskDeltas,
-    extractForegroundProjection,
-    removeForegroundTask,
-} from './foregroundTasks'
+import { ForegroundTaskProjection } from './foregroundTasks'
 import { applyTaskDelta, extractTaskDeltasFromMessageContent, PendingTaskMap } from './tasks'
 import {
     applyTeamStateDelta,
@@ -78,6 +74,7 @@ export class SessionMessageRuntimeProjector {
      * 当成「当前进程的」而收不了尾。单独成集合并按进程清空。
      */
     private readonly workflowsSeenBySdkProcess = new Set<string>()
+    private readonly foregroundBySession = new Map<string, ForegroundTaskProjection>()
     private readonly now: () => number
 
     constructor(
@@ -88,9 +85,14 @@ export class SessionMessageRuntimeProjector {
         this.now = options?.now ?? Date.now
     }
 
-    /** 新的 SDK 进程开始驱动本会话：此前见过的任务都属于之前的进程（见 workflowsSeenBySdkProcess） */
-    beginSdkProcess(): void {
+    /** 新进程上报时立即作废旧前台任务；旧后台任务仍由恢复通知按原规则收尾。 */
+    beginSdkProcess(sessionId: string): RuntimeState | null {
         this.workflowsSeenBySdkProcess.clear()
+        this.foregroundBySession.delete(sessionId)
+        const session = this.store.sessions.getSession(sessionId)
+        if (!session) return null
+        const result = this.store.sessions.mergeRuntimeState(sessionId, { foregroundTasks: undefined }, this.now(), session.namespace)
+        return result?.changed ? result.merged as RuntimeState : null
     }
 
     /** 喂入任务元信息：合并而非整体覆盖——background_tasks_changed 不携带 tool_use_id，
@@ -119,14 +121,13 @@ export class SessionMessageRuntimeProjector {
         // runtimeState.goalStatus（进行中写入 / 达成清空）；非该类型行零开销短路
         const goalProjection = extractGoalStatusFromMessageContent(content)
 
-        // 前台任务清单投影（foreground-tasks spec）：Agent tool_use 入 / tool_result 出 /
-        // 轮次 result 孤儿清扫。增量与清扫语义（含「无变化返回 null」）都在 apply 内收口。
-        const foregroundProjection = extractForegroundProjection(content, this.now)
-        let foregroundChanged = applyForegroundTaskDeltas(
-            existingRuntimeState.foregroundTasks,
-            foregroundProjection.deltas,
-            foregroundProjection.turnResult,
-        )
+        let foreground = this.foregroundBySession.get(sessionId)
+        if (!foreground) {
+            foreground = new ForegroundTaskProjection()
+            this.foregroundBySession.set(sessionId, foreground)
+        }
+        const existingForeground = existingRuntimeState.foregroundTasks ?? []
+        let foregroundTasks = foreground.observe(existingForeground, content, existingRuntimeState.backgroundTasks ?? [], this.now)
 
         // 必须先收集 tool_use，后到的 task_started 才能根据 run_in_background 判定。
         collectBackgroundToolUseIds(content, this.backgroundToolUseIds)
@@ -160,7 +161,7 @@ export class SessionMessageRuntimeProjector {
             existingRuntimeState.backgroundTasks ?? [], content, this.now(), this.workflowsSeenBySdkProcess,
         )
         const workflowTasks = workflowProjection?.tasks ?? null
-        const backgroundTaskDelta = workflowTasks === null ? extractBackgroundTaskDeltasFromMessageContent(
+        let backgroundTaskDelta = workflowTasks === null ? extractBackgroundTaskDeltasFromMessageContent(
             content,
             this.backgroundToolUseIds,
             this.backgroundTaskIds,
@@ -171,21 +172,29 @@ export class SessionMessageRuntimeProjector {
         ) : null
 
         if (backgroundTaskDelta?.type === 'started') {
-            if (backgroundTaskDelta.task.toolUseId) {
-                this.backgroundToolUseIds.delete(backgroundTaskDelta.task.toolUseId)
+            const task = backgroundTaskDelta.task
+            if (foreground.isFinishedHandoff(task.taskId)) {
+                backgroundTaskDelta = null
+            } else {
+                // 连接重建后，后台化 patch 可能没有 task_started 缓存；同 taskId 的持久化前台证据
+                // 仍能还原原工具调用。已有 tool_use_id 不一致时，不用另一调用的证据覆盖。
+                const confirmed = foregroundTasks.find(row => row.taskId === task.taskId && row.toolName
+                    && (!task.toolUseId || row.toolUseId === task.toolUseId))
+                if (confirmed?.toolName) {
+                    task.toolUseId = confirmed.toolUseId
+                    task.toolName = confirmed.toolName
+                    task.description ||= confirmed.description ?? ''
+                    task.subagentType ??= confirmed.subagentType ?? undefined
+                }
+                if (task.toolUseId) this.backgroundToolUseIds.delete(task.toolUseId)
+                this.backgroundTaskIds.add(task.taskId)
+                // 后台条目建立的同时移除同源前台条目，不发双占或暂空快照。
+                foregroundTasks = foreground.moveToBackground(foregroundTasks, task)
             }
-            this.backgroundTaskIds.add(backgroundTaskDelta.task.taskId)
         } else if (backgroundTaskDelta?.type === 'completed') {
             this.backgroundTaskIds.delete(backgroundTaskDelta.taskId)
         }
-
-        // 任务中途转后台（task_started is_backgrounded / task_updated patch 补建通道）：
-        // 后台条目建立的同时移除同源前台条目，避免同一任务在前台/后台面板双渲染
-        if (backgroundTaskDelta?.type === 'started' && backgroundTaskDelta.task.toolUseId) {
-            const base = foregroundChanged ?? existingRuntimeState.foregroundTasks
-            const afterMove = removeForegroundTask(base, backgroundTaskDelta.task.toolUseId)
-            if (afterMove !== null) foregroundChanged = afterMove
-        }
+        const foregroundChanged = foregroundTasks !== existingForeground
 
         const teamSystemDelta = extractTeamSystemDeltasFromMessageContent(
             content,
@@ -204,7 +213,7 @@ export class SessionMessageRuntimeProjector {
             && workflowTasks === null
             && !teamSystemDelta
             && !teamCompletionDelta
-            && foregroundChanged === null
+            && !foregroundChanged
             && !goalProjection
         ) {
             return []
@@ -291,11 +300,9 @@ export class SessionMessageRuntimeProjector {
             )
         }
 
-        // 前台清单：增量与孤儿清扫已在 apply 收口（null = 无变化不写库）；空清单删字段
-        // （与 todos 全完成同语义）
-        if (foregroundChanged !== null) {
-            if (foregroundChanged.length > 0) {
-                existingRuntimeState.foregroundTasks = foregroundChanged
+        if (foregroundChanged) {
+            if (foregroundTasks.length > 0) {
+                existingRuntimeState.foregroundTasks = foregroundTasks
             } else {
                 delete existingRuntimeState.foregroundTasks
             }

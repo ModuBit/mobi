@@ -132,7 +132,7 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 | type | subtype | 说明 | Web 标准化结果 |
 |------|---------|------|---------------|
 | `system` | `task_progress` | 任务执行指标；Workflow 阶段/子代理进度另由 daemon 投影到 `runtimeState.backgroundTasks[].workflow` | `AgentEvent { type: 'agent-progress' }`，任务面板读取运行态 |
-| `system` | `task_started` | 后台任务启动 | `AgentEvent { type: 'bg-task-started' }` |
+| `system` | `task_started` | 原生任务启动（前台或后台） | `AgentEvent { type: 'bg-task-started' }`；前台资格另由 daemon 投影 |
 | `system` | `task_updated` | 后台任务状态变更 | `AgentEvent { type: 'bg-task-updated' }` |
 | `system` | `task_notification` | 任务完成通知 | — |
 | `tool_progress` | — | 普通工具心跳按原工具调用 ID 关联；hook 心跳不投影 | `AgentEvent { type: 'tool-progress', toolUseId, elapsedSeconds, toolName, description? }` |
@@ -143,6 +143,12 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 **persistent（默认，完整保留）**：所有未命中上述黑名单的消息，包括 `assistant`、`user`、`system:init`、`system:compact_boundary`、`system:api_error`、`system:api_retry` 等。
 
 **工具完成耗时**：前台 Agent 的 `tool_use_result.totalDurationMs` 随原工具结果保存。普通前台 Shell 取执行后回调的 `duration_ms`，带后台任务 ID 的交接回调不记最终值。后台 Shell / Agent 取 `task_notification` 的顶层 / `usage.duration_ms`，恢复补记或缺字段不估算。后两路以 `system:mobi_task_duration` 持久化原调用 ID 与耗时，不把临时通知（含输出路径）改成历史正文，不新增可见消息行。
+
+### 前台任务确认与交接
+
+`runtimeState.foregroundTasks` 仅在同一 SDK 进程中以 `tool_use_id` 配对两条原生消息后写入 `taskId` 和 `toolName`：主链 `assistant` 的 `tool_use` 必须精确命名 `Bash` 或 `Agent`，同调用的 `system:task_started` 必须明确 `is_backgrounded: false`。`task_type` 和工具入参不构成确认；`Skill`、`Monitor`、`PowerShell`、旧别名 `Task` 及子链不具备资格。旧 `Agent`/`Task` 调用仍可在等待确认时展示，但不带交接字段。
+
+在实际交接序列中，`background_tasks_changed` 先更新活跃集合，之后的 `task_updated.patch.is_backgrounded: true`（或直接确认后台的 `task_started`）触发同一个运行态快照中的前台移除和后台加入，两边复用原 `toolUseId`。工具结果、原生任务终态、轮次结果清理前台条目；交接后的工具结果不清后台条目，仍由原生后台终态收尾。`sdk-process-started` 立即清除前一进程的配对证据和前台条目，不影响后台恢复与 Workflow。
 
 ### 分类在管线中的位置
 

@@ -668,7 +668,11 @@
     },
     "runningTasks": {
       "panelTitle": "运行中任务",
-      "agentRunning": "运行中"
+      "agentRunning": "运行中",
+      "backgroundAction": "转到后台",
+      "backgroundRunning": "后台运行中",
+      "backgroundUnavailable": "此任务已不能转到后台。",
+      "backgroundFailed": "未能确认任务已转到后台。"
     },
     "statusPills": {
       "label": "状态",

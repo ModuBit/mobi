@@ -14,140 +14,174 @@
  * limitations under the License.
  */
 
-import { asString, getField, isAgentToolName, isBackgroundAgentInput, isObject } from '@mobi/shared'
+import { asString, isAgentToolName, isBackgroundAgentInput, isObject } from '@mobi/shared'
 import { isTurnResultUnwrapped, unwrapOutputMessage } from '@mobi/shared/messages'
-import { ForegroundTaskItemSchema } from '@mobi/shared/schemas'
-import type { ForegroundTaskItem } from '@mobi/shared/types'
+import type { BackgroundTaskItem, ForegroundTaskItem } from '@mobi/shared/types'
 
-/**
- * 前台执行中任务清单的消息投影（foreground-tasks spec D1/D3/D4）：
- * Agent 类工具的 tool_use 入清单、tool_result 移除、轮次 result 到达清扫孤儿。
- * 与 backgroundTasks 的区别：无 CLI 上报通道，daemon 从已持久化消息自维护；
- * 与 tasks（任务列表）的区别：这里投影的是工具执行态，不是 TaskCreate 条目。
- *
- * 投影无状态：配对幂等性全部由 applyForegroundTaskDeltas 承担（started 按
- * toolUseId 去重、completed 按移除判定无变化），不维护跨消息配对 map——
- * 清单本身（runtimeState.foregroundTasks）就是唯一的配对状态。
- */
+import { readTaskTerminalStatus } from './backgroundTasks'
 
-/** 前台任务变更增量 */
-export type ForegroundTaskDelta =
-    | { type: 'started'; task: ForegroundTaskItem }
-    | { type: 'completed'; toolUseId: string }
-
-/** 单条消息的投影产物 */
-export type ForegroundProjection = {
-    deltas: ForegroundTaskDelta[]
-    /** 是否为轮次 result 消息（apply 据此清扫清单内全部遗留条目） */
-    turnResult: boolean
+type ToolUse = {
+    task: ForegroundTaskItem
+    toolName?: ForegroundTaskItem['toolName']
+    provisional: boolean
 }
 
-/** 从 assistant 消息的 tool_use blocks 收集前台 Agent 工具调用（后台 Agent 不属前台，排除） */
-function collectForegroundToolUses(
-    blocks: unknown[],
-    now: () => number,
-): ForegroundTaskDelta[] {
-    const deltas: ForegroundTaskDelta[] = []
-    for (const block of blocks) {
-        if (!isObject(block) || block.type !== 'tool_use') continue
-        if (!isAgentToolName(asString(block.name) ?? '')) continue
+type NativeStart = Pick<ForegroundTaskItem, 'description' | 'subagentType'> & { taskId: string }
 
-        const toolUseId = asString(block.id)
-        if (!toolUseId) continue
-
-        const input = isObject(block.input) ? block.input : null
-        // 显式后台 Agent 归后台任务面板（backgroundTasks），不进前台清单
-        if (isBackgroundAgentInput(input)) continue
-
-        const task = ForegroundTaskItemSchema.safeParse({
-            toolUseId,
-            description: asString(input?.description),
-            subagentType: asString(getField(input ?? {}, 'subagent_type')),
-            startedAt: now(),
-        })
-        if (task.success) deltas.push({ type: 'started', task: task.data })
-    }
-    return deltas
-}
-
-/** 从 user 消息的 tool_result blocks 收集完成增量（is_error 的结果同样代表执行已结束，照常移除） */
-function collectCompletions(blocks: unknown[]): ForegroundTaskDelta[] {
-    const deltas: ForegroundTaskDelta[] = []
-    for (const block of blocks) {
-        if (!isObject(block) || block.type !== 'tool_result') continue
-        const toolUseId = asString(block.tool_use_id)
-        if (!toolUseId) continue
-        deltas.push({ type: 'completed', toolUseId })
-    }
-    return deltas
+/** 前台交接只认主链调用：兼容原生帧和转换后日志的父调用字段。 */
+function isSidechain(data: Record<string, unknown>): boolean {
+    return data.isSidechain === true || Boolean(asString(data.parentToolUseId) || asString(data.parent_tool_use_id))
 }
 
 /**
- * 提取单条消息的前台任务投影：started/completed 增量 + 轮次 result 标记。
- * now 由调用方注入（投影器测试时钟）。content 非输出消息（信封不匹配）返回空产物。
+ * 进程内前台运行态。主链 tool_use 与明确 is_backgrounded=false 的 task_started 必须同 ID 配对；
+ * 旧 Agent/Task 调用仍可临时展示，但只有确证的精确 Bash/Agent 写入交接字段。终态留一枚 ID
+ * 记录，防同一进程迟到或重复的消息把调用放回清单。
  */
-export function extractForegroundProjection(content: unknown, now: () => number): ForegroundProjection {
-    const unwrapped = unwrapOutputMessage(content)
-    if (!unwrapped) return { deltas: [], turnResult: false }
+export class ForegroundTaskProjection {
+    private readonly toolUses = new Map<string, ToolUse>()
+    private readonly nativeStarts = new Map<string, NativeStart>()
+    private readonly closedToolUseIds = new Set<string>()
+    private readonly closedTaskIds = new Set<string>()
+    private readonly confirmedTaskIds = new Set<string>()
 
-    // sidechain（嵌套 subagent）消息不属前台清单——前台=主链执行态，
-    // 子代理内部再派生的 Agent 工具由其自身生命周期管理
-    if (unwrapped.data.isSidechain === true) return { deltas: [], turnResult: false }
-
-    if (isTurnResultUnwrapped(unwrapped)) return { deltas: [], turnResult: true }
-
-    if (unwrapped.data.type === 'assistant' && unwrapped.blocks) {
-        return { deltas: collectForegroundToolUses(unwrapped.blocks, now), turnResult: false }
+    /** 原先确认为前台的任务收到终态后，迟到的后台化补建不能重开。 */
+    isFinishedHandoff(taskId: string): boolean {
+        return this.confirmedTaskIds.has(taskId) && this.closedTaskIds.has(taskId)
     }
-    if (unwrapped.data.type === 'user' && unwrapped.blocks) {
-        return { deltas: collectCompletions(unwrapped.blocks), turnResult: false }
-    }
-    return { deltas: [], turnResult: false }
-}
 
-/**
- * 应用增量到现有清单；返回 null 表示无变化（调用方据此跳过写库）。
- * turnResult=true 时在增量应用后清扫全部遗留条目（孤儿 = 没等到 tool_result 的 started）。
- * 幂等：started 按 toolUseId 去重（resume 重放不重复入列）、completed 移除不存在的条目按无变化处理。
- */
-export function applyForegroundTaskDeltas(
-    existing: ForegroundTaskItem[] | undefined,
-    deltas: ForegroundTaskDelta[],
-    turnResult: boolean,
-): ForegroundTaskItem[] | null {
-    let tasks = existing ?? []
-    let changed = false
-
-    for (const delta of deltas) {
-        if (delta.type === 'started') {
-            if (tasks.some(task => task.toolUseId === delta.task.toolUseId)) continue
-            tasks = [...tasks, delta.task]
-            changed = true
-        } else {
-            const next = tasks.filter(task => task.toolUseId !== delta.toolUseId)
-            if (next.length === tasks.length) continue
-            tasks = next
-            changed = true
+    /** 在后台条目写入的同一快照离开前台，且之后不能再被补投的 tool_use 拉回。 */
+    moveToBackground(tasks: ForegroundTaskItem[], task: BackgroundTaskItem): ForegroundTaskItem[] {
+        const toolUseId = task.toolUseId
+        if (!toolUseId) return tasks
+        if (tasks.some(row => row.toolUseId === toolUseId && row.taskId === task.taskId && row.toolName)) {
+            this.confirmedTaskIds.add(task.taskId)
         }
+        this.closeToolUse(toolUseId)
+        return withoutTask(tasks, row => row.toolUseId === toolUseId)
     }
 
-    if (turnResult && tasks.length > 0) {
-        tasks = []
-        changed = true
+    observe(
+        existing: ForegroundTaskItem[],
+        content: unknown,
+        backgroundTasks: readonly BackgroundTaskItem[],
+        now: () => number,
+    ): ForegroundTaskItem[] {
+        const message = unwrapOutputMessage(content)
+        if (!message || message.role !== 'agent' || isSidechain(message.data)) return existing
+        const { data, blocks } = message
+
+        if (isTurnResultUnwrapped(message)) {
+            for (const id of this.toolUses.keys()) this.closeToolUse(id)
+            for (const id of this.nativeStarts.keys()) this.closeToolUse(id)
+            for (const task of existing) this.closeToolUse(task.toolUseId)
+            return existing.length ? [] : existing
+        }
+
+        let tasks = existing
+        if (data.type === 'assistant' && blocks) {
+            for (const block of blocks) {
+                if (!isObject(block) || block.type !== 'tool_use') continue
+                const toolUseId = asString(block.id)
+                const name = asString(block.name) ?? ''
+                if (!toolUseId || this.closedToolUseIds.has(toolUseId)) continue
+                const provisional = isAgentToolName(name) && !isBackgroundAgentInput(block.input)
+                const toolName = name === 'Bash' || name === 'Agent' ? name : undefined
+                if (!provisional && !toolName) continue
+                const input = isObject(block.input) ? block.input : null
+                if (!this.toolUses.has(toolUseId)) {
+                    this.toolUses.set(toolUseId, { provisional, toolName, task: {
+                        toolUseId,
+                        description: asString(input?.description),
+                        subagentType: asString(input?.subagent_type),
+                        startedAt: now(),
+                    } })
+                }
+                tasks = this.updateTask(tasks, toolUseId, backgroundTasks)
+            }
+        } else if (data.type === 'user' && blocks) {
+            for (const block of blocks) {
+                if (!isObject(block) || block.type !== 'tool_result') continue
+                const toolUseId = asString(block.tool_use_id)
+                if (!toolUseId) continue
+                this.closeToolUse(toolUseId)
+                tasks = withoutTask(tasks, task => task.toolUseId === toolUseId)
+            }
+        } else if (data.type === 'system') {
+            const taskId = asString(data.task_id)
+            const toolUseId = asString(data.tool_use_id)
+            if (!taskId) return existing
+            if (data.subtype === 'task_started' && toolUseId && data.is_backgrounded === false
+                && data.ambient !== true && data.task_type !== 'in_process_teammate') {
+                if (this.closedTaskIds.has(taskId)) {
+                    // 无 tool_use_id 的终态可能先到，等启动给出关联键后再收尾旧的临时 Agent 条目。
+                    if (this.toolUses.get(toolUseId)?.toolName) this.confirmedTaskIds.add(taskId)
+                    this.closeToolUse(toolUseId)
+                    return withoutTask(tasks, task => task.toolUseId === toolUseId)
+                }
+                if (this.closedToolUseIds.has(toolUseId)) return tasks
+                if (!this.nativeStarts.has(toolUseId)) {
+                    this.nativeStarts.set(toolUseId, {
+                        taskId, description: asString(data.description), subagentType: asString(data.subagent_type),
+                    })
+                }
+                return this.updateTask(tasks, toolUseId, backgroundTasks)
+            }
+            const status = data.subtype === 'task_notification' ? data.status
+                : data.subtype === 'task_updated' && isObject(data.patch) ? data.patch.status : undefined
+            if (!readTaskTerminalStatus(status)) return existing
+
+            this.closedTaskIds.add(taskId)
+            for (const [id, start] of this.nativeStarts) {
+                if (start.taskId === taskId) this.closeToolUse(id)
+            }
+            if (toolUseId) this.closeToolUse(toolUseId)
+            return withoutTask(tasks, task => {
+                if (task.taskId !== taskId && task.toolUseId !== toolUseId) return false
+                if (task.taskId === taskId && task.toolName) this.confirmedTaskIds.add(taskId)
+                this.closeToolUse(task.toolUseId)
+                return true
+            })
+        }
+        return tasks
     }
 
-    return changed ? tasks : null
+    private closeToolUse(toolUseId: string): void {
+        this.toolUses.delete(toolUseId)
+        this.nativeStarts.delete(toolUseId)
+        this.closedToolUseIds.add(toolUseId)
+    }
+
+    private updateTask(
+        tasks: ForegroundTaskItem[],
+        toolUseId: string,
+        backgroundTasks: readonly BackgroundTaskItem[],
+    ): ForegroundTaskItem[] {
+        const use = this.toolUses.get(toolUseId)
+        if (!use) return tasks
+        const start = this.nativeStarts.get(toolUseId)
+        if (backgroundTasks.some(task => task.toolUseId === toolUseId || task.taskId === start?.taskId)) {
+            this.closeToolUse(toolUseId)
+            return tasks
+        }
+        const prior = tasks.find(task => task.toolUseId === toolUseId)
+        if (prior?.taskId && prior.toolName) return tasks
+        if (start && use.toolName) {
+            this.confirmedTaskIds.add(start.taskId)
+            const task: ForegroundTaskItem = {
+                ...use.task, startedAt: prior?.startedAt ?? use.task.startedAt,
+                description: use.task.description ?? start.description,
+                subagentType: use.task.subagentType ?? start.subagentType,
+                taskId: start.taskId, toolName: use.toolName,
+            }
+            return prior ? tasks.map(row => row === prior ? task : row) : [...tasks, task]
+        }
+        return !prior && use.provisional ? [...tasks, use.task] : tasks
+    }
 }
 
-/**
- * 移除指定 toolUseId 的前台条目（任务中途转后台时由投影器调用）；
- * 无匹配返回 null（无变化不写库）。
- */
-export function removeForegroundTask(
-    existing: ForegroundTaskItem[] | undefined,
-    toolUseId: string,
-): ForegroundTaskItem[] | null {
-    const tasks = existing ?? []
-    const next = tasks.filter(task => task.toolUseId !== toolUseId)
-    return next.length === tasks.length ? null : next
+/** 没有匹配时保留原引用，外层据此跳过写库。 */
+function withoutTask(tasks: ForegroundTaskItem[], matches: (task: ForegroundTaskItem) => boolean): ForegroundTaskItem[] {
+    const remaining = tasks.filter(task => !matches(task))
+    return remaining.length === tasks.length ? tasks : remaining
 }

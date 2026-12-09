@@ -20,7 +20,10 @@
  */
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, within } from '@testing-library/react'
+import { TasksPanel } from '@/features/composer/TasksPanel'
+import { useForegroundTasksStore } from '@/core/data/stores/foregroundTasksStore'
+import { useBackgroundTasksStore } from '@/core/data/stores/backgroundTasksStore'
 import '@testing-library/jest-dom/vitest'
 import { normalizeDecryptedMessage, reconcileChatBlocks, reduceChatBlocks, type ChatBlock, type ChatBlocksById } from '@/domain/chat'
 import type { DecryptedMessage, MessagesResponse } from '@/core/data/api/types'
@@ -115,6 +118,65 @@ function makeWriteBlock(overrides: Partial<{ state: ChatBlock extends { kind: 't
         children: [],
     } as Extract<ChatBlock, { kind: 'tool-call' }>
 }
+
+describe('前台工具转后台', () => {
+    const sessionId = 'handoff-ui'
+    const label = () => i18n.t('chat.runningTasks.backgroundAction')
+    const task = { toolUseId: 'tool-write', taskId: 'shell-1', toolName: 'Bash' as const, description: '运行回归', startedAt: 1000 }
+    const makeBash = () => {
+        const block = makeWriteBlock()
+        block.tool.name = 'Bash'
+        block.tool.state = 'running'
+        block.tool.input = { command: 'bun run test' }
+        delete block.tool.permission
+        return block
+    }
+    afterEach(() => {
+        cleanup()
+        useForegroundTasksStore.getState().clearSession(sessionId)
+        useBackgroundTasksStore.getState().clearSession(sessionId)
+    })
+
+    it('仅已确认的前台 Bash 在两个入口有图标；任一处点击只发一个请求，不展开或跳详情', async () => {
+        let resolve: (result: { data: { backgrounded: boolean } }) => void = () => {}
+        const backgroundTask = vi.fn(() => new Promise<{ data: { backgrounded: boolean } }>(done => { resolve = done }))
+        const api = { sessions: { backgroundTask, stopTask: vi.fn() } } as unknown as MobiApi
+        const openDetails = vi.fn()
+        const block = makeBash()
+        useForegroundTasksStore.getState().set(sessionId, [{ toolUseId: task.toolUseId, startedAt: 1000 }])
+        render(<>
+            <ToolCallRenderer block={block} metadata={null} sessionId={sessionId} api={api} />
+            <section aria-label="running"><TasksPanel sessionId={sessionId} api={api} onOpenToolUseId={openDetails} onClear={async () => {}} /></section>
+        </>)
+        expect(screen.queryByRole('button', { name: label() })).not.toBeInTheDocument()
+        act(() => useForegroundTasksStore.getState().set(sessionId, [task]))
+        const title = screen.getByTestId('tool-call-title')
+        const panel = screen.getByRole('region', { name: 'running' })
+        const inChat = within(title).getByRole('button', { name: label() })
+        const inPanel = within(panel).getByRole('button', { name: label() })
+        expect(inChat).toHaveTextContent(/^$/)
+        fireEvent.click(inPanel)
+        fireEvent.click(inChat)
+        expect(backgroundTask).toHaveBeenCalledExactlyOnceWith(sessionId, task.toolUseId)
+        expect(openDetails).not.toHaveBeenCalled()
+        expect(screen.getByTestId('tool-call-think')).toHaveAttribute('data-expanded', 'false')
+        await act(async () => resolve({ data: { backgrounded: true } }))
+        expect(within(panel).getByText('运行回归')).toBeInTheDocument()
+        expect(within(title).queryByLabelText(i18n.t('chat.runningTasks.backgroundRunning'))).not.toBeInTheDocument()
+        act(() => useBackgroundTasksStore.getState().setTasks(sessionId, [{
+            ...task, isBackground: true, status: 'running',
+        }]))
+        expect(within(panel).getAllByText('运行回归')).toHaveLength(1)
+        expect(screen.queryByRole('button', { name: label() })).not.toBeInTheDocument()
+        expect(within(title).getByLabelText(i18n.t('chat.runningTasks.backgroundRunning'))).toBeInTheDocument()
+    })
+
+    it('不会为嵌套详情里的历史副本显示操作', () => {
+        useForegroundTasksStore.getState().set(sessionId, [task])
+        render(<ToolCallRenderer block={makeBash()} metadata={null} sessionId={sessionId} disableDrawer />)
+        expect(screen.queryByRole('button', { name: label() })).not.toBeInTheDocument()
+    })
+})
 
 describe('ToolCallRenderer 审批中（pending）渲染', () => {
     beforeEach(() => {

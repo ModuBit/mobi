@@ -522,6 +522,21 @@ interface TaskItem {
 }
 ```
 
+### ForegroundTaskItem
+
+前台任务项。`toolUseId` 是转后台请求传入的工具调用 ID；`taskId` 和 `toolName` 都存在且 `taskId` 非空时，才表示 daemon 已确认可尝试操作的原生前台 Bash 或 Agent 任务。缺少这些字段的旧条目只用于展示。
+
+```typescript
+interface ForegroundTaskItem {
+    toolUseId: string
+    taskId?: string
+    toolName?: 'Bash' | 'Agent'
+    description?: string | null
+    subagentType?: string | null
+    startedAt: number
+}
+```
+
 ### BackgroundTaskItem
 
 后台任务项。

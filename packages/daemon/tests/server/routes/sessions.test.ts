@@ -134,6 +134,62 @@ describe('Sessions API（dormancy：休眠会话配置暂存与手动休眠）',
     })
 })
 
+describe('Sessions API — POST background-task', () => {
+    const path = '/api/sessions/test-session-1/background-task'
+
+    async function withApi(run: (request: (body?: string) => Promise<Response>, calls: [string, string][]) => Promise<void>, denied = false) {
+        const calls: [string, string][] = []
+        const setup = await setupTestApp({
+            resolveSessionAccess: (id: string, namespace: string) => {
+                expect(id).toBe(mockSession.id)
+                expect(namespace).toBe(mockSession.namespace)
+                return denied ? { ok: false, reason: 'access-denied' } : { ok: true, sessionId: id, session: mockSession }
+            },
+            backgroundTask: async (id: string, toolUseId: string) => {
+                calls.push([id, toolUseId])
+                return toolUseId === 'current-use'
+            },
+        } as unknown as SyncEngine)
+        try {
+            const token = await getAuthToken(setup.app)
+            await run(async body => await setup.app.request(path, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body,
+            }), calls)
+        } finally {
+            setup.cleanup()
+        }
+    }
+
+    test('传递该会话下的唯一工具调用 ID，正负回执均为 200', async () => {
+        await withApi(async (request, calls) => {
+            for (const [toolUseId, backgrounded] of [['current-use', true], ['stale-use', false]] as const) {
+                const res = await request(JSON.stringify({ toolUseId }))
+                expect(res.status).toBe(200)
+                expect(await res.json()).toEqual({ backgrounded })
+            }
+            expect(calls).toEqual([[mockSession.id, 'current-use'], [mockSession.id, 'stale-use']])
+        })
+    })
+
+    test('拒绝缺失、非法和多余字段，不作全局请求', async () => {
+        await withApi(async (request, calls) => {
+            for (const body of [undefined, '{', '{}', '[]', '{"toolUseId":null}', '{"toolUseId":42}', '{"toolUseId":""}', '{"toolUseId":"  "}', '{"toolUseId":"current-use","taskId":"other"}']) {
+                expect((await request(body)).status).toBe(400)
+            }
+            expect(calls).toEqual([])
+        })
+    })
+
+    test('无会话访问权限时不执行控制', async () => {
+        await withApi(async (request, calls) => {
+            expect((await request(JSON.stringify({ toolUseId: 'current-use' }))).status).toBe(403)
+            expect(calls).toEqual([])
+        }, true)
+    })
+})
+
 describe('Sessions API', () => {
     let app: ReturnType<typeof import('../../../src/web/server').createWebApp>
     let cleanup: () => void

@@ -520,11 +520,12 @@ export const CLEARABLE_RUNTIME_STATE_FIELDS = [
 
 export type ClearableRuntimeStateField = (typeof CLEARABLE_RUNTIME_STATE_FIELDS)[number]
 
-/** 前台执行中任务条目（foreground-tasks spec D3/D8）：daemon 从消息投影维护的「正在跑的前台任务」清单。
- *  与 backgroundTasks 的区别：前台任务无 CLI 上报通道，纯 daemon 消息投影；无状态字段（等待审批与
- *  执行中统一视为运行中，spec D5）。第一版只收 Agent 类工具，字段名留非 Agent 扩展空间。 */
+/** daemon 从 CLI 消息投影的前台任务。仅 taskId / toolName 同时存在才表示原生任务已确认；
+ *  旧 Agent 条目仅用于展示等待审批或正在执行的工具调用，不代表该调用可转后台。 */
 export const ForegroundTaskItemSchema = z.object({
     toolUseId: z.string(),
+    taskId: z.string().min(1).optional(),
+    toolName: z.enum(['Bash', 'Agent']).optional(),
     description: z.string().nullable().optional(),
     subagentType: z.string().nullable().optional(),
     startedAt: z.number(),

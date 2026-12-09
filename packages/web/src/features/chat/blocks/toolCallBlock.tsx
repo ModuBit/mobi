@@ -31,6 +31,7 @@ import { ToolDetailDrawer } from '@/features/chat/tool-card/ToolDetailDrawer'
 import { OverflowContainer } from '@/ui/base/layout/OverflowContainer'
 import { CrossfadeText } from '@/ui/base/motion/CrossfadeText'
 import { ToolRowItems } from '@/ui/shared/ToolRowItems'
+import { TaskBackgroundButton } from '@/ui/shared/TaskBackgroundButton'
 import { Markdown } from '@/ui/base/markdown/Markdown'
 import { getAgentPrompt } from '@/features/chat/tool-card/index'
 import { formatAgentMetrics, formatDuration } from '@/core/lib/metricsFormat'
@@ -273,10 +274,10 @@ function ToolCallPreviewContent({
 }
 
 /** 渲染 ToolCallBlock（来自 reduceChatBlocks） */
-export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata, sessionId, disableDrawer }: {
+export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata, api, sessionId, disableDrawer }: {
     block: Extract<ChatBlock, { kind: 'tool-call' }>
     metadata: SessionMetadataSummary | null
-    /** 审批交互已由 ComposerInfoPanel 承担，chat 区工具卡片不需要 api/disabled/onDone；保留类型声明维持调用方接口稳定 */
+    /** API 可由页面注入；工具卡片不承接审批。 */
     api?: MobiApi
     sessionId?: string
     disabled?: boolean
@@ -413,6 +414,15 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
                             <span style={{ fontSize: 11, color: token.colorTextQuaternary, fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap', flexShrink: 0 }}>
                                 {metricsLabel}
                             </span>
+                        )}
+                        {sessionId && !disableDrawer && (tool.name === 'Bash' || tool.name === 'Agent') && (
+                            <TaskBackgroundButton
+                                sessionId={sessionId}
+                                toolUseId={tool.id}
+                                api={api}
+                                allowAction={isLoading && !hasPermission}
+                                showBackgroundStatus={!isBgAgent}
+                            />
                         )}
                     </div>
                 }

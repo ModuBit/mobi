@@ -19,19 +19,20 @@ import { PixelAvatar } from '@/ui/pixel-avatar/PixelAvatar'
 import { agentCardBg } from '@/ui/base/display/agentPalette'
 import { useUiStore, resolveTheme } from '@/core/data/stores/uiStore'
 import { useTranslation } from 'react-i18next'
+import { Terminal } from 'lucide-react'
+import type { ReactNode } from 'react'
 
 /**
- * Agent 卡片组件（foreground-tasks spec D5/D8）
- * 展示单个前台 Agent 的头像和名称。数据源是 runtime_state.foregroundTasks——
- * 等待确认与执行中统一显示运行中（无 pending 视觉分档）。
- * onClick 缺省 = 详情 block 未加载（消息空窗），点击无响应（守卫由调用方收口）。
+ * 运行中任务面板的前台卡片。Agent 保留头像，Bash 使用 Shell 图标；
+ * 等待确认与执行中仍可共用卡片，只有得到原生运行确认后才会出现转后台操作。
  */
-export function AgentCard({ name, seed, onClick }: {
-    /** 卡片标题：description ?? subagentType ?? 'Agent' 由调用方派生 */
+export function ForegroundTaskCard({ name, seed, onClick, toolName, action }: {
     name: string
     /** 头像与 testid 的种子（toolUseId，跨渲染稳定） */
     seed: string
     onClick?: () => void
+    toolName?: 'Bash' | 'Agent'
+    action?: ReactNode
 }) {
     const { t } = useTranslation()
     const { token } = theme.useToken()
@@ -57,11 +58,11 @@ export function AgentCard({ name, seed, onClick }: {
             }}
         >
             <div style={{ flexShrink: 0, lineHeight: 0 }}>
-                <PixelAvatar
-                    name={seed}
-                    status="outputting"
-                    size={24}
-                />
+                {toolName === 'Bash' ? (
+                    <span style={{ width: 24, height: 24, display: 'grid', placeItems: 'center', color: token.colorTextSecondary }}>
+                        <Terminal size={16} aria-hidden="true" />
+                    </span>
+                ) : <PixelAvatar name={seed} status="outputting" size={24} />}
             </div>
             <div style={{
                 flex: 1,
@@ -93,6 +94,7 @@ export function AgentCard({ name, seed, onClick }: {
                     {t('chat.runningTasks.agentRunning', 'running')}
                 </div>
             </div>
+            {action}
         </div>
     )
 }
