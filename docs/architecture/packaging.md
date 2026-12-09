@@ -125,6 +125,8 @@ mobi [args]
 
 内置插件探针由 `bundledPluginProbeRelPaths()` 从清单与交付资产集派生。Hindsight 的七个 dist 入口和两个技能都参与检查；同版本目录缺少新增技能时，整组内置插件资产重新释放，避免新旧 hook 混用。
 
+工具 tar 的解压只有一份实现：`packages/cli/src/runtime/toolArchives.ts` 的 `unpackToolArchives()`，编译态的 `ensureRuntimeAssets()` 与开发态的 `packages/cli/scripts/unpack-tools.ts`（该包的 `postinstall`）共用。tar 8 的解压是异步的，平台标记与「解包成功」提示都要等它完成后才写。
+
 ## Daemon Web 资产服务
 
 daemon 在两种模式下服务 Web 前端：

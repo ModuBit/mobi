@@ -15,99 +15,49 @@
  */
 
 /**
- * 开发模式下解压平台特定的工具二进制文件（ripgrep、difftastic）
- * 编译模式下由 ensureRuntimeAssets() 自动处理
+ * 开发模式下解压平台特定的工具二进制文件（ripgrep、difftastic）。
+ * 解压本身与编译态共用 src/runtime/toolArchives 的同一份实现；
+ * 编译模式由 ensureRuntimeAssets() 自动处理。
  *
  * 用法: bun run scripts/unpack-tools.ts
  */
 
-import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { arch, platform } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import * as tar from 'tar';
+import { UNPACKED_PLATFORM_MARKER } from '@mobi/node-core/utils/resolveBinaryPath';
+import { areToolsUnpacked, getPlatformDir, toolArchivePaths, unpackToolArchives } from '../src/runtime/toolArchives';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const toolsDir = resolve(__dirname, '..', 'tools');
-const UNPACKED_PLATFORM_MARKER = 'unpacked-platform';
+const toolsDir = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'tools');
 
-function getPlatformDir(): string {
-    const platformName = platform();
-    const archName = arch();
+/**
+ * 把当前平台的工具解压到 `<dir>/unpacked`，全部落盘后才写平台标记。
+ * 预编译归档不一定随源码分发：归档不在时提示并跳过，运行时回退到系统 PATH 上的同名工具。
+ */
+export async function unpackTools(dir: string = toolsDir): Promise<void> {
+    const unpackedPath = join(dir, 'unpacked');
+    const platformDir = getPlatformDir();
 
-    if (platformName === 'darwin') {
-        if (archName === 'arm64') return 'arm64-darwin';
-        if (archName === 'x64') return 'x64-darwin';
-    } else if (platformName === 'linux') {
-        if (archName === 'arm64') return 'arm64-linux';
-        if (archName === 'x64') return 'x64-linux';
-    } else if (platformName === 'win32') {
-        if (archName === 'x64') return 'x64-win32';
-    }
-
-    throw new Error(`Unsupported platform: ${archName}-${platformName}`);
-}
-
-function areToolsUnpacked(): boolean {
-    const unpackedPath = join(toolsDir, 'unpacked');
-    if (!existsSync(unpackedPath)) {
-        return false;
-    }
-
-    const isWin = platform() === 'win32';
-    const difftBinary = isWin ? 'difft.exe' : 'difft';
-    const rgBinary = isWin ? 'rg.exe' : 'rg';
-
-    return [
-        join(unpackedPath, difftBinary),
-        join(unpackedPath, rgBinary),
-    ].every(file => existsSync(file));
-}
-
-function unpackTools(): void {
-    if (areToolsUnpacked()) {
-        console.log('Tools already unpacked for', getPlatformDir());
+    if (areToolsUnpacked(unpackedPath)) {
+        console.log('Tools already unpacked for', platformDir);
         return;
     }
-
-    const platformDir = getPlatformDir();
-    const archivesDir = join(toolsDir, 'archives');
-    const unpackedPath = join(toolsDir, 'unpacked');
 
     console.log(`Unpacking tools for ${platformDir}...`);
 
-    if (!existsSync(archivesDir)) {
-        console.warn(`Archives directory not found: ${archivesDir}, skipping tools unpack`);
+    const archives = toolArchivePaths(dir);
+    if (!existsSync(join(dir, 'archives'))) {
+        console.warn(`Archives directory not found: ${join(dir, 'archives')}, skipping tools unpack`);
         return;
     }
-
-    mkdirSync(unpackedPath, { recursive: true });
-
-    const archives = [
-        `difftastic-${platformDir}.tar.gz`,
-        `ripgrep-${platformDir}.tar.gz`,
-    ];
-
-    for (const archiveName of archives) {
-        const archivePath = join(archivesDir, archiveName);
+    for (const archivePath of archives) {
         if (!existsSync(archivePath)) {
             console.warn(`Archive not found: ${archivePath}, skipping tools unpack`);
             return;
         }
-        tar.extract({ file: archivePath, cwd: unpackedPath, sync: true, preserveOwner: false });
     }
 
-    if (platform() !== 'win32') {
-        const files = readdirSync(unpackedPath);
-        for (const file of files) {
-            if (file.endsWith('.node')) continue;
-            const filePath = join(unpackedPath, file);
-            const stats = statSync(filePath);
-            if (stats.isFile()) {
-                chmodSync(filePath, 0o755);
-            }
-        }
-    }
+    await unpackToolArchives(dir);
 
     // 写入平台标记文件，标识已解压的二进制匹配当前平台
     writeFileSync(join(unpackedPath, UNPACKED_PLATFORM_MARKER), `${platformDir}\n`, 'utf-8');
@@ -115,4 +65,11 @@ function unpackTools(): void {
     console.log(`Tools unpacked successfully to ${unpackedPath}`);
 }
 
-unpackTools();
+// ---- 入口（测试 import 本模块时不执行） ----
+if (import.meta.main) {
+    unpackTools().catch((error: unknown) => {
+        // 解压失败要让 postinstall 失败，不能在没解出工具的情况下静默通过
+        console.error('Failed to unpack tools:', error);
+        process.exitCode = 1;
+    });
+}

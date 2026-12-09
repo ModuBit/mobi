@@ -14,15 +14,14 @@
  * limitations under the License.
  */
 
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { arch, platform } from 'node:os';
-import * as tar from 'tar';
 import packageJson from '../../package.json';
 import type { EmbeddedAsset } from '#embedded-assets';
 import { isBunCompiled, runtimePath } from '@mobi/node-core/projectPath';
 import { BUNDLED_PLUGIN_MANIFEST_FILES, PLUGIN_ASSET_PREFIX, bundledPluginProbeRelPaths } from '@mobi/node-core/runtime/bundledPlugins';
 import { UNPACKED_PLATFORM_MARKER } from '@mobi/node-core/utils/resolveBinaryPath';
+import { areToolsUnpacked, getPlatformDir, unpackToolArchives } from './toolArchives';
 
 const RUNTIME_MARKER = '.runtime-version';
 
@@ -51,83 +50,13 @@ async function copyAssetFile(asset: EmbeddedAsset, targetPath: string): Promise<
     }
 }
 
-function getPlatformDir(): string {
-    const platformName = platform();
-    const archName = arch();
-
-    if (platformName === 'darwin') {
-        if (archName === 'arm64') return 'arm64-darwin';
-        if (archName === 'x64') return 'x64-darwin';
-    } else if (platformName === 'linux') {
-        if (archName === 'arm64') return 'arm64-linux';
-        if (archName === 'x64') return 'x64-linux';
-    } else if (platformName === 'win32') {
-        if (archName === 'x64') return 'x64-win32';
-    }
-
-    throw new Error(`Unsupported platform: ${archName}-${platformName}`);
-}
-
-function areToolsUnpacked(unpackedPath: string): boolean {
-    if (!existsSync(unpackedPath)) {
-        return false;
-    }
-
-    const isWin = platform() === 'win32';
-    const difftBinary = isWin ? 'difft.exe' : 'difft';
-    const rgBinary = isWin ? 'rg.exe' : 'rg';
-
-    const expectedFiles = [
-        join(unpackedPath, difftBinary),
-        join(unpackedPath, rgBinary)
-    ];
-
-    return expectedFiles.every((file) => existsSync(file));
-}
-
 async function unpackTools(runtimeRoot: string): Promise<void> {
-    const platformDir = getPlatformDir();
     const toolsDir = join(runtimeRoot, 'tools');
-    const archivesDir = join(toolsDir, 'archives');
-    const unpackedPath = join(toolsDir, 'unpacked');
-
-    if (areToolsUnpacked(unpackedPath)) {
+    if (areToolsUnpacked(join(toolsDir, 'unpacked'))) {
         return;
     }
 
-    rmSync(unpackedPath, { recursive: true, force: true });
-    ensureDirectory(unpackedPath);
-
-    const archives = [
-        `difftastic-${platformDir}.tar.gz`,
-        `ripgrep-${platformDir}.tar.gz`
-    ];
-
-    for (const archiveName of archives) {
-        const archivePath = join(archivesDir, archiveName);
-        if (!existsSync(archivePath)) {
-            throw new Error(`Archive not found: ${archivePath}`);
-        }
-        await tar.extract({
-            file: archivePath,
-            cwd: unpackedPath,
-            preserveOwner: false
-        });
-    }
-
-    if (platform() !== 'win32') {
-        const files = readdirSync(unpackedPath);
-        for (const file of files) {
-            if (file.endsWith('.node')) {
-                continue;
-            }
-            const filePath = join(unpackedPath, file);
-            const stats = statSync(filePath);
-            if (stats.isFile()) {
-                chmodSync(filePath, 0o755);
-            }
-        }
-    }
+    await unpackToolArchives(toolsDir);
 }
 
 function runtimeAssetsReady(runtimeRoot: string): boolean {
