@@ -19,7 +19,7 @@
 | Hooks 与提示词 | 只有 SDK 托管路径；`SessionStart` 走进程内 `Options.hooks`，用于原生 ID 和缓存信号，`UserPromptSubmit` 用于观察入站消息。旧 local HTTP hook server 和临时设置投递方案已退场。提示词用 `claude_code` preset + append，开启 snapshot；自定义内容不再整段替换 preset。 | [ADR 0013](../adr/0013-tui-continuation-via-fork.md)、[`claudeRemote.ts`](../../packages/session/src/claude/claudeRemote.ts) |
 | MCP、插件与元数据 | 内置 `mobi-core` / `mobi-apps` 走进程内 MCP；保留第三方配置、连接与 OAuth。Tool Search 按需加载；Web 搜索/抓取通过 `toolAliases` 重定向。内置插件随宿主装配；`initializationResult()` 用于能力发现。 | [`claudeRemote.ts`](../../packages/session/src/claude/claudeRemote.ts)、[`featureFlags.ts`](../../packages/session/src/claude/featureFlags.ts)、[`bundledPlugins.ts`](../../packages/node-core/src/runtime/bundledPlugins.ts) |
 | 恢复、回退、分叉与打断 | `resume`、`resumeSessionAt`、`forkSession` 与 checkpoint 已接产品；「仅回退对话」和「恢复代码并回退」都已实测。主动停止走现有的 Query 中断和宿主任务状态；`Interrupt` hook 只记录 Claude Code 的归因日志，不参与控制。 | [`claudeRemote.ts`](../../packages/session/src/claude/claudeRemote.ts)、本次[回归记录](#升级验证) |
-| 输入建议与上下文用量 | `promptSuggestions` 已启用。上下文用量不再用 `getContextUsage()`：旧实测会新增 API 调用，现由已有使用量数据派生，避免轮询消耗。 | [`claudeRemote.ts`](../../packages/session/src/claude/claudeRemote.ts)；原 `0.3.218` 审计的历史实测 |
+| 输入建议与上下文用量 | `promptSuggestions` 已启用。轮内从已有 assistant usage 派生上下文水位；启动和正常轮次收尾另读 `getContextUsage({ detail: 'summary' })`，不在轮内轮询。 | [`claudeRemote.ts`](../../packages/session/src/claude/claudeRemote.ts)、[`contextUsageTracker.ts`](../../packages/session/src/claude/contextUsageTracker.ts)、[`claudeRemoteLauncher.ts`](../../packages/session/src/claude/claudeRemoteLauncher.ts) |
 | 特殊命令 | `/clear` 和 `/compact` 有宿主编排；`!bash` 由 Mobi 本地执行，独立沙箱包装，可将输出注入上下文。它不是模型自发的 `Bash`，两条路径不可互推权限或沙箱状态。 | [`claudeRemote.ts`](../../packages/session/src/claude/claudeRemote.ts) |
 
 ## 旧审计补充观察
@@ -40,7 +40,7 @@
 | 1M 上下文 | **按模型与 provider 核实**：旧审计里的 `context-1m-2025-08-07` 是历史候选，不能当作今天的启用方式。 | 区分模型最大窗口、实际可用窗口和提前压缩阈值，不凭旧 beta 名称加开关。 |
 | `enableFileCheckpointing` / `rewindFiles()`、`forkSession` | **已用并验证**：Web 两种回退、分叉锚点和子会话上下文均有回归证据。 | 从引入候选移除，只保留兼容性和交互问题跟踪。 |
 | `promptSuggestions` / `forwardSubagentText` | **已用**：`claudeRemote.ts` 已开启，旧建议不再立项。 | 继续按消息量、呈现和持久化质量判断，不重复接入。 |
-| `getContextUsage()` | **已弃用为自动探针**：旧实测增加 API 调用，Mobi 改用已有用量信号。 | 不恢复逐消息调用；更细分类的价值须与额外模型请求成本分开评估。 |
+| `getContextUsage()` | **仅在启动和正常轮次收尾读取 `summary`**：中断或手动压缩的轮次不走正常收尾探针。按 [SDK 参考](https://code.claude.com/docs/en/agent-sdk/typescript.md)，`summary` 使用上次用量和本地估算，不发送 token-count API 请求。 | 旧实测的额外 API 请求来自完整探针，不能外推到 `summary`；不恢复逐消息调用。 |
 | `maxTurns` / `maxBudgetUsd` / `taskBudget` | **旧候选，接入和接口稳定性待核**。 | 分别评估轮次/资金护栏与模型的 token 节奏提示，不把 advisory budget 当作硬上限。 |
 | `toolAliases` / `setMcpPermissionModeOverride` | **前者已用、后者待验证**。Web 工具别名已用于 Mobi 自有路由。 | 按 MCP server 收紧权限与工具改名是不同需求；前者不证明现有权限粒度足够。 |
 | `reinitialize()` / `seedReadState` | **旧候选，待核**。 | 分别核实能否改善握手恢复、读状态补种；不能用 SDK API 名称推断 Mobi 当前恢复路径需要替换。 |

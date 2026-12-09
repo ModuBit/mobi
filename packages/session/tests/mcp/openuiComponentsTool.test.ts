@@ -40,25 +40,38 @@ describe('openui_components', () => {
         expect(text(r)).not.toContain('Carousel(')
     })
 
-    it('逗号分隔多名命中 + 子串大小写不敏感', async () => {
+    it('逗号分隔多名命中 + 完整名大小写不敏感', async () => {
         const r = await executeOpenuiComponents({ query: 'carousel, tabs' })
         const t = text(r)
         expect(t).toMatch(/Carousel\(/)
         expect(t).toMatch(/Tabs\(/)
     })
 
-    it('子串会带出同名前缀族（table 命中 Table 与 EditableTable 等）', async () => {
-        const r = await executeOpenuiComponents({ query: 'table' })
-        expect(text(r)).toMatch(/Table\(columns:/)
+    it('批量查完整名只返回点名的签名', async () => {
+        const body = text(await executeOpenuiComponents({ query: 'Chart, Card，@Format' }))
+        expect(body.match(/^@?\w+(?=\()/gm)).toEqual(expect.arrayContaining(['Chart', 'Card', '@Format']))
+        expect(body.match(/^@?\w+(?=\()/gm)).toHaveLength(3)
+        expect(body).not.toContain('more matches')
     })
 
-    it('命中数设上限（2026-10-19 code-review）：单字符/常见词根不得全量展开 catalog 灌爆上下文', async () => {
-        const r = await executeOpenuiComponents({ query: 'e' })
-        const body = text(r)
-        // 上限 12 条：正文只含有限签名，且带「收窄 query」提示而非整目录
-        const signatureLines = body.split('\n').filter((l) => /^\s*(Stack|Table|Tag|Chart|Card)\(/.test(l) || /@\w+\(/.test(l))
-        expect(signatureLines.length).toBeLessThanOrEqual(12)
-        expect(body).toMatch(/narrow the query|more matches/i)
+    it('没有完整名时仍可用不区分大小写的子串查询', async () => {
+        const body = text(await executeOpenuiComponents({ query: 'eDiTaB' }))
+        expect(body).toMatch(/^EditableTable\(/m)
+    })
+
+    it('混合查完整名和宽泛子串时，优先保住完整名并注明截断', async () => {
+        const body = text(await executeOpenuiComponents({ query: 'e, @Format, Chart' }))
+        const signatures = body.match(/^@?\w+(?=\()/gm)
+        expect(signatures).toHaveLength(12)
+        expect(signatures).toEqual(expect.arrayContaining(['Chart', '@Format']))
+        expect(body).toMatch(/more matches/)
+    })
+
+    it('重复词和重叠子串不会重复返回同名签名', async () => {
+        const body = text(await executeOpenuiComponents({ query: 'Card, cArD, CardHead, cardh, @Format, format' }))
+        const signatures = body.match(/^@?\w+(?=\()/gm)
+        expect(signatures).toEqual(expect.arrayContaining(['Card', '@Format', 'CardHeader']))
+        expect(signatures).toHaveLength(3)
     })
 
     it('未命中：isError=false + 返回全部组件名提示（改名重试比报错便宜）', async () => {
