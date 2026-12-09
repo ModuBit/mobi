@@ -37,6 +37,7 @@ import {
 } from '@mobi/shared'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { useCopyFeedback } from '@/ui/base/interactive/copy-button/useCopyFeedback'
+import { ChatAlertFrame } from './ChatAlertFrame'
 
 /** 动作 i18n 键（文案在 locales 的 chat.error.action.*） */
 const ACTION_LABEL_KEYS: Record<ErrorAction, string> = {
@@ -120,19 +121,7 @@ export function ErrorEventCard({ event, context, onAction, createdAt }: ErrorEve
         )
     }
     return (
-        <div
-            role={presentation.severity === 'error' ? 'alert' : 'status'}
-            style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-                padding: '10px 12px',
-                margin: '6px 0',
-                borderRadius: 'var(--radius-control-sm)',
-                background: token.colorBgContainer,
-                boxShadow: `inset 0 0 0 1px ${token.colorBorderSecondary}`,
-            }}
-        >
+        <ChatAlertFrame role={presentation.severity === 'error' ? 'alert' : 'status'}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 {presentation.severity === 'warning'
                     ? <TriangleAlert size={14} style={{ color: severityColor, flexShrink: 0 }} aria-hidden />
@@ -272,6 +261,6 @@ export function ErrorEventCard({ event, context, onAction, createdAt }: ErrorEve
                     )}
                 </div>
             )}
-        </div>
+        </ChatAlertFrame>
     )
 }

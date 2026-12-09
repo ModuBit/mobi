@@ -16,17 +16,14 @@
 
 /**
  * SystemNoticeBlock 渲染测试（spec .scratch/system-informational-banner）：
- * content 原样显示不翻译、warning 级使用主题 warning 色 token（与非 warning 中性配色可区分）、
- * preventContinuation 附「已停止执行」标记（i18n key 断言）。
- * 主题 token 值经探针组件取 antd useToken 真实值比对（jsdom 下为 antd 默认算法），
- * 不硬编码色值——换主题算法测试仍应成立。
+ * 任意正文与补充说明共用渲染；只有明确传入阻断语义才呈现异常卡。
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { theme as antTheme } from 'antd'
 import { SystemNoticeBlock } from '@/features/chat/blocks/SystemNoticeBlock'
-import type { SystemNoticeBlock as SystemNoticeBlockType, SystemNoticeLevel } from '@/domain/chat/types'
+import type { SystemNoticeBlock as SystemNoticeBlockType } from '@/domain/chat/types'
 
 // react-i18next 走 key 直通（断言 key 而非语言文案，翻译内容由真实资源文件承载）
 vi.mock('react-i18next', async (orig) => {
@@ -51,8 +48,8 @@ function makeBlock(overrides: Partial<SystemNoticeBlockType> = {}): SystemNotice
         kind: 'system-notice',
         id: 'notice-1',
         createdAt: 1000,
-        content: 'Model fallback engaged: quota exceeded',
-        level: 'warning',
+        lines: [['Model fallback engaged: quota exceeded']],
+        tone: 'notice',
         ...overrides,
     }
 }
@@ -79,31 +76,32 @@ describe('SystemNoticeBlock', () => {
         expect(screen.getByText('Model fallback engaged: quota exceeded')).toBeTruthy()
     })
 
-    it('warning 级使用主题 warning 色 token（左边条 accent / 浅底，token 实值比对）', () => {
-        const { container } = renderBlock(makeBlock({ level: 'warning' }))
-        const banner = container.querySelector('[data-notice-level="warning"]') as HTMLElement
-        expect(banner).toBeTruthy()
-        expect(banner.style.borderLeftColor).toBe(normalizeColor('border-left-color', tokenProbe.colorWarning))
-        expect(banner.style.background).toBe(normalizeColor('background', tokenProbe.colorWarningBg))
-    })
-
-    it('非 warning 级走中性配色，与 warning 档视觉可区分（双档约束）', () => {
-        const { container } = renderBlock(makeBlock({ level: 'notice', preventContinuation: true }))
-        const banner = container.querySelector('[data-notice-level="notice"]') as HTMLElement
-        expect(banner).toBeTruthy()
-        // 中性档不使用 warning 色 token
-        expect(banner.style.borderLeftColor).not.toBe(tokenProbe.colorWarning)
-        expect(banner.style.background).not.toBe(tokenProbe.colorWarningBg)
-    })
-
-    it('preventContinuation=true 渲染「已停止执行」标记（i18n key）', () => {
-        renderBlock(makeBlock({ preventContinuation: true }))
-        expect(screen.getByText('chat.systemNotice.executionStopped')).toBeTruthy()
-    })
-
-    it('preventContinuation 缺省不渲染标记', () => {
-        const { container } = renderBlock(makeBlock({ level: 'notice' as SystemNoticeLevel }))
+    it('直接渲染任意翻译键、原文和代码片段，不要求已知的通知类型', () => {
+        renderBlock(makeBlock({ lines: [
+            [{ key: 'fixture.anyFutureNotice' }],
+            [{ key: 'fixture.path' }, ' ', { code: '/workspace/config.json' }],
+        ] }))
+        expect(screen.getByText('fixture.anyFutureNotice')).toBeTruthy()
+        expect(screen.getByText('fixture.path')).toBeTruthy()
+        expect(screen.getByText('/workspace/config.json').tagName).toBe('CODE')
         expect(screen.queryByText('chat.systemNotice.executionStopped')).toBeNull()
-        expect(container.querySelector('[data-notice-level="notice"]')).toBeTruthy()
+    })
+
+    it('普通系统说明没有警告底色和侧边条', () => {
+        const { container } = renderBlock(makeBlock())
+        const notice = container.firstElementChild as HTMLElement
+        expect(notice).toBeTruthy()
+        expect(notice.style.background).toBe('')
+        expect(notice.style.borderLeft).toBe('')
+        expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('阻断通知用中性异常卡并明确说明执行停止', () => {
+        renderBlock(makeBlock({ tone: 'blocked' }))
+        const alert = screen.getByRole('alert')
+        expect(alert.style.background).toBe(normalizeColor('background', tokenProbe.colorBgContainer))
+        expect(alert.style.borderLeft).toBe('')
+        expect(alert.textContent).toContain('chat.systemNotice.executionStopped')
+        expect(alert.textContent).toContain('Model fallback engaged: quota exceeded')
     })
 })

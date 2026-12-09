@@ -35,7 +35,7 @@ export type {
     ToolCallBlock,
     CustomBlock,
     SystemNoticeBlock,
-    SystemNoticeLevel,
+    I18nText,
     ChatBlock
 } from './types'
 
@@ -52,9 +52,6 @@ export { normalizeAgentRecord, isSkippableAgentContent } from './normalizeAgent'
 export type { LatestUsage } from './reducer'
 export { reduceChatBlocks } from './reducer'
 
-// informational 收窄判据（system-notice 渲染唯一规则）
-export { shouldRenderSystemNotice } from './reducerTimeline'
-
 // 归约器工具
 export type { PermissionEntry } from './reducerTools'
 export {
@@ -68,7 +65,7 @@ export {
 
 // 事件处理
 export { parseMessageAsEvent, dedupeAgentEvents, dropEchoedErrorText, dropRetriedErrors, foldErrorEvents } from './reducerEvents'
-export type { I18nText, EventLine, FormattedEvent, TurnResultEvent } from './eventFormatter'
+export type { EventLine, FormattedEvent, TurnResultEvent } from './eventFormatter'
 export { formatEvent, formatDurationMs, formatTokensCount } from './eventFormatter'
 
 // CLI 输出处理

@@ -339,8 +339,7 @@ export function buildChatBubbleItems(
         } else if (block.kind === 'cli-output') {
             role = block.source === 'assistant' ? 'assistant' : 'user'
         } else if (block.kind === 'custom' || block.kind === 'system-notice') {
-            // 自定义消息（ADR 0002，如 fork 溯源）→ 无边框系统行；
-            // system-notice 横幅自带配色与左边条，同为无边框系统行
+            // 自定义消息和系统提示共用无边框气泡；阻断提示的异常卡样式由内容自身负责。
             role = 'system'
         }
 

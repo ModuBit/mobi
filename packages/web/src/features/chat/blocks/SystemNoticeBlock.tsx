@@ -14,59 +14,51 @@
  * limitations under the License.
  */
 
-import { memo } from 'react'
+import { Fragment, memo } from 'react'
 import { theme as antTheme } from 'antd'
+import { CircleAlert, Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { translateMessage } from '@/core/config/i18n/translate'
 import type { SystemNoticeBlock as SystemNoticeBlockType } from '@/domain/chat'
+import { ChatAlertFrame } from './ChatAlertFrame'
 
-/**
- * 系统提示横幅（CC informational 消息）：紧凑单行样式。
- * - warning 级：主题 warning 色 token（colorWarning/ColorWarningBg）左边条 + 浅底，
- *   light/dark 双档色值由主题 token 各自提供（theme/tokens.ts 两套算法），组件不做硬编码；
- * - 非 warning 级（preventContinuation 命中的 info/notice/suggestion）：中性配色；
- * - 正文原样显示不翻译（CC 文案是权威）；preventContinuation 附「已停止执行」语义标记。
- */
+/** 只渲染通用文案和样式；不识别原生通知类型。 */
 export const SystemNoticeBlock = memo(function SystemNoticeBlock({ block }: { block: SystemNoticeBlockType }) {
     const { token } = antTheme.useToken()
     const { t } = useTranslation()
 
-    const isWarning = block.level === 'warning'
-    const accentColor = isWarning ? token.colorWarning : token.colorBorderSecondary
-    const backgroundColor = isWarning ? token.colorWarningBg : token.colorBgContainer
+    const description = (
+        <div style={{ minWidth: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 12, lineHeight: '18px', color: token.colorTextSecondary }}>
+            {block.lines.map((line, row) => (
+                <div key={row}>
+                    {line.map((part, column) => (
+                        <Fragment key={column}>
+                            {typeof part === 'string' ? part : 'code' in part
+                                ? <code style={{ fontFamily: 'var(--font-mono)' }}>{part.code}</code>
+                                : translateMessage(t, part)}
+                        </Fragment>
+                    ))}
+                </div>
+            ))}
+        </div>
+    )
+
+    if (block.tone === 'blocked') {
+        return (
+            <ChatAlertFrame role="alert">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: token.colorText }}>
+                    <CircleAlert size={14} aria-hidden style={{ color: token.colorError, flexShrink: 0 }} />
+                    {t('chat.systemNotice.executionStopped')}
+                </div>
+                {description}
+            </ChatAlertFrame>
+        )
+    }
 
     return (
-        <div
-            data-notice-level={block.level}
-            style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: 8,
-                padding: '6px 10px',
-                margin: '4px 0',
-                borderRadius: 'var(--radius-control-sm)',
-                borderLeft: `3px solid ${accentColor}`,
-                background: backgroundColor,
-                fontSize: 12,
-                lineHeight: '18px',
-                color: isWarning ? token.colorWarningText : token.colorTextSecondary,
-            }}
-        >
-            <span style={{ flex: 1, minWidth: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                {block.content}
-            </span>
-            {block.preventContinuation && (
-                <span
-                    style={{
-                        flexShrink: 0,
-                        fontSize: 11,
-                        padding: '0 6px',
-                        borderRadius: 'var(--radius-square)',
-                        border: `1px solid ${accentColor}`,
-                    }}
-                >
-                    {t('chat.systemNotice.executionStopped')}
-                </span>
-            )}
+        <div style={{ display: 'flex', gap: 6, margin: '4px 0' }}>
+            <Info size={14} aria-hidden style={{ color: token.colorTextSecondary, flexShrink: 0, marginTop: 2 }} />
+            {description}
         </div>
     )
 })

@@ -67,6 +67,10 @@ SDK 类型集**持续演进**（加法式新增），mobi 分类采用黑名单�
 
 - **原生 `SendMessage` 发送回执**：发送端只把来源已核实的 `{type:'system', subtype:'mobi_cross_session_delivery', messageId, status}` 写入上述信封，作为持久附注。不写通知正文或收件地址，不声明原生 rewind/fork 锚点。Web 用工具结果的 `msg_id` 关联原调用，不渲染独立聊天行；初始 `success:true` 只表示进入对方收件箱。原生 `informational` 横幅没有 `msg_id`，不参与关联，也不改变原有呈现。
 
+### `system:informational` 的 Web 呈现
+
+原始通知沿既有 `output.data` 落库，不新增存储事件。`domain/chat/systemNotice.ts` 的 `interpretInformational` 由实时摄入与历史归一化共用，一次解释只给出一个去向：阻断通知和权限规则保存失败进聊天时间线；其余带正文的 `warning` 只实时进页头；其他通知不渲染。归一化只把时间线结果交给归约器，渲染端只收到原文或翻译键、可选代码片段和普通／阻断样式，不读取原生标签或级别。权限规则失败以 `tag=permission_rule_not_saved` 辨认，只在正文符合已知格式时提取设置路径；没有工具调用 ID，不按相邻位置关联工具卡，也不因规则保存失败本身就判为阻断。
+
 ### ③ web 领域事件（`normalizeAgent.ts` 派生，与 SDK 无对应关系）
 
 `turn-result`（← result）、`compact`/`microcompact`（← compact_boundary 等）、`bg-task-*`（← task_* 系列）、`aborted`、`tool-progress` 等——纯渲染语义，由 ① 的消息**派生**，不回写。例外：`compact-started`/`compact-completed` 不是 SDK 消息派生，而是 CLI 自产 session event（`content.type='event'`，压缩生命周期统一信号——started 由手动 /compact 与 SDK `system:status{compacting}` 双源同汇经 `CompactStartGate` 幂等发出，completed 在 compact result 时发出）。

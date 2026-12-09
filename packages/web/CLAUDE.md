@@ -30,6 +30,8 @@
 | `src/core/data/sessionResume.ts` | 会话恢复（请求、权威 ID、查询缓存收敛） |
 | `src/domain/chat/normalize.ts` | 消息标准化（DecryptedMessage → NormalizedMessage） |
 | `src/domain/chat/reducer.ts` | 消息归约（NormalizedMessage[] → ChatBlock[]） |
+| `src/domain/chat/systemNotice.ts` | 解释原生系统通知：统一分流，并产出不含原生标签的通用展示数据 |
+| `src/features/chat/blocks/ChatAlertFrame.tsx` | 聊天区异常共用中性细描边；普通系统说明不套卡 |
 | `src/domain/chat/types.ts` | NormalizedMessage / ChatBlock 类型定义 |
 | `src/features/chat/tool-card/knownTools.tsx` | 工具卡片注册 |
 | `src/ui/openui/mobiLibrary.tsx` | OpenUI 组件装配；表单字段与内容适配见 [OpenUI 渲染层](../../docs/architecture/web/openui.md) |

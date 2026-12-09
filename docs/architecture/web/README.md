@@ -495,6 +495,7 @@ flowchart LR
 3. `reconcile.ts` — 消息去重、排序、合并
 4. `normalize.ts` / `normalizeAgent.ts` / `normalizeUser.ts` — 消息标准化
 5. `groupToolCalls.ts` — 连续可折叠工具调用分组
+6. `systemNotice.ts` — 统一解释原生通知：输出聊天提示的通用文案与样式、临时页头原文或隐藏；渲染不认识原生标签
 
 **UI 层**（`features/chat/`）负责渲染：
 
@@ -513,6 +514,7 @@ flowchart LR
 | `cli-output` | CLI 输出块 |
 | `summary` | 会话摘要 |
 | `event` | 系统事件（API 错误、耗时统计、无法加载旧记录时的继续提示） |
+| `system-notice` | 普通提示用无底色、无边框的说明行；执行被阻断时与 `ErrorEventCard` 共用中性细描边卡片 |
 
 Claude Code 配置损坏时，`ErrorEventCard` 显示一张包含文件路径与备份线索的卡片，不生成轮次概要或自动修复。普通恢复找不到旧记录时，聊天时间线显示继续提示，刷新后仍可见；只切换原生对话，不替换 Mobi 会话或清历史。
 

@@ -24,7 +24,7 @@ import { ingestIncomingMessages, getMessageWindowState, _resetForTest as resetWi
 import type { DecryptedMessage } from '@mobi/shared'
 
 /** informational DecryptedMessage（raw 形状，与 CLI 落库/透传一致） */
-function informationalMsg(id: string, level: string, preventContinuation = false): DecryptedMessage {
+function informationalMsg(id: string, level: string, preventContinuation = false, tag?: string): DecryptedMessage {
     return {
         id,
         seq: 1,
@@ -42,6 +42,7 @@ function informationalMsg(id: string, level: string, preventContinuation = false
                     subtype: 'informational',
                     content: 'Model fallback engaged: quota exceeded',
                     level,
+                    ...(tag ? { tag } : {}),
                     ...(preventContinuation ? { prevent_continuation: true } : {}),
                 },
             },
@@ -130,6 +131,16 @@ describe('ingestIncomingMessages 闸门集成（实时到达发布 / backfill �
         ingestIncomingMessages('s1', [informationalMsg('m1', 'warning')])
         expect(getNotice('s1')?.id).toBe('m1')
         expect(getMessageWindowState('s1').messages.map(m => m.id)).toContain('m1')
+    })
+
+    it('规则保存失败只进入聊天窗口，不额外发布页头横幅，也不覆盖已有横幅', () => {
+        ingestIncomingMessages('s1', [informationalMsg('rule-warning', 'warning', false, 'permission_rule_not_saved')])
+        expect(getMessageWindowState('s1').messages.map(m => m.id)).toContain('rule-warning')
+        expect(getNotice('s1')).toBeUndefined()
+
+        maybePublishLiveNotice('s1', informationalMsg('other-warning', 'warning', false, 'managed_mcp_arrived'))
+        maybePublishLiveNotice('s1', informationalMsg('rule-warning-2', 'warning', false, 'permission_rule_not_saved'))
+        expect(getNotice('s1')?.id).toBe('other-warning')
     })
 
     it('backfill 重播（历史行回放）不发布——刷新即消失的保证点', () => {

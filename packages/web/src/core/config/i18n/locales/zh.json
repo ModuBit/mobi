@@ -724,7 +724,11 @@
     },
     "codeBlockPlain": "纯文本",
     "systemNotice": {
-      "executionStopped": "已停止执行"
+      "executionStopped": "已停止执行",
+      "permissionRuleNotSaved": {
+        "message": "权限规则未保存。工具本次已获准执行，但 Claude Code 重启后可能再次询问。",
+        "settingsPath": "请检查配置文件："
+      }
     },
     "liveNotice": {
       "title": "系统提示",

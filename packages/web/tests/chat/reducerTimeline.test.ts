@@ -21,6 +21,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { reduceTimeline } from '@/domain/chat/reducerTimeline'
+import { normalizeAgentRecord } from '@/domain/chat/normalizeAgent'
 import type { TracedMessage, NormalizedMessage } from '@/domain/chat/types'
 import type { PermissionEntry } from '@/domain/chat/reducerTools'
 
@@ -778,73 +779,82 @@ describe('informational 消息（system-notice 判据矩阵 / 产出 / 忽略 / 
         }
     }
 
-    const informationalEvent = (
-        level: string,
-        preventContinuation: boolean,
-        createdAt = 2000,
-    ): TracedMessage => ({
-        id: 'evt-info',
-        localId: null,
-        createdAt,
-        role: 'event',
-        isSidechain: false,
-        content: {
-            type: 'informational',
-            content: 'Model fallback engaged: quota exceeded',
-            level,
-            ...(preventContinuation ? { preventContinuation: true } : {}),
-        },
-    })
+    const fallbackText = 'Model fallback engaged: quota exceeded'
+    const noticeEvents = (data: Record<string, unknown>, createdAt = 2000): TracedMessage[] => {
+        const event = normalizeAgentRecord('evt-info', null, createdAt, {
+            type: 'output',
+            data: { type: 'system', subtype: 'informational', content: fallbackText, ...data },
+        })
+        return event ? [event] : []
+    }
 
     it.each<[string, boolean, boolean]>([
-        // 02 票收窄：warning 不再回放（改走 SSE 实时页头横幅）；流内只保留阻断继续型
-        // （SDK level 四档无 error——「必须持久可见」的现实形态就是 prevent_continuation）
         ['info', false, false],
         ['notice', false, false],
         ['suggestion', false, false],
         ['warning', false, false],
+        ['unknown-level', false, false],
         ['info', true, true],
         ['notice', true, true],
         ['suggestion', true, true],
         ['warning', true, true],
-    ])('判据矩阵 level=%s preventContinuation=%s → 渲染=%s', (level, preventContinuation, expected) => {
-        const { blocks } = reduceTimeline([informationalEvent(level, preventContinuation)], makeCtx())
-        const notices = blocks.filter(b => b.kind === 'system-notice')
-        expect(notices).toHaveLength(expected ? 1 : 0)
+        ['unknown-level', true, true],
+    ])('未知标签服从通用规则：level=%s preventContinuation=%s → 是否进历史=%s', (level, preventContinuation, expected) => {
+        const events = noticeEvents({ level, prevent_continuation: preventContinuation, tag: 'unrecognized_tag' })
+        // 非时间线通知也不能掉进 agent-event 通用渲染。
+        expect(reduceTimeline(events, makeCtx()).blocks).toHaveLength(expected ? 1 : 0)
     })
 
-    it.each(['info', 'notice', 'suggestion'] as const)('不命中判据（level=%s）时也不落通用事件行（维持忽略）', (level) => {
-        const { blocks } = reduceTimeline([informationalEvent(level, false)], makeCtx())
-        // 既要没有 system-notice 块，也不能掉进 agent-event 通用渲染把噪音泄进时间线
-        expect(blocks).toHaveLength(0)
-    })
-
-    it('命中时产出 system-notice 块：content 原样 / level / preventContinuation / createdAt 透传', () => {
-        const { blocks } = reduceTimeline([informationalEvent('info', true, 3456)], makeCtx())
+    it('阻断通知将原文、样式与时间传给系统提示行，不传 SDK 级别', () => {
+        const { blocks } = reduceTimeline(noticeEvents({ level: 'info', prevent_continuation: true }, 3456), makeCtx())
         expect(blocks).toHaveLength(1)
-        const block = blocks[0]
-        expect(block.kind).toBe('system-notice')
-        if (block.kind === 'system-notice') {
-            expect(block.content).toBe('Model fallback engaged: quota exceeded')
-            expect(block.level).toBe('info')
-            expect(block.preventContinuation).toBe(true)
-            expect(block.createdAt).toBe(3456)
-        }
+        expect(blocks[0]).toMatchObject({
+            kind: 'system-notice',
+            tone: 'blocked',
+            lines: [[fallbackText]],
+            createdAt: 3456,
+        })
+        expect(blocks[0]).not.toHaveProperty('level')
     })
 
-    it('preventContinuation=true 时块上携带 preventContinuation 标记', () => {
-        const { blocks } = reduceTimeline([informationalEvent('notice', true)], makeCtx())
-        const block = blocks[0]
-        expect(block.kind).toBe('system-notice')
-        if (block.kind === 'system-notice') {
-            expect(block.preventContinuation).toBe(true)
-        }
+    const ruleSettingsPath = '/workspace/Project With Spaces/.claude/settings.local.json'
+    const ruleFailureText = `Couldn't save this change to ${ruleSettingsPath}, so it may stop applying when settings change or Claude Code restarts. Check that the file holds valid JSON and that you can write to it and its folder, then restart Claude Code and make the change again.`
+    const ruleWarning = (content: string, tag?: string, blocked = false) => noticeEvents({
+        content, tag, level: 'warning', prevent_continuation: blocked,
+    }, 1001)
+    const failureMessage = { key: 'chat.systemNotice.permissionRuleNotSaved.message' }
+
+    it('规则没写盘的原生警告在工具之后、回复之前独立显示，不标记执行已停止', () => {
+        const { blocks } = reduceTimeline([
+            createToolCallMessage('tool-1', 'Bash', { command: 'fixture' }, { createdAt: 1000 }),
+            ...ruleWarning(ruleFailureText, 'permission_rule_not_saved'),
+            createToolResultMessage('tool-1', '成功', { createdAt: 1002 }),
+            { id: 'reply', localId: null, createdAt: 1003, role: 'agent', isSidechain: false,
+                content: [{ type: 'text', text: '正文回复' }] },
+        ], makeCtx())
+        expect(blocks.map(b => b.kind)).toEqual(['tool-call', 'system-notice', 'agent-text'])
+        expect(blocks[1]).toMatchObject({
+            tone: 'notice',
+            lines: [[failureMessage], [{ key: 'chat.systemNotice.permissionRuleNotSaved.settingsPath' }, ' ', { code: ruleSettingsPath }]],
+        })
+    })
+
+    it('只按原生标签识别：英文一样但没标签不进历史；文案变了仍显示失败，不猜文件', () => {
+        expect(reduceTimeline(ruleWarning(ruleFailureText), makeCtx()).blocks).toEqual([])
+        const { blocks } = reduceTimeline(ruleWarning('New warning text', 'permission_rule_not_saved'), makeCtx())
+        expect(blocks).toHaveLength(1)
+        expect(blocks[0]).toMatchObject({ kind: 'system-notice', tone: 'notice', lines: [[failureMessage]] })
+    })
+
+    it('原生帧明确阻断时，已知标签仍保留阻断语义', () => {
+        const { blocks } = reduceTimeline(ruleWarning('New warning text', 'permission_rule_not_saved', true), makeCtx())
+        expect(blocks[0]).toMatchObject({ kind: 'system-notice', tone: 'blocked', lines: [[failureMessage]] })
     })
 
     it('时序：informational 是 turn 流中的一条，按消息时序插入不重排', () => {
         const messages: TracedMessage[] = [
             createToolCallMessage('tool-1', 'Bash', { command: 'bun test' }, { createdAt: 1000 }),
-            informationalEvent('notice', true, 1001),
+            ...noticeEvents({ level: 'notice', prevent_continuation: true }, 1001),
             {
                 id: 'msg-text', localId: 'msg-text', createdAt: 1002, role: 'agent', isSidechain: false,
                 content: [{ type: 'text', text: '正文回复' }],

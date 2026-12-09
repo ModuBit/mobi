@@ -16,7 +16,7 @@
 
 import { create } from 'zustand'
 import { unwrapOutputMessage } from '@mobi/shared'
-import { parseInformational } from '@/domain/chat/normalizeAgent'
+import { interpretInformational } from '@/domain/chat/systemNotice'
 
 /**
  * 实时系统提示 store（per-session keyed，messageWindowStore 闸门单生产方、
@@ -84,23 +84,17 @@ export function publishLiveNotice(sessionId: string, notice: { id: string; conte
 }
 
 /**
- * informational → 实时横幅的发布判据（02 票单点收口）：只放行「warning 且非阻断继续」
- * 的实时到达——info/notice/suggestion 完全静默，阻断继续型走流内回放渲染
- * （reducerTimeline.shouldRenderSystemNotice），都不经此通道。
- * 输入是 DecryptedMessage 层的 raw 形状（content: z.unknown()），经 unwrapOutputMessage
- * 收窄；字段解析单源 normalizeAgent.parseInformational（level 白名单降级后判 warning、
- * prevent_continuation 双格式）。
- * 调用点：messageWindowStore.ingestIncomingMessages（SSE 实时闸门；backfill 重播不调）。
+ * 发布 raw informational 中分流到实时横幅的通知；进历史的诊断由聊天记录承载，
+ * 不占用这里的单 slot。调用点：messageWindowStore.ingestIncomingMessages（仅 SSE 实时到达）。
  */
 export function maybePublishLiveNotice(sessionId: string, message: { id: string; content: unknown }): void {
     const unwrapped = unwrapOutputMessage(message.content)
     if (!unwrapped || unwrapped.role !== 'agent') return
     const data = unwrapped.data
     if (data.type !== 'system' || data.subtype !== 'informational') return
-    const parsed = parseInformational(data)
-    if (parsed.level !== 'warning' || parsed.preventContinuation) return
-    if (parsed.content.length === 0) return
-    publishLiveNotice(sessionId, { id: message.id, content: parsed.content })
+    const presentation = interpretInformational(data)
+    if (presentation.placement !== 'live-banner') return
+    publishLiveNotice(sessionId, { id: message.id, content: presentation.content })
 }
 
 /** 测试用：清空所有状态（vitest 隔离） */

@@ -24,13 +24,7 @@
 
 import { formatMessageTime } from '@/core/utils/timeFormat'
 import { MODEL_CHANGE_EVENT_TYPE } from '@mobi/shared'
-import type { AgentEvent } from './types'
-
-/** i18n 待执行文本：key + 插值参数，t() 由调用侧（EventText）执行 */
-export interface I18nText {
-    key: string
-    params?: Record<string, unknown>
-}
+import type { AgentEvent, I18nText } from './types'
 
 /** 事件渲染行：segments 内联拼接（I18nText 待 t()）；mono = var(--font-mono) 行；spaced = 行顶留 2px；timeSuffix = 行尾时间戳（marginLeft 8）；icon = 行首语义图标名（呈现端映射 lucide，如 'goal' → <Goal />，domain 零 React 故只传名） */
 export interface EventLine {

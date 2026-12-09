@@ -122,7 +122,7 @@ describe('normalizeAgentRecord', () => {
         expect(result?.content).toEqual([])
     })
 
-    it('system:informational 透传为 informational event（渲染与否由 reducer 判据决定）', () => {
+    it('阻断执行的原生通知归一为通用聊天提示', () => {
         const result = normalizeAgentRecord(
             baseParams.messageId,
             baseParams.localId,
@@ -144,14 +144,12 @@ describe('normalizeAgentRecord', () => {
         expect(result).not.toBeNull()
         expect(result?.role).toBe('event')
         expect(result?.content).toEqual({
-            type: 'informational',
-            content: 'Model fallback engaged: quota exceeded',
-            level: 'warning',
-            preventContinuation: true,
+            type: 'system-notice',
+            notice: { tone: 'blocked', lines: [['Model fallback engaged: quota exceeded']] },
         })
     })
 
-    it('system:informational 无 prevent_continuation 时不携带该字段；非法 level 降级 info', () => {
+    it.each(['warning', 'notice', 'catastrophic'])('未阻断执行的普通原生通知不进入历史归一化（%s）', (level) => {
         const result = normalizeAgentRecord(
             baseParams.messageId,
             baseParams.localId,
@@ -162,17 +160,12 @@ describe('normalizeAgentRecord', () => {
                     type: 'system',
                     subtype: 'informational',
                     content: 'Session completed successfully',
-                    level: 'catastrophic',
+                    level,
                 },
             }
         )
 
-        expect(result).not.toBeNull()
-        expect(result?.content).toEqual({
-            type: 'informational',
-            content: 'Session completed successfully',
-            level: 'info',
-        })
+        expect(result).toBeNull()
     })
 
     it('isSkippableAgentContent 不再丢弃 informational（可见性白名单已放行）', () => {

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import type { AgentEvent, AgentMetrics, NormalizedAgentContent, NormalizedMessage, StructuredPatch, SystemNoticeLevel, ToolResult, ToolResultPermission, MessageMeta } from './types'
+import type { AgentEvent, AgentMetrics, NormalizedAgentContent, NormalizedMessage, StructuredPatch, ToolResult, ToolResultPermission, MessageMeta } from './types'
+import { interpretInformational } from './systemNotice'
 import { asNumber, asString, classifyError, CROSS_SESSION_DELIVERY_SUBTYPE, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseCrossSessionDeliveryLine, parseGoalStatusAttachment, parseModelChangeLine, parseTaskDurationLine, readNativeSendMessageId, TASK_DURATION_EVENT_TYPE, TASK_DURATION_SYSTEM_SUBTYPE, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
 import { isClaudeChatVisibleMessage } from '@mobi/shared/messageClassification'
 import { calcCacheHitRate } from '@/core/lib/cacheHitRate'
@@ -501,37 +502,11 @@ const handleCompactBoundaryOutput: OutputHandler = (data, ctx) => {
     })
 }
 
-/** SDKInformationalMessage 的合法级别（sdk.d.ts 四档），非法值降级 info（渲染判据不会命中） */
-const INFORMATIONAL_LEVELS: readonly SystemNoticeLevel[] = ['info', 'notice', 'suggestion', 'warning']
-
-/**
- * system:informational data 的解析投影（字段口径单源）：level 白名单降级、
- * content 字符串收窄、prevent_continuation 下划线/驼峰双格式经 getField（web/CLAUDE.md
- * 跨格式字段访问约束）。渲染 handler 与 live notice 发布判据共用，勿在消费方重写。
- */
-export function parseInformational(data: unknown): { level: SystemNoticeLevel; content: string; preventContinuation: boolean } {
-    const rec = isObject(data) ? data : {}
-    const levelRaw = asString(rec.level)
-    return {
-        level: INFORMATIONAL_LEVELS.find((l) => l === levelRaw) ?? 'info',
-        content: asString(rec.content) ?? '',
-        preventContinuation: getField(rec, 'prevent_continuation') === true,
-    }
-}
-
-/**
- * 处理 system:informational 消息（CC 2.1.283+ turn 内 warnings/notices）。
- * 只透传不判定：渲染与否由 reducerTimeline 的收窄判据（shouldRenderSystemNotice）统一决定，
- * normalize 维持「全量透传」语义，避免判据在两层各写一份产生口径漂移。
- */
 const handleInformationalOutput: OutputHandler = (data, ctx) => {
-    const parsed = parseInformational(data)
-    return createEventMessage(ctx, {
-        type: 'informational',
-        content: parsed.content,
-        level: parsed.level,
-        ...(parsed.preventContinuation ? { preventContinuation: true as const } : {}),
-    })
+    const presentation = interpretInformational(data)
+    return presentation.placement === 'timeline'
+        ? createEventMessage(ctx, { type: 'system-notice', notice: presentation.notice })
+        : null
 }
 
 /** goal 状态 → goal-progress event（渲染零差异）。字段口径 shared 单源

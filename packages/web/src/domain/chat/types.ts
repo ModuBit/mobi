@@ -40,8 +40,17 @@ export type UsageData = {
     service_tier?: string
 }
 
-/** SDKInformationalMessage 的告警级别（sdk.d.ts level 四档） */
-export type SystemNoticeLevel = 'info' | 'notice' | 'suggestion' | 'warning'
+/** 待翻译文案：领域层只提供键和参数。 */
+export interface I18nText {
+    key: string
+    params?: Record<string, unknown>
+}
+
+/** 聊天提示的通用内容，不携带原生通知类型或级别。 */
+export type SystemNoticeContent = {
+    tone: 'notice' | 'blocked'
+    lines: readonly (readonly (string | I18nText | { code: string })[])[]
+}
 
 export type AgentEvent =
     | { type: 'switch'; mode: 'local' | 'remote' }
@@ -87,9 +96,8 @@ export type AgentEvent =
     | { type: 'bg-task-progress'; taskId: string; metrics: AgentMetrics; summary?: string }
     | { type: 'bg-task-completed'; taskId: string; status: 'completed' | 'failed' | 'stopped'; summary?: string; metrics?: AgentMetrics }
     | { type: 'bg-task-updated'; taskId: string; patch: Record<string, unknown> }
-    // informational：CC turn 内 warnings/notices（SDK 0.3.283+，模型降级/用量上限/hook 阻断等）。
-    // normalize 只透传；是否渲染由 reducerTimeline 的收窄判据二次决定（shouldRenderSystemNotice）
-    | { type: 'informational'; content: string; level: SystemNoticeLevel; preventContinuation?: boolean }
+    // system-notice：原生 informational 解释后的聊天提示，不是存储协议事件。
+    | { type: 'system-notice'; notice: SystemNoticeContent }
     | ({ type: string } & Record<string, unknown>)
 
 /** 统一错误事件（判别成员；AgentEvent 末尾有 string 兜底成员，`type` 判别不足以收窄） */
@@ -395,19 +403,11 @@ export type CustomBlock = {
     meta?: MessageMeta
 }
 
-/**
- * 系统提示横幅块：CC informational 消息命中渲染判据后的呈现
- * （模型降级 / 用量上限 / hooks 无应答 / hook 阻断等关键提示，spec .scratch/system-informational-banner）
- */
-export type SystemNoticeBlock = {
+/** 进入聊天时间线的系统提示块。 */
+export type SystemNoticeBlock = SystemNoticeContent & {
     kind: 'system-notice'
     id: string
     createdAt: number
-    /** 横幅正文（CC 侧英文原文，原样显示不翻译——CC 文案是权威） */
-    content: string
-    level: SystemNoticeLevel
-    /** true = 此消息后 turn 停止执行（如 Stop hook 拒绝），渲染「已停止执行」标记 */
-    preventContinuation?: boolean
     meta?: MessageMeta
 }
 

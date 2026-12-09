@@ -733,7 +733,11 @@
     },
     "codeBlockPlain": "Plain text",
     "systemNotice": {
-      "executionStopped": "Execution stopped"
+      "executionStopped": "Execution stopped",
+      "permissionRuleNotSaved": {
+        "message": "Permission rule not saved. This tool call was approved, but Claude Code may ask again after restarting.",
+        "settingsPath": "Check this settings file:"
+      }
     },
     "liveNotice": {
       "title": "System notice",

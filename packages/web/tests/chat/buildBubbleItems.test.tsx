@@ -461,8 +461,8 @@ describe('buildChatBubbleItems', () => {
                 kind: 'system-notice' as const,
                 id: 'notice-1',
                 createdAt: 1000,
-                content: 'Model degraded',
-                level: 'warning' as const,
+                lines: [['Model degraded']],
+                tone: 'notice' as const,
             }]
             const items = buildChatBubbleItems(blocks, defaultCtx, false, defaultOptions)
             expect(items[0].role).toBe('system')
