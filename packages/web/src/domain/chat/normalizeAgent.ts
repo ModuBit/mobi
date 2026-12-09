@@ -637,8 +637,35 @@ const handleBgTaskUpdatedOutput: OutputHandler = (data, ctx) => {
     })
 }
 
+/** 配置损坏发生在执行轮次之前，独立成错误卡，不生成轮次概要。 */
+function createInvalidConfigFileEvent(data: Record<string, unknown>, ctx: HandlerContext): NormalizedMessage {
+    const details = getField(data, 'invalid_config_file')
+    const file = isObject(details) ? details : {}
+    const path = asString(file.path)
+    const isGlobal = getField(file, 'is_global')
+    const backupSearched = getField(file, 'backup_searched')
+    const backupPath = asString(getField(file, 'backup_path'))
+    const invalidConfigFile = {
+        ...(path?.trim() && { path }),
+        ...(typeof isGlobal === 'boolean' && { isGlobal }),
+        ...(typeof backupSearched === 'boolean' && { backupSearched }),
+        ...(backupPath?.trim() && { backupPath }),
+    }
+    const error = buildNormalizedError({
+        input: { startupFailureReason: 'config_file_invalid' },
+        attempt: 0,
+        maxRetries: 0,
+        // 原始错误可能含覆盖文件的命令。详情也只展示结构化诊断，不展示或生成命令。
+        raw: { startup_failure_reason: 'config_file_invalid', invalid_config_file: invalidConfigFile },
+    })
+    return createEventMessage(ctx, { type: 'error', ...error, invalidConfigFile })
+}
+
 /** 处理 result 消息 */
 const handleResultOutput: OutputHandler = (data, ctx) => {
+    if (getField(data, 'startup_failure_reason') === 'config_file_invalid') {
+        return createInvalidConfigFileEvent(data, ctx)
+    }
     const subtype = asString(data.subtype)
     const terminalReason = asString(data.terminal_reason) ?? asString(data.terminalReason)
     const isError = Boolean(data.is_error)

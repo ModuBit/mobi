@@ -17,7 +17,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Session } from "./session";
-import { claudeRemote, commandLifecycleToFact, isReplayUserMessage, type TurnTrackingState, type RemoteRoundParams, type MessageSource, type RemoteSessionEvents } from "./claudeRemote";
+import { claudeRemote, commandLifecycleToFact, isReplayUserMessage, sdkStartupFailureReason, type TurnTrackingState, type RemoteRoundParams, type MessageSource, type RemoteSessionEvents } from "./claudeRemote";
 import { classifyInboundTurn } from './utils/inboundCrossSession';
 import { createAgentMessagePushHandler } from './utils/agentMessagePushHandler';
 import { parseSpecialCommand } from "../parsers/specialCommands";
@@ -803,6 +803,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
         }
 
 
+        // 每次启动 SDK 前置为 false；仅消息真正入列后才可抑制同一次失败的退出行。
+        let configFailureEnqueued: boolean
         /** 转换尾段钩子（深化候选④票③）：停止/撤回语义留 launcher，链路顺序归 runtime */
         const dispatchHooks = {
             observeTurnDiff: (m: RawJSONLines) => turnDiffReporter.observe(m),
@@ -832,6 +834,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
             },
             /** result 行入列后触发轮次变更合成（卡片必须排在 result 之后——顺序契约在 runtime.dispatch） */
             onResultEnqueued: (m: RawJSONLines) => {
+                const result = m as { is_error?: boolean; startup_failure_reason?: string }
+                configFailureEnqueued = result.is_error === true && result.startup_failure_reason === 'config_file_invalid'
                 // uuid = result 行落库 localId 同源（apiSession 咽喉点）——卡片位置声明按它锚定归属行
                 void turnDiffReporter.onTurnEnd((m as { uuid?: string }).uuid);
             },
@@ -884,6 +888,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
         try {
             let previousSessionId: string | null = null;
             while (!this.exited) {
+                configFailureEnqueued = false
                 logger.debug('[remote]: launch');
 
                 // rewind：rewind RPC 受理后经哨兵退出了上一轮 query，restart 请求已置位。
@@ -1061,6 +1066,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
 
                     // 事件汇：module → launcher 的全部回调与能力回投（单 listener 对象）
                     const events: RemoteSessionEvents = {
+                        onResumeHistoryUnavailable: () => session.client.sendSessionEvent({ type: 'resume-history-unavailable' }),
                         onInboundPrompt: handleInboundPrompt,
                         onCrossSessionDelivery: (receipt) => {
                             const line = {
@@ -1222,7 +1228,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                         : `Non-Error thrown: type=${typeof e}, value=${JSON.stringify(e)}, keys=${typeof e === 'object' && e !== null ? Object.keys(e).join(',') : 'N/A'}`;
                     logger.error(`[remote]: launch error: ${errorDetail}`);
                     if (!this.exited) {
-                        session.client.sendSessionEvent({ type: 'message', message: `Process exited unexpectedly: ${e instanceof Error ? e.message : String(e)}` });
+                        // SDK 先交付配置失败 result、随后为同一失败抛异常；已入列才抑制重复系统行。
+                        if (!configFailureEnqueued || sdkStartupFailureReason(e) !== 'config_file_invalid') {
+                            session.client.sendSessionEvent({ type: 'message', message: `Process exited unexpectedly: ${e instanceof Error ? e.message : String(e)}` });
+                        }
                         // claude 进程崩溃，退出 session 避免僵尸进程
                         this.exited = true;
                     }

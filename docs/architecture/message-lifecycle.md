@@ -529,7 +529,7 @@ flowchart TD
 | `content.type === 'assistant'`（assistant output） | 解析 message.content 中的 text / thinking / tool_use blocks |
 | `content.type === 'user'`（user output） | 解析 message.content 中的 text / tool_result blocks；sidechain 字符串 → `sidechain` block |
 | `content.type === 'system'` | 分发到具体 subtype：`init` → ready event，`api_error` → api-error event，`api_retry` → api-retry event，`turn_duration` → turn-duration event 等 |
-| `content.type === 'output'` + `data.type === 'result'` | **aborted** → aborted event；**error** → execution-error event；**success** → `null`（静默忽略） |
+| `content.type === 'output'` + `data.type === 'result'` | 归一为轮次结果或中断事件；`config_file_invalid` 独立归一为配置错误，不生成轮次概要 |
 | `content.type === 'output'` + 其他 data.type | 打印 warning，返回 null |
 | `content.type === 'event'` | 解析为 AgentEvent |
 | `content.type === 'summary'` | 提取 summary 文本 |
@@ -540,9 +540,11 @@ result 消息在整个管线中有三层处理：
 
 | 层级 | 位置 | 行为 |
 |------|------|------|
-| **CLI 转换** | `sdkToLogConverter.ts` | `case 'result': return null` — 不写入 daemon |
-| **Web 过滤兜底** | `normalize.ts` | 检查 `data.type === 'result'` → return null — 即使漏过 CLI 也不渲染 |
-| **Web 标准化** | `normalizeAgent.ts` | aborted → event, error → event, success → null |
+| **CLI 转换** | `sdkToLogConverter.ts` / `claudeSessionRuntime.ts` | 保留 SDK `result` 字段；分发前过滤无实际内容的零轮次结果及撤回的中断结果 |
+| **Web 标准化** | `normalizeAgent.ts` | 中断 → `aborted`；常规完成或错误 → `turn-result`（可附错误详情）；配置损坏 → 独立错误，不生造轮次 |
+| **Web 渲染** | `AgentEventBlock` / `ErrorEventCard` | 配置错误只展示结构化的损坏文件、是否查找备份及候选路径；不回显原始恢复命令 |
+
+普通恢复找不到旧记录时，`resume-history-unavailable` 是独立持久事件，不是 `result`，也不推进 `/clear` 或压缩的历史边界。
 
 ### normalizeUserRecord 处理
 

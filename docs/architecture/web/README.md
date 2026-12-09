@@ -506,7 +506,9 @@ flowchart LR
 | `tool-call-group` | 折叠的工具调用组（Think 组件，默认收起） |
 | `cli-output` | CLI 输出块 |
 | `summary` | 会话摘要 |
-| `event` | 系统事件（API 错误、耗时统计） |
+| `event` | 系统事件（API 错误、耗时统计、无法加载旧记录时的继续提示） |
+
+Claude Code 配置损坏时，`ErrorEventCard` 显示一张包含文件路径与备份线索的卡片，不生成轮次概要或自动修复。普通恢复找不到旧记录时，聊天时间线显示继续提示，刷新后仍可见；只切换原生对话，不替换 Mobi 会话或清历史。
 
 原生 `SendMessage` 是工具卡的专属状态：`reducerTimeline.ts` 按工具调用 ID 核对原生工具结果，再按 `msg_id` 归并持久附注。卡片默认标记「已进入对方收件箱」，后续按通知更新；迟到的「等待对方放行」不覆盖终态。孤立附注不渲染，不影响 Mobi 自有发送工具。
 

@@ -237,6 +237,13 @@ describe('classifyError', () => {
         })
     }
 
+    it('结构化配置错误优先于通用 HTTP 或原文错误', () => {
+        expect(classifyError({ startupFailureReason: 'config_file_invalid', status: 500, message: 'unknown model' })).toEqual({
+            category: 'config_file_invalid',
+            evidence: { matchedBy: 'startupFailureReason', value: 'config_file_invalid' },
+        })
+    })
+
     it('断网标记优先于 401', () => {
         expect(classifyError({ status: 401, isNetworkDown: true }).category).toBe('network')
     })
@@ -288,6 +295,13 @@ describe('presentError', () => {
         expect(p.actions).toEqual(['resume', 'copyDetails'])
         expect(p.bodyKey).toBe('chat.error.body.quota_exhausted')
         expect(p.noteKey).toBeUndefined()
+    })
+
+    it.each(['active', 'dormant', 'ended'] as const)('坏配置在 %s 状态均不提供重试或唤醒', (sessionState) => {
+        const p = presentError('config_file_invalid', { ...OPEN_CONTEXT, sessionState })
+        expect(p.actions).toEqual(['copyDetails'])
+        expect(p.inlineRaw).toBe(false)
+        expect(p.severity).toBe('error')
     })
 
     it('无备选模型 → 去掉切模型', () => {

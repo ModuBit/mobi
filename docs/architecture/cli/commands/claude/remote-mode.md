@@ -180,7 +180,9 @@ startup 预热成功后**不等首条用户消息**即 attach query 并启动 `s
 - `LoopContext.hasInput`：init 仅在已有输入 push 时置 running=true（提前激活后启动 init 不代表 turn 运行，无 result 复位会令 web 永久显示「运行中」）；置位由 `markInputPushed` 在各 push 路径统一驱动
 - `LoopContext.initialModel`：循环先于首条消息启动，模型名在 initial 处理后回填（stream_event 缺 model 时的快照兜底）
 - 首条消息消费路径不变（`nextMessage` → `handleSpecialCommand` → push）；`userInputLoop` 在 initial 处理后才启动，避免双消费者竞争绕过首条特殊命令
-- startup 失败回落现状（首条消息到了再 fallback attach）；rewind 截断轮保持串行不提前激活
+- 预热失败通常等到首条消息再冷启动；rewind 截断轮保持串行、不提前激活。
+- 普通恢复在本地检查发现无可用旧记录，或 `startup()` 在握手前明确报告 `resume_target_not_found` 时，改用一个新原生 ID。后者只在输入尚未交给 SDK 时重新预热一次；冷启动沿用已选定的新 ID，不重放已投递的消息。Mobi ID 与历史消息不变，连接新 Query 时写入 `resume-history-unavailable`。fork 和 rewind 不以新对话代替指定的旧记录。
+- `config_file_invalid` 保留 SDK 的原始结果；只有这条结果已入发送队列且随后 SDK 抛出同类启动异常，才省略通用进程退出消息。日志与退出清理不变。
 - 详见 `docs/superpowers/specs/2026-08-28-cross-session-visibility-design.md`
 
 ### 入站跨会话消息观测
@@ -195,17 +197,13 @@ SDK 进程内 hook（`sdkOptions.hooks.UserPromptSubmit`）把入站 prompt 直�
 
 ```mermaid
 flowchart TB
-    Start["claudeRemote(opts)"] --> CheckSession{"sessionId 有效?"}
-    CheckSession -->|是| UseResume["startFrom = sessionId"]
-    CheckSession -->|否| CheckArgs{"claudeArgs 含 --resume?"}
-    CheckArgs -->|是| ExtractResume["提取 resume sessionId"]
-    CheckArgs -->|否| Fresh["startFrom = null"]
-
-    UseResume --> Warmup
-    ExtractResume --> Warmup
-    Fresh --> Warmup["startup() 预热<br/>常规轮成功即提前激活"]
-
-    Warmup --> EarlyActivate["warmRef 非空：attach query<br/>+ 启动 sdkOutputLoop<br/>（不等首条消息，旁路流量即时落库）"]
+    Start["claudeRemote"] --> Select["选恢复目标或新原生 ID"]
+    Select --> Warmup["startup() 预热"]
+    Warmup -->|普通恢复明确找不到旧记录| Fresh["改用新原生 ID 重试一次"]
+    Fresh --> Outcome
+    Warmup -->|其他结果| Outcome{"预热成功?"}
+    Outcome -->|是| EarlyActivate["常规轮 attach query + 启动 sdkOutputLoop<br/>不等首条消息，旁路流量即时落库"]
+    Outcome -->|否，常规轮| GetInitial
     EarlyActivate --> GetInitial["等首条消息<br/>nextMessage()"]
 
     GetInitial --> NoMsg{"无消息?"}
@@ -235,7 +233,7 @@ flowchart TB
 ```typescript
 const sdkOptions: Options = {
     cwd: opts.path,
-    resume: startFrom ?? undefined,
+    resume: target.resume ?? undefined,
     mcpServers: opts.mcpServers,
     permissionMode: mode.permissionMode,
     model: mode.model,

@@ -27,7 +27,7 @@ import {
     type ForkActivationPlan,
 } from '../../../src/claude/utils/forkActivation'
 import type { Metadata } from '@mobi/node-core/api/types'
-import { buildForkStartupFields, resolveStartSessionId } from '../../../src/claude/claudeRemote'
+import { buildForkStartupFields, resolveStartupTarget } from '../../../src/claude/claudeRemote'
 
 vi.mock('../../../src/claude/utils/claudeCheckSession', () => ({
     claudeCheckSession: vi.fn(),
@@ -76,40 +76,40 @@ describe('buildForkStartupFields（spec §5.2 三值契约）', () => {
     })
 })
 
-describe('resolveStartSessionId（fork 分支绕过 claudeCheckSession 守卫）', () => {
+describe('resolveStartupTarget（fork 分支绕过 claudeCheckSession 守卫）', () => {
     beforeEach(() => {
         mockedCheckSession.mockReset()
     })
 
     it('fork 激活轮：startFrom 恒取 parentNativeId，不查守卫（预生成 fork id 无 transcript，守卫必误判）', () => {
-        expect(resolveStartSessionId({
+        expect(resolveStartupTarget({
             forkActivation: plan,
             sessionId: 'fork-native-1',
             path: '/proj',
             claudeArgs: ['--resume', 'fork-native-1'],
-        })).toBe('parent-native-1')
+        }).resume).toBe('parent-native-1')
         expect(mockedCheckSession).not.toHaveBeenCalled()
     })
 
     it('非 fork 轮：sessionId transcript 有效 → 原样使用', () => {
         mockedCheckSession.mockReturnValue(true)
-        expect(resolveStartSessionId({
+        expect(resolveStartupTarget({
             forkActivation: null,
             sessionId: 'native-1',
             path: '/proj',
-        })).toBe('native-1')
+        }).resume).toBe('native-1')
         expect(mockedCheckSession).toHaveBeenCalledWith('native-1', '/proj')
     })
 
     it('非 fork 轮：sessionId 无 transcript → 回落 claudeArgs 的 --resume', () => {
         // 第一次调用：sessionId 守卫（无效）；第二次调用：claudeArgs --resume 校验（有效）
         mockedCheckSession.mockReturnValueOnce(false).mockReturnValueOnce(true)
-        expect(resolveStartSessionId({
+        expect(resolveStartupTarget({
             forkActivation: null,
             sessionId: 'stale-native',
             path: '/proj',
             claudeArgs: ['--resume', 'args-native'],
-        })).toBe('args-native')
+        }).resume).toBe('args-native')
     })
 })
 

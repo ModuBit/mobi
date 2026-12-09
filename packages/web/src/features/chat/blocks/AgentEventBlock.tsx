@@ -119,7 +119,7 @@ export const AgentEventBlock = memo(function AgentEventBlock({ block, actions, e
             ? token.colorWarning
             : d?.color === 'success'
                 ? token.colorSuccess
-                : token.colorTextQuaternary
+                : d?.color === 'secondary' ? token.colorTextSecondary : token.colorTextQuaternary
     return (
         <>
             {errorCardNode}

@@ -299,6 +299,7 @@
         "max_turns": "已达到轮次上限",
         "billing": "计费状态异常",
         "invalid_request": "请求不合法",
+        "config_file_invalid": "Claude Code 配置文件无效",
         "unknown": "未知错误"
       },
       "body": {
@@ -321,7 +322,16 @@
         "max_turns": "这一轮达到工具调用轮次上限已停止。发送消息可以继续推进。",
         "billing": "计费状态异常导致请求失败，请在账号设置中检查支付信息。",
         "invalid_request": "请求参数不被服务端接受。可以新建会话重试，详情里有原始错误。",
+        "config_file_invalid": "请在运行 Claude Code 的机器上检查并修正配置文件。若使用备份，请先确认备份内容可用。",
         "unknown": "发生了未识别的错误。可以重试；若持续失败，请展开详情并复制原始错误。"
+      },
+      "configFile": {
+        "path": "出错的配置文件：",
+        "globalPath": "出错的全局配置文件：",
+        "backupPath": "备份线索：",
+        "backupMissing": "Claude Code 未找到备份。",
+        "backupNotSearched": "Claude Code 未查找备份。",
+        "copyDiagnostics": "复制诊断信息"
       },
       "note": {
         "compactTried": "已经尝试过压缩但仍超出上限，建议回退到较早的消息删除部分内容，或新建会话。",
@@ -416,6 +426,7 @@
       "collapse": "收起"
     },
     "contextReset": "对话已重置",
+    "resumeHistoryUnavailable": "无法加载此前的 Claude Code 对话记录，将在当前会话中使用新的上下文继续。",
     "wakeup": {
       "loop": "Loop循环唤醒",
       "schedule": "定时任务唤醒"

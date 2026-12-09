@@ -293,21 +293,14 @@ export function commandLifecycleToFact(
         : { nativeId: m.command_uuid, state }
 }
 
-function resolveResumeSessionId(claudeArgs: string[] | undefined, cwd: string): string | null {
+function readResumeSessionId(claudeArgs: string[] | undefined): string | null {
     if (!claudeArgs) return null;
 
     for (let i = 0; i < claudeArgs.length; i++) {
         if (claudeArgs[i] !== '--resume' && claudeArgs[i] !== '-r') continue;
 
         const nextArg = claudeArgs[i + 1];
-        if (nextArg && !nextArg.startsWith('-') && nextArg.includes('-')) {
-            if (claudeCheckSession(nextArg, cwd)) {
-                logger.debug(`[claudeRemote] Found --resume with session ID: ${nextArg}`);
-                return nextArg;
-            }
-            logger.debug(`[claudeRemote] Session file not found for ${nextArg}, ignoring --resume`);
-            return null;
-        }
+        if (nextArg && !nextArg.startsWith('-') && nextArg.includes('-')) return nextArg;
 
         logger.debug('[claudeRemote] Found --resume without session ID - not supported in remote mode');
         return null;
@@ -320,7 +313,7 @@ function resolveResumeSessionId(claudeArgs: string[] | undefined, cwd: string): 
  * fork 激活轮的 SDK 启动三值（fork-session spec §5.2，纯函数便于单测锁定契约）：
  * forkSession 恒 true（SDK 约束 sessionId+resume 组合必须携带）、
  * resumeSessionAt 指分叉锚点、sessionId 指预生成 fork id。
- * resume 起点不经此处——resolveStartSessionId 恒取 forkFrom.parentNativeId（绕过守卫）。
+ * resume 起点不经此处——resolveStartupTarget 恒取 forkFrom.parentNativeId（绕过守卫）。
  */
 export function buildForkStartupFields(plan: ForkActivationPlan): {
     forkSession: true
@@ -341,28 +334,34 @@ export function buildForkStartupFields(plan: ForkActivationPlan): {
  *   → startFrom=null → 退化成新会话而非 fork）。fork 激活的权威数据是 forkFrom 簿记，
  *   不依赖 claudeArgs 里的 --resume（该值是 daemon spawn 时传的 fork 行预生成 id，
  *   只用于 bootstrapSession 绑定 mobi 行，激活不消费它）
- * - 普通轮：沿用现状——sessionId transcript 有效则用之，无效回落 claudeArgs 的 --resume
+ * - 普通轮：优先恢复已绑定的记录，其次尝试显式 --resume；都不存在才新开，并保留缺失事实。
  */
-export function resolveStartSessionId(opts: {
+export function resolveStartupTarget(opts: {
     forkActivation?: ForkActivationPlan | null
     sessionId: string | null
     path: string
     claudeArgs?: string[]
-}): string | null {
-    if (opts.forkActivation) {
-        return opts.forkActivation.parentNativeId
+    rewind?: RemoteRewindPlan
+}): { resume: string | null; historyUnavailable: boolean } {
+    if (opts.forkActivation) return { resume: opts.forkActivation.parentNativeId, historyUnavailable: false }
+    // 截断必须由 SDK 对原记录执行或明确拒绝，不能在一个新会话里回报截断成功。
+    if (opts.rewind && opts.sessionId) return { resume: opts.sessionId, historyUnavailable: false }
+    if (opts.sessionId && claudeCheckSession(opts.sessionId, opts.path)) {
+        return { resume: opts.sessionId, historyUnavailable: false }
     }
-
-    let startFrom = opts.sessionId;
-    if (startFrom && !claudeCheckSession(startFrom, opts.path)) {
-        startFrom = null;
+    const explicitResume = readResumeSessionId(opts.claudeArgs)
+    if (explicitResume && explicitResume !== opts.sessionId && claudeCheckSession(explicitResume, opts.path)) {
+        return { resume: explicitResume, historyUnavailable: false }
     }
+    return { resume: null, historyUnavailable: Boolean(opts.sessionId || explicitResume) }
+}
 
-    if (!startFrom) {
-        startFrom = resolveResumeSessionId(opts.claudeArgs, opts.path);
+/** SDK 握手或迭代抛出的结构化启动失败；不从 stderr/异常文案猜测。 */
+export function sdkStartupFailureReason(error: unknown): string | undefined {
+    if (isObject(error) && error.errorClass === 'error_result' && typeof error.startupFailureReason === 'string') {
+        return error.startupFailureReason
     }
-
-    return startFrom
+    return undefined
 }
 
 function handleStreamEvent(
@@ -972,7 +971,7 @@ export interface RemoteRoundParams {
     /**
      * fork 激活计划（fork-session spec §5.2）：待激活分叉会话的首条消息触发轮携带。
      * 携带时 resume 权威值取 forkFrom.parentNativeId（绕过 claudeCheckSession 守卫，
-     * 见 resolveStartSessionId），sdkOptions 追加 forkSession/resumeSessionAt/sessionId，
+     * 见 resolveStartupTarget），sdkOptions 追加 forkSession/resumeSessionAt/sessionId，
      * 首条消息 turn 开始时 CC 物化 fork transcript 并以预生成 id 返回 init。
      */
     forkActivation?: ForkActivationPlan
@@ -1022,6 +1021,8 @@ export interface MessageSource {
  */
 export interface RemoteSessionEvents {
     onSessionFound: (id: string) => void
+    /** 旧记录无法加载，普通会话将以新的原生对话继续；不是 /clear 边界。 */
+    onResumeHistoryUnavailable?: () => void
     onRunningChange?: (running: boolean) => void
     onMessage: (message: SDKMessage) => void
     /** Snapshot 发送输出（delta 协议）：全量帧携带完整消息，增量帧只携带 op */
@@ -1099,14 +1100,9 @@ export async function claudeRemote(
         events.onMessagesBound(binding.localIds.map(localId => ({ localId, nativeId: binding.nativeId })), origin)
     }
 
-    // Check if session is valid
     const forkFields = params.forkActivation ? buildForkStartupFields(params.forkActivation) : null
-    const startFrom = resolveStartSessionId({
-        forkActivation: params.forkActivation,
-        sessionId: params.sessionId,
-        path: params.path,
-        claudeArgs: params.claudeArgs,
-    })
+    const target = resolveStartupTarget(params)
+    let historyUnavailable = target.historyUnavailable
 
     // Set environment variables for Claude Code SDK
     if (params.claudeEnvVars) {
@@ -1119,13 +1115,14 @@ export async function claudeRemote(
     // 清理 IDE 调试器环境变量，避免 SDK spawn 的 claude 子进程继承后冲突
     stripBunDebuggerEnv(process.env as Record<string, string | undefined>);
 
-    // 预生成 nativeSessionId，让上游（metadata）立即可用
-    // SDK 支持 Options.sessionId 指定自定义 session ID
-    const pregeneratedSessionId = !startFrom ? randomUUID() : undefined
-    if (pregeneratedSessionId) {
-        logger.debug(`[claudeRemote] Pregenerated session ID: ${pregeneratedSessionId}`)
-        events.onSessionFound(pregeneratedSessionId)
+    // 预生成并立即绑定 native ID；冷启动与预热须使用同一 ID。
+    const allocateSessionId = () => {
+        const id = randomUUID()
+        logger.debug(`[claudeRemote] Pregenerated session ID: ${id}`)
+        events.onSessionFound(id)
+        return id
     }
+    const pregeneratedSessionId = target.resume ? undefined : allocateSessionId()
 
     // !bash 输出注入 sink：把「命令+输出」作为隐藏 user 消息 push 进 SDK input stream。
     // 在 messages + query 就绪后（下方 wiring）才接通；接通前为 null，
@@ -1228,7 +1225,7 @@ export async function claudeRemote(
     }
     // SDK 输入、输出与旁路观测共享同一轮的取消边界。
     const loopAbort = new AbortController()
-    const sdkOptions: Options = {
+    let sdkOptions: Options = {
         cwd: params.path,
         // 开启后 SDK 会把同一 Anthropic message 的多个 content block 作为独立的
         // SDKAssistantMessage emit（共享 message.id、各自独立 uuid——SDK 文档明确行为）。
@@ -1245,7 +1242,7 @@ export async function claudeRemote(
         // 子代理 text/thinking 全文转发（批次 B，spec D4）：以带 parent_tool_use_id 的整条消息
         // 到达（非流式增量），走既有落库/广播/归组链路进 Agent drawer。SSE 压力评估见 spec §3 D4
         forwardSubagentText: true,
-        resume: startFrom ?? undefined,
+        resume: target.resume ?? undefined,
         // rewind 截断：resume 时只加载到该 uuid（锚点前最近一条 assistant message）为止。
         // 与 resume 配合由 startup 预热在 boot 时生效，不走空 prompt——空 prompt 会被
         // 模型当成「空消息」触发一轮无意义回复。rewind 轮取 params.rewind.resumeAt；
@@ -1543,7 +1540,8 @@ export async function claudeRemote(
         warmConsumed = true
         await applyStartupOutputStyle(q, params.outputStyle)
         await applyStartupFastMode(q, params.fastMode)
-        events.onQueryReady?.(q, { isResume: startFrom != null })
+        if (historyUnavailable) events.onResumeHistoryUnavailable?.()
+        events.onQueryReady?.(q, { isResume: sdkOptions.resume != null })
         startOutputLoop(q)
     }
 
@@ -1594,11 +1592,19 @@ export async function claudeRemote(
             }
             initial = msg
         } else {
-            // 常规轮：预热；startup 失败不提前激活，回落现状路径（首条消息到了再 fallback attach），
-            // 不新增失败分支（spec 约束）
             try {
-                warmRef = await startup({ options: sdkOptions })
+                try {
+                    warmRef = await startup({ options: sdkOptions })
+                } catch (e) {
+                    if (!sdkOptions.resume || params.forkActivation || sdkStartupFailureReason(e) !== 'resume_target_not_found') throw e
+                    // 本地检查后记录仍可能消失。此时尚无 Query/sink、未消费首条消息，
+                    // 可以换一个原生 ID 重启一次；冷启动也沿用新选定的参数，不会再次恢复旧记录。
+                    historyUnavailable = true
+                    sdkOptions = { ...sdkOptions, resume: undefined, sessionId: allocateSessionId() }
+                    warmRef = await startup({ options: sdkOptions })
+                }
             } catch (e) {
+                // 其他预热失败沿用既有路径：等首条消息到达后冷启动，让 SDK 交付结构化结果。
                 logger.debug(`[claudeRemote] startup failed, deferring attach to first message:`, e)
             }
             if (warmRef) {

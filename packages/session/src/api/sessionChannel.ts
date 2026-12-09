@@ -112,6 +112,8 @@ export type SessionChannelReport =
 export type SessionEventPayload =
     | { type: 'message'; message: string }
     | { type: 'context-cleared' }
+    /** 普通恢复缺少旧记录，在同一 Mobi 会话使用新原生对话继续。 */
+    | { type: 'resume-history-unavailable' }
     /** 压缩开始（手动 /compact 与自动压缩统一 started 信号，launcher 幂等收口后发出） */
     | { type: 'compact-started' }
     | { type: 'compact-completed' }

@@ -27,14 +27,14 @@
  */
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest'
-import { render, screen, within, cleanup } from '@testing-library/react'
+import { render, screen, within, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { Bubble } from '@ant-design/x'
-import type { NormalizedErrorEvent } from '@mobi/shared'
+import type { DecryptedMessage, NormalizedErrorEvent } from '@mobi/shared'
 import i18n from '@/core/config/i18n'
 import { BUBBLE_ROLES } from '@/ui/base/display/bubbleRoles'
-import type { ChatBlock } from '@/domain/chat'
+import { normalizeDecryptedMessage, reduceChatBlocks, type ChatBlock } from '@/domain/chat'
 import type { ChatBlockContext } from '@/features/chat/blocks'
 import { renderChatBlock } from '@/features/chat/blocks'
 import { buildChatBubbleItems } from '@/features/chat/buildBubbleItems'
@@ -157,6 +157,73 @@ describe('result 错误卡与概要分属两个气泡', () => {
     it('无错误的 turn-result 不多出气泡', () => {
         renderBubbles([erroredResultBlock()])
         expect(document.querySelectorAll('.ant-bubble')).toHaveLength(1)
+        expect(screen.queryByRole('alert')).toBeNull()
+    })
+})
+
+describe('持久化的启动失败提示', () => {
+    function renderAgentMessage(content: { type: string; data: unknown }, ctx?: Partial<ChatBlockContext>) {
+        const message: DecryptedMessage = {
+            id: 'startup', seq: 1, localId: null, createdAt: 1000,
+            content: { role: 'agent', content },
+        }
+        const normalized = normalizeDecryptedMessage(message)
+        expect(normalized?.role).toBe('event')
+        const { blocks } = reduceChatBlocks(normalized ? [normalized] : [], null)
+        renderBubbles(blocks, ctx)
+    }
+
+    it('坏配置只显示一张卡片；坏文件与备份线索可见，但不建议唤醒或展示原始恢复命令', () => {
+        const path = '/tmp/test/.claude.json'
+        const backupPath = '/tmp/test/.claude.json.backup'
+        renderAgentMessage({ type: 'output', data: {
+            type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 0,
+            errors: ['raw restore command'],
+            startup_failure_reason: 'config_file_invalid',
+            invalid_config_file: { path, is_global: true, backup_searched: true, backup_path: backupPath },
+        } }, {
+            errorCard: {
+                contextFor: () => ({
+                    canRewind: false, canSend: false, sessionState: 'ended',
+                    hasFallbackModel: false, hasWorkspace: true, turnHasAssistantOutput: false,
+                }),
+                onAction: () => {},
+            },
+        })
+
+        const card = within(screen.getByRole('alert'))
+        expect(document.querySelectorAll('.ant-bubble')).toHaveLength(1)
+        expect(card.getByText('Claude Code 配置文件无效')).toBeInTheDocument()
+        expect(card.getByText(/全局配置文件/)).toBeInTheDocument()
+        expect(card.getByText(path)).toBeInTheDocument()
+        expect(card.getByText(/备份线索/)).toBeInTheDocument()
+        expect(card.getByText(backupPath)).toBeInTheDocument()
+        expect(card.getAllByRole('button').map((button) => button.textContent)).toEqual(['详情'])
+        fireEvent.click(card.getByRole('button', { name: '详情' }))
+        expect(card.queryByText(/raw restore command/)).toBeNull()
+    })
+
+    it('坏配置字段缺失时仍给明确标题与检查方向', () => {
+        renderAgentMessage({ type: 'output', data: {
+            type: 'result', startup_failure_reason: 'config_file_invalid',
+        } })
+        const card = within(screen.getByRole('alert'))
+        expect(card.getByText('Claude Code 配置文件无效')).toBeInTheDocument()
+        expect(card.getByText(/检查并修正配置文件/)).toBeInTheDocument()
+        expect(card.queryByText(/未找到备份/)).toBeNull()
+    })
+
+    it('仅已查找但无路径报告未找到备份', () => {
+        renderAgentMessage({ type: 'output', data: {
+            type: 'result', startup_failure_reason: 'config_file_invalid',
+            invalid_config_file: { backup_searched: true },
+        } })
+        expect(within(screen.getByRole('alert')).getByText(/未找到备份/)).toBeInTheDocument()
+    })
+
+    it('旧记录不可用时在同一个聊天里提供继续提示，不呈现为错误或清空历史', () => {
+        renderAgentMessage({ type: 'event', data: { type: 'resume-history-unavailable' } })
+        expect(screen.getByText('无法加载此前的 Claude Code 对话记录，将在当前会话中使用新的上下文继续。')).toBeInTheDocument()
         expect(screen.queryByRole('alert')).toBeNull()
     })
 })

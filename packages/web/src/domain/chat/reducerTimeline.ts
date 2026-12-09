@@ -37,7 +37,9 @@ function getEventDisplay(event: { type: string; [key: string]: unknown }): Event
         case 'goal-progress': return { color: event.met === true ? 'success' : 'default', align: 'left' }
         case 'turn-result':
         case 'aborted': return { align: 'left' }
-        // message / plan mode 提示 / 对话压缩类（compact / microcompact）同为过程性事件行，靠左
+        // 恢复缺旧上下文不是阻塞错误，但应比普通流程信息更易读。
+        case 'resume-history-unavailable': return { align: 'left', color: 'secondary' }
+        // message / plan mode / 对话压缩都是过程提示，靠左
         case 'message':
         case 'plan-mode-entered':
         case 'plan-mode-enter-failed':

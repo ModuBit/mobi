@@ -299,6 +299,7 @@
         "max_turns": "Turn limit reached",
         "billing": "Billing problem",
         "invalid_request": "Invalid request",
+        "config_file_invalid": "Invalid Claude Code config file",
         "unknown": "Unknown error"
       },
       "body": {
@@ -321,7 +322,16 @@
         "max_turns": "This turn hit the tool-call turn limit and stopped. Send a message to keep going.",
         "billing": "A billing problem blocked the request. Check your payment details in account settings.",
         "invalid_request": "The server rejected the request parameters. Start a new session and retry; details hold the raw error.",
+        "config_file_invalid": "Check and fix the config file on the machine running Claude Code. If you use a backup, verify its contents first.",
         "unknown": "Something unrecognized went wrong. Retry; if it keeps failing, open details and copy the raw error."
+      },
+      "configFile": {
+        "path": "Invalid config file:",
+        "globalPath": "Invalid global config file:",
+        "backupPath": "Possible backup:",
+        "backupMissing": "Claude Code did not find a backup.",
+        "backupNotSearched": "Claude Code did not look for a backup.",
+        "copyDiagnostics": "Copy diagnostics"
       },
       "note": {
         "compactTried": "Compaction was already tried and the context still overflowed. Rewind to an earlier message and remove content, or start a new session.",
@@ -425,6 +435,7 @@
       "collapse": "Collapse"
     },
     "contextReset": "Conversation reset",
+    "resumeHistoryUnavailable": "The previous Claude Code conversation could not be loaded. This session will continue with a fresh context.",
     "wakeup": {
       "loop": "Loop wakeup",
       "schedule": "Scheduled task wakeup"

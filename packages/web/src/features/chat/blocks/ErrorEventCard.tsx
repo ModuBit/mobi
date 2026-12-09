@@ -93,6 +93,9 @@ export function ErrorEventCard({ event, context, onAction, createdAt }: ErrorEve
         (createdAt == null || Date.now() < createdAt + event.retryInMs)
     const retrySeconds = retryPending ? Math.ceil((event.retryInMs ?? 0) / 1000) : null
     const showInlineRaw = presentation.inlineRaw && event.message.trim().length > 0
+    const invalidConfigFile = event.invalidConfigFile
+    const copyDetailsKey = event.category === 'config_file_invalid' ? 'chat.error.configFile.copyDiagnostics' : 'chat.error.copyRaw'
+    const hasFileClues = invalidConfigFile && (invalidConfigFile.path || invalidConfigFile.backupPath || invalidConfigFile.backupSearched != null)
     // copyDetails 由下方的「详情」开关承载，避免出现两个入口
     const visibleActions = presentation.actions.filter((action) => action !== 'copyDetails')
 
@@ -147,6 +150,27 @@ export function ErrorEventCard({ event, context, onAction, createdAt }: ErrorEve
             <div style={{ fontSize: 12, lineHeight: 1.5, color: token.colorTextSecondary }}>
                 {t(presentation.bodyKey)}
             </div>
+
+            {hasFileClues && (
+                <div style={{ fontSize: 12, lineHeight: 1.5, color: token.colorTextSecondary, overflowWrap: 'anywhere' }}>
+                    {invalidConfigFile.path && (
+                        <div>
+                            {t(invalidConfigFile.isGlobal ? 'chat.error.configFile.globalPath' : 'chat.error.configFile.path')}{' '}
+                            <code style={{ fontFamily: 'var(--font-mono)' }}>{invalidConfigFile.path}</code>
+                        </div>
+                    )}
+                    {invalidConfigFile.backupPath ? (
+                        <div>
+                            {t('chat.error.configFile.backupPath')}{' '}
+                            <code style={{ fontFamily: 'var(--font-mono)' }}>{invalidConfigFile.backupPath}</code>
+                        </div>
+                    ) : invalidConfigFile.backupSearched === true ? (
+                        <div>{t('chat.error.configFile.backupMissing')}</div>
+                    ) : invalidConfigFile.backupSearched === false ? (
+                        <div>{t('chat.error.configFile.backupNotSearched')}</div>
+                    ) : null}
+                </div>
+            )}
 
             {event.category === 'auth' && (
                 <div style={{ fontSize: 12, color: token.colorTextTertiary }}>
@@ -241,7 +265,7 @@ export function ErrorEventCard({ event, context, onAction, createdAt }: ErrorEve
                             <div>
                                 <Button size="sm" variant="ghost" onClick={() => void copyFeedback.copy(rawText, 'raw')}>
                                     <Copy size={12} aria-hidden />
-                                    {copiedKey === 'raw' ? t('chat.error.copied') : t('chat.error.copyRaw')}
+                                    {copiedKey === 'raw' ? t('chat.error.copied') : t(copyDetailsKey)}
                                 </Button>
                             </div>
                         </>

@@ -120,6 +120,9 @@ export function formatEvent(event: { type: string; [key: string]: unknown }, cre
         case 'title-changed': {
             return null
         }
+        case 'resume-history-unavailable': {
+            return { kind: 'lines', lines: [{ segments: [{ key: 'chat.resumeHistoryUnavailable' }] }] }
+        }
         case 'plan-mode-entered': {
             return { kind: 'lines', lines: [{ segments: [{ key: 'chat.planMode.entered' }] }] }
         }

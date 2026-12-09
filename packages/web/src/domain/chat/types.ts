@@ -50,6 +50,8 @@ export type AgentEvent =
     | { type: 'title-changed'; title: string }
     | { type: 'limit-reached'; endsAt: number }
     | { type: 'ready' }
+    // 旧记录无法加载，在同一 Mobi 会话中转入新上下文；不同于用户主动 /clear。
+    | { type: 'resume-history-unavailable' }
     // 统一错误事件：api_error / 历史 api_retry / result 错误都归一到这里（error-presentation 票 01）
     | ({ type: 'error' } & NormalizedErrorEvent)
     | { type: 'turn-duration'; durationMs: number }
@@ -352,7 +354,7 @@ export type EventDisplay = {
     /** 内容对齐方式 */
     align?: 'left' | 'center' | 'right'
     /** 颜色主题 */
-    color?: 'default' | 'error' | 'warning' | 'success'
+    color?: 'default' | 'secondary' | 'error' | 'warning' | 'success'
     /** 是否保留内边距，默认 true */
     padding?: boolean
 }

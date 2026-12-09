@@ -24,6 +24,7 @@ import {
     type RemoteRewindPlan,
 } from '@/claude/claudeRemote'
 import type { EnhancedMode } from '@/claude/types'
+import { claudeCheckSession } from '@/claude/utils/claudeCheckSession'
 import { stubSnapshotSender } from './utils/splitRemoteArgs'
 
 /**
@@ -37,6 +38,7 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
     query: vi.fn(),
     startup: vi.fn(),
 }))
+vi.mock('@/claude/utils/claudeCheckSession', () => ({ claudeCheckSession: vi.fn() }))
 vi.mock('@mobi/node-core/logger', () => ({
     logger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn(), debugLargeJson: vi.fn() },
 }))
@@ -66,6 +68,7 @@ function makeWarmRef() {
 function makeEvents() {
     return {
         onSessionFound: vi.fn(),
+        onResumeHistoryUnavailable: vi.fn(),
         onRunningChange: vi.fn(),
         onMessage: vi.fn(),
         onSnapshot: vi.fn(),
@@ -127,6 +130,7 @@ function startupOptions(): Record<string, unknown> {
 beforeEach(() => {
     mockedQuery.mockReset()
     mockedStartup.mockReset()
+    vi.mocked(claudeCheckSession).mockReset().mockReturnValue(false)
 })
 
 describe('attach 编舞：预热成功 → 提前激活（spec 2026-08-28 ①）', () => {
@@ -179,6 +183,93 @@ describe('attach 编舞：预热失败 → fallback 冷启动', () => {
 
         const [arg] = mockedQuery.mock.calls[0] as [{ prompt: unknown }]
         expect(typeof arg.prompt).not.toBe('string')
+    })
+})
+
+describe('普通会话恢复', () => {
+    const oldId = '11111111-1111-4111-8111-111111111111'
+    const missingHistoryError = () => Object.assign(new Error('startup failed'), {
+        errorClass: 'error_result', startupFailureReason: 'resume_target_not_found',
+    })
+
+    it.each(['precheck', 'sdk'] as const)('旧记录缺失（%s）：只通知一次，首条消息只绑定并交给新 Query 一次', async (path) => {
+        vi.mocked(claudeCheckSession).mockReturnValue(path === 'sdk')
+        if (path === 'sdk') mockedStartup.mockRejectedValueOnce(missingHistoryError())
+        const warm = makeWarmRef()
+        mockedStartup.mockResolvedValueOnce(warm as never)
+        mockedQuery.mockReturnValue(emptyQuery() as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const p = claudeRemote({ ...makeRound(), sessionId: oldId }, source, events)
+
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message: 'hello', mode: MODE, localIds: ['l1'] })
+        await p
+
+        const starts = mockedStartup.mock.calls.map(([arg]) => arg.options)
+        expect(starts.map(opts => opts?.resume)).toEqual(path === 'sdk' ? [oldId, undefined] : [undefined])
+        expect(events.onResumeHistoryUnavailable).toHaveBeenCalledTimes(1)
+        expect(events.onContextCleared).not.toHaveBeenCalled()
+        expect(events.onSessionFound).toHaveBeenCalledExactlyOnceWith(expect.any(String))
+        const newId = events.onSessionFound.mock.calls[0][0]
+        expect(newId).not.toBe(oldId)
+        expect(starts.at(-1)?.sessionId).toBe(newId)
+        expect(mockedQuery).not.toHaveBeenCalled()
+        expect(warm.query).toHaveBeenCalledTimes(1)
+        expect(events.onQueryReady).toHaveBeenCalledExactlyOnceWith(warm.fake, { isResume: false })
+        expect(events.onMessagesBound).toHaveBeenCalledTimes(1)
+        const [[prompt]] = warm.query.mock.calls
+        expect((await prompt[Symbol.asyncIterator]().next()).value?.message.content).toBe('hello')
+    })
+
+    it('仍有可用的 --resume 备选时恢复旧对话，不提示历史缺失', async () => {
+        const fallbackId = '22222222-2222-4222-8222-222222222222'
+        vi.mocked(claudeCheckSession).mockImplementation(id => id === fallbackId)
+        const warm = makeWarmRef()
+        mockedStartup.mockResolvedValueOnce(warm as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const p = claudeRemote({ ...makeRound(), sessionId: oldId, claudeArgs: ['--resume', fallbackId] }, source, events)
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext(null)
+        await p
+
+        expect(startupOptions().resume).toBe(fallbackId)
+        expect(events.onQueryReady).toHaveBeenCalledExactlyOnceWith(warm.fake, { isResume: true })
+        expect(events.onResumeHistoryUnavailable).not.toHaveBeenCalled()
+        expect(events.onSessionFound).not.toHaveBeenCalled()
+    })
+
+    it('rewind 的原记录缺失时仍由 SDK 拒绝截断，不新开原生会话', async () => {
+        const failure = missingHistoryError()
+        mockedStartup.mockRejectedValueOnce(failure)
+        const events = makeEvents()
+        const { source } = makeSource()
+        const round = makeRound({ resumeAt: 'anchor-a1', onTruncated: vi.fn() })
+        await expect(claudeRemote({ ...round, sessionId: oldId }, source, events)).rejects.toBe(failure)
+        expect(startupOptions().resume).toBe(oldId)
+        expect(mockedStartup).toHaveBeenCalledTimes(1)
+        expect(source.nextMessage).not.toHaveBeenCalled()
+        expect(events.onSessionFound).not.toHaveBeenCalled()
+        expect(events.onResumeHistoryUnavailable).not.toHaveBeenCalled()
+    })
+
+    it('SDK 拒绝 fork 恢复时仍只尝试原 fork，不宣布新开', async () => {
+        mockedStartup.mockRejectedValueOnce(missingHistoryError())
+        mockedQuery.mockReturnValue(emptyQuery() as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const p = claudeRemote({
+            ...makeRound(), forkActivation: { parentNativeId: oldId, anchorNativeId: 'anchor-a1', forkNativeId: 'fork-f1' },
+        }, source, events)
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message: 'hello', mode: MODE, localIds: ['l1'] })
+        await p
+
+        expect(mockedStartup).toHaveBeenCalledTimes(1)
+        expect(mockedQuery.mock.calls[0]?.[0].options).toMatchObject({ resume: oldId, forkSession: true, sessionId: 'fork-f1' })
+        expect(events.onSessionFound).not.toHaveBeenCalled()
+        expect(events.onResumeHistoryUnavailable).not.toHaveBeenCalled()
     })
 })
 

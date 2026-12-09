@@ -20,8 +20,8 @@
  * 纯逻辑、零 React、零 IO——web 只负责把 CC 的错误消息归一化成 {@link ErrorInput}
  * 并把 {@link presentError} 的结果画出来；daemon 将来做错误遥测可复用同一套分类。
  *
- * 判据顺序：结构化字段优先（resultSubtype / 断网标记 / HTTP status / errorType），
- * 文本规则只作兜底；证据经 {@link ErrorEvidence} 回传，便于排查分类是否正确。
+ * 判据顺序：结构化启动失败原因优先，其后按 resultSubtype / 断网标记 / HTTP status 等分类；
+ * 证据经 {@link ErrorEvidence} 回传，便于排查分类是否正确。
  */
 
 // ============================================================================
@@ -48,6 +48,7 @@ export type ErrorCategory =
     | 'max_turns'
     | 'billing'
     | 'invalid_request'
+    | 'config_file_invalid'
     | 'unknown'
 
 /** 分类输入：归一化后的错误事实（缺省字段表示该路证据不存在） */
@@ -62,6 +63,8 @@ export type ErrorInput = {
     message?: string | null
     /** CC 标记的网络不可用 */
     isNetworkDown?: boolean | null
+    /** result 的启动失败原因，区别于轮次执行或 API 请求失败 */
+    startupFailureReason?: string | null
     /** result 的 stop reason 或 subtype（如 error_max_turns / max_tokens） */
     stopReason?: string | null
     /** result 消息的 subtype（error_max_turns / error_during_execution） */
@@ -71,7 +74,7 @@ export type ErrorInput = {
 }
 
 export type ErrorEvidence = {
-    matchedBy: 'resultSubtype' | 'status' | 'errorType' | 'code' | 'text' | 'stopReason' | 'flag' | 'none'
+    matchedBy: 'startupFailureReason' | 'resultSubtype' | 'status' | 'errorType' | 'code' | 'text' | 'stopReason' | 'flag' | 'none'
     value: string
 }
 
@@ -98,6 +101,13 @@ export type NormalizedErrorEvent = {
     retryInMs?: number
     category: ErrorCategory
     evidence: ErrorEvidence
+    /** 坏配置的诊断线索。字段可独立缺失；备份路径不代表内容可用。 */
+    invalidConfigFile?: {
+        path?: string
+        isGlobal?: boolean
+        backupSearched?: boolean
+        backupPath?: string
+    }
     raw: unknown
 }
 
@@ -197,8 +207,8 @@ function hit(category: ErrorCategory, matchedBy: ErrorEvidence['matchedBy'], val
 /**
  * 分类一条错误。
  *
- * 顺序：resultSubtype / stopReason / 断网标记 → 粗粒度 HTTP 状态（401/403/529/5xx/413）
- * → 文本规则 → errorType 映射 → 429 / 400 → unknown。
+ * 顺序：精确的启动失败原因 → resultSubtype / stopReason / 断网标记
+ * → 粗粒度 HTTP 状态（401/403/529/5xx/413）→ 文本规则 → errorType 映射 → 429 / 400 → unknown。
  *
  * errorType 排在文本之后是有意为之：CC 用 `invalid_request_error` 承载上下文满、图片、
  * 内容策略等具体原因，若先按类型映射会把它们全部压成 invalid_request。
@@ -208,6 +218,9 @@ export function classifyError(input: ErrorInput): ClassifiedError {
     const resultSubtype = input.resultSubtype ?? null
     const stopReason = input.stopReason ?? null
 
+    if (input.startupFailureReason === 'config_file_invalid') {
+        return hit('config_file_invalid', 'startupFailureReason', input.startupFailureReason)
+    }
     if (resultSubtype === 'error_max_turns') return hit('max_turns', 'resultSubtype', resultSubtype)
     if (stopReason === 'max_tokens') return hit('output_token_limit', 'stopReason', stopReason)
     if (input.isNetworkDown === true) return hit('network', 'flag', 'isNetworkDown')
@@ -262,6 +275,8 @@ const CATEGORY_ACTIONS: Record<ErrorCategory, ErrorAction[]> = {
     max_turns: ['copyDetails'],
     billing: ['newSession', 'copyDetails'],
     invalid_request: ['newSession', 'copyDetails'],
+    // 改正宿主配置前，重试、唤醒或新建都不能解决。
+    config_file_invalid: ['copyDetails'],
     unknown: ['retry', 'copyDetails'],
 }
 
@@ -310,7 +325,7 @@ function noteKey(category: ErrorCategory, context: ErrorContext): string | undef
  * 由类别 + 上下文产出呈现决策。
  *
  * 动作裁剪规则：
- * - 会话非 active → 主按钮改为唤醒会话，基础动作只保留详情
+ * - 会话非 active → 主按钮改为唤醒会话，基础动作只保留详情；坏配置无法靠唤醒解决，始终只留详情
  * - 不能发送 → 去掉 retry / compact
  * - 不能回退 → 去掉 rewind，正文走 noRewind 变体
  * - 无工作区 → 去掉 newSession
@@ -320,7 +335,7 @@ export function presentError(category: ErrorCategory, context: ErrorContext): Er
     const base = CATEGORY_ACTIONS[category]
 
     let actions: ErrorAction[]
-    if (context.sessionState !== 'active') {
+    if (context.sessionState !== 'active' && category !== 'config_file_invalid') {
         actions = ['resume', ...base.filter((action) => action === 'copyDetails')]
     } else {
         actions = base.filter((action) => {
