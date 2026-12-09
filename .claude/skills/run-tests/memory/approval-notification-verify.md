@@ -3,7 +3,7 @@ name: approval-notification-verify
 description: 审批通知卡片（通知里就地渲染 PermissionFooter / AskUserQuestion）全链路验证 —— 双会话、Playwright 兜底、antd v6 通知内容独立 React 根
 metadata:
   type: recipe
-  last_verified: 2026-11-25
+  last_verified: 2026-12-09
 ---
 
 # 审批通知卡片验证
@@ -23,6 +23,12 @@ metadata:
 ## AskUserQuestion 验证
 
 首题选完切到最后一个题签才有「提交」（footer 只在末题渲染提交按钮）；提交后通知消失、`agentState.requests` 空且 URL 不变。在 A 的聊天记录检查选择已生效。
+
+## 外部安装插件的原生确认（2026-12-09）
+
+- 用隔离的本地 marketplace、回环模型桩和真实 CLI；在浏览器创建会话并完成一轮，**先固定视口**，进「设置 → 插件」再用另一终端的同版 CLI 向相同 `CLAUDE_CONFIG_DIR` 安装用户级样本。切断点会让已弹 toast 消失，但待办仍在；分别在所需视口触发，不靠切视口搬运 toast。
+- CLI 2.1.337 对 `claude-desktop-3p` 不发这条确认。原样 E2E 是负对照；正对照只在临时可执行包装器里把真实聊天子进程的 `CLAUDE_CODE_ENTRYPOINT` 改为 `sdk-ts`，不可在产品环境覆盖防清扫标记。
+- 设置页的 `AskUserQuestion` 选择 `Turn it on` 并点「提交」，返回原会话，不刷新网页、不发探路消息：输入样本命令前缀应出现在 `#mobi-slash-listbox`，用真实操作选中并发送；对账回环模型收到仅存在于 `SKILL.md` 的标记，校验原进程与会话 ID 不变。安装清单出现不算会话已加载。
 
 ## 坑
 

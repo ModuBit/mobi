@@ -122,6 +122,10 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 - **Ctrl+A 清空不一定生效** — click 聚焦后 Ctrl+A+Backspace 仍残留旧文本，与后续输入拼接成 `/autocompact/compact` 被当普通消息发出。提交前用 `evaluate_script` 读 `textarea.value` 确认内容。
 - **seed 项目的 machineId 必须用真实 runner** — 假 id（如 `m-e2e`）在发消息时 `POST /api/machines/<id>/spawn` 404 且 UI 无提示（消息留在输入框）。查真实 id：`sqlite3 ~/.mobi-e2e/mobi.db "SELECT id,status FROM machines"`（runner 在线后 UPDATE projects.machine_id，**刷新页面**清 react-query 缓存）。
 
+## 技能内联命令原生拒绝
+
+在隔离工作区 `.claude/skills/<name>/SKILL.md` 写一条只生成临时标记的内联命令，在项目 `.claude/settings.json` 对该 Bash 精确加 `deny`。浏览器手输 `/<name>`（Escape 合上候选再 Enter），另开会话用回环模型桩触发原生 `Skill`。对账前者的 `<synthetic>` assistant 文本和后者原工具 ID 的错误 `tool_result`，并确认标记未生成；整轮 `result` 可以是 success。页面前者直接显示原因，后者用**受信点击卡片标题文字**展开（点卡片容器中心不一定命中），窄屏预览被渐隐时点「查看详情」才看全文。桩不要在回复中复述错误，避免误把模型文案当原始错误。
+
 ## compact 生命周期验证（2026-09-05）
 
 - **落库断言**：`sqlite3 ~/.mobi-e2e/mobi.db "SELECT json_extract(content,'$.content.data.type'), category FROM messages WHERE json_extract(content,'$.content.type')='event'"` — 成功压缩应见 `compact-started`（幂等仅一条）+ `compact-completed`，均 persistent。

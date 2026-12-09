@@ -55,3 +55,8 @@ last_verified: 2026-11-26
 - **页面 reload 后 inspector 收起**：review tab 状态不跨刷新，重新「Open file panel」→「Review」
 - 主题切换：`localStorage['mobi-ui']` state.theme 改后 reload（prefers-color-scheme emulation 不影响手动主题）
 - 窄屏 375px 已知小瑕疵：档位下拉文案截断，功能可用
+
+## 同文件两次 Edit：区分单次差异与整轮净差异
+
+- 用隔离回环模型按同轮 `Read → Edit → Edit` 串行发工具调用；同一行值从 30 改到 60，再从 60 改到 90。以模型桩收到各次回执时的磁盘快照独立对照，不用工具输入当实际落盘。比对两条原生 `tool_use_id` 各自的 `originalFile`、`structuredPatch` 与 SQLite；整轮归档 `writeCount=2`、patch 只见 30→90。
+- 浏览器先展开「读取 1 个文件、编辑 1 个文件」工具组，再点两个 Edit 行本身（不要点文件链接）；检查 `diffs-container` 的 shadow DOM 中 `[data-line-type]` 的新增和删除行。桌面现跑、390px 刷新后历史均应分别为 30→60、60→90。2026-12-09 用 SDK 0.3.337 / CLI 2.1.337 验证；未覆盖结果改写 Mod 或并发写入。

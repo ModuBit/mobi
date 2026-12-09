@@ -71,7 +71,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [openui 档位验证](openui-profile-verify.md) — 独立源码切档 + 浏览器配对新会话 / transcript 确认实际注入及去重计量 / SDK 成功不等于 UI 渲染、提交文本与结构化快照须对账
 - [治理 E2E](governance-e2e.md) — Governor/warm-on-open 真机 recipe：cap=8、pause 态只能逐出造（dormant=stop）、SSE+snapshot-resync 触发 warm、日志双写点坑（daemonLogger→daemon.log / console→pid 文件）、spawn 直登无心跳
 - [能力目录验证](capability-catalog-verify.md) — DEBUG 日志计数 + host-metadata API：per-cwd 缓存/单飞/签名失效/live Query 零探针/后台刷新节流（2026-10-20）
-- [审批通知卡片验证](approval-notification-verify.md) — 通知里就地审批/作答全链路；antd v6 通知内容独立 React 根（须补 QueryClient+Theme 提供者）、只读命令不触发审批、Playwright 兜底占用的 DevTools MCP（2026-10-21）
+- [审批通知卡片验证](approval-notification-verify.md) — 通知里就地审批/作答全链路；antd v6 通知内容独立 React 根（须补 QueryClient+Theme 提供者）、只读命令不触发审批、Playwright 兜底占用的 DevTools MCP；外部安装插件原生确认与 `/` 菜单实测（CLI 2.1.337 桌面入口不发确认，隔离对照须先固定视口）
 - [worktree 生命周期验证](worktree-verify.md) — worktree 会话创建（Segmented 原生 input 点击）/ 合回 no-ff 与 squash / 脏保留 toast→设置页丢弃 / 冲突诚实失败 / **active 会话即「运行中」须先休眠** / 列表缓存 5s stale 须 reload（2026-10-25）
 - [模型目录验收](model-catalog-verify.md) — 创建页/会话内面板（换模型·换档·重置）路径与断言 / **滑杆拖动只预览、松手吸附才提交；setPointerCapture 被收回会丢 pointerup** / 手机视口 innerWidth=500 / max 落库 / agent list_models + create_session 未知模型回落 notice / 快速模式创建预设双证据与 useCallback 依赖坑（2026-10-27）
 - [快速模式执行态验证](fast-mode-state-verify.md) — result 帧 vs 切换后 reinitialize 两来源判别（reason 有无）/ **claudeRemote 事件白名单漏转发坑** / 只有 opus-5-5 支持快速模式 / DB 注入验 web 优先级与兜底（2026-10-27）
@@ -86,6 +86,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [prepend 滚动锚点](prepend-scroll-anchor.md) — 「加载完成后内容跳」五层根因：Chrome anchoring 与手算 delta 重复施加 / 视口外锚点不可信 / 快照平移二次计入 / **iOS 探测 true 但不 anchoring 致零补偿** / **读历史期间 turn 裁剪吞掉刚加载内容（修=setHistoryReading 暂停裁剪）**；修=多锚点快照（视口内→下方兜底）+ 加载前重拍 + 滚动停 80ms 重拍 + RO；验收必须双条件（overflow-anchor:none 模拟 iOS + 桌面原生），零容差；截图「加载中」需手动把加载行回拨进视口（2026-11-17）
 - [权限规则保存核验](permission-rule-save-verify.md) — 锁隔离设置文件及目录；跨轮与休眠唤醒对照；`permission_rule_not_saved` 无工具 ID，普通聊天提示刷新可回看
 - [Auto 审查结果核验](auto-review-verify.md) — 两个 Auto 会话对照明确拒绝与无结论；原生终态按工具 ID 对账；桌面宿主不把未审查标为整轮错误
+- [设置跳过与 Hook 无结论核验](settings-hook-warning-verify.md) — 桌面入口不发设置跳过诊断；Hook 超时按工具 ID 对账、刷新横幅消失、仅批准后复制；隔离 Bash 另设 `CLAUDE_CODE_TMPDIR`
 - [启动失败验证](startup-failure-verify.md) — 损坏全局配置、恢复记录在检查前后移开；旁录原始帧对账数据库和错误卡，区分静默新开与真正恢复拒绝
 - [IME composition 复现](ime-composition-verify.md) — CDP 驱动不了系统输入法：合成 CompositionEvent+直改 DOM+composition meta 探针；fiber 挖 editor 实例；jsdom 须桩 coordsAtPos（2026-11-16）
 - [YOLO 免审放行验证](yolo-bypass-verify.md) — Write 是可靠审批探针（change_title 已不触发）；pending 权威判据=DB agent_state.requests（DOM 正则必误报）；对照组先行证「会弹」再验「不弹」（2026-11-17）

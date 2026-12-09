@@ -3,7 +3,7 @@ name: waterline-verify
 description: 上下文水位/usage E2E 验证——发消息→DB 断言 assistant usage 与 contextUsage→圆环 aria-label 双端断言
 metadata:
   type: recipe
-  last_verified: 2026-08-26
+  last_verified: 2026-12-09
 ---
 
 # 上下文水位验证（usage 注入 / contextUsage / ContextRing / ⚡命中率）
@@ -48,3 +48,8 @@ sqlite3 ~/.mobi-e2e/mobi.db "SELECT json_extract(runtime_state,'$.contextUsage.b
 
 - Popover：点 `svg[role=button]`（圆环）→ 方格网 + 类目列表（CC 序：System prompt → System tools → MCP tools → Memory files → Skills → Messages → Free space → Autocompact buffer）；MCP/Memory/Skills 行可点击展开逐项明细
 - 口径注意：类目数字是**本地估算**，各类目之和可能 > totalTokens（total 是实测 usage 锚定）——圆环 % 与方格网占比不是同一把尺子，勿互推
+
+## 新版默认压缩窗口
+
+- 用 [[env-bootstrap]] 的隔离 HOME 和回环模型桩，以未改帧的 CLI 旁录器区分 `getContextUsage` 控制响应和 `result.modelUsage`，等首轮收尾再比 SQLite、圆环和详情。Opus 5.5 的默认组在启动摘要仍是 1M，首轮后才收到 `autocompactSource=experiment`；只截启动摘要会漏掉新版默认。小用量桩得到 400K 窗口及 367K 触发点，约 275K 的用量桩触发 `loadRaise`，不要断言只要选 1M 模型就一定是 400K。
+- 同版本控制组可仅在隔离子进程传 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=550000`（`env`，触发点 517K）或 `DISABLE_AUTO_COMPACT=1`（窗口 1M，压缩行和 SVG `line` 均无）。三个数分别对 `modelUsage[主模型].contextWindow`、`rawMaxTokens`、`autoCompactThreshold`；UI「剩余」用窗口减当前占用，不是距触发点。不要用摘要的估算 `totalTokens` 替代主线 assistant usage；回环日志可另断言摘要未请求 `/v1/messages/count_tokens`。
