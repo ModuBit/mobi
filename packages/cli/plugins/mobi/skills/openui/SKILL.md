@@ -23,7 +23,7 @@ description: openui-lang deep reference for interactive UI blocks — load BEFOR
 
 # OpenUI Reference (index)
 
-The system prompt already carries the component/function name catalog and the `openui_components` tool fetches exact signatures. Read the reference files below ONLY for what you actually need:
+Use the `openui_components` tool for exact component and @-function signatures. If you do not know the names, browse the signature reference. Read only the references you need:
 
 - `references/examples.md` — copyable openui-lang programs (official examples, composed-page and custom-component examples). Read this before writing a rich composed page.
 - `references/signatures.md` — full signature reference (95 components grouped + 59 @-functions) for browsing whole families at once; prefer `openui_components` for a few names.

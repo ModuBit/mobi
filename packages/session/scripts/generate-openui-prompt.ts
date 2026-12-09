@@ -343,8 +343,52 @@ const OPENUI_FULL_PROMPT_OPTIONS = {
  * - c：**默认档**——组件零常驻签名 + 全量 95 名录 + openui_components 工具检索；
  *   函数 59 个暂保持全签名常驻（实验形态），目录膨胀到阈值再退名录（工具已支持）
  * 对比数据：c 29,530 chars（比 a 省 2.5K）、渲染率与冷组件正确性打平 a、抽样零告警。
+ * - d/e：仅预览的按需／保留骨架候选，不装入默认产物。
  */
-export type OpenUiPromptProfile = 'a' | 'c'
+export type OpenUiPromptProfile = 'a' | 'c' | 'd' | 'e'
+
+/** 实验只改变提示何时加载，不另维护组件、函数或语法目录。 */
+const ON_DEMAND_PROMPT = [
+    'Use OpenUI in replies for interactive forms, choices, comparisons, charts, maps, and composed plans, guides, reports or dashboards. Answer plain questions and simple explanations in Markdown.',
+    'Before creating or editing inline UI, load the `mobi:openui` skill if its instructions are not in context. Follow its rendering and app rules. Use `openui_components` for exact component and @-function signatures; browse the skill signature reference when you do not know the names. Do not guess signatures.',
+    'For a new fenced `openui-lang` block, put `root = Stack(...)` first; for in-place edits, emit only changed or new statements. When a UI action triggers a follow-up, execute it and confirm without regenerating the UI unless asked.',
+].join('\n')
+
+/** 布局、表单、常用图表/表格保留签名；复杂件仍按需查。签名来自 catalog 同源。 */
+const SKELETON_COMPONENTS = new Set<string>([
+    'Stack', 'Card', 'CardHeader', 'TextContent', 'Form', 'FormControl', 'Input',
+    'Select', 'SelectItem', 'RadioGroup', 'RadioItem', 'Buttons', 'Button',
+    'Table', 'Col', 'BarChart', 'LineChart', 'Series',
+])
+
+/** 表单让真实字段随事件回传，不另拼一份可能与提交值冲突的文本。 */
+const FORM_SKELETON = [
+    'Example (use one assignment per line; every statement must be reachable from root):',
+    '```openui-lang',
+    'root = Stack([title, form])',
+    '$answers = {}',
+    '$actionState = "idle"',
+    'title = TextContent("Feedback", "large-heavy")',
+    'form = Form("feedback", Buttons([submit]), [field])',
+    'field = FormControl("Comment", Input("comment", "Type here", "text", {required: true}, $answers.comment))',
+    'submit = $actionState == "idle" || $actionState == "failed" ? Button("Submit", Action([Set($actionState, "running"), @ToAssistant("Confirm the submitted details.")]), "primary") : null',
+    '```',
+].join('\n')
+
+function buildSkeletonPrompt(): string {
+    return [
+        'Use OpenUI in replies for interactive forms, choices, charts, maps and composed UI. Answer ordinary questions in Markdown. Use a fenced openui-lang block, starting with root = Stack([children]); component arguments are positional. Do not emit file artifact tags for native OpenUI.',
+        'Compose pages with a heading and separate Cards for distinct items. For common charts, use labels plus Series with numeric value arrays; for tables, pass columns made with Col. Do not duplicate the UI in Markdown. For complex composed pages or custom HTML apps, load mobi:openui for examples and app rules.',
+        'Use the signatures below for common components. For any other component or @-function, batch exact names in one openui_components call (use ToolSearch if deferred). Look up names in the mobi:openui signature reference when unknown. Do not guess positional arguments, and omit unneeded optional arguments.',
+        'Put FormControl references in Form with a Buttons wrapper. Each assistant-triggering action has its own reactive state: idle → running → done/failed. For one-shot forms, hide the button once submitted except on failure; bind the form to an empty reactive object. Use a short intent in @ToAssistant; the host sends the actual form fields separately, so do not interpolate a second copy of the fields into the intent.',
+        'For in-place edits, emit only changed or new statements. On a UI action follow-up, execute it and confirm without regenerating the UI unless asked.',
+        FORM_SKELETON,
+        'Common component signatures:\n' + buildComponentCatalog()
+            .filter(({ name }) => SKELETON_COMPONENTS.has(name))
+            .map(({ signature }) => signature)
+            .join('\n'),
+    ].join('\n\n')
+}
 
 /**
  * 生成核心段（system prompt 常驻）：全量 spec 的 components 按档位取子集，
@@ -352,6 +396,8 @@ export type OpenUiPromptProfile = 'a' | 'c'
  * a 档输出与 OPENUI_CORE_PROMPT_OPTIONS 完全一致（同步测试全等比对锚点）。
  */
 export function buildCorePrompt(profile: OpenUiPromptProfile = 'c'): string {
+    if (profile === 'd') return ON_DEMAND_PROMPT
+    if (profile === 'e') return buildSkeletonPrompt()
     const spec = library.toSpec()
     if (profile === 'a') {
         const components = subsetComponents(spec, CORE_COMPONENTS)
@@ -442,7 +488,7 @@ export function buildSkillMarkdown(): string {
         '',
         '# OpenUI Reference (index)',
         '',
-        'The system prompt already carries the component/function name catalog and the `openui_components` tool fetches exact signatures. Read the reference files below ONLY for what you actually need:',
+        'Use the `openui_components` tool for exact component and @-function signatures. If you do not know the names, browse the signature reference. Read only the references you need:',
         '',
         '- `references/examples.md` — copyable openui-lang programs (official examples, composed-page and custom-component examples). Read this before writing a rich composed page.',
         '- `references/signatures.md` — full signature reference (95 components grouped + 59 @-functions) for browsing whole families at once; prefer `openui_components` for a few names.',
@@ -558,14 +604,21 @@ export const SKILL_FILE_HEADER = `<!--
 // 仅直接执行时写盘（测试 import 本模块拿选项时不落盘）。
 // 跨包产物路径锚定：SKILL.md 属主是 cli 安装根（projectPath），不数上级目录层数——
 // 层数路径在文件挪位时静默写错地方（票 08 实踩两次）。
-// --profile=a 仅供对照实验改写核心段产物（skill 与 catalog 不变）；默认 c。
-if (import.meta.main) {
+// a 仍可改写核心产物；d/e 限制为 stdout 预览，防止实验污染共享工作区。
+function main(): void {
     const profileArg = process.argv.find((a) => a.startsWith('--profile='))?.slice('--profile='.length)
-    const profile: OpenUiPromptProfile = profileArg === 'a' ? 'a' : 'c'
+    const profile: OpenUiPromptProfile = profileArg === 'a' || profileArg === 'd' || profileArg === 'e' ? profileArg : 'c'
+    const core = buildCorePrompt(profile)
+    if (process.argv.includes('--stdout')) {
+        process.stdout.write(`${core}\n`)
+        return
+    }
+    if (profile === 'd' || profile === 'e') {
+        throw new Error(`候选档只能通过 --profile=${profile} --stdout 预览，不覆盖默认产物`)
+    }
 
     const scriptDir = dirname(fileURLToPath(import.meta.url))
     const coreOut = resolve(scriptDir, '../src/claude/utils/openuiCorePrompt.generated.ts')
-    const core = buildCorePrompt(profile)
     writeFileSync(coreOut, `${tsHeader}export const OPENUI_CORE_PROMPT = ${JSON.stringify(core)}\n`)
     console.log(`profile=${profile} written ${coreOut} (${core.length} chars)`)
 
@@ -594,3 +647,5 @@ if (import.meta.main) {
         console.log(`written ${p} (${readFileSync(p, 'utf8').length} chars)`)
     }
 }
+
+if (import.meta.main) main()

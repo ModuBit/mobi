@@ -3,7 +3,7 @@ name: openui-profile-verify
 description: openui prompt 档位（名录/签名分层）E2E 对比——探针脚本 / regenerate 切档 / transcript 解析坑 / 浏览器告警抽样
 metadata:
   type: recipe
-  last_verified: 2026-10-19
+  last_verified: 2026-12-09
 ---
 
 # openui prompt 档位对比验证
@@ -12,14 +12,10 @@ metadata:
 
 ## 切档与跑批
 
-1. `bun run packages/session/scripts/generate-openui-prompt.ts [--profile=a]`（默认 c；b 档已删）改写核心段产物。
-   **不需要重启 daemon**——会话 CLI 是 daemon spawn 的独立进程，每次 spawn 重新加载 src；regenerate 后建新会话即生效。
-   产物四件：核心段 .ts + catalog .ts + SKILL.md（索引）+ references/ 三文件（examples/signatures/app-details，2026-10-19 拆分）。
-2. 探针脚本（API 直连，不经浏览器）：spawn 新会话（POST `/api/sessions/spawn` body `{directory}`）→
-   POST `/api/sessions/:id/messages` body `{text}` → 轮询 `GET /api/sessions` 等 `running:false` →
-   拉 messages 出指标。探针集：热路径表单 / 对比表 / 行程组合页（Map）/ 图表 / 日期预订 / 滑动图集（**该场景慢且路由不稳定，超时属常态**）。
-   **glm-5.3 时段不稳时 turn 会停在 skill/工具调用后无新消息**（CLI 等流挂起、running 滞留）——两轮同点停滞且旧 skill 复现即环境因素，勿误判为 prompt/skill 改动回归；换时段重跑。
-3. 指标：肯渲染（fence 有无）/ fence 组件集（冷组件命中率）/ 工具调用数（openui_components vs Skill）/ 耗时。
+1. `bun run packages/session/scripts/generate-openui-prompt.ts --profile=c --stdout` 导出默认提示，`--profile=d --stdout` 或 `--profile=e --stdout` 导出候选。候选禁止覆盖默认产物。并行工作时用独立源码副本、独立 HOME 和端口走 bootstrap；不要在共享工作区切档。用 `git archive HEAD` 起副本，显式复制本票未提交对象；包内依赖复制保留 workspace 相对 symlink，根部链接包缓存，避免 session 实际加载主工作区源码。
+2. 在同一隔离 Web/daemon 中，通过浏览器登录、创建空工作区，从「工作区 +」新建配对会话并发送同一题。先让 c 档所有会话的首请求启动，再在**副本**替换 OpenUI 段为导出文本，后续新会话即进候选档，不必重启 daemon。可在副本 `systemPrompt.ts` 从隔离文件读取实验段，只换该文件以免触发 Web HMR。每例对账 transcript 首个 `api-request-shape.shape.system[].text` 确认真实注入（不要通过 `customSystemPrompt` 追加候选，否则基线常驻段仍在）。
+3. 最小题组：纯文字问题、带必填及状态的表单、含图与卡的组合周报、指定低频 `RadarChart`。首轮用量按原生 `assistant.message.id` 去重并区分输入、缓存读/写、输出；请求数数 `api-request`，工具按 `tool_use.id` 去重（区分 `Skill` 各技能、签名、ToolSearch、改名）。首可见内容从浏览器发送手势计时；不要与 `result.duration_ms` 或 SDK 首 token 混算，图表/表单懒加载与标签前后台会影响首可见时间。
+4. **SDK 成功 ≠ 渲染成功；本地确认 ≠ 回传成功**：无效 `root` 可以让整块不显示，图仍显示也可能有参数被丢弃；只有 `Set` 的按钮可在本地显示「报名成功」，却没有后续消息。点击提交后，确认有 `sentFrom: 'openui'` 的用户消息，再对账 `meta.openuiFormState`、动作文本和模型回执，三者可不一致。先冻结首轮用量，再点表单；额外提交回合不计首轮。2026-12-09 的样本见 `.scratch/openui-prompt-ab-2026-12-09.md`（c/d）和 `.scratch/openui-prompt-ce-2026-12-09.md`（c/e）。
 
 ## transcript 解析坑
 

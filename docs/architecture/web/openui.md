@@ -131,6 +131,18 @@ graph LR
 - **mobi 规则 concise 化**：One-shot action（低频深教）与 Charts 教学句的核心段版本只留闸门语义/反例/媒介判据，完整代码模式在 skill（`SHARED_RULES` 结构 `{ text, concise? }`，skill 取 text、c 档取 concise ?? text）。
 - **函数名录分组**：`Lists (build/transform arrays): @Append, @Prepend, ...` 六类各一行，类别一句话承担语义；将来函数膨胀按类加行即可，签名检索已就绪。
 
+### 按需候选档（不改变默认）
+
+`c` 档仍为默认，默认核心段和签名目录的生成产物逐字节不变。`d` 档只保留路由、按需查签名和围栏约定。`e` 档另外保留可照抄的布局与表单骨架、常用组件的真实签名和组合规则；低频签名、完整名录和长示例仍由工具或技能按需提供。
+
+```bash
+bun run packages/session/scripts/generate-openui-prompt.ts --profile=c --stdout
+bun run packages/session/scripts/generate-openui-prompt.ts --profile=d --stdout
+bun run packages/session/scripts/generate-openui-prompt.ts --profile=e --stdout
+```
+
+`--stdout` 只输出提示词，不写生成文件；`d`、`e` 档不允许直接覆盖默认产物。2026-12-09 本地实测 `c`、`e` 的 stdout 分别为 20,643、5,026 字节。**提示字节数不等于 token、延迟或总成本**：生成 UI 时，技能和工具调用也会产生开销。切换默认档前，需在同模型、同渠道的新会话中，对照普通问答、简单表单、复杂组合页和低频组件，核对可见渲染与告警、表单提交回执、额外调用数、首个有效输出时间和任务总用量。
+
 ## 测试 seam
 
 纯函数直测（`tests/ui/openui/`）：actionState（配对/孤儿/queued 窗口）、actionStore（单调守卫/乐观口）、snapshotInjection（direct 单通道/合并）、bindingParser、fenceIndex（GFM 扫描/幂等）、actionMessage（组装）。集成面：`OpenUIAction.integration.test.tsx`（回路② 点击 → 发送）、`OpenUIInPlaceUpdate.integration.test.tsx`（档③ 原地更新）、`OpenUIDemoComponents.integration.test.tsx`（票 03：Chart/Svg/HtmlView 经同一条 Renderer 装配挂载）、`OpenUIMapComponent.integration.test.tsx`（Map 三档：none 降级链接 / static 代理 URL / interactive loader 与覆盖物；流式期间不初始化；海外静态 zoom 钳制与交互瓦片替换）。真机验收 recipe 见 `.claude/skills/run-tests/memory/generative-ui-verify.md`；特性 spec 在 `.scratch/generative-ui/spec.md`。

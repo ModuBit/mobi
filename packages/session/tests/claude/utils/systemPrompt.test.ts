@@ -22,6 +22,33 @@ import { OPENUI_CORE_PROMPT } from '@/claude/utils/openuiCorePrompt.generated';
 import { ARTIFACT_TAG_NS, buildActionUri, MOBI_THEME_VAR_LIST } from '@mobi/shared';
 import { projectPath } from '@mobi/node-core/projectPath';
 
+describe('OpenUI 按需候选档', () => {
+  it('常驻只留路由和交互约定，细节经 skill 和签名工具按需读取', async () => {
+    const { buildCorePrompt } = await import('../../../scripts/generate-openui-prompt');
+    const candidate = buildCorePrompt('d');
+    expect(candidate.length).toBeLessThan(1_000);
+    expect(candidate).toContain('mobi:openui');
+    expect(candidate).toContain('openui_components');
+    expect(candidate).toContain('plain questions');
+    expect(candidate).toContain('only changed or new statements');
+    expect(candidate).not.toContain('Component catalog');
+    expect(candidate).not.toContain('Function catalog');
+  }, 15_000);
+  it('骨架候选保留热组件签名与完整表单示例，冷签名仍按需', async () => {
+    const { buildCorePrompt, buildComponentCatalog } = await import('../../../scripts/generate-openui-prompt');
+    const candidate = buildCorePrompt('e');
+    expect(candidate.length).toBeLessThan(8_000);
+    for (const name of ['Stack', 'Form', 'FormControl', 'Buttons', 'BarChart', 'Series']) {
+      expect(candidate).toContain(buildComponentCatalog().find((entry) => entry.name === name)!.signature);
+    }
+    expect(candidate).toMatch(/^root = Stack\(\[title, form\]\)$/m);
+    expect(candidate).toMatch(/^form = Form\("feedback", Buttons\(\[submit\]\), \[field\]\)$/m);
+    expect(candidate).toContain('@ToAssistant("Confirm the submitted details.")');
+    expect(candidate).not.toContain('RadarChart(labels:');
+    expect(candidate).not.toContain('Function catalog');
+  }, 15_000);
+});
+
 /** 无用户自定义时的完整追加内容（base + openui 核心段，票 02 注入 / 票 08 分层后形状） */
 const fullAppend = `${systemPrompt}\n\n${OPENUI_CORE_PROMPT}`;
 

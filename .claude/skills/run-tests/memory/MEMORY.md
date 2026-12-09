@@ -67,7 +67,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [用户气泡 content 宽度](bubble-user-content-width.md) — header 附件层拉宽 body 致短文字右侧空白（无 min-width）；修复=BUBBLE_ROLES.user.styles.content.alignSelf:flex-end；纯文本复现不了须带附件层；running 时 composer 提交不可靠改走 API（2026-11-23）
 - [viz fragment 自动升档](viz-fragment-autoupgrade.md) — viz 产物离开气泡 inline 即裸渲染（inspector/直开样式全丢）；修复=daemon serve-file 按内容 validateVizFragment 自动升档；mock 素材须区分完整文档/裸 fragment（'hello' 本身就是 fragment）（2026-11-23）
 - [Map 组件验证](map-verify.md) — 高德三档：设置页 Tag/落盘、无 key 降级 URI 链接、静态图代理假 key 502→fallback 端到端、交互档需真 key 不伪造
-- [openui 档位验证](openui-profile-verify.md) — 名录/签名分层对比探针脚本 / regenerate 免重启 / transcript 三层结构与 skill 示例 fence 坑
+- [openui 档位验证](openui-profile-verify.md) — 独立源码切档 + 浏览器配对新会话 / transcript 确认实际注入及去重计量 / SDK 成功不等于 UI 渲染、提交文本与结构化快照须对账
 - [治理 E2E](governance-e2e.md) — Governor/warm-on-open 真机 recipe：cap=8、pause 态只能逐出造（dormant=stop）、SSE+snapshot-resync 触发 warm、日志双写点坑（daemonLogger→daemon.log / console→pid 文件）、spawn 直登无心跳
 - [能力目录验证](capability-catalog-verify.md) — DEBUG 日志计数 + host-metadata API：per-cwd 缓存/单飞/签名失效/live Query 零探针/后台刷新节流（2026-10-20）
 - [审批通知卡片验证](approval-notification-verify.md) — 通知里就地审批/作答全链路；antd v6 通知内容独立 React 根（须补 QueryClient+Theme 提供者）、只读命令不触发审批、Playwright 兜底占用的 DevTools MCP（2026-10-21）
