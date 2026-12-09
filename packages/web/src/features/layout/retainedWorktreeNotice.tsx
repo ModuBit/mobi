@@ -41,7 +41,7 @@ export function notifyTranscriptRetained(options: {
     const { notification, t, reason } = options
     notification.warning({
         key: 'session-transcript-retained',
-        message: t('session.delete.transcriptRetainedTitle'),
+        title: t('session.delete.transcriptRetainedTitle'),
         description: t('session.delete.transcriptRetainedDesc', { reason }),
         duration: 8,
     })
@@ -56,13 +56,13 @@ export function notifyRetainedWorktree(options: {
     const { notification, t, retained, onManage } = options
     notification.warning({
         key: NOTICE_KEY,
-        message: t('settings.worktrees.retainedTitle'),
+        title: t('settings.worktrees.retainedTitle'),
         description: t('settings.worktrees.retainedDesc', {
             name: retained.name,
             count: retained.dirtyFileCount
         }),
         duration: 8,
-        btn: (
+        actions: (
             <Button
                 variant="secondary"
                 size="sm"

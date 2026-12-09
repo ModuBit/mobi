@@ -495,7 +495,7 @@ export function ArchivedSessionsPage() {
     const reportBatchFailure = (error: unknown) => {
         notification.error({
             key: 'archived-batch-result',
-            message: t('archived.batch.resultTitle'),
+            title: t('archived.batch.resultTitle'),
             description: describeActionError(error, t, 'common.error'),
             duration: 6,
         })
@@ -510,7 +510,7 @@ export function ArchivedSessionsPage() {
             await invalidateSessionViews(queryClient, results.filter(r => r.ok).map(r => r.sessionId))
             notification.info({
                 key: 'archived-batch-result',
-                message: t('archived.batch.resultTitle'),
+                title: t('archived.batch.resultTitle'),
                 description: summarizeBatch(results, t, {
                     successKey: 'archived.batch.unarchiveSuccess',
                     failedKey: 'archived.batch.itemFailed',
@@ -542,14 +542,14 @@ export function ArchivedSessionsPage() {
             if (okCount === results.length) {
                 notification.success({
                     key: 'archived-batch-result',
-                    message: t('archived.batch.resultTitle'),
+                    title: t('archived.batch.resultTitle'),
                     description: t('archived.batch.deleteSuccess', { count: okCount }),
                     duration: 4,
                 })
             } else {
                 notification.warning({
                     key: 'archived-batch-result',
-                    message: t('archived.batch.resultTitle'),
+                    title: t('archived.batch.resultTitle'),
                     description: summarizeBatch(results, t, {
                         successKey: 'archived.batch.deleteSuccess',
                         failedKey: 'archived.batch.itemFailed',
