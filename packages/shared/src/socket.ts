@@ -457,7 +457,8 @@ export interface ClientToServerEvents {
     /** CLI 上报「新的 SDK 进程开始驱动本会话」（每个新进程接管时一次，先于它的任何 SDK 消息到达）。
      * 同一连接内 SDK 进程会被重启（launcher 以 resume 重启子进程，连接不断），daemon 据此给连接级
      * 状态划进程边界——目前消费方是 runtimeState 投影器里「本进程已见过该任务」的证据，恢复补记的
-     * 终态（task_notification.reason）靠它辨别任务是否属于之前的进程。不落库 */
+     * 终态（task_notification.reason）靠它辨别任务是否属于之前的进程。原始事件不落库；daemon 借它
+     * 清除上一个进程留在 runtimeState.foregroundTasks 的前台任务，清单有变化时发布 session-updated */
     'sdk-process-started': (data: { sid: string }) => void
     /** CLI 会话恢复（resume/fork）时上报 prompt cache 状态（daemon 落库到 runtimeState.cacheStatus + SSE 推 web）。
      * cacheStatus 为 null 表示清空（首 turn result 到达后 CLI 清除，过期提示只在首轮前有意义） */

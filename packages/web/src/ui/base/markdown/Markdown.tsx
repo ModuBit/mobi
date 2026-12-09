@@ -46,9 +46,10 @@ export const MARKDOWN_STREAMING_CONFIG: StreamingOption = {
     hasNextChunk: true,
     enableAnimation: true,
     animationConfig: { fadeDuration: 100 },
-    // 块级 memo（上游 main 已实现、npm 未发版；mobi 以 patches/@ant-design%2Fx-markdown
-    // 打入口袋，bun install 与 CI 同源应用。升级 x-markdown 的检查/撤除/重做见
-    // upgrade-deps skill 的 references/x-markdown-patch.md；上游发版含 incremental 后删此行）
+    // 块级 memo（流式时只重渲染最后一段）：x-markdown 2.10.0 的正式包已自带，不再需要仓库级补丁；
+    // 但只有 streaming={true} 的布尔预设会附加它，这里传的是对象配置，必须显式打开——
+    // 不要因为补丁撤了就删这一行（升级 x-markdown 时的核对项见
+    // upgrade-deps skill 的 references/x-markdown-patch.md）
     incremental: true,
 }
 

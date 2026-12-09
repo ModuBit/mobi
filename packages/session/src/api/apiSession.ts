@@ -327,7 +327,8 @@ export class ApiSessionClient extends EventEmitter {
     /**
      * 上报「新的 SDK 进程开始驱动本会话」。同一连接内 SDK 子进程会被重启（launcher 以 resume 重启），
      * daemon 的连接级状态需要进程边界才能判断「某条 SDK 消息来自哪个进程」；先于本进程的任何
-     * SDK 消息发出（同一 socket 先发先到）。不落库。
+     * SDK 消息发出（同一 socket 先发先到）。原始事件不落库；daemon 借它清除上一个进程留在
+     * runtimeState.foregroundTasks 的前台任务，清单有变化时发布 session-updated。
      */
     reportSdkProcessStarted(): void {
         this.channel.report({ kind: 'sdk-process-started' })
