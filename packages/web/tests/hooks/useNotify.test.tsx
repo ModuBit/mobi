@@ -102,4 +102,12 @@ describe('useNotify', () => {
         expect(() => result.current.destroy('some-key')).not.toThrow()
         expect(notificationApi.destroy).toHaveBeenCalledWith('some-key')
     })
+
+    it('落点与类名按条透传——常驻提示要进页头之下的顶部组，而不是默认角位', () => {
+        const { result } = renderHook(() => useNotify(), { wrapper })
+        result.current.warning({ message: 'w', placement: 'top', className: 'mobi-conn-notice' })
+        expect(notificationApi.warning).toHaveBeenCalledWith(
+            expect.objectContaining({ message: 'w', placement: 'top', className: 'mobi-conn-notice' }),
+        )
+    })
 })

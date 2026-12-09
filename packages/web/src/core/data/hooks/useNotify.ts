@@ -16,6 +16,7 @@
 
 import { useCallback, useMemo } from 'react'
 import { App } from 'antd'
+import type { NotificationPlacement } from 'antd/es/notification/interface'
 
 /** 通知选项 */
 export interface NotifyOptions {
@@ -27,6 +28,14 @@ export interface NotifyOptions {
     description?: string
     /** 自动关闭秒数，0=不关闭 */
     duration?: number
+    /**
+     * 落点。缺省走 antd 默认角位；常驻到某件事结束为止的提示要让开页头控件
+     * （手机上默认角位盖住左上角菜单按钮），传 'top' 进 styles/antd.css
+     * 的「页头之下」顶部组，并用 className 标记自己是哪一类。
+     */
+    placement?: NotificationPlacement
+    /** 通知卡片类名（antd 挂在做入场 / 退场动画的那一层） */
+    className?: string
 }
 
 /** 通知类型 */
@@ -65,6 +74,8 @@ export function useNotify(): NotifyAPI {
             message: options.message,
             description: options.description,
             duration: options.duration,
+            placement: options.placement,
+            className: options.className,
         })
     }, [notification])
 

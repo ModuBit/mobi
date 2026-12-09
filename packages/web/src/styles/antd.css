@@ -1,15 +1,19 @@
 /* ==================== Ant Design 组件覆盖 ==================== */
 
-/* 审批固定在页头之下，普通完成固定在底部，两类不参与同一次堆栈测量。 */
-.ant-notification.ant-notification-list:has(.mobi-approval-notice, .mobi-ready-notice) {
+/* 审批与断连提示固定在页头之下，普通完成固定在底部，两类不参与同一次堆栈测量。 */
+.ant-notification.ant-notification-list:has(.mobi-approval-notice, .mobi-ready-notice, .mobi-conn-notice) {
     --mobi-notice-header-clearance: calc(64px + env(safe-area-inset-top, 0px) + env(titlebar-area-height, 0px));
     --mobi-notice-footer-clearance: calc(max(24px, env(safe-area-inset-bottom, 0px)) + var(--kb-inset, 0px));
     /* antd 默认给列表整屏高度；矮屏堆叠也不得侵入页头或键盘。 */
     max-height: calc(100dvh - var(--mobi-notice-header-clearance) - var(--mobi-notice-footer-clearance) + var(--notification-margin-edge, 0px));
 }
 
-.ant-notification-list.ant-notification-top:has(.mobi-approval-notice) {
+/* 顶部组一律让开页头：审批卡片与断连提示都不得压住页头上的控件（手机左上角菜单按钮等）。 */
+.ant-notification-list.ant-notification-top:has(.mobi-approval-notice, .mobi-conn-notice) {
     --notification-top: var(--mobi-notice-header-clearance) !important;
+}
+
+.ant-notification-list.ant-notification-top:has(.mobi-approval-notice) {
     /* 极矮视口或多条提示挤在一起时，审批仍在完成提醒之上。 */
     z-index: calc(var(--ant-notification-z-index-popup, 2050) + 1);
 }
@@ -20,7 +24,7 @@
 }
 
 @media (min-width: 768px) {
-    .ant-notification-list:is(.ant-notification-top, .ant-notification-bottom):has(.mobi-approval-notice, .mobi-ready-notice) {
+    .ant-notification-list:is(.ant-notification-top, .ant-notification-bottom):has(.mobi-approval-notice, .mobi-ready-notice, .mobi-conn-notice) {
         left: auto;
         right: 0;
         transform: none;
@@ -28,13 +32,13 @@
 }
 
 /* 列表内容层和 antd 用于扩展悬停区的伪元素可能比卡片本身大；空白不应吃点击。 */
-.ant-notification-list:has(.mobi-approval-notice, .mobi-ready-notice) > .ant-notification-list-content,
-:is(.mobi-approval-notice, .mobi-ready-notice)::after {
+.ant-notification-list:has(.mobi-approval-notice, .mobi-ready-notice, .mobi-conn-notice) > .ant-notification-list-content,
+:is(.mobi-approval-notice, .mobi-ready-notice, .mobi-conn-notice)::after {
     pointer-events: none;
 }
 
-/* 两类只在落点淡入淡出，不在准备帧或退场期间跨进其他控件的命中区。 */
-.ant-notification-list :is(.mobi-approval-notice, .mobi-ready-notice).ant-notification-fade {
+/* 三类只在落点淡入淡出，不在准备帧或退场期间跨进其他控件的命中区。 */
+.ant-notification-list :is(.mobi-approval-notice, .mobi-ready-notice, .mobi-conn-notice).ant-notification-fade {
     transform: translateX(-50%) scale(var(--notification-scale, 1)) !important;
     transition-duration: var(--mobi-duration-fast) !important;
     transition-property: opacity !important;
@@ -45,7 +49,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .ant-notification-list :is(.mobi-approval-notice, .mobi-ready-notice).ant-notification-fade {
+    .ant-notification-list :is(.mobi-approval-notice, .mobi-ready-notice, .mobi-conn-notice).ant-notification-fade {
         /* rc-motion 依赖 transitionend 清理：只留 1ms 给生命周期，不做可感知动画。 */
         transition-duration: 1ms !important;
     }

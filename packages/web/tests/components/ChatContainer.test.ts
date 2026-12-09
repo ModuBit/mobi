@@ -21,7 +21,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createElement } from 'react'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 
 // ========== parseCliOutputText ==========
@@ -294,12 +294,19 @@ vi.mock('react-i18next', () => ({
 }))
 
 // 消息数据源（稳定引用，避免 effect 循环）
-const chatState = vi.hoisted(() => ({ messages: [] as Array<Record<string, unknown>>, hasFetchedLatest: true }))
+const chatState = vi.hoisted(() => ({
+    messages: [] as Array<Record<string, unknown>>,
+    hasFetchedLatest: true,
+    latestLoadFailed: false,
+    retryLatest: vi.fn(() => Promise.resolve()),
+}))
 vi.mock('@/core/data/hooks/queries/useMessages', () => ({
     useMessages: () => ({
         data: chatState.messages,
         isLoading: false,
         hasFetchedLatest: chatState.hasFetchedLatest,
+        latestLoadFailed: chatState.latestLoadFailed,
+        retryLatest: chatState.retryLatest,
         fetchNextPage: () => Promise.resolve(),
         hasNextPage: false,
         isFetchingNextPage: false,
@@ -403,6 +410,8 @@ function userMsg(id: string, text: string, lifecycle: string | null): DecryptedM
 beforeEach(() => {
     chatState.messages = []
     chatState.hasFetchedLatest = true
+    chatState.latestLoadFailed = false
+    chatState.retryLatest.mockClear()
     sessionState.running = false
     sessionState.agentState = undefined
 })
@@ -425,6 +434,42 @@ describe('首页历史加载占位', () => {
         render(createElement(ChatContainer, { sessionId: 'test-session' }))
         expect(screen.queryByRole('status', { name: 'chat.loadingHistory' })).not.toBeInTheDocument()
         expect(screen.getByText(/^chat\.welcome\.(morning|afternoon|evening)$/)).toBeInTheDocument()
+    })
+})
+
+describe('消息加载失败态（历史没到时不能看着像新对话）', () => {
+    it('首拉失败且列表为空：渲染失败提示与重试，而不是欢迎页；点重试调用 retryLatest', () => {
+        chatState.messages = []
+        chatState.latestLoadFailed = true
+        render(createElement(ChatContainer, { sessionId: 'test-session' }))
+        expect(screen.queryByText(/^chat\.welcome\.(morning|afternoon|evening)$/)).not.toBeInTheDocument()
+        expect(screen.getByText('chat.loadFailed.title')).toBeInTheDocument()
+
+        fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+        expect(chatState.retryLatest).toHaveBeenCalledTimes(1)
+    })
+
+    it('已有实时行但历史没加载出来：列表照常渲染，顶部另给失败提示与重试入口', () => {
+        chatState.messages = [userMsg('u1', 'hi', null)]
+        chatState.latestLoadFailed = true
+        render(createElement(ChatContainer, { sessionId: 'test-session' }))
+        // 消息气泡与失败提示同屏
+        expect(document.querySelector('[data-bubble-key]')).not.toBeNull()
+        expect(screen.getByText('chat.loadFailed.title')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'common.retry' })).toBeInTheDocument()
+    })
+
+    it('拉取成功后失败提示撤下：空会话回到欢迎页，有消息时没有提示条', () => {
+        chatState.messages = []
+        chatState.latestLoadFailed = false
+        const { unmount } = render(createElement(ChatContainer, { sessionId: 'test-session' }))
+        expect(screen.getByText(/^chat\.welcome\.(morning|afternoon|evening)$/)).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'common.retry' })).not.toBeInTheDocument()
+        unmount()
+
+        chatState.messages = [userMsg('u1', 'hi', null)]
+        render(createElement(ChatContainer, { sessionId: 'test-session' }))
+        expect(screen.queryByText('chat.loadFailed.title')).not.toBeInTheDocument()
     })
 })
 

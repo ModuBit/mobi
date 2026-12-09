@@ -87,7 +87,14 @@ export function useMessages<T = DecryptedMessage[]>(
          * isLoading 恒 false（isLoading 语义 = 「首拉且 store 为空」），加载态会凭空消失。
          */
         hasFetchedLatest: state.hasFetchedLatest,
+        /**
+         * 首页拉取失败且窗口还没有服务端内容——页面看着像新对话 / 只有几条消息，其实是历史没到，
+         * 应显示失败提示而不是欢迎态（见 MessageWindowState.latestLoadFailed）
+         */
+        latestLoadFailed: state.latestLoadFailed,
         isFetchingNextPage: state.isLoadingMore,
         fetchNextPage: useCallback((signal?: AbortSignal) => api && sessionId ? fetchOlderMessages(api, sessionId, signal) : Promise.resolve(), [api, sessionId]),
+        /** 失败提示的重试入口：重新拉首页。已有在途拉取时复用它，不重复发 */
+        retryLatest: useCallback(() => api && sessionId ? fetchLatestMessages(api, sessionId) : Promise.resolve(), [api, sessionId]),
     }
 }

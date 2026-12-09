@@ -64,8 +64,10 @@ vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => vi.fn(),
     useLocation: () => ({ pathname: '/' }),
 }))
+/** useNotify 替身（稳定引用）：断连提示的落点断言用 */
+const notifySpy = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), info: vi.fn(), error: vi.fn(), destroy: vi.fn() }))
 vi.mock('@/core/data/hooks/useNotify', () => ({
-    useNotify: () => ({ warning: vi.fn(), success: vi.fn(), info: vi.fn(), error: vi.fn(), destroy: vi.fn() }),
+    useNotify: () => notifySpy,
 }))
 vi.mock('@/core/notifications/permissionPrompt', () => ({
     resetPermissionPrompt: vi.fn(),
@@ -163,6 +165,17 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         expect(keys).toContainEqual(['session', 's2'])
 
         vi.useRealTimers()
+    })
+
+    it('断连提示落在页头之下的顶部组——默认角位在手机上会盖住左上角菜单按钮', async () => {
+        await renderProvider()
+        sseListener.current!({ type: 'connection-changed', connected: false })
+        expect(notifySpy.warning).toHaveBeenCalledWith(expect.objectContaining({
+            key: 'sse-disconnected',
+            duration: 0,
+            placement: 'top',
+            className: 'mobi-conn-notice',
+        }))
     })
 
     it('回前台 → reconnectIfStale 被调用(断线时 subscriptionId 已清空,不得早退跳过)', async () => {

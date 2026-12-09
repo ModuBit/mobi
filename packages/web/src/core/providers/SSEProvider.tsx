@@ -575,6 +575,10 @@ export function SSEProvider({ children, onReadyNotification }: {
                         message: tRef.current('notification.sseDisconnected'),
                         description: tRef.current('notification.sseDisconnectedDesc'),
                         duration: 0,
+                        // 常驻到重连为止：进「页头之下」的顶部组（styles/antd.css）。
+                        // 默认角位在手机上盖住左上角菜单按钮，要先关提示才能开菜单
+                        placement: 'top',
+                        className: 'mobi-conn-notice',
                     })
                 }
                 if (event.reconnected) {

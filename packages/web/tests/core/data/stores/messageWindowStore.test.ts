@@ -13,6 +13,7 @@ import {
     GAP_FILL_MAX_PAGES,
     PAGE_FETCH_TIMEOUT_MS,
     GAP_RESYNC_RETRY_DELAYS_MS,
+    GAP_RESYNC_KEEPALIVE_MS,
     fetchOlderMessages,
     ingestIncomingMessages,
     ingestSnapshotDelta,
@@ -63,6 +64,30 @@ function serviceByKey(pages: Record<number, Page>, latest: Page) {
     const list = vi.fn((_sid: string, params?: { beforeSeq?: number }) =>
         Promise.resolve({ data: params?.beforeSeq === undefined ? latest : pages[params.beforeSeq] }))
     return { list, api: { messages: { list } } as unknown as MobiApi }
+}
+
+// ── 「服务端背书 / 首拉失败」两组共用的素材与探针 ──────────────────────────────
+const ids = (sessionId: string): string[] => getMessageWindowState(sessionId).messages.map(m => m.id)
+const seqRange = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+const rowsOf = (from: number, to: number): DecryptedMessage[] => seqRange(from, to).map(seq => msg(`m${seq}`, seq))
+const idsOf = (from: number, to: number): string[] => seqRange(from, to).map(seq => `m${seq}`)
+const pageOf = (messages: DecryptedMessage[], hasMore = false): Page => ({
+    messages,
+    page: { hasMore, nextBeforeSeq: messages.length > 0 ? (messages[0]!.seq as number) : null },
+})
+
+/** SSE 实时入窗（会话页从未打开，窗口照样被建出来并攒行） */
+function ingestRows(sessionId: string, from: number, to: number): void {
+    for (const seq of seqRange(from, to)) ingestIncomingMessages(sessionId, [msg(`m${seq}`, seq)])
+}
+
+/** 进度可控的首拉：list 第一次挂起，由调用方放行 */
+function deferredFirstPage(first: Page, rest: Page[]) {
+    let release: (v: { data: Page }) => void = () => {}
+    const list = vi.fn()
+        .mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    for (const page of rest) list.mockResolvedValueOnce({ data: page })
+    return { list, api: { messages: { list } } as unknown as MobiApi, release: (v: Page = first) => release({ data: v }) }
 }
 
 describe('messageWindowStore 基建', () => {
@@ -935,6 +960,9 @@ describe('缺口补拉（断连期间落库的行必须补齐，窗口不得留�
             await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
             expect(list).toHaveBeenCalledTimes(1 + GAP_RESYNC_RETRY_DELAYS_MS.length)
             expect(isMessageGapPending('s1')).toBe(true)
+            // 屏幕上已有内容（窗口有服务端背书）：退避用尽就是停了，不转入慢速续试
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS * 3)
+            expect(list).toHaveBeenCalledTimes(1 + GAP_RESYNC_RETRY_DELAYS_MS.length)
 
             // 再次触发（回前台 / 重连 / 回到会话页）→ 续补
             list.mockResolvedValue({ data: { messages: [msg('m9', 9)], page: { hasMore: false, nextBeforeSeq: 9 } } })
@@ -1028,29 +1056,6 @@ describe('窗口的服务端背书（进入会话页消息不全）', () => {
         vi.spyOn(console, 'error').mockImplementation(() => {})
     })
     afterEach(() => vi.useRealTimers())
-
-    const ids = (sessionId: string): string[] => getMessageWindowState(sessionId).messages.map(m => m.id)
-    const seqRange = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
-    const rowsOf = (from: number, to: number): DecryptedMessage[] => seqRange(from, to).map(seq => msg(`m${seq}`, seq))
-    const idsOf = (from: number, to: number): string[] => seqRange(from, to).map(seq => `m${seq}`)
-    const pageOf = (messages: DecryptedMessage[], hasMore = false): Page => ({
-        messages,
-        page: { hasMore, nextBeforeSeq: messages.length > 0 ? (messages[0]!.seq as number) : null },
-    })
-
-    /** SSE 实时入窗（会话页从未打开，窗口照样被建出来并攒行） */
-    function ingestRows(sessionId: string, from: number, to: number): void {
-        for (const seq of seqRange(from, to)) ingestIncomingMessages(sessionId, [msg(`m${seq}`, seq)])
-    }
-
-    /** 进度可控的首拉：list 第一次挂起，由调用方放行 */
-    function deferredFirstPage(first: Page, rest: Page[]) {
-        let release: (v: { data: Page }) => void = () => {}
-        const list = vi.fn()
-            .mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
-        for (const page of rest) list.mockResolvedValueOnce({ data: page })
-        return { list, api: { messages: { list } } as unknown as MobiApi, release: (v: Page = first) => release({ data: v }) }
-    }
 
     describe('首次成功拉取以服务端为准（页底之前的 SSE 攒行没有连续性保证）', () => {
         it('从未打开过的会话页、其间断过连：页底之前的攒行让位，窗口 + 上滚拿回服务端全部行', async () => {
@@ -1172,7 +1177,40 @@ describe('窗口的服务端背书（进入会话页消息不全）', () => {
             unsub()
         })
 
-        it('首拉一直失败：退避用尽即止（欠账保留，留给下一次触发），不无限重试', async () => {
+        it('首拉一直失败：快速退避用尽后转入慢速续试（窗口里还没有服务端内容，页面空着），补齐即止', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            const list = vi.fn().mockRejectedValue(new Error('HTTP 502'))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            // 快速退避窗口走完（最后一位重试恰在此刻落定）
+            const fastWindow = GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0)
+            await vi.advanceTimersByTimeAsync(fastWindow)
+            // 首拉 1 次 + 补拉轮次 1 次首发 + 快速退避重试
+            const fastRetries = 2 + GAP_RESYNC_RETRY_DELAYS_MS.length
+            expect(list).toHaveBeenCalledTimes(fastRetries)
+
+            // 接口恢复得比退避窗口慢、而连接没断（不会有重连来触发）：不就此停手，按慢速间隔续试
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS - 1)
+            expect(list).toHaveBeenCalledTimes(fastRetries)
+            await vi.advanceTimersByTimeAsync(1)
+            expect(list).toHaveBeenCalledTimes(fastRetries + 1)
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS)
+            expect(list).toHaveBeenCalledTimes(fastRetries + 2)
+            expect(isMessageGapPending('s1')).toBe(true)
+
+            // 恢复 → 补齐，之后不再有请求
+            list.mockResolvedValue({ data: pageOf(rowsOf(1, 5)) })
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS)
+            expect(ids('s1')).toEqual(idsOf(1, 5))
+            expect(isMessageGapPending('s1')).toBe(false)
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS * 3)
+            expect(list).toHaveBeenCalledTimes(fastRetries + 3)
+            unsub()
+        })
+
+        it('慢速续试到点时页面在后台 → 这一发不补（欠账保留，回前台再补）', async () => {
             vi.useFakeTimers()
             const unsub = render('s1')
             const list = vi.fn().mockRejectedValue(new Error('HTTP 502'))
@@ -1180,9 +1218,55 @@ describe('窗口的服务端背书（进入会话页消息不全）', () => {
 
             await fetchLatestMessages(api, 's1')
             await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
-            // 首拉 1 次 + 补拉轮次 1 次首发 + 退避重试
-            expect(list).toHaveBeenCalledTimes(2 + GAP_RESYNC_RETRY_DELAYS_MS.length)
+            const before = list.mock.calls.length
+
+            const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS * 2)
+            expect(list).toHaveBeenCalledTimes(before)
+            hidden.mockRestore()
+
+            // 回前台（可见性触发新一轮）
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list).toHaveBeenCalledTimes(before + 1)
+            unsub()
+        })
+
+        it('窗口离开会话页（不再在场）→ 不再续试；回到会话页再补', async () => {
+            vi.useFakeTimers()
+            const list = vi.fn().mockRejectedValue(new Error('HTTP 502'))
+            const api = { messages: { list } } as unknown as MobiApi
+            const unsub = render('s1')
+
+            await fetchLatestMessages(api, 's1')
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
+            unsub()
+            const before = list.mock.calls.length
+
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS * 2)
+            expect(list).toHaveBeenCalledTimes(before)
             expect(isMessageGapPending('s1')).toBe(true)
+        })
+
+        it('断连作废排队中的慢速续试（与快速退避同一套作废规则；订阅确认后新一轮从快速退避重新开始）', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            const list = vi.fn().mockRejectedValue(new Error('HTTP 502'))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
+            const before = list.mock.calls.length
+
+            noteConnectionGap()
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_KEEPALIVE_MS * 2)
+            // 断连期间一发不发：服务端多半不可达，重试只是请求风暴
+            expect(list).toHaveBeenCalledTimes(before)
+
+            noteSubscribed()
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list).toHaveBeenCalledTimes(before + 1)
             unsub()
         })
 
@@ -1277,6 +1361,107 @@ describe('窗口的服务端背书（进入会话页消息不全）', () => {
             expect(ids('s1')).toEqual(idsOf(1, 5))
             unsub()
         })
+    })
+})
+
+/**
+ * 首页拉取失败时的窗口状态。失败也置 hasFetchedLatest（防空会话循环），而窗口还没有服务端内容——
+ * 页面据 latestLoadFailed 把「空会话」欢迎态换成失败提示 + 重试入口，不再看着像新对话 / 只有几条消息。
+ */
+describe('首页拉取失败的窗口状态（latestLoadFailed）', () => {
+    beforeEach(() => {
+        _resetForTest()
+        noteSubscribed()
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+    afterEach(() => vi.useRealTimers())
+
+    it('首拉失败 → 置位并通知订阅者；补齐后撤下', async () => {
+        vi.useFakeTimers()
+        const listener = vi.fn()
+        const unsub = subscribeMessageWindow('s1', listener)
+        const list = vi.fn()
+            .mockRejectedValueOnce(new Error('HTTP 502'))
+            .mockResolvedValueOnce({ data: pageOf(rowsOf(1, 5)) })
+
+        await fetchLatestMessages({ messages: { list } } as unknown as MobiApi, 's1')
+        expect(getMessageWindowState('s1')).toMatchObject({ latestLoadFailed: true, hasFetchedLatest: true })
+        expect(listener).toHaveBeenCalled()
+
+        // 失败即启动的补拉轮次成功 → 失败态撤下
+        await vi.advanceTimersByTimeAsync(0)
+        expect(getMessageWindowState('s1')).toMatchObject({ latestLoadFailed: false })
+        expect(ids('s1')).toEqual(idsOf(1, 5))
+        unsub()
+    })
+
+    it('窗口里只有零散实时行时首拉失败 → 同样置位（看着像只有几条消息，其实历史没到），实时行照常留着', async () => {
+        vi.useFakeTimers()
+        const unsub = render('s1')
+        ingestRows('s1', 1, 2)
+        const list = vi.fn().mockRejectedValue(new Error('HTTP 502'))
+
+        await fetchLatestMessages({ messages: { list } } as unknown as MobiApi, 's1')
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(getMessageWindowState('s1').latestLoadFailed).toBe(true)
+        expect(ids('s1')).toEqual(idsOf(1, 2))
+        unsub()
+    })
+
+    it('空窗口重试进行中 isLoading 翻 true（重试按钮显示进行中）；手动重试复用在途请求不重复发；再失败则提示保留', async () => {
+        vi.useFakeTimers()
+        const unsub = render('s1')
+        let rejectRetry: (e: Error) => void = () => {}
+        const list = vi.fn()
+            .mockRejectedValueOnce(new Error('HTTP 502'))
+            .mockImplementationOnce(() => new Promise((_, reject) => { rejectRetry = reject }))
+        const api = { messages: { list } } as unknown as MobiApi
+
+        await fetchLatestMessages(api, 's1')
+        // 失败即启动的补拉轮次：请求在途
+        await vi.advanceTimersByTimeAsync(0)
+        expect(getMessageWindowState('s1')).toMatchObject({ isLoading: true, latestLoadFailed: true })
+
+        await fetchLatestMessages(api, 's1')
+        expect(list).toHaveBeenCalledTimes(2)
+
+        rejectRetry(new Error('HTTP 502'))
+        await vi.advanceTimersByTimeAsync(0)
+        expect(getMessageWindowState('s1')).toMatchObject({ isLoading: false, latestLoadFailed: true })
+        unsub()
+    })
+
+    it('已有服务端内容的窗口：补拉失败 / 刷新失败都不置位（内容在屏幕上，重试归补拉轮次）', async () => {
+        vi.useFakeTimers()
+        const unsub = render('s1')
+        await fetchLatestMessages(makeApi([pageOf(rowsOf(1, 5))]), 's1')
+        noteConnectionGap()
+        noteSubscribed()
+        const list = vi.fn().mockRejectedValue(new Error('network'))
+        const api = { messages: { list } } as unknown as MobiApi
+
+        syncRenderedMessageGaps(api)
+        await vi.advanceTimersByTimeAsync(0)
+        await fetchLatestMessages(api, 's1')
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(getMessageWindowState('s1').latestLoadFailed).toBe(false)
+        expect(ids('s1')).toEqual(idsOf(1, 5))
+        unsub()
+    })
+
+    it('对账失败同样置位（与 loadLatest 同一规则）；clearMessageWindow 重置', async () => {
+        vi.useFakeTimers()
+        const unsub = render('s1')
+        const api = { messages: { list: vi.fn().mockRejectedValue(new Error('network')) } } as unknown as MobiApi
+
+        await reconcileLatestMessages(api, 's1')
+        expect(getMessageWindowState('s1').latestLoadFailed).toBe(true)
+
+        clearMessageWindow('s1')
+        expect(getMessageWindowState('s1').latestLoadFailed).toBe(false)
+        unsub()
     })
 })
 

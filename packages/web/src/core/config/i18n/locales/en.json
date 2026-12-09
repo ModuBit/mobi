@@ -19,6 +19,7 @@
     "close": "Close",
     "panel": "Panel",
     "scrollBottom": "Back to bottom",
+    "retry": "Retry",
     "toggleTheme": "Toggle theme",
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
@@ -145,6 +146,8 @@
   "session": {
     "loadFailed": "Failed to load session",
     "notFound": "Session not found or has been deleted",
+    "unreachable": "Can't reach the server",
+    "unreachableDesc": "The network is unavailable or the server isn't responding. This page reloads on its own once it's back, or you can retry now.",
     "inspector": {
       "expand": "Open file panel",
       "collapse": "Close file panel",
@@ -619,6 +622,10 @@
       "subtitle": "How can I help you today?"
     },
     "loadingHistory": "Loading message history…",
+    "loadFailed": {
+      "title": "Failed to load messages",
+      "desc": "The network is unstable or the service is temporarily unavailable. Please try again later."
+    },
     "todo": {
       "allCompleted": "All completed",
       "completed": "completed",

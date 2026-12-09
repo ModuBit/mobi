@@ -60,6 +60,7 @@ import { CLAUDE_MODEL_FALLBACK } from '@mobi/shared'
 import { canForkMessage, collectForkTargetBlockIds, extractForkRejectCode, forkRejectReasonKey } from '@/domain/chat/fork'
 import { agentBlockMessageKey, decryptedMessageBlockKeyPrefix } from '@/domain/chat/blockId'
 import { ChatWelcome } from '@/features/chat/ChatWelcome'
+import { ChatLoadFailed, ChatLoadFailedNotice } from '@/features/chat/chatLoadFailed'
 import { ChatMessagesSkeleton } from '@/features/chat/ChatMessagesSkeleton'
 import { UserMessageFooter } from '@/features/chat/UserMessageFooter'
 import { AgentTurnActions } from '@/features/chat/AgentTurnActions'
@@ -299,6 +300,9 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     const {
         data: messages = [],
         hasFetchedLatest,
+        latestLoadFailed,
+        isLoading: messagesLoading,
+        retryLatest,
         lastActivityAt: streamActivityAt,
         fetchNextPage,
         hasNextPage,
@@ -1674,6 +1678,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     }
 
     const agentFlavor = session?.metadata?.flavor ?? null
+    /** 列表区没有任何可渲染的块与尾行（空会话态：骨架 / 欢迎语 / 失败态三选一） */
+    const listEmpty = chatBlocks.length === 0 && bubbleItems.length === 0
 
     return (
         // 全屏浮层挂载层：全宽（不受 CHAT_MAX_WIDTH 限宽），画板全屏时撑满整个内容区
@@ -1699,11 +1705,14 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                 {/* 空会话但有尾行（运行指示 / 缓存过期 / 气泡让位）时也要挂列表：
                     这些行属于聊天流，只挂 ChatWelcome 会让它们在首条消息落库前整段不可见。
                     首页历史仍在拉取时用骨架占位——不能早返回全屏 loader：SSE 可能已经在
-                    输出，全屏层会盖住流式内容并卸载 composer */}
-                {chatBlocks.length === 0 && bubbleItems.length === 0 ? (
-                    hasFetchedLatest
-                        ? <ChatWelcome sessionId={sessionId} />
-                        : <ChatMessagesSkeleton />
+                    输出，全屏层会盖住流式内容并卸载 composer。
+                    首页拉取失败（窗口还没有服务端内容）时换成失败态：欢迎语会让人以为这是新对话 */}
+                {listEmpty ? (
+                    !hasFetchedLatest
+                        ? <ChatMessagesSkeleton />
+                        : latestLoadFailed
+                            ? <ChatLoadFailed retrying={messagesLoading} onRetry={() => { void retryLatest() }} />
+                            : <ChatWelcome sessionId={sessionId} />
                 ) : (
                     <BubbleListChat
                         ref={chatListRef}
@@ -1717,6 +1726,10 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                         initialPosition={sessionReadingPositions.get(sessionId)}
                         onLeavePosition={rememberReadingPosition}
                     />
+                )}
+                {/* 已有实时行但历史没加载出来：列表顶部浮一条失败提示与重试入口 */}
+                {latestLoadFailed && !listEmpty && (
+                    <ChatLoadFailedNotice onRetry={retryLatest} />
                 )}
                 <AnimatePresence>
                     {showScrollBottom && (

@@ -15,11 +15,13 @@
  */
 
 import { App, Result } from 'antd'
-import { Archive } from 'lucide-react'
+import styled from '@emotion/styled'
+import { Archive, WifiOff } from 'lucide-react'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from '@tanstack/react-router'
+import { classifyRequestFailure, extractApiError } from '@/core/data/api/client'
 import { useSession } from '@/core/data/hooks/queries/useSession'
 import { useSessionArchive, reportUnarchiveFailure } from '@/core/data/hooks/mutations/useSessionArchive'
 import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
@@ -35,11 +37,71 @@ interface SessionDetailProps {
     sessionId: string
 }
 
+/**
+ * 整页状态页（加载占位 / 加载失败）的居中容器。失败卡与加载占位必须同一落点：重取时
+ * 两者交替出现（见 SessionLoadFailed），落点不同内容会跳；贴着页顶还会撞上「页头之下」
+ * 的通知——手机上断连提示正好压住卡片的图标和标题。
+ */
+const CenteredState = styled.div`
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100%;
+`
+
+/**
+ * 会话详情加载失败态。断网 / 服务端故障与会话不存在是两回事：前者会话还在，连通恢复后
+ * 自动重新加载（react-query 的联网 / 回前台重取，SSE 重连对账也会失效本查询），所以给重试；
+ * 只有服务端明确说会话不存在（404）才引导返回首页。成因判据见 classifyRequestFailure。
+ *
+ * 重试没有按钮级的在途态：无数据的查询一经重取就回到 pending，本卡片整体让位给加载占位，
+ * 再失败才回来——那是 react-query 的既定行为，卡片这边不另记状态。
+ */
+function SessionLoadFailed({ error, onRetry }: { error: unknown; onRetry: () => void }) {
+    const { t } = useTranslation()
+    const navigate = useNavigate()
+    const failure = classifyRequestFailure(error)
+    const notFound = failure === 'not-found'
+    const unreachable = failure === 'unreachable'
+
+    const content = {
+        title: t(unreachable ? 'session.unreachable' : 'session.loadFailed'),
+        subTitle: notFound
+            ? t('session.notFound')
+            : unreachable
+                ? t('session.unreachableDesc')
+                // 服务端拒绝：它给的原因最准确（如访问被拒的具体缘由）
+                : error ? extractApiError(error) : undefined,
+        extra: notFound ? (
+            <Button variant="primary" onClick={() => navigate({ to: '/' })}>
+                {t('common.backHome')}
+            </Button>
+        ) : (
+            <>
+                <Button variant="primary" onClick={onRetry}>
+                    {t('common.retry')}
+                </Button>
+                <Button variant="ghost" onClick={() => navigate({ to: '/' })}>
+                    {t('common.backHome')}
+                </Button>
+            </>
+        ),
+    }
+
+    // 连不上是可自愈的临时态：用断网图标，不用红色错误态（与下方归档状态页同一画法）
+    return (
+        <CenteredState>
+            {unreachable
+                ? <Result icon={<WifiOff size={48} />} {...content} />
+                : <Result status="error" {...content} />}
+        </CenteredState>
+    )
+}
+
 export function SessionDetail({ sessionId }: SessionDetailProps) {
     const { t } = useTranslation()
     const { message: messageApi } = App.useApp()
-    const navigate = useNavigate()
-    const { data: session, isLoading, error } = useSession(sessionId)
+    const { data: session, isLoading, error, refetch } = useSession(sessionId)
     // 归档会话深链接状态页的原地取消归档（hooks 须在条件 return 之前）
     const { unarchive } = useSessionArchive()
 
@@ -64,25 +126,14 @@ export function SessionDetail({ sessionId }: SessionDetailProps) {
 
     if (isLoading) {
         return (
-            <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+            <CenteredState>
                 <MobiLogo size={56} />
-            </div>
+            </CenteredState>
         )
     }
 
     if (error || !session) {
-        return (
-            <Result
-                status="error"
-                title={t('session.loadFailed')}
-                subTitle={t('session.notFound')}
-                extra={
-                    <Button variant="primary" onClick={() => navigate({ to: '/' })}>
-                        {t('common.backHome')}
-                    </Button>
-                }
-            />
-        )
+        return <SessionLoadFailed error={error} onRetry={() => { void refetch() }} />
     }
 
     // 深链接进入归档会话（session-retention 票 05）：状态页替消息内容，

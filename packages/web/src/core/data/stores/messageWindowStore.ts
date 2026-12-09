@@ -63,13 +63,24 @@ export const GAP_FILL_MAX_PAGES = 5
 export const PAGE_FETCH_TIMEOUT_MS = 30_000
 
 /**
- * 缺口补拉失败后的退避重试间隔（逐次拉长，用尽即止）。
+ * 缺口补拉失败后的退避重试间隔（逐次拉长）。
  *
  * 由 syncRenderedMessageGaps 的补拉轮次消费：失败不代表缺口已补，欠账保留，前台内按此
- * 节奏重试；用尽后留给下一次触发（回前台 / 重连 / 回到会话页）再补——不无限重试，
- * 后端不可用时重试只是请求风暴。
+ * 节奏重试。用尽后：屏幕上已有内容的窗口到此为止，留给下一次触发（回前台 / 重连 / 回到
+ * 会话页）再补——不无限重试，后端不可用时重试只是请求风暴；窗口里还没有服务端内容的
+ * 窗口转入 {@link GAP_RESYNC_KEEPALIVE_MS} 慢速续试。
  */
 export const GAP_RESYNC_RETRY_DELAYS_MS = [1_000, 3_000, 10_000]
+
+/**
+ * 快速退避用尽后的续试间隔，只给「窗口里还没有服务端内容」的在场欠补窗口。
+ *
+ * 首拉一直失败时页面空着（或只有零散实时行）。就此停手的话，接口恢复得比退避窗口慢、
+ * 而连接又没断（不会有重连来触发）时，页面会一直停在失败态。订阅仍在、页面在前台的
+ * 前提下按本间隔续试：30s 一发不是请求风暴，断连照旧作废排队中的续试（与快速退避同一套
+ * 作废规则），到点时页面在后台也不补。
+ */
+export const GAP_RESYNC_KEEPALIVE_MS = 30_000
 
 /**
  * 窗口的缺口欠账：断连期间落库的行可能没经 SSE 进窗，窗口自断连前沿 `anchorAt` 之后不连续。
@@ -110,6 +121,15 @@ export interface MessageWindowState {
      */
     hasFetchedLatest: boolean
     /**
+     * 首页拉取失败，且窗口里还没有服务端证实过的内容（见 InternalState.serverBacked）。
+     *
+     * 此时页面看着像「新对话」（窗口为空）或「只有几条消息」（只有 SSE 实时攒下的行），其实
+     * 是历史没到——页面据本字段把欢迎态换成失败提示 + 重试入口。窗口已有服务端内容之后的
+     * 补拉 / 刷新失败不置位：内容在屏幕上，重试归补拉轮次，不必每次瞬时失败都打扰用户。
+     * 下一次成功拉取即撤下。
+     */
+    latestLoadFailed: boolean
+    /**
      * 最近一次**实时**活动时刻（ms）：消息落地（full / delta 帧 / 实时新消息）与
      * 非消息的会话事件（session-updated 携带 runtimeState：任务进度、上下文水位等）都刷新。
      * 不用于渲染——供「运行指示静默告警」判活跃。不能用行的 createdAt 代替：
@@ -129,6 +149,7 @@ export const EMPTY_STATE: MessageWindowState = {
     isLoadingMore: false,
     messagesVersion: 0,
     hasFetchedLatest: false,
+    latestLoadFailed: false,
     lastActivityAt: null,
 }
 
@@ -318,6 +339,7 @@ function buildState(prev: InternalState, updates: Partial<MessageWindowState>): 
         && next.oldestSeq === prev.oldestSeq
         && next.messagesVersion === prev.messagesVersion
         && next.hasFetchedLatest === prev.hasFetchedLatest
+        && next.latestLoadFailed === prev.latestLoadFailed
         && next.lastActivityAt === prev.lastActivityAt) {
         return prev
     }
@@ -379,7 +401,7 @@ export function setHistoryReading(sessionId: string, reading: boolean): void {
  */
 function replaceWindowAndTrim(prev: InternalState, messages: DecryptedMessage[], hasMore: boolean) {
     const { messages: trimmed, oldestSeq } = trimAfterMerge(prev, messages)
-    return { messages: trimmed, hasMore, oldestSeq: oldestSeq ?? computeOldestSeq(trimmed), isLoading: false, hasFetchedLatest: true, serverBacked: true }
+    return { messages: trimmed, hasMore, oldestSeq: oldestSeq ?? computeOldestSeq(trimmed), isLoading: false, hasFetchedLatest: true, latestLoadFailed: false, serverBacked: true }
 }
 
 export function getMessageWindowState(sessionId: string): MessageWindowState {
@@ -573,6 +595,30 @@ function settleGap(next: InternalState, prev: InternalState, inSync: boolean, st
 }
 
 /**
+ * 一次首页拉取失败后的窗口收口（loadLatest 与 reconcileLatestMessages 共用）。
+ * 返回本次是否**新记**了一笔欠账（调用方据此决定要不要立即开一轮补拉）。
+ *
+ * 失败也置 hasFetchedLatest=true 避免空会话循环（用户切走再切回 clear 重置后会重试）。
+ * - 窗口已有服务端背书：欠账原样保留，没有欠账也不补记——窗口内容未变，此前的连续性结论
+ *   仍然成立，失败只是这一次没补上，重试归补拉轮次
+ * - 窗口尚无服务端背书：这次失败什么都没证明，窗口仍是空的 / 只有 SSE 攒行（页面看着像
+ *   空会话或只有几条消息）。置 latestLoadFailed 让页面给出失败提示；没有欠账的补一笔
+ *   「什么都没证实」的欠账（anchorAt=null，无前沿可衔接）——不记就再没有补拉触发点
+ *   （重连、回前台都只补欠账），页面会一直停在失败态直到手动刷新
+ */
+function settleFailedLatest(sessionId: string, gen: number, startEpoch: number): boolean {
+    let recorded = false
+    updateStateForGeneration(sessionId, 'latest', gen, p => {
+        const next = _internal.buildState(p, { isLoading: false, hasFetchedLatest: true })
+        if (p.serverBacked) return next
+        if (p.pendingGap !== null) return { ...next, latestLoadFailed: true }
+        recorded = true
+        return { ...next, latestLoadFailed: true, pendingGap: { epoch: startEpoch, anchorAt: null } }
+    })
+    return recorded
+}
+
+/**
  * 拉取首页消息并补齐缺口的共用实现。两个入口只差在途语义：
  * - `refresh`（fetchLatestMessages）：首拉 / 操作后刷新，沿用 isLoading 锁 + 在途去重，不设超时
  * - `gap`（syncMessageGap）：缺口补拉。在途请求只有在「快照不早于当前订阅」时才复用，
@@ -683,22 +729,10 @@ function loadLatest(api: MobiApi, sessionId: string, mode: 'refresh' | 'gap'): P
             // 拉取落定后仍欠账（发起时尚未订阅 / 期间又断连）而订阅此刻已确认 → 立即补一轮
             syncIfStillOwing(api, sessionId)
         } catch (err) {
-            // 静默吞错会让首次加载失败时用户看到空会话（ChatWelcome）无反馈——至少留日志便于诊断
+            // 至少留日志便于诊断（页面另据 latestLoadFailed 给出失败提示）
             console.error('[messageWindowStore] fetchLatest failed', sessionId, mode, err)
             if (!isCurrentGeneration(sessionId, 'latest', gen)) return
-            // 失败也置 hasFetchedLatest=true 避免空会话循环（用户切走再切回 clear 重置后会重试）。
-            // 缺口欠账原样保留（没有欠账也不补记：窗口内容未变，此前的连续性结论仍然成立）——
-            // 但窗口尚无服务端背书时例外：这次失败什么都没证明，窗口仍是空的 / 只有 SSE 攒行。
-            // 不记欠账就再没有补拉触发点（重连、回前台都只补欠账），页面会一直停在「空会话」
-            // 直到手动刷新。记一笔「什么都没证实」的欠账，交给补拉轮次按退避重试
-            let nothingProven = false
-            updateStateForGeneration(sessionId, 'latest', gen, p => {
-                const next = _internal.buildState(p, { isLoading: false, hasFetchedLatest: true })
-                if (p.serverBacked || p.pendingGap !== null) return next
-                nothingProven = true
-                return { ...next, pendingGap: { epoch: startEpoch, anchorAt: null } }
-            })
-            if (nothingProven) syncIfStillOwing(api, sessionId)
+            if (settleFailedLatest(sessionId, gen, startEpoch)) syncIfStillOwing(api, sessionId)
         } finally {
             if (latestInFlight.get(sessionId)?.gen === gen) latestInFlight.delete(sessionId)
         }
@@ -742,8 +776,8 @@ function cancelGapSyncRound(): void {
  *
  * 「谁欠补」以窗口自己的记账为准——补成功的窗口自动退出名单，重试只补剩下的；所以失败 /
  * 超时 / 被取代都不需要额外的标记去追踪。一轮下来仍有窗口欠补 → 按
- * GAP_RESYNC_RETRY_DELAYS_MS 退避重试；用尽后欠账保留，留给下一次触发（回前台 / 重连 /
- * 回到该会话页）。没有欠补窗口时是 no-op。
+ * GAP_RESYNC_RETRY_DELAYS_MS 退避重试；用尽后（见 nextGapRetryDelay）欠账保留，留给下一次
+ * 触发（回前台 / 重连 / 回到该会话页）。没有欠补窗口时是 no-op。
  *
  * 调用时机（SSEProvider / useMessages）：服务端确认订阅之后、回前台、进入一个欠补的会话页。
  */
@@ -752,12 +786,23 @@ export function syncRenderedMessageGaps(api: MobiApi): void {
     void runGapSyncRound(api, gapRound, 0)
 }
 
+/**
+ * 本轮之后的下一次重试间隔；null = 本轮次到此为止。
+ * 快速退避用尽后，只要还有窗口没拿到服务端内容就转入慢速续试（GAP_RESYNC_KEEPALIVE_MS）。
+ */
+function nextGapRetryDelay(retryIdx: number, owing: string[]): number | null {
+    const backoff = GAP_RESYNC_RETRY_DELAYS_MS[retryIdx]
+    if (backoff !== undefined) return backoff
+    return owing.some(sessionId => !_internal.getState(sessionId).serverBacked) ? GAP_RESYNC_KEEPALIVE_MS : null
+}
+
 async function runGapSyncRound(api: MobiApi, round: number, retryIdx: number): Promise<void> {
     await Promise.all(getRenderedGapSessions().map(sessionId => syncMessageGap(api, sessionId)))
     if (round !== gapRound) return
-    if (getRenderedGapSessions().length === 0) return
-    const delay = GAP_RESYNC_RETRY_DELAYS_MS[retryIdx]
-    if (delay === undefined) return
+    const owing = getRenderedGapSessions()
+    if (owing.length === 0) return
+    const delay = nextGapRetryDelay(retryIdx, owing)
+    if (delay === null) return
     gapRetryTimer = setTimeout(() => {
         gapRetryTimer = null
         // 到点时页面在后台 → 不补（定时器被节流、网络多半未就绪）：欠账保留，回前台再补
@@ -989,15 +1034,7 @@ export async function reconcileLatestMessages(api: MobiApi, sessionId: string): 
         // 对账失败保持现状（超时兜底按原路径收尾），留日志诊断
         console.error('[messageWindowStore] reconcileLatest failed', sessionId, err)
         if (!isCurrentGeneration(sessionId, 'latest', gen)) return
-        // 与 loadLatest 同一规则：窗口尚无服务端背书时，失败什么都没证明 → 记欠账交给补拉重试
-        let nothingProven = false
-        updateStateForGeneration(sessionId, 'latest', gen, p => {
-            const next = _internal.buildState(p, { isLoading: false, hasFetchedLatest: true })
-            if (p.serverBacked || p.pendingGap !== null) return next
-            nothingProven = true
-            return { ...next, pendingGap: { epoch: startEpoch, anchorAt: null } }
-        })
-        if (nothingProven) syncIfStillOwing(api, sessionId)
+        if (settleFailedLatest(sessionId, gen, startEpoch)) syncIfStillOwing(api, sessionId)
     }
 }
 

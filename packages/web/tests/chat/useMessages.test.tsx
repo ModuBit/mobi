@@ -144,4 +144,33 @@ describe('useMessages 缺口补拉触发', () => {
         expect(result.current.hasNextPage).toBe(true)
         expect(result.current.hasFetchedLatest).toBe(true)
     })
+
+    it('首拉失败 → latestLoadFailed（页面据此显示失败提示）；retryLatest 再拉，成功后撤下', async () => {
+        mockApi.messages.list
+            .mockRejectedValueOnce(new Error('HTTP 502'))
+            .mockResolvedValueOnce({ data: { messages: [msg('a', 1), msg('b', 2)], page: { hasMore: false } } })
+        const { result } = renderHook(() => useMessages('s1'))
+        await drain()
+
+        expect(mockApi.messages.list).toHaveBeenCalledTimes(1)
+        expect(result.current.latestLoadFailed).toBe(true)
+        expect(result.current.hasFetchedLatest).toBe(true)
+        expect(result.current.messages).toEqual([])
+
+        await act(async () => { await result.current.retryLatest() })
+        await drain()
+
+        expect(mockApi.messages.list).toHaveBeenCalledTimes(2)
+        expect(result.current.latestLoadFailed).toBe(false)
+        expect(result.current.messages.map(m => m.id)).toEqual(['a', 'b'])
+    })
+
+    it('首拉成功 → latestLoadFailed=false（正常空会话仍显示欢迎态）', async () => {
+        mockApi.messages.list.mockResolvedValueOnce({ data: { messages: [], page: { hasMore: false } } })
+        const { result } = renderHook(() => useMessages('s1'))
+        await drain()
+
+        expect(result.current.latestLoadFailed).toBe(false)
+        expect(result.current.hasFetchedLatest).toBe(true)
+    })
 })

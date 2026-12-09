@@ -66,6 +66,24 @@ export function isNetworkError(error: unknown): boolean {
     return axios.isAxiosError(error) && !error.response
 }
 
+/** 请求失败的成因（判据见 {@link classifyRequestFailure}） */
+export type RequestFailure = 'not-found' | 'unreachable' | 'rejected'
+
+/**
+ * 请求失败的三分归因，供错误态按成因选文案——同一句「加载失败」对用户意味着完全不同的下一步：
+ * - not-found：服务端明确说资源不存在（404 / 410），重试无意义；
+ * - unreachable：请求没到服务端，或服务端自己出了故障（无 response / 5xx）。资源多半还在，
+ *   连通恢复即自愈——不得说成「已被删除」（断网时进会话页即此例）；
+ * - rejected：服务端拒绝了这次请求（其余 4xx），或无从归因的非 axios 异常。
+ * 判据收口在此处（与 {@link isNetworkError} 同理），勿在消费方各写一遍状态码分支。
+ */
+export function classifyRequestFailure(error: unknown): RequestFailure {
+    if (!axios.isAxiosError(error)) return 'rejected'
+    const status = error.response?.status
+    if (status === 404 || status === 410) return 'not-found'
+    return status === undefined || status >= 500 ? 'unreachable' : 'rejected'
+}
+
 /**
  * 从请求异常中提取服务端下发的业务错误文案。
  * axios 对非 2xx 抛 AxiosError，其 message 只有笼统的「Request failed with status code N」；

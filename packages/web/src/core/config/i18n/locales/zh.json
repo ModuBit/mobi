@@ -19,6 +19,7 @@
     "close": "关闭",
     "panel": "面板",
     "scrollBottom": "回到底部",
+    "retry": "重试",
     "toggleTheme": "切换主题",
     "collapseSidebar": "收起侧边栏",
     "expandSidebar": "展开侧边栏",
@@ -145,6 +146,8 @@
   "session": {
     "loadFailed": "加载会话失败",
     "notFound": "会话不存在或已被删除",
+    "unreachable": "无法连接到服务器",
+    "unreachableDesc": "网络连接不可用或服务器暂时没有响应。恢复后会自动重新加载，也可以现在重试。",
     "inspector": {
       "expand": "打开文件面板",
       "collapse": "收起文件面板",
@@ -610,6 +613,10 @@
       "subtitle": "有什么我可以帮你的？"
     },
     "loadingHistory": "正在加载历史消息…",
+    "loadFailed": {
+      "title": "消息加载失败",
+      "desc": "网络不稳定或服务暂时不可用，请稍后重试"
+    },
     "todo": {
       "allCompleted": "全部完成",
       "completed": "已完成",
