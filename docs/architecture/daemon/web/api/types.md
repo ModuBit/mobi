@@ -554,6 +554,8 @@ interface BackgroundTaskItem {
     status: 'running' | 'completed' | 'failed' | 'stopped' | 'paused'
     /** 是否为后台任务（SDK 对所有 Bash/Agent 任务都 emit task_started，此标志由 daemon 判定后写入） */
     isBackground: boolean
+    /** 先在前台运行、随后转入后台；只有 daemon 亲历「已确认的前台条目被后台条目替换」才写入 */
+    fromForeground?: boolean
     metrics?: {
         tokens: number
         toolUses: number

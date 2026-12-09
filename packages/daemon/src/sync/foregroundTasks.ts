@@ -35,8 +35,8 @@ function isSidechain(data: Record<string, unknown>): boolean {
 
 /**
  * 进程内前台运行态。主链 tool_use 与明确 is_backgrounded=false 的 task_started 必须同 ID 配对；
- * 旧 Agent/Task 调用仍可临时展示，但只有确证的精确 Bash/Agent 写入交接字段。终态留一枚 ID
- * 记录，防同一进程迟到或重复的消息把调用放回清单。
+ * 旧 Agent/Task 调用仍可临时展示，但只有确证的精确 Bash/Agent 写入交接字段。已关闭的调用留一枚
+ * ID 记录，防同一进程迟到或重复的消息把调用放回清单。
  */
 export class ForegroundTaskProjection {
     private readonly toolUses = new Map<string, ToolUse>()
@@ -45,20 +45,32 @@ export class ForegroundTaskProjection {
     private readonly closedTaskIds = new Set<string>()
     private readonly confirmedTaskIds = new Set<string>()
 
+    /** 留存的关闭记录条数。记录只为挡住迟到或重复的 tool_use，随登记过的 Bash/Agent 调用增长。 */
+    get closedToolUseCount(): number {
+        return this.closedToolUseIds.size
+    }
+
     /** 原先确认为前台的任务收到终态后，迟到的后台化补建不能重开。 */
     isFinishedHandoff(taskId: string): boolean {
         return this.confirmedTaskIds.has(taskId) && this.closedTaskIds.has(taskId)
     }
 
-    /** 在后台条目写入的同一快照离开前台，且之后不能再被补投的 tool_use 拉回。 */
-    moveToBackground(tasks: ForegroundTaskItem[], task: BackgroundTaskItem): ForegroundTaskItem[] {
+    /** SDK 再次声明同一任务启动：这是新的一次运行，上一次运行留下的终态不再约束它。 */
+    reopen(taskId: string): void {
+        this.closedTaskIds.delete(taskId)
+    }
+
+    /**
+     * 在后台条目写入的同一快照离开前台，且之后不能再被补投的 tool_use 拉回。
+     * fromForeground 表示离开的是已确认的前台任务：这次后台条目是一次「前台转后台」的交接。
+     */
+    moveToBackground(tasks: ForegroundTaskItem[], task: BackgroundTaskItem): { tasks: ForegroundTaskItem[]; fromForeground: boolean } {
         const toolUseId = task.toolUseId
-        if (!toolUseId) return tasks
-        if (tasks.some(row => row.toolUseId === toolUseId && row.taskId === task.taskId && row.toolName)) {
-            this.confirmedTaskIds.add(task.taskId)
-        }
+        if (!toolUseId) return { tasks, fromForeground: false }
+        const fromForeground = tasks.some(row => row.toolUseId === toolUseId && row.taskId === task.taskId && row.toolName)
+        if (fromForeground) this.confirmedTaskIds.add(task.taskId)
         this.closeToolUse(toolUseId)
-        return withoutTask(tasks, row => row.toolUseId === toolUseId)
+        return { tasks: withoutTask(tasks, row => row.toolUseId === toolUseId), fromForeground }
     }
 
     observe(
@@ -146,10 +158,10 @@ export class ForegroundTaskProjection {
         return tasks
     }
 
+    /** 只有登记过的调用才留关闭记录：没登记过的调用本就进不了清单，逐条工具结果都记会让记录随会话只增不减。 */
     private closeToolUse(toolUseId: string): void {
-        this.toolUses.delete(toolUseId)
-        this.nativeStarts.delete(toolUseId)
-        this.closedToolUseIds.add(toolUseId)
+        const wasTracked = this.toolUses.delete(toolUseId) || this.nativeStarts.delete(toolUseId)
+        if (wasTracked) this.closedToolUseIds.add(toolUseId)
     }
 
     private updateTask(

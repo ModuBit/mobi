@@ -173,7 +173,11 @@ export class SessionMessageRuntimeProjector {
 
         if (backgroundTaskDelta?.type === 'started') {
             const task = backgroundTaskDelta.task
-            if (foreground.isFinishedHandoff(task.taskId)) {
+            // 显式 task_started 是新一次运行的启动声明（同一子代理被再次唤醒时沿用 task_id），
+            // 上一次运行的终态不再约束它。只有后台化补建是推断「此刻在后台」，才受下方的约束。
+            const declaredStart = !backgroundTaskDelta.rebuilt
+            if (declaredStart) foreground.reopen(task.taskId)
+            if (!declaredStart && foreground.isFinishedHandoff(task.taskId)) {
                 backgroundTaskDelta = null
             } else {
                 // 连接重建后，后台化 patch 可能没有 task_started 缓存；同 taskId 的持久化前台证据
@@ -189,7 +193,11 @@ export class SessionMessageRuntimeProjector {
                 if (task.toolUseId) this.backgroundToolUseIds.delete(task.toolUseId)
                 this.backgroundTaskIds.add(task.taskId)
                 // 后台条目建立的同时移除同源前台条目，不发双占或暂空快照。
-                foregroundTasks = foreground.moveToBackground(foregroundTasks, task)
+                const handoff = foreground.moveToBackground(foregroundTasks, task)
+                foregroundTasks = handoff.tasks
+                // 只有「已确认的前台任务 → 后台」的交接打标记：Web 原工具行据此显示后台运行中，
+                // 从头就在后台的任务（默认后台的子代理、显式 run_in_background）不显示
+                if (handoff.fromForeground) task.fromForeground = true
             }
         } else if (backgroundTaskDelta?.type === 'completed') {
             this.backgroundTaskIds.delete(backgroundTaskDelta.taskId)

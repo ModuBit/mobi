@@ -635,6 +635,27 @@ describe('SessionMessageRuntimeProjector', () => {
         expect(publications).toHaveLength(1)
         expect(publications[0]?.foregroundTasks).toBeUndefined()
         expect(publications[0]?.backgroundTasks).toMatchObject([{ taskId: 'bt-move', toolUseId: 'fg-move', toolName: 'Agent' }])
+        // 离开前台的是已确认的前台任务，这次后台条目才是一次「前台转后台」的交接
+        const entry = publications[0]?.backgroundTasks?.[0]
+        if (confirmed) expect(entry).toHaveProperty('fromForeground', true)
+        else expect(entry).not.toHaveProperty('fromForeground')
+    })
+
+    test('从头就在后台的任务（默认后台的子代理、显式后台命令）不带交接标记', () => {
+        project(foregroundUse('Agent', 'toolu-default-bg'))
+        const agent = project(makeSystemContent('task_started', {
+            task_id: 'task-default-bg', tool_use_id: 'toolu-default-bg', task_type: 'local_agent', is_backgrounded: true,
+        }))
+        expect(agent[0]?.foregroundTasks).toBeUndefined()
+        expect(agent[0]?.backgroundTasks?.[0]).not.toHaveProperty('fromForeground')
+
+        project(makeAssistantContent([
+            { type: 'tool_use', id: 'toolu-explicit-bg', name: 'Bash', input: { command: 'sleep 60', run_in_background: true } },
+        ]))
+        const bash = project(makeSystemContent('task_started', {
+            task_id: 'task-explicit-bg', tool_use_id: 'toolu-explicit-bg', task_type: 'local_bash', is_backgrounded: true,
+        }))
+        expect(bash[0]?.backgroundTasks?.[1]).not.toHaveProperty('fromForeground')
     })
 
     function foregroundUse(name: string, id = 'toolu-handoff', extra: Record<string, unknown> = {}): unknown {
@@ -675,7 +696,7 @@ describe('SessionMessageRuntimeProjector', () => {
         expect(moved).toHaveLength(1)
         expect(moved[0]?.foregroundTasks).toBeUndefined()
         expect(moved[0]?.backgroundTasks).toMatchObject([
-            { toolUseId: 'toolu-handoff', taskId: 'task-handoff', toolName, status: 'running' },
+            { toolUseId: 'toolu-handoff', taskId: 'task-handoff', toolName, status: 'running', fromForeground: true },
         ])
         project(makeUserContent([{ type: 'tool_result', tool_use_id: 'toolu-handoff' }]))
         project(makeResultContent())
@@ -758,6 +779,45 @@ describe('SessionMessageRuntimeProjector', () => {
         expect(storedRuntimeState()?.foregroundTasks).toBeUndefined()
         expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
     })
+
+    test.each(['在前台跑完', '转后台后跑完'].map(firstRun => [firstRun, firstRun === '转后台后跑完'] as const))(
+        '子代理%s后被再次唤醒（沿用 task_id、换 tool_use_id）：显式后台启动是新一次运行，不被上一次的终态吞掉',
+        (_firstRun, handedOff) => {
+            project(foregroundUse('Agent', 'toolu-first'))
+            project(foregroundStart({ task_type: 'local_agent', tool_use_id: 'toolu-first' }))
+            if (handedOff) {
+                project(makeSystemContent('background_tasks_changed', {
+                    tasks: [{ task_id: 'task-handoff', task_type: 'local_agent' }],
+                }))
+                project(makeSystemContent('task_updated', { task_id: 'task-handoff', patch: { is_backgrounded: true } }))
+            }
+            project(makeUserContent([{ type: 'tool_result', tool_use_id: 'toolu-first' }]))
+            expect(project(makeSystemContent('task_notification', { task_id: 'task-handoff', status: 'completed' }))[1]?.backgroundTasks)
+                .toBeUndefined()
+
+            // 实录形态（本地库 7 例）：同一子代理被新的 Agent 调用恢复，task_id 不变、tool_use_id 是新的
+            project(foregroundUse('Agent', 'toolu-resume'))
+            const woken = project(makeSystemContent('task_started', {
+                task_id: 'task-handoff', task_type: 'local_agent', subagent_type: 'Explore',
+                tool_use_id: 'toolu-resume', is_backgrounded: true,
+            }))
+
+            expect(woken).toHaveLength(1)
+            expect(woken[0]?.foregroundTasks).toBeUndefined()
+            expect(woken[0]?.backgroundTasks).toMatchObject([
+                { taskId: 'task-handoff', toolUseId: 'toolu-resume', toolName: 'Agent', status: 'running' },
+            ])
+            // 新一次运行不是从前台转过去的，不带交接标记
+            expect(woken[0]?.backgroundTasks?.[0]).not.toHaveProperty('fromForeground')
+
+            // 新一次运行结束后，没有启动声明的后台化补建仍不能把它重开
+            project(makeSystemContent('task_notification', { task_id: 'task-handoff', status: 'completed' }))
+            expect(project(makeSystemContent('task_updated', {
+                task_id: 'task-handoff', patch: { is_backgrounded: true },
+            }))).toEqual([])
+            expect(storedRuntimeState()?.backgroundTasks).toBeUndefined()
+        },
+    )
 
     test('SDK 重启立即撤销旧条目，不跨进程配对尚未确认的两半证据', () => {
         project(foregroundUse('Bash'))

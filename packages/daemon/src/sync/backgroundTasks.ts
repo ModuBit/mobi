@@ -35,9 +35,13 @@ export function readTaskTerminalStatus(rawStatus: unknown): TaskTerminalStatus |
     return rawStatus === 'completed' || rawStatus === 'failed' || rawStatus === 'stopped' ? rawStatus : null
 }
 
-/** 后台任务变更增量 */
+/**
+ * 后台任务变更增量。
+ * started 带 rebuilt 时，条目由 task_updated 的后台化补建推断得出，背后没有启动声明；
+ * 不带时来自 SDK 的 task_started，是一次运行开始的明确声明。
+ */
 export type BackgroundTaskDelta =
-    | { type: 'started'; task: BackgroundTaskItem }
+    | { type: 'started'; task: BackgroundTaskItem; rebuilt?: true }
     | { type: 'progress'; taskId: string; metrics: AgentMetrics; summary?: string }
     | { type: 'completed'; taskId: string; status: TaskTerminalStatus; summary?: string }
 
@@ -436,6 +440,7 @@ export function extractBackgroundTaskDeltasFromMessageContent(
                     = patchStatus === 'paused' || patchStatus === 'pending' ? 'paused' : 'running'
                 return {
                     type: 'started',
+                    rebuilt: true,
                     task: {
                         taskId,
                         toolUseId: cachedToolUseId,

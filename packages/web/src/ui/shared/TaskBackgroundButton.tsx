@@ -63,8 +63,10 @@ export function TaskBackgroundButton({ sessionId, toolUseId, api: providedApi, s
     allowAction?: boolean
 }) {
     const taskId = useForegroundTasksStore(state => eligibleTaskId(state.bySession.get(sessionId), toolUseId))
+    // 只认 daemon 打的交接标记：从头就在后台的任务（默认后台的子代理、显式 run_in_background）
+    // 后台列表里同样有同调用的条目，但它们不是「从前台转过去」的，不显示后台运行中
     const backgroundRunning = useBackgroundTasksStore(state => state.tasksBySession.get(sessionId)?.some(task =>
-        task.toolUseId === toolUseId && task.status === 'running' && (task.toolName === 'Bash' || task.toolName === 'Agent'),
+        task.toolUseId === toolUseId && task.status === 'running' && task.fromForeground === true,
     ) ?? false)
     if (backgroundRunning && showBackgroundStatus) return <RunningInBackgroundIcon />
     if (!allowAction || !taskId || backgroundRunning) return null

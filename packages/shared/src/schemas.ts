@@ -492,6 +492,10 @@ export const BackgroundTaskItemSchema = z.object({
     /** 是否为后台任务（进入 backgroundTasks 的都是后台任务，恒 true）。SDK 对所有 Bash/Agent 任务都 emit task_started，此标志由 daemon 判定后写入，供 Web 端统一区分前后台渲染。
      *  default(true)：存量 DB 记录（isBackground 字段加入前持久化的 runtime_state）经 RuntimeStateSchema.safeParse 时缺此字段，默认 true 与「进入 backgroundTasks 即后台」的语义一致，避免整条数组被 strip */
     isBackground: z.boolean().default(true),
+    /** 先在前台运行、随后转入后台（手动转后台或超时自动转后台）。只有 daemon 亲历「已确认的前台条目被
+     *  后台条目替换」才写入；从头就在后台的任务（默认后台的子代理、显式 run_in_background）没有此字段。
+     *  Web 原工具行据此显示「后台运行中」 */
+    fromForeground: z.boolean().optional(),
     metrics: z.object({
         tokens: z.number(),
         toolUses: z.number(),

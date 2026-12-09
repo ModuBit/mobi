@@ -782,6 +782,20 @@ describe('task_updated 中途后台化补建（批次 B，spec D3）', () => {
         const delta = extractBackgroundTaskDeltasFromMessageContent(msg, new Map(), new Set())
         expect(delta).toBeNull()
     })
+
+    test('补建的 started 带 rebuilt 标记，task_started 建立的 started 不带——调用方据此区分「后台化推断」与「启动声明」', () => {
+        const rebuilt = extractBackgroundTaskDeltasFromMessageContent(
+            makeSystemMessage('task_updated', { task_id: 'bt-promoted', patch: { is_backgrounded: true } }),
+            new Map(), new Set(),
+        )
+        expect(rebuilt?.type === 'started' ? rebuilt.rebuilt : 'not started').toBe(true)
+
+        const declared = extractBackgroundTaskDeltasFromMessageContent(
+            makeSystemMessage('task_started', { task_id: 'bt-declared', task_type: 'local_agent', is_backgrounded: true }),
+            new Map(), new Set(),
+        )
+        expect(declared?.type === 'started' ? declared.rebuilt : 'not started').toBeUndefined()
+    })
 })
 
 // ============ applyBackgroundTaskDelta 测试 ============

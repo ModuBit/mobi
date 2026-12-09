@@ -150,6 +150,10 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 
 在实际交接序列中，`background_tasks_changed` 先更新活跃集合，之后的 `task_updated.patch.is_backgrounded: true`（或直接确认后台的 `task_started`）触发同一个运行态快照中的前台移除和后台加入，两边复用原 `toolUseId`。工具结果、原生任务终态、轮次结果清理前台条目；交接后的工具结果不清后台条目，仍由原生后台终态收尾。`sdk-process-started` 立即清除前一进程的配对证据和前台条目，不影响后台恢复与 Workflow。
 
+离开前台的是已确认的前台任务时，新后台条目带 `fromForeground: true` 并随运行态落库；Web 原工具行只对带该标记且仍在运行的任务显示「后台运行中」。从头就在后台的任务没有这个字段：默认后台的子代理只是先以临时条目出现在前台清单，原生启动后即被移除；显式 `run_in_background` 的命令从未进入前台清单。
+
+后台化补建（`task_updated.patch.is_backgrounded`，背后没有启动声明）不能重开已结束的前台交接；显式 `task_started` 不受此限。同一 `task_id` 在终态之后再次启动表示新的一次运行（子代理被新的调用恢复时沿用 `task_id`），照常建立后台条目，且不带 `fromForeground`。
+
 ### 分类在管线中的位置
 
 ```

@@ -421,7 +421,7 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
                                 toolUseId={tool.id}
                                 api={api}
                                 allowAction={isLoading && !hasPermission}
-                                showBackgroundStatus={!isBgAgent}
+                                showBackgroundStatus
                             />
                         )}
                     </div>

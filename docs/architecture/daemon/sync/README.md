@@ -243,7 +243,7 @@ flowchart LR
 
 ### 前台任务转入后台
 
-`SyncEngine.backgroundTask()` 按会话 ID 读取当前 `runtimeState.foregroundTasks`。只有 `toolUseId` 一致、带非空 `taskId` 且 `toolName` 为 `Bash` 或 `Agent` 的条目才下发会话级 `background-task` RPC。没有任务身份的旧条目仅供展示。RPC 只传该 `toolUseId`，不改运行态；前台列表的移除、后台列表的加入和后续终态均由 SDK 事件驱动的投影更新。
+`SyncEngine.backgroundTask()` 按会话 ID 读取当前 `runtimeState.foregroundTasks`。只有 `toolUseId` 一致、带非空 `taskId` 且 `toolName` 为 `Bash` 或 `Agent` 的条目才下发会话级 `background-task` RPC。没有任务身份的旧条目仅供展示。RPC 只传该 `toolUseId`，不改运行态；前台列表的移除、后台列表的加入和后续终态均由 SDK 事件驱动的投影更新。离开前台的是已确认的前台任务时，新后台条目带 `fromForeground: true`；确认、交接与再次启动的规则见[前台任务确认与交接](../../message-lifecycle.md#前台任务确认与交接)。
 
 ### Workflow 后台运行态
 
@@ -266,6 +266,7 @@ packages/daemon/src/sync/
 ├── rpcGateway.ts       # RPC 网关
 ├── aliveTime.ts        # 活跃时间计算
 ├── backgroundTasks.ts  # 普通后台任务增量 + background_tasks_changed 活跃集合解析
+├── foregroundTasks.ts  # 前台任务的配对与交接证据（主链 tool_use × 原生前台启动，按 SDK 进程隔离）
 ├── workflowTasks.ts    # Workflow 运行态投影、生命周期与停止目标校验
 ├── tasks.ts            # Task 工具增量提取（TaskCreate/TaskUpdate/TaskList/TaskGet）
 ├── teams.ts            # Team 状态增量提取（TeamCreate/TeamDelete/Task tool with team）

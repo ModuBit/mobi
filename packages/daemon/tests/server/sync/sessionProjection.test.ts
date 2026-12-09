@@ -123,6 +123,19 @@ describe('projectSession — stored → 内存 Session', () => {
         expect(session.createdAt).toBe(1000)
         expect(session.updatedAt).toBe(2000)
     })
+
+    test('后台任务条目的交接标记穿过读路径：schema 没登记的字段会被剥掉，Web 就看不到「后台运行中」', () => {
+        const session = projectSession(makeStored({
+            runtimeState: {
+                backgroundTasks: [{
+                    taskId: 'task-handoff', toolUseId: 'toolu-handoff', toolName: 'Bash', description: '运行回归',
+                    status: 'running', startedAt: 1000, fromForeground: true,
+                }],
+            },
+        }))
+
+        expect(session.runtimeState?.backgroundTasks?.[0]).toMatchObject({ taskId: 'task-handoff', fromForeground: true })
+    })
 })
 
 describe('applySessionEnd — 终结快照内存增量写/清', () => {

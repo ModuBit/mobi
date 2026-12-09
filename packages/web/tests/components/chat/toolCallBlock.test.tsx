@@ -164,11 +164,36 @@ describe('前台工具转后台', () => {
         expect(within(panel).getByText('运行回归')).toBeInTheDocument()
         expect(within(title).queryByLabelText(i18n.t('chat.runningTasks.backgroundRunning'))).not.toBeInTheDocument()
         act(() => useBackgroundTasksStore.getState().setTasks(sessionId, [{
-            ...task, isBackground: true, status: 'running',
+            ...task, isBackground: true, status: 'running', fromForeground: true,
         }]))
         expect(within(panel).getAllByText('运行回归')).toHaveLength(1)
         expect(screen.queryByRole('button', { name: label() })).not.toBeInTheDocument()
         expect(within(title).getByLabelText(i18n.t('chat.runningTasks.backgroundRunning'))).toBeInTheDocument()
+    })
+
+    it('从头就在后台的 Bash / Agent 不显示「后台运行中」：小闪电只留给真正从前台转过去的任务', () => {
+        const api = { sessions: { backgroundTask: vi.fn(), stopTask: vi.fn() } } as unknown as MobiApi
+        const agent = makeBash()
+        agent.tool.id = 'toolu-default-bg-agent'
+        agent.tool.name = 'Agent'
+        agent.tool.input = { description: '后台研究', subagent_type: 'Explore' }
+        const explicitBash = makeBash()
+        explicitBash.tool.input = { command: 'bun run test', run_in_background: true }
+        render(<>
+            <ToolCallRenderer block={agent} metadata={null} sessionId={sessionId} api={api} />
+            <ToolCallRenderer block={explicitBash} metadata={null} sessionId={sessionId} api={api} />
+        </>)
+        const running = i18n.t('chat.runningTasks.backgroundRunning')
+        const agentTask = { ...task, toolUseId: agent.tool.id, toolName: 'Agent' as const, isBackground: true, status: 'running' as const }
+        const bashTask = { ...task, isBackground: true, status: 'running' as const }
+        act(() => useBackgroundTasksStore.getState().setTasks(sessionId, [agentTask, bashTask]))
+
+        expect(screen.queryByLabelText(running)).not.toBeInTheDocument()
+
+        // 同一条后台条目只有确认是「前台转后台」的交接，原工具行才显示
+        act(() => useBackgroundTasksStore.getState().setTasks(sessionId, [{ ...agentTask, fromForeground: true }, bashTask]))
+
+        expect(within(screen.getAllByTestId('tool-call-title')[0]!).getByLabelText(running)).toBeInTheDocument()
     })
 
     it('不会为嵌套详情里的历史副本显示操作', () => {
