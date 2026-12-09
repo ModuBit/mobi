@@ -32,7 +32,7 @@ import { getToolPresentation, isAgentTool, getAgentTitle } from './knownTools'
 import { getToolIcon, ICON_STYLE_LG, StatusIcon, statusIconStyle } from '@/ui/base/display/toolIcons'
 import { getToolFullViewComponent, getToolViewComponent } from './views/_all'
 import { ToolViewScopeProvider } from './views/toolViewScope'
-import { getToolResultViewComponent } from './views/_results'
+import { getFinishedFileMutationView, getToolResultViewComponent } from './views/_results'
 import { truncate } from '@/core/lib/toolInputUtils'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
 import { AgentDrawerContent } from './AgentDrawerContent'
@@ -81,6 +81,7 @@ function chatBlockToToolCardBlock(block: Extract<ChatBlock, { kind: 'tool-call' 
             createdAt: block.tool.createdAt,
             permission: block.tool.permission ? convertPermission(block.tool.permission) : null,
             structuredPatch: block.tool.structuredPatch,
+            changedFilePath: block.tool.changedFilePath,
         },
         children: block.children
             .filter((b): b is Extract<ChatBlock, { kind: 'tool-call' }> => b.kind === 'tool-call')
@@ -117,10 +118,13 @@ function ToolDetailDrawerInner({ block, metadata, open, onClose, sessionId }: To
         childrenCount: block.children.length,
         description: tool.description,
         metadata,
-    }), [tool.name, tool.input, tool.result, block.children.length, tool.description, metadata])
+        state: tool.state,
+        structuredPatch: tool.structuredPatch,
+        changedFilePath: tool.changedFilePath,
+    }), [tool.name, tool.input, tool.result, block.children.length, tool.description, metadata, tool.state, tool.structuredPatch, tool.changedFilePath])
 
     // 缓存视图组件
-    const FullView = useMemo(() => getToolFullViewComponent(tool.name), [tool.name])
+    const FullView = useMemo(() => getFinishedFileMutationView({ name: tool.name, state: tool.state }) ?? getToolFullViewComponent(tool.name), [tool.name, tool.state])
     const CompactView = useMemo(() => getToolViewComponent(tool.name), [tool.name])
     const ResultView = useMemo(() => getToolResultViewComponent(tool.name), [tool.name])
 

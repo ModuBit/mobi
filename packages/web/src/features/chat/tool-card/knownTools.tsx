@@ -25,6 +25,8 @@ import { extractTodoChecklist, extractUpdatePlanChecklist } from './checklist'
 import { resolveDisplayPath } from '@/core/utils/path'
 import { getFileToolTarget, getInputStringAny, truncate, parseMCPToolName, formatMCPServerDisplay, countLines } from '@/core/lib/toolInputUtils'
 import { inferToolRow, type ToolRow } from '@/core/lib/toolRow'
+import type { StructuredPatch } from '@/domain/chat/types'
+import { countPatchLines } from './views/structuredPatchUtils'
 import { TOOL_ICON_MAP, LUCIDE_TOOL_NAMES } from '@/ui/base/display/toolIcons'
 
 const DEFAULT_ICON_STYLE: React.CSSProperties = { fontSize: 14 }
@@ -614,9 +616,17 @@ export const knownTools: Record<string, {
     }
 }
 
-export function getToolPresentation(opts: Omit<ToolOpts, 'metadata'> & { metadata: SessionMetadataSummary | null }): ToolPresentation {
-    // 工具行新形态推导一次，三条返回路径共用（Agent/Task 等不参与的工具得 null）
-    const row = inferToolRow(opts.toolName, opts.input, opts.metadata, opts.description)
+export function getToolPresentation(opts: ToolOpts & { state?: 'pending' | 'running' | 'completed' | 'error'; structuredPatch?: StructuredPatch[]; changedFilePath?: string }): ToolPresentation {
+    // 申请目标留在入参里；执行后若有原生结果，路径与行数都按实际变更展示。
+    const { state, structuredPatch, changedFilePath } = opts
+    const isFinished = state === 'completed' || state === 'error'
+    const counts = state === 'completed' && structuredPatch?.length ? countPatchLines(structuredPatch) : null
+    const displayInput = changedFilePath && isObject(opts.input) ? { ...opts.input, file_path: changedFilePath } : opts.input
+    const inferred = inferToolRow(opts.toolName, displayInput, opts.metadata, opts.description)
+    const row = inferred && isFinished && (inferred.stats || counts)
+        ? { ...inferred, stats: counts && (counts.added || counts.removed) ? { add: counts.added, del: counts.removed } : null }
+        : inferred
+    opts = displayInput === opts.input ? opts : { ...opts, input: displayInput }
 
     if (opts.toolName.startsWith('mcp__')) {
         return {

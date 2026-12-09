@@ -319,16 +319,12 @@ describe('normalizeAgentRecord', () => {
                     message: {
                         role: 'user',
                         content: [
-                            {
-                                tool_use_id: 'call_edit1',
-                                type: 'tool_result',
-                                content: 'The file /a.ts has been updated.',
-                                is_error: false,
-                            },
+                            { tool_use_id: 'call_edit1', type: 'tool_result', content: 'The file /actual.ts has been updated.', is_error: false },
                         ],
                     },
+                    tool_result_meta: [{ id: 'call_edit1', input_changed: true }],
                     tool_use_result: {
-                        filePath: '/a.ts',
+                        filePath: '/actual.ts',
                         oldString: 'old',
                         newString: 'new',
                         originalFile: null,
@@ -350,6 +346,7 @@ describe('normalizeAgentRecord', () => {
             const block = result.content[0]
             expect(block.type).toBe('tool-result')
             if (block.type === 'tool-result') {
+                expect(block.changedFilePath).toBe('/actual.ts')
                 expect(block.structuredPatch).toEqual([{
                     oldStart: 193,
                     oldLines: 4,
@@ -361,7 +358,34 @@ describe('normalizeAgentRecord', () => {
         }
     })
 
-    it('structuredPatch 形态不合法（lines 含非字符串）时整体丢弃，走回退渲染', () => {
+    it('合并帧按结果槽位关联差异，不把未归属的对象重复用到多个结果', () => {
+        const hunk = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-a', '+b'] }
+        const results = [{ type: 'tool_result', tool_use_id: 'first' }, { type: 'text', text: '说明' }, { type: 'tool_result', tool_use_id: 'second' }]
+        const normalize = (native: unknown, metadata?: unknown) => {
+            const result = normalizeAgentRecord(baseParams.messageId, baseParams.localId, baseParams.createdAt, {
+                type: 'output', data: { type: 'user', message: { role: 'user', content: results }, tool_use_result: native, tool_result_meta: metadata },
+            })
+            expect(result?.role).toBe('agent')
+            return result?.role === 'agent' ? result.content.flatMap(block => block.type === 'tool-result' ? [block.structuredPatch] : []) : []
+        }
+        expect(normalize([null, { structuredPatch: [hunk] }])).toEqual([undefined, [hunk]])
+        expect(normalize({ structuredPatch: [hunk] })).toEqual([undefined, undefined])
+        // 只对被改参且未确认实际路径的调用放弃差异。
+        expect(normalize([{ structuredPatch: [hunk] }, { structuredPatch: [hunk] }], [{ id: 'second', input_changed: true }])).toEqual([[hunk], undefined])
+    })
+
+    it('Write 新建只用原生已落盘内容补准确差异，未落盘的暂存结果不采纳', () => {
+        const normalize = (extra: Record<string, unknown>) => normalizeAgentRecord(baseParams.messageId, baseParams.localId, baseParams.createdAt, {
+            type: 'output', data: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'created', content: '完成' }] },
+                tool_use_result: { type: 'create', filePath: '/a.txt', content: 'first\nsecond\n', originalFile: null, structuredPatch: [], ...extra },
+            },
+        })
+        expect(normalize({})).toMatchObject({ role: 'agent', content: [{ structuredPatch: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2, lines: ['+first', '+second'] }] }] })
+        const staged = normalize({ staged: true })
+        expect(staged?.role === 'agent' && staged.content.some(block => block.type === 'tool-result' && block.structuredPatch !== undefined)).toBe(false)
+    })
+
+    it('structuredPatch 形态不合法（lines 含非字符串）时不提供可信差异', () => {
         const result = normalizeAgentRecord(
             baseParams.messageId,
             baseParams.localId,

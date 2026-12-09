@@ -64,15 +64,24 @@ function normalizeAgentEvent(value: unknown): AgentEvent | null {
     return value as AgentEvent
 }
 
-/**
- * 从 tool_use_result 提取 structuredPatch（Edit/MultiEdit/Write 的原生 unified diff，
- * 携带文件真实行号）。任一 patch 形态不合法则整体放弃——部分数据会打乱 MultiEdit
- * 的 patch↔edit 索引对齐，宁可整体回退到 old/new 自 diff 渲染。
- */
-function extractStructuredPatches(toolUseResult: Record<string, unknown> | null): StructuredPatch[] | undefined {
-    if (!toolUseResult) return undefined
+/** 完成态只采纳归到本调用的实际变更；暂存提案、错误和缺失补丁不按入参补画。 */
+function extractStructuredPatches(toolUseResult: unknown): StructuredPatch[] | undefined {
+    if (!isObject(toolUseResult) || getField(toolUseResult, 'staged') === true) return undefined
     const raw = getField(toolUseResult, 'structuredPatch')
-    if (!Array.isArray(raw) || raw.length === 0) return undefined
+    if (!Array.isArray(raw)) return undefined
+    if (raw.length === 0) {
+        // 新建 Write 的原生回执没有 hunk，但有实际写入的内容和明确的空 before。
+        const content = getField(toolUseResult, 'content')
+        if (getField(toolUseResult, 'type') !== 'create' || getField(toolUseResult, 'originalFile') !== null
+            || typeof getField(toolUseResult, 'filePath') !== 'string' || typeof content !== 'string' || !content) return undefined
+        const lines = content.split('\n')
+        const hasFinalNewline = content.endsWith('\n')
+        if (hasFinalNewline) lines.pop()
+        return [{
+            oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length,
+            lines: [...lines.map(line => `+${line}`), ...(!hasFinalNewline ? ['\\ No newline at end of file'] : [])],
+        }]
+    }
 
     const patches: StructuredPatch[] = []
     for (const entry of raw) {
@@ -281,7 +290,6 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
 
     if (Array.isArray(messageContent)) {
         const rawToolUseResult = getField(data, 'tool_use_result')
-        const toolUseResult = isObject(rawToolUseResult) ? rawToolUseResult : null
         const toolResultCount = rawToolUseResult === undefined ? 0 : messageContent.filter(
             (block) => isObject(block) && block.type === 'tool_result',
         ).length
@@ -300,15 +308,15 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
                 const index = toolResultIndex++
                 const nativeResult = Array.isArray(rawToolUseResult)
                     ? (rawToolUseResult.length === toolResultCount ? rawToolUseResult[index] : undefined)
-                    : (toolResultCount === 1 ? toolUseResult : undefined)
+                    : (toolResultCount === 1 ? rawToolUseResult : undefined)
                 const permissions = normalizeToolResultPermissions(block.permissions)
 
-                // 从 tool_use_result 提取 Agent 完成指标
+                // 指标、差异和投递信息都只读取对应调用的结构化回执。
                 let agentMetrics: AgentMetrics | undefined
-                if (toolUseResult) {
-                    const tokens = asNumber(getField(toolUseResult, 'totalTokens'))
-                    const toolUses = asNumber(getField(toolUseResult, 'totalToolUseCount'))
-                    const durationMs = asNumber(getField(toolUseResult, 'totalDurationMs'))
+                if (isObject(nativeResult)) {
+                    const tokens = asNumber(getField(nativeResult, 'totalTokens'))
+                    const toolUses = asNumber(getField(nativeResult, 'totalToolUseCount'))
+                    const durationMs = asNumber(getField(nativeResult, 'totalDurationMs'))
                     if (tokens || toolUses || durationMs) {
                         agentMetrics = { tokens: tokens ?? 0, toolUses: toolUses ?? 0, durationMs: durationMs ?? 0 }
                     }
@@ -321,11 +329,21 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
                     undefined,
                     permissions,
                     agentMetrics,
-                    extractStructuredPatches(toolUseResult),
+                    block.is_error ? undefined : extractStructuredPatches(nativeResult),
                 )
                 if (result) {
                     const sendMessageId = nativeResult && !result.is_error ? readNativeSendMessageId(nativeResult) : undefined
-                    blocks.push(sendMessageId ? { ...result, sendMessageId } : result)
+                    const changedFilePath = result.structuredPatch && isObject(nativeResult)
+                        ? asString(getField(nativeResult, 'filePath')) || undefined
+                        : undefined
+                    const metadata = getField(data, 'tool_result_meta')
+                    // 入参曾被替换但回执没确认实际路径，不能把差异挂在请求路径下。
+                    if (result.structuredPatch && !changedFilePath && Array.isArray(metadata) && metadata.some(entry =>
+                        isObject(entry) && entry.id === result.tool_use_id && getField(entry, 'input_changed') === true,
+                    )) {
+                        delete result.structuredPatch
+                    }
+                    blocks.push({ ...result, ...(changedFilePath && { changedFilePath }), ...(sendMessageId && { sendMessageId }) })
                 }
             }
         }

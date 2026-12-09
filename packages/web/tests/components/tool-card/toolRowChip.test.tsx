@@ -121,15 +121,15 @@ function renderCard(block: ToolCallBlock) {
 
 describe('工具行新形态：跳转类工具（Edit）', () => {
     it('header 渲染动词 + 可点击 chip + diff 统计，chip href 为 file/open URI', () => {
-        renderCard(makeBlock('Edit', {
-            file_path: '/proj/src/a.ts',
-            old_string: 'a\nb',
-            new_string: 'x\ny\nz',
-        }))
+        const block = makeBlock('Edit', {
+            file_path: '/proj/src/a.ts', old_string: 'proposal', new_string: 'request',
+        })
+        block.tool.structuredPatch = [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: ['-a', '-b', '+x', '+y', '+z'] }]
+        renderCard(block)
         const chip = screen.getByRole('link', { name: '/proj/src/a.ts' })
         expect(chip).toHaveAttribute('href', expect.stringContaining('mobi://file/open'))
         expect(screen.getByText('Edit')).toBeInTheDocument()
-        // diff 统计：old 2 行计删、new 3 行计增
+        // 按回执差异计数，不按申请片段。
         expect(screen.getByText('+3')).toBeInTheDocument()
         expect(screen.getByText('−2')).toBeInTheDocument()
     })
@@ -186,7 +186,8 @@ describe('Task 卡子任务摘要行', () => {
             children: [],
             tool: {
                 name: 'Edit',
-                input: { file_path: '/proj/src/child.ts', old_string: 'a\nb', new_string: 'x' },
+                input: { file_path: '/proj/src/child.ts', old_string: 'proposal', new_string: 'request' },
+                structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 1, lines: ['-a', '-b', '+x'] }],
                 result: undefined,
                 state: 'completed',
                 description: null,

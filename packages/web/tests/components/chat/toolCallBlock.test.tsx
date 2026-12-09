@@ -167,6 +167,24 @@ describe('ToolCallRenderer 审批中（pending）渲染', () => {
         expect(title).not.toContain('2.5s')
     })
 
+    it('完成态标题只按实际差异和目标展示，不再从申请内容计算行数', () => {
+        const block = makeWriteBlock()
+        const into = (next: typeof block) => <ToolCallRenderer block={next} metadata={null} sessionId="s1" />
+        const { rerender } = render(into(block))
+        const title = screen.getByTestId('tool-call-title')
+        expect(title).toHaveTextContent('+1')
+        const tool = { ...block.tool, state: 'completed' as const, result: 'done' }
+        rerender(into({ ...block, tool }))
+        expect(title).not.toHaveTextContent('+1')
+        rerender(into({ ...block, tool: {
+            ...tool, changedFilePath: '/demo/actual.txt',
+            structuredPatch: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2, lines: ['+a', '+b'] }],
+        } }))
+        expect(title).toHaveTextContent('+2')
+        expect(title).toHaveTextContent('actual.txt')
+        expect(title).not.toHaveTextContent('hello.txt')
+    })
+
     it('completed 状态渲染结果（非 pending）', () => {
         const block = makeWriteBlock({ state: 'completed' })
         block.tool.result = 'wrote 1 line'
@@ -452,7 +470,8 @@ describe('ToolCallRenderer 工具行新形态（动词 + chip + 统计）', () =
             tool: {
                 id: 'tool-edit',
                 name: 'Edit',
-                input: { file_path: '/demo/src/a.ts', old_string: 'a\nb', new_string: 'x\ny\nz' },
+                input: { file_path: '/demo/src/a.ts', old_string: 'proposal', new_string: 'request' },
+                structuredPatch: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: ['-a', '-b', '+x', '+y', '+z'] }],
                 state: 'completed',
                 createdAt: 1000,
                 startedAt: null,

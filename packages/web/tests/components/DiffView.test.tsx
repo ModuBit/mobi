@@ -34,6 +34,37 @@ vi.mock('@pierre/diffs/react', () => ({
 vi.mock('@/ui/base/theme/pierreTheme', () => ({ PIERRE_BRIDGE_VARS: {} }))
 
 import { DiffView } from '@/features/chat/tool-card/views/DiffView'
+import { getToolResultViewComponent } from '@/features/chat/tool-card/views/_results'
+import type { ToolCallBlock } from '@/domain/tool/types'
+
+function finishedEdit(tool: Partial<ToolCallBlock['tool']> = {}): ToolCallBlock {
+    return {
+        id: 'edit', kind: 'tool-call', children: [],
+        tool: {
+            name: 'Edit', state: 'completed', permission: null, description: null,
+            startedAt: null, createdAt: 1, input: { file_path: '/demo/settings.txt', old_string: '30', new_string: '60' },
+            result: '完成', ...tool,
+        },
+    }
+}
+
+describe('文件工具结果只显示已确认的差异', () => {
+    it.each(['Edit', 'MultiEdit', 'Write'])('%s 的成功回执不把调用参数当作实际差异', (name) => {
+        const block = finishedEdit({ name, input: { file_path: '/demo/settings.txt', old_string: '30', new_string: '60', content: '60', edits: [{ old_string: '30', new_string: '60' }] } })
+        const Result = getToolResultViewComponent(name)
+        render(<Result block={block} metadata={null} />)
+        expect(captured).toEqual([])
+    })
+
+    it('有实际补丁时不必依赖原调用的 old/new 参数', () => {
+        const Result = getToolResultViewComponent('Edit')
+        render(<Result block={finishedEdit({
+            input: { file_path: '/demo/settings.txt' },
+            structuredPatch: [{ oldStart: 2, oldLines: 1, newStart: 2, newLines: 1, lines: ['-30', '+60'] }],
+        })} metadata={null} />)
+        expect(captured[0]?.patch).toContain('@@ -2,1 +2,1 @@\n-30\n+60')
+    })
+})
 
 afterEach(() => {
     cleanup()

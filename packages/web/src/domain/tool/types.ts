@@ -46,6 +46,7 @@ export type ToolInfo = {
     sdkHints?: SDKUIHints
     /** Edit/MultiEdit/Write 的原生 diff patch（来自 tool-result，携带文件真实行号） */
     structuredPatch?: StructuredPatch[]
+    changedFilePath?: string
 }
 
 /**

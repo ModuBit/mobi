@@ -213,6 +213,8 @@ function areToolCallsEqual(left: ToolCallBlock, right: ToolCallBlock, childrenSa
         && left.tool.state === right.tool.state
         && areDeepEqual(left.tool.input, right.tool.input)
         && areDeepEqual(left.tool.result, right.tool.result)
+        && left.tool.changedFilePath === right.tool.changedFilePath
+        && areDeepEqual(left.tool.structuredPatch, right.tool.structuredPatch)
         && left.tool.description === right.tool.description
         && left.tool.createdAt === right.tool.createdAt
         && left.tool.startedAt === right.tool.startedAt

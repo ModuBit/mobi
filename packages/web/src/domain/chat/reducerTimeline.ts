@@ -552,10 +552,9 @@ export function reduceTimeline(
                         completedBlock.tool.agentMetrics = c.agentMetrics
                         if (c.agentMetrics.durationMs > 0) completedBlock.tool.executionDurationMs = c.agentMetrics.durationMs
                     }
-                    // tool-result 携带的原生 diff patch（Edit/MultiEdit/Write，真实文件行号）
-                    if (c.structuredPatch) {
-                        completedBlock.tool.structuredPatch = c.structuredPatch
-                    }
+                    // 每份完成回执自己决定差异；回执不再提供证据时，不沿用较早的差异。
+                    completedBlock.tool.structuredPatch = c.structuredPatch
+                    completedBlock.tool.changedFilePath = c.changedFilePath
                     replaceBlockById(blocks, blockIndexById, c.tool_use_id, completedBlock)
                     toolBlocksById.set(c.tool_use_id, completedBlock)
                     continue

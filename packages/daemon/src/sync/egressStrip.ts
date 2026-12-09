@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { isObject } from '@mobi/shared'
+import { getField, isObject } from '@mobi/shared'
 import { isRoleWrappedRecord } from '@mobi/shared/messages'
 import { TASK_TOOL_NAMES } from './tasks'
 
@@ -180,6 +180,50 @@ function stripToolUseResult(tur: Record<string, unknown>): Record<string, unknow
     return patch
 }
 
+const FILE_CHANGE_FIELDS = [
+    'structuredPatch', 'structured_patch', 'originalFile', 'original_file', 'content',
+    'oldString', 'old_string', 'newString', 'new_string', 'appliedNewString', 'applied_new_string', 'gitDiff', 'git_diff',
+] as const
+
+/** 原生回执被改写时，其附带的文件内容不再是可信的远程差异来源。只裁剪出口副本。 */
+function omitUnconfirmedFileChange(sidecar: unknown): unknown {
+    if (!isObject(sidecar) || Array.isArray(sidecar)) return sidecar
+    const hasPatch = getField(sidecar, 'structuredPatch') !== undefined
+    const isWrite = (sidecar.type === 'create' || sidecar.type === 'update') && typeof getField(sidecar, 'filePath') === 'string'
+    if (!hasPatch && !isWrite) return sidecar
+    const projected = { ...sidecar }
+    for (const key of FILE_CHANGE_FIELDS) delete projected[key]
+    return projected
+}
+
+/** metadata 独立按 ID 索引；结构化结果只有严格对齐 tool_result 槽位时才能逐条保留。 */
+function projectNativeToolResults(sidecar: unknown, data: Record<string, unknown>, blocks: unknown[]): unknown {
+    const metadata = getField(data, 'tool_result_meta')
+    if (!Array.isArray(metadata)) return sidecar
+    const uncertain = new Set<string>()
+    for (const entry of metadata) {
+        if (isObject(entry) && typeof entry.id === 'string' && getField(entry, 'rewritten_by_plugin') === true) {
+            uncertain.add(entry.id)
+        }
+    }
+    if (!uncertain.size) return sidecar
+    const changed: boolean[] = []
+    for (const block of blocks) {
+        if (!isObject(block) || block.type !== 'tool_result') continue
+        const id = getField(block, 'tool_use_id')
+        changed.push(typeof id === 'string' && uncertain.has(id))
+    }
+    if (!changed.includes(true)) return sidecar
+    if (!Array.isArray(sidecar)) return omitUnconfirmedFileChange(sidecar)
+    let projected: unknown[] | undefined
+    for (let i = 0; i < sidecar.length; i++) {
+        if (sidecar.length === changed.length && !changed[i]) continue
+        const next = omitUnconfirmedFileChange(sidecar[i])
+        if (next !== sidecar[i]) (projected ??= [...sidecar])[i] = next
+    }
+    return projected ?? sidecar
+}
+
 /**
  * 出口剥离唯一入口。未命中任何规则时返回原引用（零拷贝）；命中时沿访问路径浅拷贝
  * 产出新对象，绝不原地改写——StoredMessage 同进程内有其他引用（合并批次、缓存），
@@ -196,18 +240,23 @@ export function stripEgressContent<T>(content: T): T {
     // 惰性拷贝：绝大多数消息不命中任何剥离路径，命中前不复制（/messages 页数百条/页的白重 spread）
     let patch: Record<string, unknown> | null = null
 
-    // 1) tool_use_result 重内容（死重字段截断/占位，结构化字段不动）
-    const tur = data.tool_use_result
-    const turPatch = isObject(tur) ? stripToolUseResult(tur) : null
-    if (turPatch !== null) (patch ??= { ...data }).tool_use_result = turPatch
+    const message = isObject(data.message) ? data.message : undefined
+    const blocks = Array.isArray(message?.content) ? message.content : undefined
+    // 1) 先约束可用的文件差异，再做已有的重字段瘦身；两步都不改落库对象。
+    for (const key of ['tool_use_result', 'toolUseResult'] as const) {
+        const raw = data[key]
+        if (raw === undefined) continue
+        const projected = blocks ? projectNativeToolResults(raw, data, blocks) : raw
+        const next = isObject(projected) && !Array.isArray(projected) ? stripToolUseResult(projected) ?? projected : projected
+        if (next !== raw) (patch ??= { ...data })[key] = next
+    }
 
     // 2) message.content 块数组：assistant tool_use 登记 + tool_result 策略剥离（含 image base64）。
     //    COW：无块变更时不分配新数组（/messages 页上多数帧走这条零拷贝路径）
-    const message = data.message
-    if (isObject(message) && Array.isArray(message.content)) {
+    if (blocks) {
         let out: unknown[] | null = null
-        for (let i = 0; i < message.content.length; i++) {
-            const block = message.content[i]
+        for (let i = 0; i < blocks.length; i++) {
+            const block = blocks[i]
             let next: unknown = block
             if (isObject(block)) {
                 // assistant tool_use：登记工具名供后续 tool_result 配对（同一次遍历，零额外开销）
@@ -218,7 +267,7 @@ export function stripEgressContent<T>(content: T): T {
                 }
             }
             if (next !== block) {
-                out ??= [...message.content]
+                out ??= [...blocks]
                 out[i] = next
             }
         }

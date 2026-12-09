@@ -33,7 +33,6 @@ import { ToolViewPanel } from '@/features/chat/tool-card/views/ToolViewPanel'
 
 import { parseAskUserQuestionInput, normalizeAnswers, parseAnswersFromResultText } from '@/domain/tool/askUserQuestion'
 import { useTranslation } from 'react-i18next'
-import { patchForEdit } from './structuredPatchUtils'
 
 const { useToken } = antTheme
 
@@ -79,12 +78,6 @@ function renderText(text: string, opts: { mode: 'markdown' | 'code' | 'auto'; la
         return <CodeBlock code={text} language="html" />
     }
     return <Markdown content={text} />
-}
-
-/** 无结果时的占位组件 */
-function ResultPlaceholder({ state }: { state: ToolViewProps['block']['tool']['state'] }) {
-    const { token } = useToken()
-    return <div style={{ fontSize: 13, color: token.colorTextTertiary }}>{placeholderForState(state)}</div>
 }
 
 function extractReadFileContent(result: unknown): { filePath: string | null; content: string } | null {
@@ -310,128 +303,28 @@ const MutationResultView: ToolViewComponent = (props: ToolViewProps) => {
     )
 }
 
-/**
- * 文件类 mutation 结果视图的失败回退（视图族层收口）：这类视图的 body 渲染 input 派生
- * 内容（diff / 写入产物），失败时 result 是错误文本而非产物，直接渲染 body 必然误导——
- * 统一转交 MutationResultView 展示错误原因，视图本体只写正常态。
- */
-function withMutationErrorFallback(Body: ToolViewComponent): ToolViewComponent {
-    return (props: ToolViewProps) =>
-        props.block.tool.state === 'error' ? <MutationResultView {...props} /> : <Body {...props} />
-}
-
-/** Edit 工具结果视图 - 显示 diff */
-const EditResultBody: ToolViewComponent = (props: ToolViewProps) => {
-    const input = props.block.tool.input
-    const { state, result } = props.block.tool
-
-    // 执行中或无结果时显示占位
-    if (result === undefined || result === null) {
-        return <ResultPlaceholder state={state} />
-    }
-
-    // 从 input 提取 diff 内容
-    if (!isObject(input)) {
-        return <MutationResultView {...props} />
-    }
-
-    const filePath = getFileToolTarget(input)
-    const oldString = typeof input.old_string === 'string' ? input.old_string : null
-    const newString = typeof input.new_string === 'string' ? input.new_string : null
-
-    if (oldString === null || newString === null) {
-        return <MutationResultView {...props} />
-    }
-
-    return (
-        <DiffView
-            oldString={oldString}
-            newString={newString}
-            structuredPatches={props.block.tool.structuredPatch}
-            filePath={filePath ?? undefined}
-            variant="inline"
-            statsType="edit"
-        />
-    )
-}
-const EditResultView = withMutationErrorFallback(EditResultBody)
-
-/** Write 工具结果视图 - 显示写入内容 */
-const WriteResultBody: ToolViewComponent = (props: ToolViewProps) => {
-    const input = props.block.tool.input
-    const { state, result } = props.block.tool
-
-    if (result === undefined || result === null) {
-        return <ResultPlaceholder state={state} />
-    }
-
-    if (!isObject(input)) {
-        return <MutationResultView {...props} />
-    }
-
-    const filePath = getFileToolTarget(input)
-    const content = typeof input.content === 'string' ? input.content : typeof input.text === 'string' ? input.text : null
-
-    if (content === null) {
-        return <MutationResultView {...props} />
-    }
-
+/** 完成态只接受已归属的实际差异。审批预览仍由输入视图负责。 */
+const FileMutationResultView: ToolViewComponent = (props: ToolViewProps) => {
+    const { state, input, structuredPatch, changedFilePath } = props.block.tool
+    if (state === 'error') return <MutationResultView {...props} />
+    if (state !== 'completed' || !structuredPatch?.length) return null
     return (
         <DiffView
             oldString=""
-            newString={content}
-            structuredPatches={props.block.tool.structuredPatch}
-            filePath={filePath ?? undefined}
+            newString=""
+            structuredPatches={structuredPatch}
+            filePath={changedFilePath ?? getFileToolTarget(input) ?? undefined}
             variant="inline"
-            statsType="write"
         />
     )
 }
-const WriteResultView = withMutationErrorFallback(WriteResultBody)
 
-/** MultiEdit 工具结果视图 - 显示多个 diff */
-const MultiEditResultBody: ToolViewComponent = (props: ToolViewProps) => {
-    const input = props.block.tool.input
-    const { state, result } = props.block.tool
-
-    if (result === undefined || result === null) {
-        return <ResultPlaceholder state={state} />
-    }
-
-    if (!isObject(input)) {
-        return <MutationResultView {...props} />
-    }
-
-    const filePath = getFileToolTarget(input)
-    const edits = Array.isArray(input.edits) ? input.edits : null
-
-    if (!edits || edits.length === 0) {
-        return <MutationResultView {...props} />
-    }
-
-    return (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {edits.map((edit: unknown, idx: number) => {
-                if (!isObject(edit)) return null
-                const oldString = typeof edit.old_string === 'string' ? edit.old_string : null
-                const newString = typeof edit.new_string === 'string' ? edit.new_string : null
-                if (oldString === null || newString === null) return null
-                return (
-                    <DiffView
-                        key={idx}
-                        oldString={oldString}
-                        newString={newString}
-                        structuredPatches={patchForEdit(props.block.tool.structuredPatch, idx)}
-                        filePath={idx === 0 ? filePath ?? undefined : undefined}
-                        variant="inline"
-                        statsType="edit"
-                    />
-                )
-            })}
-        </div>
-    )
+/** 复用正常结果入口，避免详情抽屉把已完成的写入送回审批预览。 */
+export function getFinishedFileMutationView(tool: Pick<ToolViewProps['block']['tool'], 'name' | 'state'>): ToolViewComponent | null {
+    return (tool.state === 'completed' || tool.state === 'error') && toolResultViewRegistry[tool.name] === FileMutationResultView
+        ? FileMutationResultView
+        : null
 }
-const MultiEditResultView = withMutationErrorFallback(MultiEditResultBody)
 const GenericResultView: ToolViewComponent = (props: ToolViewProps) => {
     const { token } = useToken()
     const result = props.block.tool.result
@@ -469,9 +362,9 @@ export const toolResultViewRegistry: Record<string, ToolViewComponent> = {
     Grep: LineListResultView,
     LS: LineListResultView,
     Read: ReadResultView,
-    Edit: EditResultView,
-    MultiEdit: MultiEditResultView,
-    Write: WriteResultView,
+    Edit: FileMutationResultView,
+    MultiEdit: FileMutationResultView,
+    Write: FileMutationResultView,
     WebFetch: MarkdownResultView,
     WebSearch: MarkdownResultView,
     NotebookRead: ReadResultView,

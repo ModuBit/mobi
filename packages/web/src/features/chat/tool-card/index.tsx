@@ -37,7 +37,7 @@ import { isRequestUserInputToolName } from '@/domain/tool/requestUserInput'
 import { getToolPresentation, isTerminalTool, isAgentTool } from './knownTools'
 import { getToolIcon, StatusIcon as StatusIconShell } from '@/ui/base/display/toolIcons'
 import { getToolFullViewComponent, getToolViewComponent, type ToolViewComponent } from './views/_all'
-import { getToolResultViewComponent } from './views/_results'
+import { getFinishedFileMutationView, getToolResultViewComponent } from './views/_results'
 import { getFileToolTarget, getInputString, getInputStringAny, truncate } from '@/core/lib/toolInputUtils'
 import { ToolRowItems } from '@/ui/shared/ToolRowItems'
 import { useTranslation } from 'react-i18next'
@@ -117,6 +117,9 @@ function renderTaskSummary(block: ToolCallBlock, metadata: SessionMetadataSummar
                         toolName: child.tool.name,
                         input: child.tool.input,
                         result: child.tool.result,
+                        state: child.tool.state,
+                        structuredPatch: child.tool.structuredPatch,
+                        changedFilePath: child.tool.changedFilePath,
                         childrenCount: child.children.length,
                         description: child.tool.description,
                         metadata
@@ -371,14 +374,20 @@ function ToolCardInner(props: ToolCardProps) {
         result: props.block.tool.result,
         childrenCount: props.block.children.length,
         description: props.block.tool.description,
-        metadata: props.metadata
+        metadata: props.metadata,
+        state: props.block.tool.state,
+        structuredPatch: props.block.tool.structuredPatch,
+        changedFilePath: props.block.tool.changedFilePath,
     }), [
         props.block.tool.name,
         props.block.tool.input,
         props.block.tool.result,
         props.block.children.length,
         props.block.tool.description,
-        props.metadata
+        props.metadata,
+        props.block.tool.state,
+        props.block.tool.structuredPatch,
+        props.block.tool.changedFilePath,
     ])
 
     const toolName = props.block.tool.name
@@ -396,7 +405,8 @@ function ToolCardInner(props: ToolCardProps) {
     ))
     const isAgentToolCard = isAgentTool(toolName)
     const showInline = !presentation.minimal && !isAgentTool(toolName) && !isAskUserQuestion
-    const CompactToolView = showInline ? getToolViewComponent(toolName) : null
+    const FinishedMutationView = getFinishedFileMutationView(props.block.tool)
+    const CompactToolView = showInline ? (FinishedMutationView ?? getToolViewComponent(toolName)) : null
     const FullToolView = getToolFullViewComponent(toolName)
     const ResultToolView = getToolResultViewComponent(toolName)
     const hasBody = isAskUserQuestion
@@ -577,7 +587,7 @@ function ToolCardInner(props: ToolCardProps) {
 
                     return (
                         <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                            <div>
+                            {!FinishedMutationView && <div>
                                 <div style={{ marginBottom: 4, fontSize: 11, fontWeight: 500, color: token.colorTextSecondary }}>
                                     {isQuestionToolWithAnswers ? t('chat.tool.questionsAnswers') : t('chat.tool.input')}
                                 </div>
@@ -586,7 +596,7 @@ function ToolCardInner(props: ToolCardProps) {
                                 ) : (
                                     renderToolInput(props.block, token)
                                 )}
-                            </div>
+                            </div>}
                             {!isQuestionToolWithAnswers && !(FullToolView && isTerminalTool(toolName)) && (
                                 <div>
                                     <div style={{ marginBottom: 4, fontSize: 11, fontWeight: 500, color: token.colorTextSecondary }}>{t('chat.tool.result')}</div>

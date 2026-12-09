@@ -126,6 +126,19 @@ function toolCall(overrides: Partial<ToolCallBlock> & { id: string }): ToolCallB
     }
 }
 
+describe('文件工具结果的差异', () => {
+    it('回执补上或收回差异时替换旧块，内容不变时仍复用', () => {
+        const base = toolCall({ id: 'edit' })
+        const none: ToolCallBlock = { ...base, tool: { ...base.tool, name: 'Edit', state: 'completed', result: 'done' } }
+        const patch = [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-old', '+new'] }]
+        const confirmed = { ...none, tool: { ...none.tool, structuredPatch: patch } }
+        const arrived = reconcileChatBlocks([confirmed], buildPrevById([none]))
+        expect(arrived.blocks[0]).toBe(confirmed)
+        expect(reconcileChatBlocks([structuredClone(confirmed)], arrived.byId).blocks[0]).toBe(confirmed)
+        expect(reconcileChatBlocks([none], arrived.byId).blocks[0]).toBe(none)
+    })
+})
+
 function compactSummary(overrides: Partial<CompactSummaryBlock> & { id: string }): CompactSummaryBlock {
     return {
         kind: 'compact-summary',

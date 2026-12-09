@@ -161,6 +161,8 @@ export type ToolResult = {
     agentMetrics?: AgentMetrics
     /** Edit/MultiEdit/Write 的原生 diff patch（来自 tool_use_result.structuredPatch，携带文件真实行号） */
     structuredPatch?: StructuredPatch[]
+    /** 原生回执确认的变更路径，可能不同于工具最初提交的路径。 */
+    changedFilePath?: string
     /** 原生 SDK 结构化成功结果中的候选消息 ID；必须按 tool_use_id 核对原调用名。 */
     sendMessageId?: string
 }
@@ -282,6 +284,8 @@ export type ChatToolCall = {
     agentMetrics?: AgentMetrics
     /** Edit/MultiEdit/Write 的原生 diff patch（来自 tool-result，携带文件真实行号） */
     structuredPatch?: StructuredPatch[]
+    /** 原生回执确认的变更路径，可能不同于工具最初提交的路径。 */
+    changedFilePath?: string
     agentSummary?: string
     /** SDK tool_use_summary 挂载的工具组摘要（区别于 subagent 专用的 agentSummary） */
     summary?: string

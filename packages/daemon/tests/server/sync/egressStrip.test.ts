@@ -96,6 +96,23 @@ const textBlock = (text: string) => [{ type: 'text', text }]
 // ============ 策略表 ============
 
 describe('stripEgressContent 策略表', () => {
+    test('原生改写证据只按调用 ID 约束对应的文件结果，保留归档输入与同批准确差异', () => {
+        const first = { filePath: '/a.txt', structuredPatch: [{ lines: ['-a', '+b'] }], originalFile: 'a\n' }
+        const second = { type: 'create', filePath: '/b.txt', structuredPatch: [], content: 'c\n', originalFile: null }
+        const frame = { role: 'agent', content: { type: 'text', data: {
+            message: { role: 'user', content: [
+                { type: 'tool_result', tool_use_id: 'first', content: '完成' },
+                { type: 'text', text: '说明' },
+                { type: 'tool_result', tool_use_id: 'second', content: '完成' },
+            ] },
+            tool_result_meta: [{ id: 'second', rewritten_by_plugin: true }, { id: 'first', screened_by_plugin: true }],
+            tool_use_result: [first, second],
+        } } }
+        const result = stripEgressContent(frame)
+        expect<unknown>(result.content.data.tool_use_result).toEqual([first, { type: 'create', filePath: '/b.txt' }])
+        expect(frame.content.data.tool_use_result).toEqual([first, second])
+    })
+
     test('文件类工具（Read）：content 块数组替换为占位 text block', () => {
         const frame = frameWithTool('tu-read', 'Read', textBlock(longText(50_000)))
 

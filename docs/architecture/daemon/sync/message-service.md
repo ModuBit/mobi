@@ -57,6 +57,10 @@ flowchart TB
 | `cancelQueuedMessage()` | 取消仍排队的消息（物理删除）；已 push 的不动 |
 | `cancelAllQueuedMessages()` | 批量取消该会话所有 queued 消息（物理删除，返回条数）；abort `stopKind` 含清队列档时由 daemon 受理侧触发（批次 A） |
 
+## Web 出口
+
+实时广播和历史查询都经 `toDecryptedMessage` / `stripEgressContent` 投影展示副本。文件变更回执若明确标记结果被插件改写，按工具调用 ID 排除附带、不可确认的差异和相关内容；同批未被改写且能归属的回执不受影响。此步骤不修改落库消息，也不参与会话宿主的整轮变更采集或封口归档。
+
 ## 消息发送流程
 
 ```mermaid

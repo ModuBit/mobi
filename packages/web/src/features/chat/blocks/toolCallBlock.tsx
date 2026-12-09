@@ -25,7 +25,7 @@ import type { MobiApi } from '@/core/data/api/client'
 import type { ToolPermission } from '@/domain/tool/types'
 import { StatusToolIcon } from '@/ui/base/display/toolIcons'
 import { getToolPresentation, isTerminalTool, isAgentTool, isBackgroundAgentTool, isBackgroundTool, isTeamAgentTool } from '@/features/chat/tool-card/knownTools'
-import { getToolResultViewComponent } from '@/features/chat/tool-card/views/_results'
+import { getFinishedFileMutationView, getToolResultViewComponent } from '@/features/chat/tool-card/views/_results'
 import { getToolViewComponent } from '@/features/chat/tool-card/views/_all'
 import { ToolDetailDrawer } from '@/features/chat/tool-card/ToolDetailDrawer'
 import { OverflowContainer } from '@/ui/base/layout/OverflowContainer'
@@ -101,7 +101,8 @@ function ToolCallPreviewContent({
     const { token } = antTheme.useToken()
     const tool = toolCallBlock.tool
     const terminalRunning = isTerminalTool(tool.name) && tool.state === 'running'
-    const showToolInput = showInput || terminalRunning
+    const finishedMutationView = getFinishedFileMutationView(tool)
+    const showToolInput = !finishedMutationView && (showInput || terminalRunning)
 
     const ViewComponent = useMemo(() => {
         if (showToolInput) {
@@ -125,6 +126,7 @@ function ToolCallPreviewContent({
                 createdAt: tool.createdAt,
                 permission: tool.permission ? convertPermission(tool.permission) : null,
                 structuredPatch: tool.structuredPatch,
+                changedFilePath: tool.changedFilePath,
             },
             children: toolCallBlock.children
                 .filter((b): b is Extract<ChatBlock, { kind: 'tool-call' }> => b.kind === 'tool-call')
@@ -141,6 +143,7 @@ function ToolCallPreviewContent({
                         createdAt: child.tool.createdAt,
                         permission: child.tool.permission ? convertPermission(child.tool.permission) : null,
                         structuredPatch: child.tool.structuredPatch,
+                        changedFilePath: child.tool.changedFilePath,
                     },
                     children: [],
                 })),
@@ -150,7 +153,8 @@ function ToolCallPreviewContent({
     // 有权限请求 / 有结果 / Agent运行中 / 终端运行中 → 显示预览
     const isAgent = isAgentTool(tool.name)
     const agentRunning = isAgent && (tool.state === 'running' || tool.state === 'pending')
-    const showPreview = showInput || (tool.state !== 'running' && tool.result !== undefined) || agentRunning || terminalRunning
+    const showPreview = showToolInput || (tool.state !== 'running' && tool.result !== undefined)
+        || agentRunning || Boolean(finishedMutationView && tool.structuredPatch?.length)
 
     if (!showPreview) return null
 
@@ -300,8 +304,11 @@ export const ToolCallRenderer = memo(function ToolCallRenderer({ block, metadata
         result: tool.result,
         childrenCount: block.children?.length ?? 0,
         description: tool.description ?? null,
-        metadata
-    }), [tool.name, tool.input, tool.result, block.children?.length, tool.description, metadata])
+        metadata,
+        state: tool.state,
+        structuredPatch: tool.structuredPatch,
+        changedFilePath: tool.changedFilePath,
+    }), [tool.name, tool.input, tool.result, block.children?.length, tool.description, metadata, tool.state, tool.structuredPatch, tool.changedFilePath])
 
     const isError = tool.state === 'error'
     const isAgent = isAgentTool(tool.name)
