@@ -126,4 +126,22 @@ describe('useMessages 缺口补拉触发', () => {
 
         expect(mockApi.messages.list).not.toHaveBeenCalled()
     })
+
+    it('从未首拉的窗口里只有 SSE 攒行 → 挂载首拉以服务端为准（页底之前的攒行让位）', async () => {
+        // all=true 订阅给每个活跃会话都建窗口：会话页还没打开，SSE 已经往窗口里攒了行
+        noteSubscribed()
+        ingestIncomingMessages('s1', [msg('m1', 1), msg('m2', 2)])
+        mockApi.messages.list.mockResolvedValueOnce({
+            data: { messages: [msg('m21', 21), msg('m40', 40)], page: { hasMore: true, nextBeforeSeq: 21 } },
+        })
+
+        const { result } = renderHook(() => useMessages('s1'))
+        await drain()
+
+        // 只首拉一次、不欠账不补拉；攒行不再悬在最新页上方
+        expect(mockApi.messages.list).toHaveBeenCalledTimes(1)
+        expect(result.current.messages.map(m => m.id)).toEqual(['m21', 'm40'])
+        expect(result.current.hasNextPage).toBe(true)
+        expect(result.current.hasFetchedLatest).toBe(true)
+    })
 })

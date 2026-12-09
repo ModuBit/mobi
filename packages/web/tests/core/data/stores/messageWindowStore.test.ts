@@ -53,6 +53,18 @@ function msg(id: string, seq: number | null): DecryptedMessage {
     } as unknown as DecryptedMessage
 }
 
+/** 挂一个 store 订阅者 = 该窗口「在场」（正被渲染）：补拉轮次只补在场的欠补窗口 */
+function render(sessionId: string): () => void {
+    return subscribeMessageWindow(sessionId, () => {})
+}
+
+/** 按 beforeSeq 应答的服务端桩（未传 = 最新页），返回 list spy 与 api */
+function serviceByKey(pages: Record<number, Page>, latest: Page) {
+    const list = vi.fn((_sid: string, params?: { beforeSeq?: number }) =>
+        Promise.resolve({ data: params?.beforeSeq === undefined ? latest : pages[params.beforeSeq] }))
+    return { list, api: { messages: { list } } as unknown as MobiApi }
+}
+
 describe('messageWindowStore 基建', () => {
     beforeEach(() => _resetForTest())
 
@@ -256,13 +268,6 @@ describe('缺口补拉（断连期间落库的行必须补齐，窗口不得留�
     function disconnectAndResubscribe(): void {
         noteConnectionGap()
         noteSubscribed()
-    }
-
-    /** 按 beforeSeq 应答的服务端桩（未传 = 最新页），返回 list spy 与 api */
-    function serviceByKey(pages: Record<number, Page>, latest: Page) {
-        const list = vi.fn((_sid: string, params?: { beforeSeq?: number }) =>
-            Promise.resolve({ data: params?.beforeSeq === undefined ? latest : pages[params.beforeSeq] }))
-        return { list, api: { messages: { list } } as unknown as MobiApi }
     }
 
     it('缺口跨多页：最新页接不上断连前沿 → 连续向前翻页直到衔接，合并后无空洞', async () => {
@@ -867,11 +872,6 @@ describe('缺口补拉（断连期间落库的行必须补齐，窗口不得留�
     })
 
     describe('补拉轮次（syncRenderedMessageGaps）', () => {
-        /** 挂一个 store 订阅者 = 该窗口「在场」（正被渲染） */
-        function render(sessionId: string): () => void {
-            return subscribeMessageWindow(sessionId, () => {})
-        }
-
         it('只补在场的欠补窗口；离场的窗口欠账留着', async () => {
             await seedWindow('s1', 1, 5)
             await seedWindow('s2', 100, 103)
@@ -1006,6 +1006,276 @@ describe('缺口补拉（断连期间落库的行必须补齐，窗口不得留�
 
             expect(list).not.toHaveBeenCalled()
             expect(isMessageGapPending('s1')).toBe(true)
+        })
+    })
+})
+
+/**
+ * 进入会话页消息不全的另外两个来源（2026-12-09 报障：断连缺口补拉之后「不但没好，反而更严重」）。
+ *
+ * 缺口补拉只认窗口的欠账，而欠账只在「已建立的窗口断连」时记——两条路径都落在它的盲区里：
+ * 1. 从未首拉的窗口：all=true 订阅给每个活跃会话都建了窗口，SSE 实时往里攒行；其间断过连
+ *    （休眠 / daemon 重启）攒行中间就是一段洞。断连不给未建立的窗口记账，首拉又只带回最新一页
+ *    并与攒行 merge——页底之前的攒行悬在洞口上，上滚游标指向窗口最老行，那段洞永远补不回来。
+ * 2. 首拉失败：为防空会话循环照样置 hasFetchedLatest，此后既不首拉也不欠账——重连、回前台
+ *    都只补欠账，页面一直停在「空会话 / 只有实时行」直到手动刷新（修复前重连会整页重拉）。
+ */
+describe('窗口的服务端背书（进入会话页消息不全）', () => {
+    beforeEach(() => {
+        _resetForTest()
+        // 稳态：连接正常、服务端已确认订阅（「冷启动 / 断网」的用例自行回到未订阅）
+        noteSubscribed()
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+    afterEach(() => vi.useRealTimers())
+
+    const ids = (sessionId: string): string[] => getMessageWindowState(sessionId).messages.map(m => m.id)
+    const seqRange = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    const rowsOf = (from: number, to: number): DecryptedMessage[] => seqRange(from, to).map(seq => msg(`m${seq}`, seq))
+    const idsOf = (from: number, to: number): string[] => seqRange(from, to).map(seq => `m${seq}`)
+    const pageOf = (messages: DecryptedMessage[], hasMore = false): Page => ({
+        messages,
+        page: { hasMore, nextBeforeSeq: messages.length > 0 ? (messages[0]!.seq as number) : null },
+    })
+
+    /** SSE 实时入窗（会话页从未打开，窗口照样被建出来并攒行） */
+    function ingestRows(sessionId: string, from: number, to: number): void {
+        for (const seq of seqRange(from, to)) ingestIncomingMessages(sessionId, [msg(`m${seq}`, seq)])
+    }
+
+    /** 进度可控的首拉：list 第一次挂起，由调用方放行 */
+    function deferredFirstPage(first: Page, rest: Page[]) {
+        let release: (v: { data: Page }) => void = () => {}
+        const list = vi.fn()
+            .mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+        for (const page of rest) list.mockResolvedValueOnce({ data: page })
+        return { list, api: { messages: { list } } as unknown as MobiApi, release: (v: Page = first) => release({ data: v }) }
+    }
+
+    describe('首次成功拉取以服务端为准（页底之前的 SSE 攒行没有连续性保证）', () => {
+        it('从未打开过的会话页、其间断过连：页底之前的攒行让位，窗口 + 上滚拿回服务端全部行', async () => {
+            ingestRows('s1', 1, 5)
+            // 断连期间（休眠 / daemon 重启）别的设备又落了 m6..m40；重连后的实时行照常入窗
+            noteConnectionGap()
+            noteSubscribed()
+            ingestIncomingMessages('s1', [msg('m41', 41)])
+            const { list, api } = serviceByKey({ 21: pageOf(rowsOf(1, 20)) }, pageOf(rowsOf(21, 41), true))
+
+            await fetchLatestMessages(api, 's1')
+
+            // 只拉最新页：攒行没有连续性保证，不按窗口前沿去衔接（衔接不上，只会白翻页）
+            expect(list.mock.calls.map(c => c[1]?.beforeSeq)).toEqual([undefined])
+            // m1..m5 不再悬在洞口上：首屏 = 服务端最新页
+            expect(ids('s1')).toEqual(idsOf(21, 41))
+            expect(getMessageWindowState('s1')).toMatchObject({ hasMore: true, oldestSeq: 21, hasFetchedLatest: true })
+            expect(isMessageGapPending('s1')).toBe(false)
+
+            // 让位的部分由上滚按需加载回来，无空洞
+            await fetchOlderMessages(api, 's1')
+            expect(ids('s1')).toEqual(idsOf(1, 41))
+        })
+
+        it('没断过连的攒行同样让位（首拉 = 刷新后的首屏）；快照顶部之后的实时行与未落库行保留', async () => {
+            ingestRows('s1', 1, 5)
+            ingestIncomingMessages('s1', [{ ...msg('snap-1', null), positionAt: undefined, snapshot: true } as DecryptedMessage])
+            appendOptimisticMessage('s1', { ...msg('local-1', null), localId: 'local-1', positionAt: 46, createdAt: 46, status: 'sending' } as DecryptedMessage)
+            const { list, api, release } = deferredFirstPage(pageOf(rowsOf(21, 40), true), [])
+
+            const p = fetchLatestMessages(api, 's1')
+            // 首拉在途期间到达的实时落库行（比快照顶部新）
+            ingestIncomingMessages('s1', [msg('m45', 45)])
+            release()
+            await p
+
+            expect(ids('s1')).toEqual([...idsOf(21, 40), 'm45', 'local-1', 'snap-1'])
+            expect(list).toHaveBeenCalledTimes(1)
+        })
+
+        it('断网时进入会话页而窗口里已有攒行：补齐后同样以服务端为准，不把带洞的攒行接在最新页上方', async () => {
+            vi.useFakeTimers()
+            ingestRows('s1', 1, 5)
+            // 网络断（未建立的窗口不记欠账），断连期间别的设备又落了 m6..m40
+            noteConnectionGap()
+            const unsub = render('s1')
+            const list = vi.fn()
+                .mockRejectedValueOnce(new Error('Network Error'))
+                .mockResolvedValueOnce({ data: pageOf(rowsOf(21, 41), true) })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            noteSubscribed()
+            ingestIncomingMessages('s1', [msg('m41', 41)])
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(ids('s1')).toEqual(idsOf(21, 41))
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+    })
+
+    describe('首拉失败不再是终局（无背书窗口的失败什么都没证明 → 记欠账）', () => {
+        it('断网时进入会话页：记欠账，订阅确认后补齐', async () => {
+            vi.useFakeTimers()
+            // 网络先断：SSE 已掉线（窗口为空，断连不记欠账），用户此时进入会话页
+            noteConnectionGap()
+            const unsub = render('s1')
+            const list = vi.fn()
+                .mockRejectedValueOnce(new Error('Network Error'))
+                .mockResolvedValueOnce({ data: pageOf(rowsOf(1, 5)) })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            expect(ids('s1')).toEqual([])
+            // 仍置位（不空会话循环），但窗口欠补
+            expect(getMessageWindowState('s1').hasFetchedLatest).toBe(true)
+            expect(isMessageGapPending('s1')).toBe(true)
+            // 还没重新订阅：不抢跑（订阅登记前的快照盖不住登记时刻前后的行）
+            expect(list).toHaveBeenCalledTimes(1)
+
+            // 网络恢复：SSE 重连 → 服务端确认订阅 → 触发补拉
+            noteSubscribed()
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(ids('s1')).toEqual(idsOf(1, 5))
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+
+        it('订阅一直有效时首拉失败（如网关 5xx）：没有连接事件可触发 → 自己启动补拉轮次，按退避重试直到建立', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            const list = vi.fn()
+                .mockRejectedValueOnce(new Error('HTTP 502'))
+                .mockRejectedValueOnce(new Error('HTTP 502'))
+                .mockResolvedValueOnce({ data: pageOf(rowsOf(1, 5)) })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            await vi.advanceTimersByTimeAsync(0)
+            // 失败即启动一轮补拉（不等退避间隔）；这一轮也失败 → 欠账保留，交给轮次退避
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(isMessageGapPending('s1')).toBe(true)
+            expect(list.mock.calls[1]![2]).toMatchObject({ signal: expect.any(AbortSignal) })
+
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS[0]!)
+            expect(list).toHaveBeenCalledTimes(3)
+            expect(ids('s1')).toEqual(idsOf(1, 5))
+            expect(isMessageGapPending('s1')).toBe(false)
+
+            // 补齐后不再有请求
+            await vi.advanceTimersByTimeAsync(60_000)
+            expect(list).toHaveBeenCalledTimes(3)
+            unsub()
+        })
+
+        it('首拉一直失败：退避用尽即止（欠账保留，留给下一次触发），不无限重试', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            const list = vi.fn().mockRejectedValue(new Error('HTTP 502'))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            await vi.advanceTimersByTimeAsync(GAP_RESYNC_RETRY_DELAYS_MS.reduce((sum, d) => sum + d, 0) + 1)
+            // 首拉 1 次 + 补拉轮次 1 次首发 + 退避重试
+            expect(list).toHaveBeenCalledTimes(2 + GAP_RESYNC_RETRY_DELAYS_MS.length)
+            expect(isMessageGapPending('s1')).toBe(true)
+            unsub()
+        })
+
+        it('无背书窗口的对账失败同样记欠账（与 loadLatest 同一规则）', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            const list = vi.fn()
+                .mockRejectedValueOnce(new Error('network'))
+                .mockResolvedValueOnce({ data: pageOf(rowsOf(1, 5)) })
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await reconcileLatestMessages(api, 's1')
+            await vi.advanceTimersByTimeAsync(0)
+
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(ids('s1')).toEqual(idsOf(1, 5))
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+    })
+
+    describe('拉取落定后仍欠账而订阅已确认 → 立即补一轮', () => {
+        it('冷启动直进会话页：首拉在途期间订阅确认，首拉返回后自动补（确认那一刻窗口还不欠账，那一轮补拉空转）', async () => {
+            vi.useFakeTimers()
+            _resetForTest()
+            // 冷启动：首拉先于 SSE 建连发出
+            const unsub = render('s1')
+            const { list, api, release } = deferredFirstPage(pageOf(rowsOf(1, 5)), [pageOf(rowsOf(1, 5))])
+
+            const p = fetchLatestMessages(api, 's1')
+            // SSE 建连、服务端确认订阅：此刻窗口还不欠账
+            noteSubscribed()
+            syncRenderedMessageGaps(api)
+            await vi.advanceTimersByTimeAsync(0)
+            expect(list).toHaveBeenCalledTimes(1)
+
+            // 首拉返回：快照取于订阅登记之前 → 仍欠账。不等回前台 / 重连 / 回到会话页，落定即补
+            release()
+            await p
+            expect(isMessageGapPending('s1')).toBe(true)
+            await vi.advanceTimersByTimeAsync(0)
+
+            expect(list).toHaveBeenCalledTimes(2)
+            expect(list.mock.calls[1]![2]).toMatchObject({ signal: expect.any(AbortSignal) })
+            expect(ids('s1')).toEqual(idsOf(1, 5))
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+
+        it('落定时还没重新订阅 → 不抢跑，留给订阅确认触发', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            // 快照取于订阅登记之前；返回时连接仍断着
+            noteConnectionGap()
+            const { list, api, release } = deferredFirstPage(pageOf(rowsOf(1, 5)), [])
+
+            const p = fetchLatestMessages(api, 's1')
+            release()
+            await p
+            await vi.advanceTimersByTimeAsync(60_000)
+
+            expect(list).toHaveBeenCalledTimes(1)
+            expect(isMessageGapPending('s1')).toBe(true)
+            unsub()
+        })
+
+        it('订阅内的成功拉取不欠账 → 不触发额外补拉', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            const list = vi.fn().mockResolvedValue({ data: pageOf(rowsOf(1, 5)) })
+
+            await fetchLatestMessages({ messages: { list } } as unknown as MobiApi, 's1')
+            await vi.advanceTimersByTimeAsync(60_000)
+
+            expect(list).toHaveBeenCalledTimes(1)
+            expect(isMessageGapPending('s1')).toBe(false)
+            unsub()
+        })
+
+        it('已有背书的窗口刷新失败：不欠账、不重排（内容未变，此前的连续性结论仍成立）', async () => {
+            vi.useFakeTimers()
+            const unsub = render('s1')
+            await fetchLatestMessages(makeApi([pageOf(rowsOf(1, 5))]), 's1')
+            const list = vi.fn().mockRejectedValue(new Error('network'))
+            const api = { messages: { list } } as unknown as MobiApi
+
+            await fetchLatestMessages(api, 's1')
+            await vi.advanceTimersByTimeAsync(60_000)
+
+            expect(list).toHaveBeenCalledTimes(1)
+            expect(isMessageGapPending('s1')).toBe(false)
+            expect(ids('s1')).toEqual(idsOf(1, 5))
+            unsub()
         })
     })
 })
