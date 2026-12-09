@@ -16,6 +16,7 @@
 
 import type { AgentEvent, AgentMetrics, NormalizedAgentContent, NormalizedMessage, StructuredPatch, ToolResult, ToolResultPermission, MessageMeta } from './types'
 import { interpretInformational } from './systemNotice'
+import { readAutoDenial, readPermissionDenials } from './autoToolReview'
 import { asNumber, asString, classifyError, CROSS_SESSION_DELIVERY_SUBTYPE, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseCrossSessionDeliveryLine, parseGoalStatusAttachment, parseModelChangeLine, parseTaskDurationLine, readNativeSendMessageId, TASK_DURATION_EVENT_TYPE, TASK_DURATION_SYSTEM_SUBTYPE, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
 import { isClaudeChatVisibleMessage } from '@mobi/shared/messageClassification'
 import { calcCacheHitRate } from '@/core/lib/cacheHitRate'
@@ -357,13 +358,14 @@ const handleSummaryOutput: OutputHandler = (data, ctx) => {
 }
 
 /** 创建 event 消息的辅助函数 */
-function createEventMessage(ctx: HandlerContext, content: AgentEvent): NormalizedMessage {
+function createEventMessage(ctx: HandlerContext, content: AgentEvent, permissionDenials?: Extract<NormalizedMessage, { role: 'event' }>['permissionDenials']): NormalizedMessage {
     return {
         id: ctx.messageId,
         localId: ctx.localId,
         createdAt: ctx.createdAt,
         role: 'event',
         content,
+        ...(permissionDenials?.length ? { permissionDenials } : {}),
         isSidechain: false,
         meta: ctx.meta
     }
@@ -645,6 +647,7 @@ const handleResultOutput: OutputHandler = (data, ctx) => {
     const terminalReason = asString(data.terminal_reason) ?? asString(data.terminalReason)
     const isError = Boolean(data.is_error)
     const numTurns = asNumber(data.num_turns) ?? asNumber(data.numTurns) ?? null
+    const permissionDenials = readPermissionDenials(data)
 
     // 中断（aborted_* 判别跨端单源 @mobi/shared.isAbortedTerminalReason）
     const isAborted = isAbortedTerminalReason(terminalReason)
@@ -682,7 +685,7 @@ const handleResultOutput: OutputHandler = (data, ctx) => {
             type: 'aborted', numTurns, durationMs, tokens,
             ...(stopKind ? { stopKind: stopKind as StopKind } : {}),
             ...(stillQueuedCount != null ? { stillQueuedCount } : {}),
-        })
+        }, permissionDenials)
     }
 
     // 提取错误信息
@@ -725,7 +728,7 @@ const handleResultOutput: OutputHandler = (data, ctx) => {
         ...(cacheHitRate !== undefined && { cacheHitRate }),
         ...(error && { error }),
         ...(errorDetail && { errorDetail }),
-    })
+    }, permissionDenials)
 }
 
 // ============================================================================
@@ -785,6 +788,17 @@ const outputHandlers = new Map<string, OutputHandler>([
     ['system:microcompact_boundary', handleMicrocompactBoundaryOutput],
     ['system:compact_boundary', handleCompactBoundaryOutput],
     ['system:informational', handleInformationalOutput],
+    ['system:permission_denied', (data, ctx) => {
+        const toolUseId = readAutoDenial(data)
+        return toolUseId ? {
+            id: ctx.messageId,
+            localId: ctx.localId,
+            createdAt: ctx.createdAt,
+            isSidechain: false,
+            role: 'auto-review-denied',
+            content: { toolUseId },
+        } : null
+    }],
     ['goal_progress', handleGoalProgressOutput],
     ['attachment', handleAttachmentOutput],
     ['system:task_progress', handleTaskProgressOutput],

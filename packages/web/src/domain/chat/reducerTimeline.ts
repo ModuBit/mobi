@@ -22,6 +22,7 @@ import { parseMessageAsEvent } from './reducerEvents'
 import { getUserPlainText } from './userContent'
 import { ensureToolBlock, extractTitleFromChangeTitleInput, isChangeTitleToolName, isHiddenTool, isPlanModeEnterTool, type PermissionEntry } from './reducerTools'
 import { messageBlockKeyPrefix } from './blockId'
+import { collectAutoReviewStatuses } from './autoToolReview'
 
 // 根据事件类型获取渲染提示
 // 对齐语义（2026-11-03 修订）：过程性系统行靠左（align left → bubble-event-align-left）；
@@ -118,6 +119,7 @@ export function reduceTimeline(
     },
     executionDurations = collectExecutionDurations(messages),
     deliveryStatuses = collectCrossSessionDeliveryStatuses(messages),
+    autoReviewStatuses = collectAutoReviewStatuses(messages),
 ): { blocks: ChatBlock[]; toolBlocksById: Map<string, ToolCallBlock>; hasReadyEvent: boolean } {
     const blocks: ChatBlock[] = []
     const toolBlocksById = new Map<string, ToolCallBlock>()
@@ -135,7 +137,7 @@ export function reduceTimeline(
     let lastAssistantModel: string | undefined
 
     for (const msg of messages) {
-        if (msg.role === 'cross-session-delivery') continue
+        if (msg.role === 'cross-session-delivery' || msg.role === 'auto-review-denied') continue
         if (msg.role === 'event') {
             if (msg.content.type === TASK_DURATION_EVENT_TYPE) continue
             if (msg.content.type === 'ready') {
@@ -456,7 +458,7 @@ export function reduceTimeline(
                         const sidechain = context.groups.get(msg.id) ?? null
                         if (sidechain && sidechain.length > 0) {
                             context.consumedGroupIds.add(msg.id)
-                            const child = reduceTimeline(sidechain, context, executionDurations, deliveryStatuses)
+                            const child = reduceTimeline(sidechain, context, executionDurations, deliveryStatuses, autoReviewStatuses)
                             hasReadyEvent = hasReadyEvent || child.hasReadyEvent
                             const taskBlock = { ...block, children: child.blocks }
                             replaceBlockById(blocks, blockIndexById, c.id, taskBlock)
@@ -542,6 +544,7 @@ export function reduceTimeline(
                         : c.content
                     completedBlock.tool.completedAt = msg.createdAt
                     completedBlock.tool.state = c.is_error ? 'error' : 'completed'
+                    completedBlock.tool.autoReviewStatus = c.is_error && !msg.snapshot ? autoReviewStatuses.get(c.tool_use_id) : undefined
                     if (c.sendMessageId && !c.is_error && !msg.snapshot) sendMessageIdsByToolUseId.set(c.tool_use_id, c.sendMessageId)
                     else if (sendMessageIdsByToolUseId.size > 0) sendMessageIdsByToolUseId.delete(c.tool_use_id)
                     // tool-result 携带的 Agent 完成指标

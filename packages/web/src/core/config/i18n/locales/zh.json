@@ -527,6 +527,10 @@
       "statusDone": "完成",
       "statusError": "出错",
       "statusRunning": "运行中",
+      "autoReview": {
+        "denied": "Auto 已拒绝",
+        "unchecked": "Auto 未完成审查"
+      },
       "crossSessionDelivery": {
         "inbox": "已进入对方收件箱",
         "held": "待对方放行",

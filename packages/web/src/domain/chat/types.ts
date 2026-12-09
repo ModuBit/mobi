@@ -187,6 +187,11 @@ export type NormalizedAgentContent =
     | { type: 'summary'; summary: string }
     | { type: 'sidechain'; uuid: string; prompt: string; /** 消息自身的 parentUuid（sidechain 中段消息靠它沿链归属）；root 消息恒缺省（其 parentUuid 指向主线，不可用于回溯） */ parentUUID?: string }
 
+export type AutoReviewStatus = 'denied' | 'unchecked'
+
+/** 回合终态中已辨认的权限拒绝条目；无检查标记不等于明确拒绝。 */
+export type PermissionDenialEvidence = { toolUseId: string; unchecked: boolean }
+
 export type NormalizedMessage = ({
     role: 'user'
     /** text 恒为 ''（占位保持判别式）；blocks 为归一后的唯一数据源 */
@@ -199,6 +204,12 @@ export type NormalizedMessage = ({
 } | {
     role: 'event'
     content: AgentEvent
+    /** 只由原生 result 提取；不属于回合呈现，也不参与回合错误判定。 */
+    permissionDenials?: readonly PermissionDenialEvidence[]
+} | {
+    /** 原生分类器明确拒绝的证据，只供工具行投影。 */
+    role: 'auto-review-denied'
+    content: { toolUseId: string }
 } | {
     /** 只由可信系统输出归一化；用于附注原工具卡，不参与事件渲染。 */
     role: 'cross-session-delivery'
@@ -262,6 +273,8 @@ export type ChatToolCall = {
     executionDurationMs?: number
     /** 原生 SendMessage 投递，不代表对方已读。 */
     crossSessionDeliveryStatus?: 'inbox' | CrossSessionDeliveryStatus
+    /** 失败工具的 Auto 审查结论，不改变工具执行或审批状态。 */
+    autoReviewStatus?: AutoReviewStatus
     /** 工具心跳的运行文案，与原调用描述和 Agent 阶段摘要分开。 */
     runningDescription?: string
     result?: unknown

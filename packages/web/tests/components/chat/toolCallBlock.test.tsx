@@ -31,13 +31,15 @@ import i18n from '@/core/config/i18n'
 // mock antd X 的 Think（jsdom 下太重）：收起隐藏内容 + 标题点击切换，贴合真实组件
 // 语义（CSSMotion visible=expanded）——默认展开/收起的行为锁依赖这个保真度
 vi.mock('@ant-design/x', () => ({
-    Think: ({ children, title, expanded, onExpand }: {
+    Think: ({ children, title, icon, expanded, onExpand }: {
         children?: React.ReactNode
         title?: React.ReactNode
+        icon?: React.ReactNode
         expanded?: boolean
         onExpand?: (v: boolean) => void
     }) => (
         <div data-testid="tool-call-think" data-expanded={String(expanded)}>
+            {icon}
             <div
                 data-testid="tool-call-title"
                 onClick={() => onExpand?.(!expanded)}
@@ -328,6 +330,110 @@ describe('原生 SendMessage 的投递状态', () => {
         render(renderCard(projected.blocks.slice(1)))
         expect(screen.getByTestId('tool-call-think')).toHaveTextContent(inbox)
         expect(screen.getByTestId('tool-call-think')).not.toHaveTextContent(released)
+    })
+})
+
+describe('Auto 审查结果的工具行', () => {
+    const toolId = 'toolu-auto'
+    const toolInput = { command: 'printf "hello"' }
+    const deniedText = 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: A specific custom rule'
+    const uncheckedText = 'Auto mode cannot determine the safety of Bash.'
+    const output = (seq: number, data: unknown): DecryptedMessage => ({
+        id: `auto-${seq}`, localId: `auto-${seq}`, seq, createdAt: seq * 1000, positionAt: seq * 1000,
+        content: { role: 'agent', content: { type: 'output', data } },
+    })
+    const use = output(1, { type: 'assistant', message: { content: [
+        { type: 'tool_use', id: toolId, name: 'Bash', input: toolInput },
+    ] } })
+    const denial = (message: string, reasonType = 'classifier', id = toolId) => output(2, {
+        type: 'system', subtype: 'permission_denied', tool_use_id: id, tool_name: 'Bash',
+        decision_reason_type: reasonType, message,
+    })
+    const result = (content: string, isError = true) => output(3, { type: 'user', message: { content: [
+        { type: 'tool_result', tool_use_id: toolId, content, is_error: isError },
+    ] } })
+    const turn = (fields: Record<string, unknown> = {}, id = toolId, extra = {}) => output(5, {
+        type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '本轮正常结束',
+        permission_denials: [{ tool_use_id: id, tool_name: 'Bash', tool_input: toolInput, ...fields }], ...extra,
+    })
+
+    function project(rows: DecryptedMessage[], byId: ChatBlocksById = new Map()) {
+        return reconcileChatBlocks(reduceChatBlocks(rows.map(normalizeDecryptedMessage).filter(row => row !== null), null).blocks, byId)
+    }
+
+    function card(blocks: ChatBlock[]) {
+        const [tool] = blocks.filter(block => block.kind === 'tool-call')
+        return <ToolCallRenderer block={tool} metadata={null} sessionId="s1" />
+    }
+
+    beforeEach(async () => { await i18n.changeLanguage('zh') })
+    afterEach(async () => { cleanup(); await i18n.changeLanguage('en') })
+
+    it.each([
+        ['Auto 已拒绝', deniedText, {}],
+        ['Auto 未完成审查', uncheckedText, { auto_mode_unchecked: 'no_verdict' }],
+        ['Auto 未完成审查', uncheckedText, { autoModeUnchecked: 'no_check_in_session' }],
+    ])('终态晚到时在同一折叠工具行显示「%s」，重放一致且保留详情原文', (label, text, fields) => {
+        const rows = [use, denial(text), result(text)]
+        const before = project(rows)
+        expect(before.blocks.map(block => block.kind)).toEqual(['tool-call'])
+        const { rerender, unmount } = render(card(before.blocks))
+        const title = screen.getByTestId('tool-call-title')
+        expect(title).not.toHaveTextContent(/Auto /)
+        expect(screen.getByTestId('status-icon')).toHaveAttribute('data-state', 'error')
+
+        const after = project([...rows, turn(fields)], before.byId)
+        expect(after.blocks.map(block => block.kind)).toEqual(['tool-call', 'agent-event'])
+        rerender(card(after.blocks))
+        expect(screen.getByTestId('tool-call-title')).toBe(title)
+        expect(title).toHaveTextContent(label)
+        expect(screen.queryByText(text)).not.toBeInTheDocument()
+        fireEvent.click(title)
+        expect(screen.getByTestId('tool-call-content')).toHaveTextContent(text)
+        unmount()
+
+        render(card(project([use, turn(fields), result(text), denial(text)]).blocks))
+        expect(screen.getByTestId('tool-call-title')).toHaveTextContent(label)
+        expect(screen.getByTestId('tool-call-think')).toHaveAttribute('data-expanded', 'false')
+    })
+
+    it.each([
+        ['手动拒绝', [denial(deniedText, 'permissionPromptTool'), turn()]],
+        ['原因未知，不从缺字段推断明确拒绝', [denial(uncheckedText), turn()]],
+        ['缺少原生拒绝事件，不凭工具结果正文推断', [turn()]],
+        ['其他工具的未审查终态', [denial(deniedText), turn({ auto_mode_unchecked: 'no_verdict' }, 'other')]],
+        ['其他工具的明确拒绝', [denial(deniedText, 'classifier', 'other'), turn()]],
+        ['未知审查标记', [denial(deniedText), turn({ auto_mode_unchecked: 'unknown' })]],
+        ['拒绝事件只存在于快照', [{ ...denial(deniedText), snapshot: true }, turn()]],
+        ['回合结果只存在于快照', [denial(deniedText), { ...turn(), snapshot: true }]],
+    ])('%s 不添加 Auto 标签', (_, evidence) => {
+        render(card(project([use, result(deniedText), ...evidence]).blocks))
+        expect(screen.getByTestId('tool-call-title')).not.toHaveTextContent(/Auto /)
+    })
+
+    it('再次收到无标记条目时不盖过未审查证据，中断终态也能保留原工具说明', () => {
+        const rows = [use, denial(deniedText), result(uncheckedText),
+            turn({ auto_mode_unchecked: 'no_verdict' }, toolId, { terminal_reason: 'aborted_streaming' }), { ...turn(), id: 'duplicate-turn' }]
+        const after = project(rows)
+        expect(after.blocks).toContainEqual(expect.objectContaining({ kind: 'agent-event', event: expect.objectContaining({ type: 'aborted' }) }))
+        render(card(after.blocks))
+        const title = screen.getByTestId('tool-call-title')
+        expect(title).toHaveTextContent('Auto 未完成审查')
+        expect(title).not.toHaveTextContent('Auto 已拒绝')
+    })
+
+    it('只标注失败工具，真正的回合错误仍按原终态保留', () => {
+        const after = project([use, result(uncheckedText), turn({ auto_mode_unchecked: 'no_verdict' }, toolId, {
+            is_error: true, errors: ['本轮因未审查失败'],
+        })])
+        const event = after.blocks.find(block => block.kind === 'agent-event')
+        expect(event?.event).toMatchObject({ type: 'turn-result', error: '本轮因未审查失败' })
+        render(card(after.blocks))
+        expect(screen.getByTestId('tool-call-title')).toHaveTextContent('Auto 未完成审查')
+        cleanup()
+        render(card(project([use, result('executed', false), turn({ auto_mode_unchecked: 'no_verdict' })]).blocks))
+        expect(screen.getByTestId('tool-call-title')).not.toHaveTextContent(/Auto /)
+        expect(screen.getByTestId('status-icon')).toHaveAttribute('data-state', 'completed')
     })
 })
 

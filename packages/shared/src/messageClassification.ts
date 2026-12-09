@@ -122,6 +122,7 @@ const VISIBLE_CLAUDE_SYSTEM_SUBTYPES = new Set([
     'task_notification',
     TASK_DURATION_SYSTEM_SUBTYPE, // 只更新原工具卡，不渲染独立消息行。
     CROSS_SESSION_DELIVERY_SUBTYPE, // 只更新原生跨会话发送卡。
+    'permission_denied', // 原生权限事件供工具行核对，不渲染独立行。
     'task_started',
     'task_updated',
     // mobi 合成的模型切换时间线事件（CLI 在程序化切换成功后发）：渲染成系统事件行。

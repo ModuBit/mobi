@@ -219,6 +219,7 @@ function areToolCallsEqual(left: ToolCallBlock, right: ToolCallBlock, childrenSa
         && left.tool.completedAt === right.tool.completedAt
         && left.tool.executionDurationMs === right.tool.executionDurationMs
         && left.tool.crossSessionDeliveryStatus === right.tool.crossSessionDeliveryStatus
+        && left.tool.autoReviewStatus === right.tool.autoReviewStatus
         && arePermissionsEqual(left.tool.permission, right.tool.permission)
         && areAgentMetricsEqual(left.tool.agentMetrics, right.tool.agentMetrics)
         && left.tool.agentSummary === right.tool.agentSummary

@@ -536,6 +536,10 @@
       "statusDone": "Done",
       "statusError": "Error",
       "statusRunning": "Running",
+      "autoReview": {
+        "denied": "Auto denied",
+        "unchecked": "Auto check incomplete"
+      },
       "crossSessionDelivery": {
         "inbox": "In recipient’s inbox",
         "held": "Awaiting recipient release",

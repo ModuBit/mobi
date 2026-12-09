@@ -135,6 +135,11 @@ describe('classifyMessage', () => {
             expect(classifyMessage('system', 'turn_duration')).toBe('persistent')
         })
 
+        it('permission_denied 保持持久化，并允许 Web 从原始事件归约工具状态', () => {
+            expect(classifyMessage('system', 'permission_denied')).toBe('persistent')
+            expect(isClaudeChatVisibleMessage({ type: 'system', subtype: 'permission_denied' })).toBe(true)
+        })
+
         it('system:local_command_output → persistent', () => {
             expect(classifyMessage('system', 'local_command_output')).toBe('persistent')
         })
