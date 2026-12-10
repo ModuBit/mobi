@@ -119,9 +119,8 @@ describe('产物声明契约（inline-artifacts ticket 04）', () => {
     expect(prompt).toMatch(/gitignore/i);
   });
 
-  it('含边界约束：静态图走 mermaid、仅下载文件不声明、不向用户提及协议', () => {
+  it('含边界约束：静态图走 mermaid、不向用户提及声明标签', () => {
     expect(prompt).toMatch(/mermaid/i);
-    expect(prompt).toMatch(/do not declare/i);
     expect(prompt).toMatch(/Never mention this tag to the user/i);
   });
 

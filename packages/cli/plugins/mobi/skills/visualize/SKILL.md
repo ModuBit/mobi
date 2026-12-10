@@ -22,7 +22,7 @@ Pick the smallest form that answers the request. Escalate only when the smaller 
 - **Markdown table** — labeled rows and columns fully explain it. Return it directly in prose; no file, no directive.
 - **Mermaid code fence** — labeled nodes and edges fully explain a static structure (flowcharts, sequence diagrams, class diagrams, state machines). Return a normal fenced block; no file, no directive.
 - **HTML artifact + `<mobi:artifact/>` declaration** — dynamics, spatial motion, adjustable inputs, simulations, maps, UI mockups, dashboards, or anything the user must interact with to understand.
-- **Plain file delivery** — the user asked for a deliverable file (a real page for their project, a dataset, an image for downstream use). Write the file where it belongs and declare it with the directive; do not redesign it as a conversation visual, and do not skip the declaration.
+- **Plain file delivery** — for files meant only for download or downstream use (a project page, dataset, or image), write the file where it belongs and provide a clickable `mobi://file/open?path=...` link instead of declaring an inline artifact.
 
 Boundary rules:
 
@@ -73,8 +73,8 @@ The declared HTML renders in a sandboxed iframe served by Mobi with a strict CSP
 - Declare only in the **final reply** of the turn — never in progress updates or commentary.
 - One tag per file, on its own line: `<mobi:artifact path="/absolute/path"/>` with `mode` only when section 4 says so.
 - The declared path must be the file you actually wrote, absolute. A declaration pointing at a missing file degrades to a card labeled "not found" — verify before declaring.
-- Do not also paste the same path as a markdown link, code block, or bare path "for reference" — the directive is the one and only reference.
-- Never mention the directive, this skill, CSP, or file locations to the user. The final reply explains what the visual shows, briefly; the visual is the deliverable.
+- For a file declared inline, do not repeat its path as a markdown link, code block, or bare path. For plain file delivery, use the file link from section 1.
+- For an inline visual, never mention the directive, this skill, CSP, or file locations to the user. The final reply briefly explains what the visual shows.
 - The reply describes only what the visual helps the user see or decide — do not repeat data or structure already legible in the visual itself, and do not append a summary table duplicating it. Any necessary explanation goes in prose outside the visual, at most one short concluding sentence.
 
 ## 6. Composition by visual type

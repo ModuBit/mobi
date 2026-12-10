@@ -42,13 +42,12 @@ describe('createSendMessageTool', () => {
         expect(desc).toContain('cannot be cancelled')
     })
 
-    it('description states the same-machine constraint on attachments', () => {
+    it('描述说明目标解析范围和附件路径契约', () => {
         const { deps } = buildDeps()
         const desc = createSendMessageTool(deps).description
 
-        // 附件限同机器是**不可从 schema 看出**的边界（schema 只收路径）；不写明模型就会
-        // 给另一台机器的会话发本机路径，然后收到一个本可以避免的失败
-        expect(desc).toContain('must be on that same machine')
+        expect(desc).toMatch(/absolute path on this host/i)
+        expect(desc).toMatch(/targets are resolved on the current mobi host/i)
     })
 
     it('description 不推荐用 URL 当附件——URL 不会被取回，只会变成对面的一段文本', () => {

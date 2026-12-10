@@ -148,7 +148,7 @@ export function createListSessionsTool(deps: ListSessionsToolDeps) {
         // 描述照 codex 的写法：散文、无 markdown 结构、第一句直说做什么，
         // 重点在**边界**（只有 active 能收消息、id 必须原样用）与**跨工具协作**（send_message 用这里的 id）
         description:
-            'List sessions across mobi: id, title, workspace, machine, and whether each is active (process alive) or ' +
+            'List sessions on the current Mobi host: id, title, workspace, directory, and whether each is active (process alive) or ' +
             'running a turn. Only active sessions can receive messages via send_message_to_session; pass status "INACTIVE" or ' +
             '"ALL" to also see exited ' +
             'ones. Use keyword to narrow by title, summary, or directory. Always pass a session id exactly as given — never ' +

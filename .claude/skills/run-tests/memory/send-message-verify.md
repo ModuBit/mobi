@@ -1,6 +1,6 @@
 ---
 name: send-message-verify
-description: E2E 验证跨会话消息链路（A↔B 往返 / 扇出含死目标 / 建完即用 / 无幽灵消息）— 造会话、探针措辞（必须点名工具）、DB 与 transcript 断言、富内容与跨机器的造法、Auto 也会卡审批的坑
+description: E2E 验证跨会话消息链路（A↔B 往返 / 扇出含死目标 / 建完即用 / 无幽灵消息）— 造会话、探针措辞（必须点名工具）、DB 与 transcript 断言、本机附件、Auto 审批
 metadata:
   type: recipe
   last_verified: 2026-09-13
@@ -19,15 +19,8 @@ metadata:
 
 1. 换 cookie：`curl -c /tmp/e2e-jar.txt -X POST -H 'Content-Type: application/json'
    -d '{"accessToken":"e2e-test-token-mobi"}' http://localhost:2224/api/auth`
-2. 取机器 id：`curl -s -b /tmp/e2e-jar.txt http://localhost:2224/api/machines`
-   （响应是 `{"machines":[...]}`；机器 id 是 `id` 字段）
-3. 造一对会话（免走浏览器/项目）——**每会话一次**：
-   ```bash
-   curl -s -b /tmp/e2e-jar.txt -X POST -H 'Content-Type: application/json' \
-     -d '{"directory":"/Users/manerfan/workspace/demo","permissionMode":"auto"}' \
-     http://localhost:2224/api/machines/$M/spawn     # → {"type":"success","sessionId":"…"}
-   ```
-   A = 发信方（你去跟它说话的那个），B = 目标。`permissionMode: "auto"` 免审批卡住。
+2. 在隔离 E2E 环境建两个会话。创建入口为 `POST /api/sessions/spawn`，每会话一次，使用测试工作区的 `directory` 和 `workspaceId`；成功响应的 `sessionId` 分别记为 A（发信方）和 B（目标）。
+3. 两个会话就绪后再投递；如请求触发审批，按本轮验收要求处理。
 4. 给 A 发探针：`curl -s -b /tmp/e2e-jar.txt -X POST -H 'Content-Type: application/json'
    -d @probe.json http://localhost:2224/api/sessions/$A/messages`（body `{"content": "<文本>"}`；
    探针文本含中文时用 `python3 -c "json.dumps({'content': open(f).read()}, ensure_ascii=False)"` 生成 body，别手拼转义）
@@ -113,68 +106,15 @@ sips -s format pdf ~/workspace/demo/e2e-agents/e2e-pic.png --out ~/workspace/dem
 但别据此判断链路。素材放在**会话 cwd 之内**（`/Users/manerfan/workspace/demo/e2e-agents/…`），
 read-file 的边界是 `cwd ∪ home−黑名单`，`/tmp` 下的文件渲染不出来。
 
-探针把 block 数组**原样贴给它照抄**（agent 不必自己构思 quote 的字段）。照抄的数组必须**字段齐全**：
+探针给模型文本和真实的本机绝对路径；按 MCP 入参构造 block，而不是照抄持久化的 wire block：
 
 ```json
-[{"type":"text","text":"…"},
- {"type":"image","source":{"type":"url","value":"/Users/manerfan/workspace/demo/e2e-agents/e2e-pic.png","mimeType":"image/png"},
-  "id":"img-e2e-1","filename":"e2e-pic.png","size":2763}]
+[{"type":"text","text":"…"}, {"type":"image","path":"/absolute/path/to/e2e-pic.png"}]
 ```
 
-⚠️ **`image`/`document` 除了 `source` 还强制要 `id` / `filename` / `size` 三个字段**
-（`FileRefFields`，都不是 optional）。少了它们，工具报的是 MCP 层的
-`-32602 invalid_union`，报错里只会指出 `[1,"id"]`、`[1,"filename"]`、`[1,"size"]`
-「expected string/number, received undefined」——看着像 schema 坏了，其实是入参缺字段。
-**探针里少写一个字段就白跑一轮**（2026-09-13 实测踩到）。这三个值 agent 自己编不出来
-（`id` 是上传 id、`size` 要真实字节数），所以**必须由探针喂给它**，别写成「自己附一张图」。
+文档附件用 `{"type":"document","path":"/absolute/path/to/e2e-doc.pdf"}`。`source`、`id`、`filename`、`size` 由工具从路径装配，不是模型填写的参数。对账时分别检查进给 SDK 的内容与落库字段。
 
-## 跨机器（E2E 只有一台机器，得自己造）
-
-把**目标会话**的机器身份改写成另一台，再让 hub 的 session 缓存重读：
-
-```bash
-sqlite3 ~/.mobi-e2e/mobi.db "UPDATE sessions SET metadata=json_set(metadata,'\$.machineId','e2e-other-machine') WHERE id='<B>';"
-curl -s -b /tmp/e2e-jar.txt http://localhost:2224/api/sessions >/dev/null   # → sessionCache 每次调用都从 DB 重读
-```
-
-`GET /api/sessions` 走 `getSessionsByNamespace`，会把 DB 的 metadata 刷进缓存（**不用重启 hub**）。
-改完必须**还原**（见下），否则后续渲染断言会全错。
-
-同一探针里让它**连做两次**（一次纯文本、一次带本机图片）最省一轮：
-期望纯文本 `Sent to session: …`、带图 `is_error: true` +
-`The message carries a local file ("…"), and mobi could not confirm that session is on the same machine.`
-（整条失败，目标会话**不落行**）。
-
-⚠️**这句话 2026-09-13 改过**（架构评审候选 #8）：不再是 `that session is on a different machine.`——
-判据证明不了同一文件系统时（含发件方身份解析不到）也走这一支，说的必须是「**无法确认**」。
-同轮里给**两个本机文件块**最省事：新话术把文件名**全部**列出（`local files ("a.png", "b.png")`），
-只给一个文件就漏验了这条（旧行为只报第一个）。末句恒为「…put the URL in the message text instead of attaching it as a block
-— a URL in a block value is not fetched either, it just arrives as text.」（#76 的诚实措辞）。
-
-⚠️ **`machineId` 是渲染层构造 read-file URL 的输入**（`ImageView` 用 `env.machineId`）——
-改完之后 Web 上的图片会变成兜底图（naturalWidth 240 的 data:svg），**这不是 bug**。还原：
-
-```bash
-sqlite3 ~/.mobi-e2e/mobi.db "UPDATE sessions SET metadata=json_set(metadata,'\$.machineId','<真机器 id>') WHERE id='<B>';"
-curl -s -b /tmp/e2e-jar.txt http://localhost:2224/api/sessions >/dev/null
-```
-
-## 网络图（值自足 → 跨机器**投得出去**，但对面**拿不到图**）
-
-`source.value` 是 `https?://` 时判为「不依赖本机文件」，跨机器照投（hub 的附件闸放行），
-Web 也直接用它渲染。**但 Web 看到的是图 ≠ 收件方 agent 看到的是图**：CLI 的 blocks→prompt
-转换只会 `readFileSync(value)`，`https` 与 `data:` 一律失败并降级成 `@值` 文本——B 那侧拿到的
-只是一行 URL（实测 06 里 B 自己起了个 `curl` 去取，见下「目标卡在审批上」）。这不是投递坏了，
-是这条管线就不支持取回 URL；工具描述已如实写明、不再推荐这么用（`docs/pending.md` #76）。
-要一个**确定可达**的 URL：本地静态服
-
-```bash
-cd ~/workspace/demo/e2e-agents && exec python3 -m http.server 8899 --bind 127.0.0.1   # run_in_background
-```
-
-⚠️ **Bash 沙箱会拦非白名单端口的出站请求**（`curl http://127.0.0.1:8899` 返回 000，加
-`dangerouslyDisableSandbox` 才通）——**浏览器不受影响**，别据此以为服务没起来；
-用 `lsof -nP -iTCP:8899 -sTCP:LISTEN` 确认真活了，用完 `kill -TERM <pid>`（按 PID，禁全局 pkill）。
+会话目标只在当前 Mobi 实例内解析，不通过修改数据库模拟另一台机器。网页或 `data:` URL 应作为正文发送；投递工具不抓取 URL，也不把它转成图片附件。
 
 ## 双会话往返（06 的验收 1）
 

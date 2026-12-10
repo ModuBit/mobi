@@ -29,9 +29,12 @@ export const CHANGE_TITLE_TOOL_NAME = 'change_title' as const
 
 export const CHANGE_TITLE_TOOL_SHAPE = {
     name: CHANGE_TITLE_TOOL_NAME,
-    description: 'Change the title of the current chat session',
+    description:
+        'Set the title shown for the current Mobi chat. Pass the complete title, not an instruction to rename it. ' +
+        'This tool cannot rename another session. Updating the linked native title is best-effort; ' +
+        'the confirmation reports the Mobi-side update.',
     title: 'Change Chat Title',
     inputSchema: z.object({
-        title: z.string().describe('The new title for the chat session'),
+        title: z.string().describe('Complete new display title for the current session'),
     }),
 }

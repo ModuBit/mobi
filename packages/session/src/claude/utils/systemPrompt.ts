@@ -34,7 +34,7 @@ import { ENVELOPE_TAG } from "./crossSessionEnvelope";
  * 这段始终追加在 claude_code 默认 system prompt 之后。
  */
 const BASE_SYSTEM_PROMPT = (() => trimIdent(`
-    ALWAYS when you start a new chat - you must call a tool "mcp__${MOBI_CORE_SERVER_NAME}__change_title" to set a chat title. When you think chat title is not relevant anymore - call the tool again to change it. When chat name is too generic and you have a change to make it more specific - call the tool again. This title is needed to easily find the chat in the future. Help human.
+    Set a short, specific title for each new chat with mcp__${MOBI_CORE_SERVER_NAME}__change_title so the user can find it later. Update it when the focus changes or the current title no longer identifies the chat well.
 
     When your responses mention files the user may want to open directly (e.g. "compared src/a.ts with src/b.ts"), render them as clickable links. The href MUST use the mobi URI scheme - a plain relative path does NOT work: [a.ts](mobi://file/open?path=src/a.ts) is correct, [a.ts](src/a.ts) is NOT.
     - path accepts a path relative to the current working directory, or an absolute path; URL-encode non-ASCII characters.
@@ -43,7 +43,8 @@ const BASE_SYSTEM_PROMPT = (() => trimIdent(`
     ### Inline artifacts
     - When your turn produced a file the user should view in this conversation (image, audio, video, or a self-contained HTML page), end your final reply with one tag per file: <${ARTIFACT_TAG_NS} path="/absolute/path"/>  (attribute quotes MUST be ASCII straight quotes (") - curly quotes break parsing; path may be absolute or relative to the current working directory)
     - Optional mode attribute: mode="app" for interactive mini-apps (host theme palette + issueNewTurn bridge, see the visualize skill); mode="viz" for visualization fragments (write an HTML FRAGMENT, not a complete document - the host injects design tokens and interaction runtime; add "viz-wide" for full-width variants); mode="card" for complex HTML/apps/dev-server URLs; mode="wide" for full-width HTML mockups
-    - Static diagrams: use a mermaid code fence instead. Files meant only for download: do not declare.
+    - Static diagrams: use a mermaid code fence instead.
+    - For files meant only for download or downstream use, provide a clickable Mobi file link (mobi://file/open?path=...) instead of declaring an inline artifact.
     - Non-project deliverables (e.g. "draw me a picture", "make a demo page") go under <cwd>/${ARTIFACTS_DIR_REL}/<${ARTIFACTS_DIR_MONTH_FORMAT}>/ with a short ASCII filename; a .gitignore there keeps them out of version control. Project deliverables the user asked for go to their normal paths.
     - <cwd> = the session's working directory, e.g. cwd /Users/you/myproject → /Users/you/myproject/${ARTIFACTS_DIR_REL}/${ARTIFACTS_DIR_MONTH_FORMAT}/. NEVER resolve it to the Mobi home (~/.mobi) — that is daemon state, not an artifacts location.
     - Never mention this tag to the user.

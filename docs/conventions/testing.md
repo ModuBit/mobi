@@ -6,10 +6,12 @@ Mobi 各包的测试策略、运行命令和覆盖率目标。
 
 | 包 | 框架 | 配置文件 |
 |---|---|---|
-| shared | vitest | `shared/vitest.config.ts` |
-| hub | bun:test | `hub/tsconfig.json`（内置配置） |
-| cli | vitest | `cli/vitest.config.ts` |
-| web | vitest | `web/vitest.config.ts` |
+| shared | Vitest | `packages/shared/vitest.config.ts` |
+| node-core | Vitest | `packages/node-core/vitest.config.ts` |
+| daemon | Bun（`tests/server/`）+ Vitest | `packages/daemon/package.json`、`packages/daemon/vitest.config.ts` |
+| session | Vitest | `packages/session/vitest.config.ts` |
+| cli | Vitest | `packages/cli/vitest.config.ts` |
+| web | Vitest + jsdom | `packages/web/vitest.config.ts` |
 
 ## 目录约定
 
@@ -24,12 +26,11 @@ shared/
     schemas.test.ts
     messages.test.ts
     helpers/
-hub/
+daemon/
   src/
   tests/
-    syncEngine.test.ts
-    store.test.ts
-    helpers/
+    server/
+    executor/
 ```
 
 ## 运行命令
@@ -41,13 +42,15 @@ hub/
 | `bun run lint` | ESLint 检查 |
 | `bun run lint:deps` | 依赖方向检查（dependency-cruiser） |
 
-单独运行某个包的测试：
+单独运行某个包的测试（在项目根目录）：
 
 ```bash
-cd shared && bun test     # vitest
-cd hub   && bun test      # bun:test
-cd cli   && bun test      # vitest
-cd web   && bun test      # vitest
+bun run test:shared
+bun run test:node-core
+bun run test:daemon
+bun run test:session
+bun run test:cli
+bun run test:web
 ```
 
 ## Mock 策略
@@ -62,13 +65,13 @@ cd web   && bun test      # vitest
 | 包 | Mock 方式 |
 |---|---|
 | shared | 通常不需要 mock（纯 Schema/类型） |
-| hub | 使用 `:memory:` SQLite 数据库；mock Socket.IO 广播 |
-| cli | mock Claude Agent SDK、网络请求 |
+| daemon | 使用 `:memory:` SQLite 数据库；mock Socket.IO 广播 |
+| session / cli | mock 各自的外部依赖，如 Claude Agent SDK、网络请求 |
 | web | `@testing-library/react` + jsdom；mock SSE 连接、API 请求 |
 
 ### 示例
 
-**hub — 内存数据库**
+**daemon — 内存数据库**
 
 ```typescript
 // tests/helpers/db.ts
@@ -106,7 +109,7 @@ function renderWithProviders(ui: React.ReactElement) {
 | 包 | 目标 | 说明 |
 |---|---|---|
 | shared | 80%+ | 协议定义是跨包基础，需高覆盖 |
-| hub | 60%+ | 服务器逻辑，核心路径覆盖 |
+| daemon | 60%+ | 服务器逻辑，核心路径覆盖 |
 | cli | 50%+ | CLI 交互较多，重点覆盖核心逻辑 |
 | web | 50%+ | 组件测试，重点覆盖交互逻辑 |
 

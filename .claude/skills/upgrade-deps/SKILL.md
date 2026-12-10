@@ -123,7 +123,7 @@ bun run packages/session/scripts/generate-openui-prompt.ts
 
 ### 第八步：anthropic/claude 包 changelog 检查、回归与机会挖掘
 
-**触发条件**：本次升级涉及任何 `@anthropic-ai/*` 包（cli 当前依赖 `@anthropic-ai/claude-agent-sdk`、`@anthropic-ai/sandbox-runtime`、`@anthropic-ai/sdk`，**均 0.x，semver 上 minor 即 breaking**）。这类包是 mobi 的协议层核心，第三步的风险分级不足以反映真实风险——**版本号无论几级，只要动了 anthropic 包就必须做这一步**。
+**触发条件**：本次升级涉及任何 `@anthropic-ai/*` 包。以本轮各包的 `package.json` 为准确认直接依赖方和版本，再按实际使用面选择回归。第三步的风险分级不足以反映运行时或协议变化，patch 升级也要执行这一步。
 
 **为什么单独成步**：历史教训——SDK 0.3.204→0.3.211 升级时，`includePartialMessages` 的流式拆分语义变了（同一条 Anthropic message 的多个 content block 共享 uuid 被拆成多条 SDK 消息分别 emit），导致 mobi 的 thinking 流式可见但刷新后丢失、DB 不存。typecheck 和单测都没拦住——是运行时流式行为变化，只有 changelog + 定向回归能发现（详见 memory `project_sdk-partial-assembler`）。
 

@@ -179,8 +179,8 @@ export function createSendMessageTool(deps: SendMessageToolDeps) {
         description:
             'Send a message to one or more sessions. Each target receives it as a user message tagged with this session, ' +
             'and can reply with this same tool. Ids come from list_sessions; every target must be active — failures are ' +
-            'reported per target. content is usually a plain string; image/document blocks take a path on your machine, and ' +
-            'every target must be on that same machine — files cannot cross machines. Nothing fetches URLs: a URL or data: ' +
+            'reported per target. Use a plain string for text, or an image/document block with an absolute path on this host. ' +
+            'Targets are resolved on the current Mobi host. Nothing fetches URLs: a URL or data: ' +
             'value is delivered as plain text, so put the URL in the message text instead. Messages are final: they are not ' +
             'queued and cannot be cancelled. Do not wait for a reply — end your turn; the response arrives later as a new message.',
         title: 'Send Message To Session',

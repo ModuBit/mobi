@@ -1,6 +1,6 @@
 # daemon
 
-单机自足 daemon：原 hub（Hono Web + Socket.IO + SQLite store/sync + SSE + push）+ runner（spawn 管线 / controlServer / worktree / spawnDedup）合并为**一个进程**（16 票同进程化，22 票收尾），machine 层本地化（LocalMachineHost，17/18 票）。会话子进程经宿主通道（loopback-only 独立 listener，`/cli` socket + `/cli/*` HTTP，端口 = 主端口 + 10000）回连本进程。
+单机 daemon 在同一进程内提供 Web、Socket.IO、SQLite、SSE 与推送；会话 spawn、worktree 等由 `LocalExecutor` 所在的执行层承载。会话子进程经宿主通道（loopback-only 独立 listener，`/cli` socket + `/cli/*` HTTP，默认端口 = 主端口 + 10000）回连本进程。
 
 依赖方向：只依赖 `@mobi/node-core` 与 `@mobi/shared`，禁止依赖 session / cli / web。
 

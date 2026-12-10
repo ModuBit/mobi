@@ -54,6 +54,14 @@ describe('产物声明协议三方一致性（shared 常量 ↔ 常驻契约 ↔
     expect(SKILL_MD).not.toContain(`${ARTIFACT_DIRECTIVE}{`);
   });
 
+  it('只供下载或下游使用的交付物，两份指令都要求用文件链接而非内联声明', () => {
+    for (const text of [systemPrompt, SKILL_MD]) {
+      const deliveryRule = text.split('\n').find((line) => /only for download/i.test(line)) ?? '';
+      expect(deliveryRule).toContain('mobi://file/open?path=');
+      expect(deliveryRule).toMatch(/instead of declaring an inline artifact/i);
+    }
+  });
+
   it('产物目录模板两份文本同源：ARTIFACTS_DIR_REL + 月份段格式', () => {
     const segment = `${ARTIFACTS_DIR_REL}/<${ARTIFACTS_DIR_MONTH_FORMAT}>/`;
     expect(systemPrompt).toContain(segment);

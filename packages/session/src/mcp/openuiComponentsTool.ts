@@ -35,16 +35,17 @@ import { textResult, type MobiToolTextResult } from './toolResult'
 
 export const OPENUI_COMPONENTS_TOOL_NAME = 'openui_components' as const
 
+/** 命中上限：宽泛子串不能一次展开整份目录。 */
+const MAX_MATCHES = 12
+
 export const OPENUI_COMPONENTS_TOOL_SHAPE = {
     name: OPENUI_COMPONENTS_TOOL_NAME,
     description:
-        'Fetch the exact openui-lang component and @-function signatures for the given names ' +
-        '(comma-separated, case-insensitive — e.g. "DatePicker, Carousel, @Format"). ' +
+        'Look up openui-lang component and @-function signatures and descriptions by comma-separated, case-insensitive names. ' +
         'Each term matches a full name first, falling back to substrings only if no full name matches. ' +
-        'Exact matches come before substring matches. ' +
-        'Components return their full signature and description; functions return their @signature. ' +
-        'Call this BEFORE writing openui-lang code that uses any component or function whose signature ' +
-        'is not already in your context.',
+        `Returns up to ${MAX_MATCHES} signatures, with exact matches before substring matches and a notice if truncated. ` +
+        'If nothing matches, returns available names instead of signatures. ' +
+        'Use this when you need a signature that is not already in context.',
     title: 'OpenUI Component & Function Signatures',
     inputSchema: z.object({
         query: z
@@ -56,10 +57,6 @@ export const OPENUI_COMPONENTS_TOOL_SHAPE = {
 
 const CATALOG_NAMES = OPENUI_COMPONENT_CATALOG.map((entry) => entry.name)
 const FUNCTION_NAMES = OPENUI_FUNCTION_CATALOG.map((entry) => entry.name)
-
-/** 命中上限：单字符/常见词根的子串查询会命中整个 catalog，全量展开签名
- *  一次性灌入数千 token，抵消「名录常驻+按需检索」的分层初衷 */
-const MAX_MATCHES = 12
 
 type CatalogMatch = { kind: 'component' | 'function'; entry: OpenUiCatalogEntry; lookupName: string }
 

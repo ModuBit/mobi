@@ -66,7 +66,7 @@ bun run lint:deps    # 依赖方向检查
 | 需要 | 去哪里 |
 |------|--------|
 | 系统架构总览 | [docs/architecture/README.md](docs/architecture/README.md) |
-| 各模块架构 | [docs/architecture/](docs/architecture/)（hub/ cli/ web/——hub 章节对应现 daemon 包，26 票重写） |
+| 各模块架构 | [daemon](docs/architecture/daemon/) · [CLI 与会话宿主](docs/architecture/cli/) · [Web](docs/architecture/web/) |
 | 编码规范 | [docs/conventions/](docs/conventions/) |
 | 调试规范 | [docs/conventions/debugging.md](docs/conventions/debugging.md) |
 | 性能规范 | [docs/conventions/performance.md](docs/conventions/performance.md) |

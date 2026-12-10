@@ -42,7 +42,6 @@ describe('createChangeTitleTool', () => {
 
         expect(tool.name).toBe(CHANGE_TITLE_TOOL_NAME)
         expect(tool.name).toBe('change_title')
-        expect(tool.description).toBe('Change the title of the current chat session')
     })
 
     it('sends summary to hub and syncs agent rename on success', async () => {

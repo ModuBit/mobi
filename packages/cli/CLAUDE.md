@@ -16,7 +16,7 @@
 | `src/commands/runCli.ts` | CLI 启动流程 |
 | `src/commands/registry.ts` | 命令注册表 |
 | `src/commands/claude.ts` | 默认命令，启动 Claude 会话 |
-| `src/commands/claudeArgs.ts` | claude 命令参数解析（parseStartOptions 纯函数，含 --project） |
+| `src/commands/claudeArgs.ts` | claude 命令参数解析（`parseStartOptions`，含 `--workspace`） |
 | `src/supervisor/` | 进程托管：`supervisor.ts` 状态机、`control.ts` IPC、`index.ts` runSupervisor 编排、`desiredState.ts` 期望状态、`restartPolicy.ts` 退避策略、`ppidWatchdog.ts` 看门狗 |
 | `src/commands/serviceOps.ts` | service 命令族共用操作（ensure supervisor + IPC + 状态输出） |
 | `src/utils/httpHealth.ts` | waitForUrlOk HTTP 健康轮询 |
@@ -36,7 +36,7 @@ VS Code Bun 调试器会注入 `BUN_INSPECT` / `BUN_INSPECT_NOTIFY` 环境变量
 → [docs/conventions/testing.md](../../docs/conventions/testing.md)
 
 - 框架：vitest
-- 运行：`bun test`
+- 运行：在项目根目录执行 `bun run test:cli`
 
 ## 架构文档
 

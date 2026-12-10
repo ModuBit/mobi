@@ -60,10 +60,12 @@ export const webSearchTool = tool(
 
 export const webFetchTool = tool(
     'web_fetch',
-    'Fetch a URL and return its content',
+    'Fetch a URL through the configured Mobi provider. The result is extracted page text, not a task-specific answer. ' +
+    'Use the returned text to answer the user; fetch does not perform the analysis for you. ' +
+    'When no provider is available or fetch fails, the tool returns an error.',
     {
         url: z.string().url().describe('The URL to fetch'),
-        prompt: z.string().describe('What to do with the fetched content'),
+        prompt: z.string().describe('Analysis goal retained for WebFetch compatibility; Mobi fetch providers do not use it to shape the result'),
     },
     async (args) => {
         const provider = resolveFetchProvider(readWebToolsConfig())
