@@ -145,6 +145,7 @@ describe('openui 核心段契约（generative-ui 票 02 注入、票 08 分层�
     expect(OPENUI_CORE_PROMPT).toMatch(/self-contained single-file \.html/i);
     expect(OPENUI_CORE_PROMPT).toMatch(/iterate with Edit/i);
     expect(OPENUI_CORE_PROMPT).toContain('mode="app"');
+    expect(OPENUI_CORE_PROMPT).toMatch(/inline all CSS and JS.*no external dependencies/);
   });
 
   it('c 档形态（2026-10-19 裁决落定）：零常驻组件签名 + 全量名录 + 工具检索引导', () => {
@@ -299,6 +300,13 @@ describe('openui skill（索引 + references 渐进披露，2026-10-19 拆分）
     expect((skill.match(/Form routing:/g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(skill).toMatch(/Composed pages/);
     expect(skill).toMatch(/Action-state convention/);
+  });
+
+  it('技能已加载时直接指向组合页示例和 app 细则，不要求重载自己', () => {
+    const rules = skill.slice(skill.indexOf('## Rules'));
+    expect(rules).toMatch(/^\s*- Composed pages:.*`references\/examples\.md`/m);
+    expect(rules).toMatch(/^- For mode="app" HTML apps\b.*`references\/app-details\.md`/m);
+    expect(rules).not.toContain('`mobi:openui`');
   });
 
   it('富混排页面示例在 references/examples.md：标题 + 编号 Map + 逐项 Card 的可照抄骨架', () => {

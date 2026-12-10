@@ -112,15 +112,17 @@ const HOT_COMPONENTS = [
     'Table',
 ] as const
 
-/**
- * 两档共用的形态判据（常驻核心；全量版也带——skill 单独被读时判据不缺位）。
- * 结构为 { text, concise? }：text 进 skill 全量版；c 档（默认）取 concise ?? text——
- * 瘦身只删「官方 componentGroups.notes 已覆盖」或「低频深教」的部分，核心判据不缩水。
- */
+/** 核心提示和技能正文共享生成规则；只有指路因是否已经加载技能而不同。 */
 interface PromptRule {
     text: string
     /** c 档（默认核心段）的瘦身版；缺省 = 原文不缩 */
     concise?: string
+    /** 技能加载后的指路版本；缺省 = 沿用原文 */
+    skillText?: string
+}
+
+function composedPageRule(prepare: string): string {
+    return `Composed pages: when the content naturally splits into sections (a plan, guide, report, dashboard or comparison), not a single widget, ${prepare}, then compose ONE openui-lang block — headings, a visual such as Map or Chart when locations/numbers matter, and one Card per item. Do not answer in plain markdown or cram list items into a Table.`
 }
 
 const SHARED_RULES: PromptRule[] = [
@@ -131,15 +133,15 @@ const SHARED_RULES: PromptRule[] = [
     // 地图已是原生组件（票 04），不再属于「必须走 .html app」的范畴——旧措辞把
     // maps 列在 app 路由里，模型据此放弃 openui-lang 里的 Map
     {
-        text: 'Form routing: interactions that need custom JavaScript logic, rich animation, or a complete mini-app experience must NOT go into openui-lang — write a self-contained single-file .html app with the Write tool (inline all CSS/JS, no network requests), iterate with Edit, and declare it with a `<mobi:artifact path="..." mode="app"/>` tag.',
+        text: 'Form routing: interactions that need custom JavaScript logic, rich animation, or a complete mini-app experience must NOT go into openui-lang — write a self-contained single-file .html app with the Write tool (inline all CSS and JS, embed data, and use no external dependencies or runtime network requests), iterate with Edit, and declare it with a `<mobi:artifact path="..." mode="app"/>` tag.',
     },
     {
         text: 'Form routing: for a tiny one-off visual (a few lines of HTML/SVG with no real interactivity), a plain fenced html block is fine.',
     },
-    // 富混排页面（2026-10-19 E2E 实锤）：判据按「内容结构」而非场景枚举——
-    // 只要回答天然分节（计划/指南/报告/对比），就走整块编排，模型自行组合组件
+    // 富混排页面按内容结构触发；核心段负责加载技能，技能正文直接指向可照抄的示例。
     {
-        text: 'Composed pages: when the content naturally splits into sections (a plan, guide, report, dashboard or comparison), not a single widget, load the `mobi:openui` skill FIRST, then compose ONE openui-lang block — headings, a visual such as Map or Chart when locations/numbers matter, and one Card per item. Do not answer in plain markdown or cram list items into a Table.',
+        text: composedPageRule('load the `mobi:openui` skill FIRST'),
+        skillText: composedPageRule('read `references/examples.md` for the composed-page example'),
     },
     {
         text: 'When the user asks a plain question, wants an explanation, or the answer is simple text, respond in plain markdown with NO openui-lang code.',
@@ -186,8 +188,9 @@ const SHARED_RULES: PromptRule[] = [
     },
 ]
 
-/** 全量版规则文本（skill 用，不瘦身） */
+/** 核心段完整规则；技能已加载时使用技能自己的指路文本。 */
 const FULL_RULE_TEXTS = SHARED_RULES.map((r) => r.text)
+const SKILL_RULE_TEXTS = SHARED_RULES.map((r) => r.skillText ?? r.text)
 
 /** c 档（默认核心段）规则文本：有 concise 用 concise */
 const CONCISE_RULE_TEXTS = SHARED_RULES.map((r) => r.concise ?? r.text)
@@ -296,9 +299,12 @@ function conciseComponentGroups(
     }))
 }
 
-/** mode=app 细节指路（A/B/C 三档共用；变量表/bridge 全文在 skill） */
-const APP_ROUTING_RULE =
-    'For mode="app" HTML apps, style with the `--mobi-*` theme variables the host injects, and use `window.MobiApp.issueNewTurn(text)` only from explicit user actions — read the `mobi:openui` skill for the full palette and API before writing the app.'
+/** mode=app 主题与回灌约定共用；核心提示指向技能，技能正文指向参考文件。 */
+function appRoutingRule(reference: string): string {
+    return `For mode="app" HTML apps, style with the \`--mobi-*\` theme variables the host injects, and use \`window.MobiApp.issueNewTurn(text)\` only from explicit user actions — read ${reference} for the full palette and API before writing the app.`
+}
+
+const APP_ROUTING_RULE = appRoutingRule('the `mobi:openui` skill')
 
 /** A 档分层引导（票 08）：核心清单只覆盖简单场景；复杂组件先加载 skill 取全量目录，
  *  失败模式是「多一次工具调用」而非「静默丢语句」 */
@@ -333,7 +339,7 @@ const OPENUI_FULL_PROMPT_OPTIONS = {
     inlineMode: true,
     examples: openuiExamples,
     preamble: OPENUI_CORE_PROMPT_OPTIONS.preamble,
-    additionalRules: [...FULL_RULE_TEXTS, ...APP_DETAIL_RULES, CUSTOM_COMPONENT_EXAMPLE, COMPOSED_PAGE_EXAMPLE],
+    additionalRules: [...SKILL_RULE_TEXTS, ...APP_DETAIL_RULES, CUSTOM_COMPONENT_EXAMPLE, COMPOSED_PAGE_EXAMPLE],
 } as const
 
 /**
@@ -469,9 +475,9 @@ const SKILL_DESCRIPTION =
 /**
  * 生成 openui skill 全文（2026-10-19 拆分为索引 + references 渐进披露）：
  *
- * SKILL.md 只放「被加载就必须有的东西」——触发说明、全部规则（FULL_RULE_TEXTS + app
- * 指路）、references 文件索引。组件名录在 system prompt 常驻（不重复）；精确签名走
- * openui_components 工具（不重复）；全量签名/示例/app 细则按需 Read references/。
+ * SKILL.md 只放「被加载就必须有的东西」——触发说明、技能规则及 references 文件索引。
+ * 组件名录在 system prompt 常驻，精确签名走 openui_components 工具；
+ * 全量签名、示例、app 细则按需读 references/。
  * 加载成本从「一律 54K」降到「~7K + 按需 1 个 reference」。
  *
  * frontmatter 必须在文件最开头——CC 只解析首行起的 YAML；版权/生成提示注释因此放在
@@ -496,8 +502,8 @@ export function buildSkillMarkdown(): string {
         '',
         '## Rules',
         '',
-        ...FULL_RULE_TEXTS.map((rule) => `- ${rule}`),
-        '- ' + APP_ROUTING_RULE,
+        ...SKILL_RULE_TEXTS.map((rule) => `- ${rule}`),
+        '- ' + appRoutingRule('`references/app-details.md`'),
         '',
     ].join('\n')
 }

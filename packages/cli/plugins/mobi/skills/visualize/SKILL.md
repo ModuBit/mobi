@@ -36,12 +36,12 @@ Boundary rules:
 
 ## 2. Mobi environment constraints
 
-The declared HTML renders in a sandboxed iframe served by Mobi with a strict CSP. Design within it:
+The declared HTML renders in a sandboxed iframe served by Mobi. Separate the authoring requirements from what the sandbox allows:
 
-- **Self-contained single file.** One `.html` file owns everything it needs.
-- **Scripts and styles**: inline, or load from any `https://` CDN (jsdelivr, unpkg, esm.sh, cdnjs, fonts CDN — all allowed). Pin library versions (e.g. `https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js`), never floating `@latest`.
-- **Images and media**: embed as `data:` URIs, or reference files you also wrote into the same artifacts directory (same-origin relative paths work). Remote image URLs are blocked.
-- **No network calls**: `fetch`, `XMLHttpRequest`, `WebSocket`, and form submissions to servers are cut off by CSP (`connect-src 'none'`) and will fail silently. All data goes inline in the file.
+- **Author `mode="app"` as a self-contained HTML file.** Inline all CSS and JS, and embed data and media in the file. Do not rely on a CDN or make runtime network requests.
+- **Sandbox resource loading:** the CSP permits HTTPS scripts, styles, and fonts. For previews other than `mode="app"`, prefer inline resources; if a CDN dependency is needed, pin its version (e.g. `https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js`), never floating `@latest`.
+- **Images and media:** use `data:` URIs, or for previews other than `mode="app"`, reference files you wrote into the same artifacts directory. Remote image URLs are blocked.
+- **Sandbox data requests and form submissions:** `fetch`, `XMLHttpRequest`, and `WebSocket` are blocked by `connect-src 'none'`; form submissions to servers are blocked by `form-action 'none'`. Embed all data in the HTML.
 - **Size target: under 2 MB.** Aggregate, bin, downsample, or round precision for large datasets. Over the limit the visual degrades to a file card.
 - **Both themes.** Three cases, do not mix them up:
   - `mode="viz"` / `mode="viz-wide"` (section 8): the host injects a full `--viz-*` palette that follows the user's theme — style with these tokens, never write your own `prefers-color-scheme` or `light-dark()`.
@@ -88,7 +88,7 @@ Choose the smallest composition that answers the request. Add only the controls 
 
 ### Charts and statistical plots
 
-- Simple, directly-labeled values: hand-written inline SVG. Data-rich Cartesian or statistical plots: D3 from the pinned CDN.
+- Simple, directly-labeled values: hand-written inline SVG. For data-rich Cartesian or statistical plots in viz, use D3 from a pinned HTTPS CDN if needed; in `mode="app"`, write the plot in the file or inline its dependencies.
 - Derive axis domains from the full data with `d3.extent(...)` over all series, uncertainty, and reference values — never hard-code or eyeball a domain. Inset scale ranges for marker radii; keep every path inside the plot frame.
 - Set each SVG `viewBox` from its container's measured width and redraw on `ResizeObserver` — never scale down a fixed-width viewBox. Reserve room for the longest formatted axis label; reduce ticks before shrinking text.
 - Show units on axes. Put values and takeaways on marks, axes, or annotations; never add a KPI row or control panels unless explicitly requested.
@@ -135,7 +135,7 @@ The viz mode takes an HTML **fragment**, not a document. The host wraps it into 
 
 - **Fragment only**: no `<!doctype>`, `<html>`, `<head>` or `<body>` tags. A complete document is rejected with an inline error page.
 - **Single root with an id**; scripts locate elements with `document.getElementById("root")` (or per-element ids) — never `document.currentScript`.
-- Under 1 MB; same self-containment and CSP rules as section 2 (inline everything, CDN `https://` only, no `fetch`/XHR, `data:` URIs for images).
+- Under 1 MB. Prefer inline scripts and styles; when needed, use pinned HTTPS CDN dependencies. Embed data, use `data:` URIs for images, and do not make runtime data requests (see section 2).
 - Declare with `mode="viz"` (or `mode="viz-wide"` for side-by-side panels); the frame auto-fits its height to your content — no fixed heights needed.
 
 ### Design tokens (`--viz-*`)

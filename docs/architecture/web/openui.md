@@ -128,7 +128,7 @@ graph LR
 - **`openui_components` 工具（mobi-core 进程内 MCP）**：query 用逗号分隔组件或函数名，大小写不敏感，函数名可带 `@`。逐词先查完整名，无精确命中才查子串；结果去重，精确项排在模糊项前，最多返回 12 条签名。未命中返回全部名录提示（改名重试比报错便宜）。数据源 `openuiCatalog.generated.ts`（95 组件 + 59 函数）与 prompt 同一 library 单源，生成脚本一并产出。
 - **官方 componentGroups.notes 是「组合教学」的官方承载位**：组合模式 notes（Modal 放 Form / Tabs 共享 $binding / Table 列式）保留常驻；单组件深教（EditableTable 两条）下沉 skill。将来扩展「怎么组合」就长在 groups.notes 与 skill。
 - **skill 拆分为索引 + references（渐进披露，2026-10-19 同日落地）**：`Skill(mobi:openui)` 只注入 SKILL.md 索引（~6.4K：触发说明 + 全部规则 + references 清单），全量签名/示例/app 细则移入 `references/{signatures,examples,app-details}.md` 按需 Read。加载成本从「一律 54.9K」降到「6.4K + 按需 1 个 reference（2-37K）」。名录不进 skill（system prompt 已常驻，避免双源）；示例是模型写组合页前最有价值的输入；signatures.md 内部按官方八组排版（浏览场景），点名查签名优先走工具。扩展模式：新组件 → 名录一行（prompt）+ signatures 加签名；新组合教学 → 新增 `references/patterns-*.md` + SKILL.md 索引加一行。E2E 实证（模型时段不稳前完成的链路）：加载索引后模型立即用 `openui_components` 精确点名 Map/Steps/ContextCardBlock 等——未瞎写签名。
-- **mobi 规则 concise 化**：One-shot action（低频深教）与 Charts 教学句的核心段版本只留闸门语义/反例/媒介判据，完整代码模式在 skill（`SHARED_RULES` 结构 `{ text, concise? }`，skill 取 text、c 档取 concise ?? text）。
+- **mobi 规则按输出位置选文本**：`SHARED_RULES` 的 `{ text, concise?, skillText? }` 中，c 档取 `concise ?? text`，技能正文取 `skillText ?? text`。例如，常驻提示引导加载 `mobi:openui`，已加载的技能正文直接指向 `references/examples.md`；mini-app 细则同样在技能内直接指向 `references/app-details.md`，不再要求重新加载技能。
 - **函数名录分组**：`Lists (build/transform arrays): @Append, @Prepend, ...` 六类各一行，类别一句话承担语义；将来函数膨胀按类加行即可，签名检索已就绪。
 
 ### 按需候选档（不改变默认）
