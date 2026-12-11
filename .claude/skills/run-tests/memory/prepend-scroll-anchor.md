@@ -101,6 +101,10 @@ box.scrollTop = 0                                                          // �
 「加载是否发生」要用 `document.body.innerText.includes('正在加载历史消息')` + 可见项 map
 变化断言，不能只看 scrollHeight 变了就算加载。
 
+### 聊天两侧留白滚轮
+
+在隔离库预置超过一页的编号用户消息（260 条足够），用单个 1850px 桌面视口打开会话。用 `elementFromPoint` 确认左右采样点都直接命中 `[data-perf-region="chat"]` 而不是聊天列或浮层；各发一次 CDP `Input.dispatchMouseEvent` 的 `mouseWheel`，断言原列表 `scrollTop` 变化而矩形四边不动。再从留白滚到旧页触发区，按上方 recipe 只延迟分页请求，比较到页前后仍可见的同一批 `[data-bubble-key]` 的相对 top；差值必须为 0。不需要在线模型或复制真实会话。
+
 ## 单测
 
 `tests/chat/BubbleListChat.test.tsx`：

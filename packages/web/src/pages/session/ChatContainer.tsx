@@ -1721,6 +1721,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                             onReadingChange={handleReadingChange}
                             initialPosition={sessionReadingPositions.get(sessionId)}
                             onLeavePosition={rememberReadingPosition}
+                            wheelBackground={chatFullscreenEl}
                         />
                     </QuoteAnnotationLookupContext.Provider>
                 )}

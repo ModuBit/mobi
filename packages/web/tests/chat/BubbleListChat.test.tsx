@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, cleanup, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { StrictMode, createRef, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { BubbleListChat, type BubbleListChatHandle, type ChatBubbleItem, type SavedChatReadingPosition } from '@/features/chat/BubbleListChat'
 import { clearMessageWindow, fetchLatestMessages, fetchOlderMessages, getMessageWindowState, setHistoryReading, subscribeMessageWindow } from '@/core/data/stores/messageWindowStore'
@@ -536,6 +536,50 @@ describe('BubbleListChat fill 级联', () => {
             CSS.supports = origSupports
             if (shDesc) Object.defineProperty(proto, 'scrollHeight', shDesc)
             if (chDesc) Object.defineProperty(proto, 'clientHeight', chDesc)
+        }
+    })
+})
+
+describe('BubbleListChat 栏侧留白滚动', () => {
+    it('留白向上滚离贴底，列表和编辑控件不被重复滚动', () => {
+        const restoreLayout = mockLayout({ scrollHeight: 1000, clientHeight: 500 })
+        const surface = document.body.appendChild(document.createElement('div'))
+        const onReadingChange = vi.fn()
+        try {
+            const { container } = render(
+                <>
+                    <BubbleListChat
+                        items={[item('k0')]}
+                        hasNextPage={false}
+                        isFetchingNextPage={false}
+                        onLoadMore={() => {}}
+                        onReadingChange={onReadingChange}
+                        wheelBackground={surface}
+                    />
+                    <textarea />
+                </>,
+                { container: surface },
+            )
+            const box = container.querySelector<HTMLElement>('.ant-bubble-list-scroll-box')!
+            expect(box.scrollTop).toBe(500)
+            const wheel = (target: Element, init: WheelEventInit = {}) => fireEvent.wheel(target, { deltaY: -100, ...init })
+            expect(wheel(surface, { ctrlKey: true })).toBe(true)
+            expect(wheel(surface, { deltaX: 200 })).toBe(true)
+            expect(wheel(container.querySelector('textarea')!)).toBe(true)
+            expect(box.scrollTop).toBe(500)
+            expect(onReadingChange).toHaveBeenLastCalledWith(false)
+            expect(wheel(surface)).toBe(false)
+            expect(box.scrollTop).toBe(400)
+            expect(onReadingChange).toHaveBeenLastCalledWith(true)
+            expect(wheel(box)).toBe(true) // jsdom 无默认滚动；断言桥接没有再次操作列表。
+            expect(box.scrollTop).toBe(400)
+            expect(wheel(surface, { deltaY: 1, deltaMode: 2 })).toBe(false)
+            expect(box.scrollTop).toBe(500)
+            expect(wheel(surface, { deltaY: 100 })).toBe(true) // 已触底，没消费手势。
+        } finally {
+            cleanup()
+            surface.remove()
+            restoreLayout()
         }
     })
 })

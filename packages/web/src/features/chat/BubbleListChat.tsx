@@ -59,6 +59,8 @@ interface BubbleListChatProps {
     /** 上一次离开时的阅读位置，仅在列表首挂载时使用。 */
     initialPosition?: SavedChatReadingPosition
     onLeavePosition?: (position: ChatReadingPosition | null) => void
+    /** 仅接管直接落在聊天栏背景的滚轮，保留子元素的原生滚动。 */
+    wheelBackground?: HTMLElement | null
 }
 
 /** 滚到顶部多少像素内触发历史加载 */
@@ -108,7 +110,7 @@ function isViewportUnfilled(scrollBox: HTMLElement): boolean {
  * 独立管理视口，与手动 restore 时序冲突），改由 useChatViewport + 本组件自管。
  */
 export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatProps>(function BubbleListChat(
-    { items, hasNextPage, isFetchingNextPage, historyLoading = false, oldestSeq = null, onLoadMore, onReadingChange, initialPosition, onLeavePosition },
+    { items, hasNextPage, isFetchingNextPage, historyLoading = false, oldestSeq = null, onLoadMore, onReadingChange, initialPosition, onLeavePosition, wheelBackground },
     ref,
 ) {
     // 外层容器 ref：用 querySelector 找 Bubble.List 内部 scrollBox，不依赖 BubbleListRef.scrollBoxNativeElement
@@ -318,6 +320,31 @@ export const BubbleListChat = forwardRef<BubbleListChatHandle, BubbleListChatPro
         handleScroll()
         return () => scrollBox.removeEventListener('scroll', handleScroll)
     }, [handleScroll])
+
+    // 两侧留白只提供额外输入，不扩大滚动视口，也不接管前插补偿。
+    // 实际滚动仍发生在原 scrollBox 上，由既有 scroll 监听结算锚点、跟随和分页。
+    useEffect(() => {
+        if (!wheelBackground) return
+        const onWheel = (event: WheelEvent) => {
+            // 只认裸背景；气泡、输入框、浮层和自己可滚的内容都保留原行为。
+            if (event.target !== wheelBackground || event.defaultPrevented
+                || event.ctrlKey || event.metaKey || event.shiftKey
+                || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+            const box = scrollBoxRef.current
+            if (!box || box.clientHeight === 0) return
+            const top = box.scrollTop
+            const limit = box.scrollHeight - box.clientHeight
+            if (limit <= 0 || (event.deltaY < 0 ? top <= 0 : top >= limit)) return
+            const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? box.clientHeight
+                : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? parseFloat(getComputedStyle(box).lineHeight) || 16
+                    : 1
+            if (event.deltaY < 0) stopFollow()
+            box.scrollTop = Math.max(0, Math.min(limit, top + event.deltaY * unit))
+            event.preventDefault()
+        }
+        wheelBackground.addEventListener('wheel', onWheel, { passive: false })
+        return () => wheelBackground.removeEventListener('wheel', onWheel)
+    }, [wheelBackground, stopFollow])
 
     // items 变化（加载完成 / window prepend / 加载行增删 / 首拉历史到位）→ 结算式锚点补偿。
     // 内容层高度变化（流式增量等）由 chatViewport 内部 RO 自动接住，无需在此转发。
