@@ -82,21 +82,24 @@ describe('inferToolRow：跳转类工具（file/open 可点击）', () => {
 })
 
 describe('inferToolRow：纯展示 chip（不可点击）', () => {
-    it('Bash：command 用 chip 形态但无 URI，description 收进 summary 不丢', () => {
-        const row = inferToolRow('Bash', { command: 'bun run test:web' }, metadata, '跑测试')
-        expect(row?.chip).toEqual({ text: 'bun run test:web' })
+    it.each(['Bash', 'shell_command'])('%s 有描述就只展示描述，不重复展示命令', (name) => {
+        const row = inferToolRow(name, { command: 'bun run test:web' }, metadata, ' 跑测试 ')
+        expect(row).toMatchObject({ verb: name, summary: '跑测试', chip: null })
+        expect(inferToolRow(name, {}, metadata, '跑测试')).toMatchObject({ summary: '跑测试', chip: null })
+    })
+
+    it.each([null, '', ' \n '])('Bash 描述 %j 为空时，才用命令芯片兜底', (description) => {
+        const row = inferToolRow('Bash', { command: 'ls' }, metadata, description)
+        expect(row).toMatchObject({ summary: null, chip: { text: 'ls' } })
         expect(row?.chip?.uri).toBeUndefined()
-        expect(row?.summary).toBe('跑测试')
     })
 
-    it('Bash：无 description 时 summary 为空', () => {
-        const row = inferToolRow('Bash', { command: 'ls' }, metadata)
-        expect(row?.summary).toBeNull()
+    it('shell_command 无描述时兼容 cmd 字段', () => {
+        expect(inferToolRow('shell_command', { cmd: 'ls' }, metadata)?.chip).toEqual({ text: 'ls' })
     })
 
-    it('shell_command 与 Bash 同形态', () => {
-        const row = inferToolRow('shell_command', { command: 'ls' }, metadata)
-        expect(row?.chip).toEqual({ text: 'ls' })
+    it('Bash 无描述时也能展示纯字符串命令', () => {
+        expect(inferToolRow('Bash', 'ls', metadata)?.chip).toEqual({ text: 'ls' })
     })
 
     it('Glob/Grep：pattern 纯展示', () => {

@@ -41,8 +41,7 @@ export type ToolRowStats = { add: number; del: number }
 export type ToolRow = {
     /** 行首动词（工具名） */
     verb: string
-    /** 动词后的自然语言摘要（纯展示工具的 description——Bash 的 title 语义就是它，
-     *  新形态必须保留而非被 command chip 挤掉；跳转类路径 chip 即摘要，恒为 null） */
+    /** 动词后的自然语言摘要；终端工具有摘要时不再展示命令 chip。 */
     summary: string | null
     /** 路径/命令 chip；null = 无 chip */
     chip: ToolRowChip | null
@@ -55,8 +54,6 @@ export type ToolRow = {
 /** 纯展示工具 → chip 文本键的映射（无 URI）。WebFetch 不入此表：其旧形态 title 是
  *  hostname（新形态完整 URL 属信息退化），维持原 title 渲染 */
 const DISPLAY_ONLY_CHIP_KEYS: Record<string, string[]> = {
-    Bash: ['command', 'cmd'],
-    shell_command: ['command', 'cmd'],
     Glob: ['pattern'],
     Grep: ['pattern'],
     LS: ['path'],
@@ -121,11 +118,19 @@ function inferDisplayOnlyRow(toolName: string, input: unknown, description: stri
     return { verb: toolName, summary: description, chip: { text: display }, rowMeta: null, stats: null }
 }
 
-/** 推导工具行新形态（位置参数，与 getPermissionDescription 同款）。跳转类工具缺文件目标、纯展示工具缺 chip 键、
- *  以及 Agent/Task 等不参与新形态的工具一律返回 null（渲染层维持现状）。 */
+/** 终端工具的折叠行只展示一份摘要；展开区仍从原入参显示完整命令。 */
+function inferShellRow(toolName: string, input: unknown, description: string | null): ToolRow | null {
+    const summary = description?.trim()
+    if (summary) return { verb: toolName, summary, chip: null, rowMeta: null, stats: null }
+    const command = typeof input === 'string' ? input : getInputStringAny(input, ['command', 'cmd'])
+    return command?.trim() ? { verb: toolName, summary: null, chip: { text: command }, rowMeta: null, stats: null } : null
+}
+
+/** 缺少可展示内容或未纳入工具行的工具返回 null，由调用方采用旧标题。 */
 export function inferToolRow(toolName: string, input: unknown, metadata: SessionMetadataSummary | null, description: string | null = null): ToolRow | null {
     if ((FILE_BEARING_TOOLS as readonly string[]).includes(toolName)) {
         return inferFileBearingRow(toolName, input, metadata)
     }
+    if (toolName === 'Bash' || toolName === 'shell_command') return inferShellRow(toolName, input, description)
     return inferDisplayOnlyRow(toolName, input, description, metadata)
 }

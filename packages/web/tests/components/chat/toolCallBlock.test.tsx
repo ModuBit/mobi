@@ -583,7 +583,7 @@ describe('ToolCallRenderer 工具行新形态（动词 + chip + 统计）', () =
         expect(title.textContent).not.toContain('Edit(/demo/src/a.ts)')
     })
 
-    it('Bash 标题 chip 为纯展示（无链接）', () => {
+    it.each([null, '运行回归测试'])('Bash 描述为 %j 时，只有无描述才让标题展示命令', (description) => {
         const block = {
             kind: 'tool-call',
             id: 'tool-bash',
@@ -593,11 +593,12 @@ describe('ToolCallRenderer 工具行新形态（动词 + chip + 统计）', () =
                 id: 'tool-bash',
                 name: 'Bash',
                 input: { command: 'bun run test' },
+                result: { stdout: 'ok' },
                 state: 'completed',
                 createdAt: 1000,
                 startedAt: null,
                 completedAt: null,
-                description: null,
+                description,
                 permission: undefined,
             },
             children: [],
@@ -605,8 +606,15 @@ describe('ToolCallRenderer 工具行新形态（动词 + chip + 统计）', () =
 
         render(<ToolCallRenderer block={block} metadata={null} sessionId="s1" />)
         const title = screen.getByTestId('tool-call-title')
-        expect(title.textContent).toContain('bun run test')
-        expect(title.querySelector('a.tool-chip-link')).toBeNull()
+        if (description) {
+            expect(title).toHaveTextContent(description)
+            expect(title).not.toHaveTextContent('bun run test')
+        } else {
+            expect(title).toHaveTextContent('bun run test')
+            expect(title.querySelector('a.tool-chip-link')).toBeNull()
+        }
+        fireEvent.click(title)
+        expect(screen.getByTestId('tool-call-content')).toHaveTextContent('bun run test')
     })
 })
 
