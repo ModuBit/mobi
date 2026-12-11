@@ -785,6 +785,7 @@
     "fileTree": "文件树",
     "more": "更多",
     "refresh": "刷新",
+    "filePath": "文件路径",
     "copyPath": "复制文件路径",
     "pathCopied": "已复制路径",
     "viewSource": "查看源码",

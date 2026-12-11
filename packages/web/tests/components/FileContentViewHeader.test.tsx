@@ -14,93 +14,36 @@
  * limitations under the License.
  */
 
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, cleanup, act } from '@testing-library/react'
+import { render, cleanup, screen } from '@testing-library/react'
 import FileContentViewHeader from '@/features/files/FileContentViewHeader'
 
-// 记录每个 ResizeObserver 的（被观察元素, callback）对：uiarc Button 内部也会建 RO，
-// 不能再假设「全局只有一个 RO callback」，触发时按元素找各自的 callback
-const observers: HTMLElement[] = []
-const roPairs: Array<{ el: HTMLElement; cb: (entries: { target: HTMLElement; contentRect: { width: number } }[]) => void }> = []
+afterEach(cleanup)
 
-beforeEach(() => {
-    observers.length = 0
-    roPairs.length = 0
-    vi.stubGlobal('ResizeObserver', class {
-        cb: (entries: { target: HTMLElement; contentRect: { width: number } }[]) => void
-        constructor(cb: any) { this.cb = cb }
-        observe(el: HTMLElement) { observers.push(el); roPairs.push({ el, cb: this.cb }) }
-        unobserve() {}
-        disconnect() {}
-    })
-})
-afterEach(() => { vi.unstubAllGlobals(); cleanup() })
-
-/** 模拟容器宽度变化并触发「观察该元素」的 RO callback */
-function setWidth(el: HTMLElement, width: number) {
-    Object.defineProperty(el, 'clientWidth', { configurable: true, value: width })
-    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: width })
-    roPairs.filter((p) => p.el === el).forEach((p) => p.cb([{ target: el, contentRect: { width } }]))
+const props = {
+    sessionId: 's',
+    treeOpen: false,
+    onTreeOpenChange: () => {},
+    onTreeOpenFile: () => {},
 }
 
-/** 面包屑容器 = 观察元素中含路径末段文本的那个（树里其他 RO——如 DropdownMenu 锚点检测——不持有路径文本） */
-function findCrumbObserver(basename: string): HTMLElement {
-    const crumb = observers.find((el) => el.textContent?.includes(basename))
-    if (!crumb) throw new Error(`no ResizeObserver observes an element containing "${basename}"; observed: ${observers.length}`)
-    return crumb
-}
-
-describe('FileContentViewHeader 面包屑左省略', () => {
-    it('空间足够 → 完整显示所有段，无省略号', () => {
-        const { container } = render(
-            <FileContentViewHeader
-                sessionId="s" tabId="t" filePath="a/b/c.ts"
-                extraMenuItems={[]}
-                treeOpen={false} onTreeOpenChange={() => {}}
-            />,
-        )
-        const crumb = findCrumbObserver('c.ts')
-        setWidth(crumb, 1000)
-        expect(container.textContent).toContain('a')
-        expect(container.textContent).toContain('b')
-        expect(container.textContent).toContain('c.ts')
-        expect(container.textContent).not.toContain('…')
+describe('FileContentViewHeader 文件路径', () => {
+    it.each([
+        'README.md',
+        '/Users/example/workspace/project/docs/design notes/inspector-architecture.html',
+        'C:\\Users\\example\\workspace\\design notes\\inspector-architecture.html',
+    ])('保留原路径的每一段和分隔符：%s', (filePath) => {
+        const { container } = render(<FileContentViewHeader {...props} filePath={filePath} extraMenuItems={[]} />)
+        expect(container.textContent).toBe(filePath)
     })
 
-    it('extraMenuItems 渲染到 more 菜单触发器（按钮存在）', () => {
-        const { container } = render(
-            <FileContentViewHeader
-                sessionId="s" tabId="t" filePath="a.ts"
-                extraMenuItems={[{ key: 'x', label: 'X' }]}
-                treeOpen={false} onTreeOpenChange={() => {}}
-            />,
-        )
-        expect(container.querySelector('button')).toBeInTheDocument()
-    })
-
-    it('空间不够 → 二分收敛到只保留文件名，左侧出现省略号', async () => {
-        // scrollWidth 恒定远大于 clientWidth：模拟「无论砍多少段都溢出」→ 应收敛到 lastIndex
-        const { container } = render(
-            <FileContentViewHeader
-                sessionId="s" tabId="t" filePath="a/b/c/d.ts"
-                extraMenuItems={[]}
-                treeOpen={false} onTreeOpenChange={() => {}}
-            />,
-        )
-        const crumb = findCrumbObserver('d.ts')
-        await act(async () => {
-            Object.defineProperty(crumb, 'clientWidth', { configurable: true, value: 50 })
-            Object.defineProperty(crumb, 'scrollWidth', { configurable: true, value: 1000 })
-            roPairs.filter((p) => p.el === crumb).forEach((p) => p.cb([{ target: crumb, contentRect: { width: 50 } }]))
-            // ResizeObserver 回调经 rAF 合并后才 setCrumbWidth，flush 一帧让收敛链跑完
-            await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))
-        })
-        // 收敛到 lastIndex（d.ts），前三段被砍、出现省略号
-        expect(container.textContent).toContain('…')
-        expect(container.textContent).toContain('d.ts')
-        expect(container.textContent).not.toContain('a')
-        expect(container.textContent).not.toContain('b')
-        expect(container.textContent).not.toContain('c')
+    it('路径可用键盘聚焦，更多与文件树入口保持独立', () => {
+        render(<FileContentViewHeader {...props} filePath="a/b/readme.md" extraMenuItems={[{ key: 'x', label: 'X' }]} />)
+        const path = screen.getByRole('group')
+        expect(path.tabIndex).toBe(0)
+        const buttons = screen.getAllByRole('button')
+        expect(buttons).toHaveLength(2)
+        expect(buttons.every((button) => !path.contains(button))).toBe(true)
     })
 })

@@ -184,7 +184,7 @@ export default function FileContentView({ sessionId, tabId, filePath }: FileCont
 
     return (
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-            {/* header：左面包屑（左对齐，空间不够左省略）+ 右功能区（more 菜单 + 文件树入口） */}
+            {/* header：左侧完整路径可横滚，右侧固定保留更多菜单与文件树入口 */}
             <FileContentViewHeader
                 sessionId={sessionId}
                 filePath={filePath}

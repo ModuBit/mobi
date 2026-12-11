@@ -794,6 +794,7 @@
     "fileTree": "File tree",
     "more": "More",
     "refresh": "Refresh",
+    "filePath": "File path",
     "copyPath": "Copy file path",
     "pathCopied": "Path copied",
     "viewSource": "View source",
