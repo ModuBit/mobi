@@ -46,6 +46,16 @@ describe('SuggestionChip', () => {
         expect(onAccept).not.toHaveBeenCalled()
     })
 
+    it('清空草稿让建议重新显示时，恢复卡片上沿的 12px 留白', () => {
+        const props = { text: '建议', onAccept: vi.fn(), onDismiss: vi.fn() }
+        const { container, rerender } = render(<SuggestionChip {...props} />)
+        const row = container.firstElementChild!
+        rerender(<SuggestionChip {...props} hidden />)
+        expect(getComputedStyle(row).paddingTop).toBe('0px')
+        rerender(<SuggestionChip {...props} />)
+        expect(getComputedStyle(row).paddingTop).toBe('12px')
+    })
+
     it('hidden 时彻底塌缩（max-height 与垂直 padding 同步归零，不残留空白）', () => {
         const { container } = render(
             <SuggestionChip text="建议" hidden onAccept={vi.fn()} onDismiss={vi.fn()} />,

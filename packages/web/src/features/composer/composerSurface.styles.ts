@@ -41,7 +41,9 @@ import { css } from '@emotion/react'
  * 头部 chip 的视觉左缘、正文首字、底部「+」图标同列；改这里会同时影响所有
  * 头部行（命令提示 / 建议 chip / 附件列表）的侧衬。
  */
-export const COMPOSER_CARD_HEADER_INSET = '12px var(--composer-rail, 20px) 0'
+export const COMPOSER_CARD_HEADER_TOP_INSET = 12
+export const COMPOSER_CARD_HEADER_INLINE_INSET = 'var(--composer-rail, 20px)'
+export const COMPOSER_CARD_HEADER_INSET = `${COMPOSER_CARD_HEADER_TOP_INSET}px ${COMPOSER_CARD_HEADER_INLINE_INSET} 0`
 
 /**
  * composer 内容轨侧衬变量：桌面 20px，移动端降一档到 16px（窄屏白卡绝对宽度小，

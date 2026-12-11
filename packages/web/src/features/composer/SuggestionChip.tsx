@@ -17,7 +17,7 @@
 import { Tag } from 'antd'
 import { BulbOutlined, CloseOutlined } from '@ant-design/icons'
 import type { CSSProperties } from 'react'
-import { COMPOSER_CARD_HEADER_INSET } from './composerSurface.styles'
+import { COMPOSER_CARD_HEADER_INLINE_INSET, COMPOSER_CARD_HEADER_TOP_INSET } from './composerSurface.styles'
 
 // Tag 本体样式：紧凑、单行省略；margin:0 抹掉默认外边距，由外层 div 统一控制留白
 const TAG_STYLE: CSSProperties = {
@@ -41,7 +41,7 @@ interface SuggestionChipProps {
 /**
  * 下一轮建议 chip, 显示在 Sender header 中, 用 antd Tag 呈现。
  * 点击 chip → 回填草稿(onAccept); 点击 ✕ → 关闭(onDismiss)。
- * 外层 padding（COMPOSER_CARD_HEADER_INSET）让 chip 不紧贴 Sender 白卡的上/侧边界。
+ * 外层沿用输入卡头部行的共享内衬。
  * hidden=true 时丝滑收起（opacity + 上移 + max-height 塌缩），清空 draft 即恢复。
  * 纯受控组件, 生命周期由父级(ChatComposer)通过 store 管理。
  */
@@ -49,14 +49,11 @@ export function SuggestionChip({ text, hidden, onAccept, onDismiss }: Suggestion
     return (
         <div
             style={{
-                // 内衬基准收口在 composerSurface.styles 的 COMPOSER_CARD_HEADER_INSET
-                //（同心规则注释见该常量）。hidden 态垂直 padding 显式归零覆盖：border-box 的
-                // max-height:0 并不会把 padding 塌掉（Chrome 实测仍渲染 12px 顶衬，即
-                // 「有 suggestion 时输入后 header 留白」的根因），手法同 CommandHintBar。
-                // longhand 只覆盖垂直方向——简写值含 var(--composer-rail)，cssstyle/jsdom
-                // 不展开，longhand 覆盖才能在两端都精确生效
-                padding: COMPOSER_CARD_HEADER_INSET,
-                ...(hidden ? { paddingTop: 0, paddingBottom: 0 } : null),
+                // 收起时顶部内衬必须一并归零；两态始终设置同一个属性，避免混用
+                // padding 简写导致展开时清掉 paddingTop 却没有恢复原值。
+                paddingTop: hidden ? 0 : COMPOSER_CARD_HEADER_TOP_INSET,
+                paddingInline: COMPOSER_CARD_HEADER_INLINE_INSET,
+                paddingBottom: 0,
                 boxSizing: 'border-box',
                 opacity: hidden ? 0 : 1,
                 transform: hidden ? 'translateY(-4px)' : 'translateY(0)',

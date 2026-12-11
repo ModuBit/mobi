@@ -15,6 +15,10 @@ metadata:
 3. 遇权限请求 → 浏览器点「允许」/「本次会话允许」
 4. 验证渲染：`take_snapshot`（优先，查组件存在与状态）/ `take_screenshot`（视觉效果）
 
+## 下一轮建议胶囊
+
+在隔离会话页通过 `/api/events` 回放一条 `message-received`，`message.content` 给 `{role:'agent', content:{type:'output', data:{type:'prompt_suggestion', suggestion:'测试建议'}}}`；建议是瞬时事件，单独 seed 历史库不会显示。用浏览器键入草稿，再全选删除：有草稿时建议行高度为 0，清空后 `.composer-card .ant-tag` 与 `.composer-card` 的上缘差必须回到 12px；左衬桌面 20px、390px 视口 16px。等过渡结束后量，不只看首次挂载。
+
 ## 触发 AskUserQuestion（验证聊一聊 / 选项 UI）
 
 可靠触发 prompt（明确指令模型调用该工具）：
