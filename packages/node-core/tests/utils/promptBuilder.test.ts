@@ -20,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { UserContentBlock } from '@mobi/shared'
+import { QUOTE_ANNOTATION_PROTOCOL as ANNOTATION_PROTOCOL, type UserContentBlock } from '@mobi/shared'
 
 vi.mock('@/logger', () => ({
     logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() },
@@ -28,23 +28,6 @@ vi.mock('@/logger', () => ({
 
 // vi.mock 之上再导入被测模块（vitest 会把 vi.mock 提升到文件顶部）
 import { buildPromptFromBlocks, stripPngTextChunks } from '@/utils/promptBuilder'
-
-/** 批注协议段期望值（票 02 换形后，与实现同步锁定）：含 agent 角色引用时首 quote 前注入的整段。
- *  新协议最小形式（进出同形）：教自闭合 <mobi:quote index="N"/> + 仅 agent 角色输出；
- *  旧 directive 的 wrong-forms 枚举（::: / 全角冒号 / 反引号）随旧协议退役 */
-const ANNOTATION_PROTOCOL = [
-    '<system-reminder>',
-    'Some `<mobi:quote>` elements in this message (role="agent") are response annotations:',
-    'excerpts the user selected from your earlier replies, optionally followed by a',
-    '<user-comment> with the user\'s question or clarification. Address every annotation',
-    'and every user comment.',
-    '',
-    'When you address an annotation, emit its self-closing form <mobi:quote index="N"/>',
-    'inline at the single most relevant point in your reply, where N is that quote\'s',
-    'one-based `index` in this message. Emit these tags only for quotes with',
-    'role="agent"; never for role="user" quotes.',
-    '</system-reminder>',
-].join('\n')
 
 /** 含 agent 引用的 prompt 期望：协议段与首个 quote 分属两个 text 元素（string 形态 \n\n 相邻） */
 const withProtocol = (...parts: string[]): string => [ANNOTATION_PROTOCOL, ...parts].join('\n\n')
@@ -177,8 +160,7 @@ describe('buildPromptFromBlocks', () => {
                 '<mobi:quote index="2" role="agent">agent 引用</mobi:quote>',
             ),
         )
-        // 换形后指令教自闭合 XML 形态（进出同形，协议统一票 02）
-        expect(r).toContain('<mobi:quote index="N"/>')
+        expect(r).toContain('<mobi:quote index="N" source="S"/>')
     })
 
     it('单条 quote 含评论：comment 以 <user-comment> 子标签紧随 excerpt', () => {

@@ -20,18 +20,25 @@
  * 映射——directive 渲染回归（如 renderer 输出形态变更）只有管线级测试能抓。
  */
 
-import { describe, it, expect, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { describe, it, expect, afterEach, vi } from 'vitest'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QUOTE_DIRECTIVE } from '@mobi/shared'
+import { createQuoteAnnotationLookup } from '@/domain/chat/quoteDirectives'
+import type { AgentTextBlock, ChatBlock, UserTextBlock } from '@/domain/chat/types'
+import { renderChatBlock } from '@/features/chat/blocks'
 import { Markdown } from '@/ui/base/markdown/Markdown'
-import { QuoteAnnotationsProvider } from '@/ui/shared/quoteDirectiveComponents'
+import { QuoteAnnotationLookupContext, QuoteAnnotationsProvider } from '@/ui/shared/quoteDirectiveComponents'
 
 afterEach(cleanup)
 
 const quotes = [
     { type: 'quote', messageId: 'm1', role: 'agent', excerpt: '被引用的内容', comment: '为什么？' },
 ] as const
+
+function withQuoteLookup(timeline: readonly ChatBlock[], children: React.ReactNode) {
+    return <QuoteAnnotationLookupContext.Provider value={createQuoteAnnotationLookup(timeline)}>{children}</QuoteAnnotationLookupContext.Provider>
+}
 
 describe('Markdown 内联指令（真实渲染管线）', () => {
     it(':mobi-quote{index="1"} 渲染为「引用 1」标注按钮，无原文残留', async () => {
@@ -69,6 +76,94 @@ describe('Markdown 内联指令（真实渲染管线）', () => {
         expect(body).not.toContain('<mobi:quote')
     })
 
+    it.each(['<mobi:quote index="1"/>', `${QUOTE_DIRECTIVE}{index="1"}`])('本轮没有引用时，不把上轮的编号标记 %s 漏到回复正文', async (marker) => {
+        const previousUser: UserTextBlock = {
+            kind: 'user-text', id: 'u1', localId: 'u1', createdAt: 1, blocks: [...quotes],
+        }
+        const currentUser: UserTextBlock = {
+            ...previousUser, id: 'u2', localId: 'u2', createdAt: 2, blocks: [{ type: 'text', text: '继续解释。' }],
+        }
+        const reply: AgentTextBlock = {
+            kind: 'agent-text', id: 'a2', localId: 'a2', createdAt: 3, isSnapshot: false,
+            text: `1. 退出时回收进程。\n\n${marker} **这次放宽的是退出时限。**`,
+        }
+        const onQuoteLocate = vi.fn()
+        const { container } = render(withQuoteLookup(
+            [previousUser, currentUser, reply], renderChatBlock(reply, { metadata: null, isThinking: false, onQuoteLocate }),
+        ))
+        await waitFor(() => expect(container.querySelector('strong')).toHaveTextContent('这次放宽的是退出时限。'))
+        expect(container.textContent).not.toContain(marker)
+        const badge = screen.getByText(/引用 1|Quote 1/).closest('sup')!
+        expect(badge).toHaveAttribute('data-quote-unavailable')
+        fireEvent.pointerOver(badge, { pointerType: 'mouse' })
+        fireEvent.click(badge)
+        expect(onQuoteLocate).not.toHaveBeenCalled()
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+    })
+
+    it('同一轮中插入无引用的用户消息，历史标记仍可定位唯一来源', async () => {
+        const first: UserTextBlock = {
+            kind: 'user-text', id: 'u1', localId: 'u1', createdAt: 1, blocks: [...quotes],
+        }
+        const reply: AgentTextBlock = {
+            kind: 'agent-text', id: 'a2', localId: 'a2', createdAt: 4, isSnapshot: false,
+            text: '<mobi:quote index="1"/> 补充说明。',
+        }
+        const timeline = [
+            first,
+            { kind: 'agent-reasoning', id: 'thinking', localId: null, createdAt: 2, text: '处理第一条消息' } as const,
+            { ...first, id: 'u2', localId: 'u2', createdAt: 3, blocks: [{ type: 'text' as const, text: '再补一条。' }] },
+            reply,
+        ]
+        render(withQuoteLookup(timeline, renderChatBlock(reply, { metadata: null, isThinking: false })))
+        expect(await screen.findByTestId('quote-annotation-1')).toBeInTheDocument()
+    })
+
+    it('两条消息各有一个引用 1：按 source 找各自原文，迟到的来源不需要重挂气泡', async () => {
+        const first: UserTextBlock = {
+            kind: 'user-text', id: 'row-a', localId: 'local-a', createdAt: 1, blocks: [...quotes],
+        }
+        const second: UserTextBlock = {
+            ...first, id: 'row-b', localId: 'local-b', createdAt: 2, blocks: [{ ...quotes[0], messageId: 'm2' }],
+        }
+        const reply: AgentTextBlock = {
+            kind: 'agent-text', id: 'reply', localId: null, createdAt: 3, text:
+                '第一条 <mobi:quote index="1" source="local-a"/> 第二条 <mobi:quote index="1" source="local-b"/> 重复 <mobi:quote index="1" source="local-a"/>。',
+        }
+        const onQuoteLocate = vi.fn()
+        const bubble = renderChatBlock(reply, { metadata: null, isThinking: false, onQuoteLocate })
+        const { rerender } = render(withQuoteLookup([second, reply], bubble))
+        expect(await screen.findByTestId('quote-annotation-1')).toBeInTheDocument()
+        const fallback = screen.getAllByText(/引用 1|Quote 1/)[0].closest('sup')!
+        expect(fallback).toHaveAttribute('data-quote-unavailable')
+        fireEvent.click(fallback)
+        expect(onQuoteLocate).not.toHaveBeenCalled()
+
+        rerender(withQuoteLookup([first, second, reply], bubble))
+        const links = await screen.findAllByTestId('quote-annotation-1')
+        expect(links).toHaveLength(2)
+        links.forEach(link => fireEvent.click(link))
+        expect(onQuoteLocate.mock.calls.map(([id]) => id)).toEqual(['m1', 'm2'])
+    })
+
+    it('没有引用时仍保留行内代码示例及含正文的完整回显', async () => {
+        const code = '<mobi:quote index="1"/>'
+        const echo = '<mobi:quote index="2">回显内容</mobi:quote>'
+        const { container } = render(
+            <QuoteAnnotationsProvider onLocate={() => {}}>
+                <Markdown content={`用法示例：\`${code}\`。全文回显：${echo}`} />
+            </QuoteAnnotationsProvider>,
+        )
+        await waitFor(() => expect(container.querySelector('code')).toHaveTextContent(code))
+        expect(container.textContent).toContain(echo)
+    })
+
+    it('未启用回应批注的 Markdown 保留引用标签原文', async () => {
+        const literal = '<mobi:quote index="1"/>'
+        const { container } = render(<Markdown content={`用法示例：${literal}`} />)
+        await waitFor(() => expect(container.textContent).toContain(literal))
+    })
+
     it('legacy 无命名空间 <quote/> 已移除：不渲染标注（标签走 marked 泛 HTML 管线剥除，同 <div> 等未知标签）', async () => {
         const { container } = render(
             <QuoteAnnotationsProvider quotes={quotes} onLocate={() => {}}>
@@ -95,7 +190,7 @@ describe('Markdown 内联指令（真实渲染管线）', () => {
         expect(body).not.toContain('<mobi:quote')
     })
 
-    it('降级矩阵：index="0" / 越界 / 无批注上下文按原文诚实降级', async () => {
+    it('降级矩阵：无效编号保留原文，有效但越界的编号显示静态标记', async () => {
         const { container: c0 } = render(
             <QuoteAnnotationsProvider quotes={quotes} onLocate={() => {}}>
                 <Markdown content={'前文 <mobi:quote index="0"/> 后文'} />
@@ -113,7 +208,8 @@ describe('Markdown 内联指令（真实渲染管线）', () => {
             </QuoteAnnotationsProvider>,
         )
         await waitFor(() => expect(c9.textContent).toContain('前文'))
-        expect(c9.textContent).toContain('<mobi:quote index="9"/>')
+        expect(c9.textContent).not.toContain('<mobi:quote')
+        expect(c9.querySelector('[data-quote-unavailable]')).toHaveTextContent(/引用 9|Quote 9/)
         expect(c9.querySelector('[data-testid="quote-annotation-9"]')).toBeNull()
     })
 

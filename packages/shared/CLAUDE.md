@@ -18,7 +18,7 @@
 | `src/taskExecutionDuration.ts` | 工具完成耗时契约：从任务终态通知提取 Shell/Agent 耗时；持久化附注只带原调用 ID 和毫秒数 |
 | `src/mobiXml.ts` | 指令族 XML 命名空间协议单源：`<mobi:name/>` 族通用原语（标签正形/扫描/去重/流式尾巴截断）+ artifact 成员语义（path/mode 校验、去重键） |
 | `src/mobiXmlFamily.ts` | XML 指令族成员注册表：族标签清单/开前缀/tokenizer 正形 + 命中→成员去重键路由（键前缀按成员隔离）——新增族成员在此注册 |
-| `src/quoteProtocol.ts` | quote 协议单源：进出同形引用协议（标签族常量、index 合法性与去重键、进向 XML 组装、批注↔回复配对 uuid 优先+线性兜底、XML 转义原语；出向扫描/去重/截断走 mobiXml 族通用原语） |
+| `src/quoteProtocol.ts` | quote 协议单源：来源与消息内编号、进向 XML / 模型回传约定、历史回合配对、XML 转义；出向扫描/去重/截断走 mobiXml 通用原语 |
 | `src/crossSessionDelivery.ts` | 原生 SendMessage 发送回执契约：原工具结果 ID、持久附注形状与状态枚举 |
 | `src/streamingToolInputPreview.ts` | 流式工具入参预览单一来源：半截 JSON 尽力解析 + 白名单字段抓取 + 8KB 扫描窗口 |
 | `src/socket.ts` | Socket.IO 事件类型定义（含 `snapshot-stream-end`） |

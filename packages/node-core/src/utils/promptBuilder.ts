@@ -80,7 +80,7 @@ export function stripPngTextChunks(input: Buffer): Buffer {
  *
  * 全程无成功图片时退化为 string（与现状 prompt 形态零差异），否则返回 content 数组。
  */
-export function buildPromptFromBlocks(blocks: UserContentBlock[]): PromptPayload {
+export function buildPromptFromBlocks(blocks: UserContentBlock[], quoteSource?: string): PromptPayload {
     const out: PromptContentBlock[] = []
     let refs: string[] = []
     let texts: string[] = []
@@ -127,7 +127,7 @@ export function buildPromptFromBlocks(blocks: UserContentBlock[]): PromptPayload
                 if (quoteSeq === 0 && hasAgentQuote) {
                     out.push({ type: 'text', text: QUOTE_ANNOTATION_PROTOCOL })
                 }
-                out.push({ type: 'text', text: buildQuoteXml(block, ++quoteSeq) })
+                out.push({ type: 'text', text: buildQuoteXml(block, ++quoteSeq, quoteSource) })
                 break
             }
         }

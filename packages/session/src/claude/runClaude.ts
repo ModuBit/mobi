@@ -78,7 +78,7 @@ export interface ResolvedUserContent {
  * 归一 blocks + buildPromptFromBlocks 组装 prompt + 提取命令源文本。
  * 无法归一（null / 空串 / 全畸形）返回 null，调用方跳过本条。
  */
-export function resolveUserMessageContent(content: unknown): ResolvedUserContent | null {
+export function resolveUserMessageContent(content: unknown, localId?: string): ResolvedUserContent | null {
     const blocks = normalizeUserContent(content);
     if (!blocks) {
         return null;
@@ -87,7 +87,7 @@ export function resolveUserMessageContent(content: unknown): ResolvedUserContent
     const textBlock = blocks.find((b): b is Extract<UserContentBlock, { type: 'text' }> => b.type === 'text');
     return {
         blocks,
-        formattedPrompt: buildPromptFromBlocks(blocks),
+        formattedPrompt: buildPromptFromBlocks(blocks, localId),
         commandSourceText: textBlock?.text ?? '',
     };
 }
@@ -449,7 +449,7 @@ const MESSAGE_META_FIELDS: ReadonlyArray<{
 
         // 防御性归一：daemon 落库恒为 block 数组，但历史库回放/旧 daemon 窗口期可能仍是平铺对象或 string。
         // 无法归一则跳过本条——只打 id 元信息不打正文，避免用户内容落入服务端日志
-        const resolved = resolveUserMessageContent(message.content);
+        const resolved = resolveUserMessageContent(message.content, message.localId);
         if (!resolved) {
             logger.warn('[loop] 用户消息内容无法归一，跳过:', { localId: message.localId, localKey: message.localKey });
             return;

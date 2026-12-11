@@ -57,10 +57,13 @@ describe('QuoteDirectiveMarker', () => {
         expect(onLocate).toHaveBeenCalledWith('m1', { startOffset: undefined, endOffset: undefined, excerpt: '被引用的内容' })
     })
 
-    it('index 越界 / 无批注数据：诚实降级为 directive 原文', () => {
-        renderMarker(9, quotes)
+    it('index 越界时展示静态编号；不在助手回复中仍保留指令字面量', () => {
+        const onLocate = vi.fn()
+        renderMarker(9, quotes, onLocate)
         expect(screen.queryByTestId('quote-annotation-9')).not.toBeInTheDocument()
-        expect(screen.getByText(d(9))).toBeInTheDocument()
+        const badge = screen.getByText(i18n.t('chat.annotationMarker', { count: 9 }))
+        fireEvent.click(badge)
+        expect(onLocate).not.toHaveBeenCalled()
 
         const { container } = render(
             <QuoteDirectiveMarker index="1">{d(1)}</QuoteDirectiveMarker>,

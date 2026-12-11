@@ -34,7 +34,8 @@ import { useForkSession } from '@/core/data/hooks/mutations/useForkSession'
 import { isQueuedInMobi, isUserMessage } from '@/core/lib/messages'
 import { isSegmentEmpty, emptySegments, type ComposerSegments, type PendingQuoteRef } from '@/domain/chat/composerSegments'
 import { resolveQuoteSelection } from '@/domain/chat/quoteSelection'
-import { collectQuoteAnnotationsByAgentId } from '@/domain/chat/quoteDirectives'
+import { createQuoteAnnotationLookup } from '@/domain/chat/quoteDirectives'
+import { QuoteAnnotationLookupContext } from '@/ui/shared/quoteDirectiveComponents'
 import { QUOTE_FLASH_CLASS, QUOTE_FLASH_MS, QUOTE_FRAGMENT_HIGHLIGHT, locateQuotedMessage, type QuoteFragmentOffsets } from '@/core/lib/quoteLocate'
 import { copyTextToClipboard } from '@/core/utils/clipboard'
 import { reduceChatBlocks, normalizeDecryptedMessage, reconcileChatBlocks, type ChatBlock, type ChatBlocksById } from '@/domain/chat'
@@ -987,13 +988,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         locateQuotedMessage(messageId, offsets)
     }, [])
 
-    // 回应批注数据源：agent 消息 id → 触发本轮回复的 user 消息 quote blocks。
-    // turn 配对规则收口在 domain（collectQuoteAnnotationsByAgentId，/simplify）；
-    // 无批注会话返回共享空 Map，流式每帧调用零分配
-    const quoteAnnotationsByAgentId = useMemo(
-        () => collectQuoteAnnotationsByAgentId(chatBlocks),
-        [chatBlocks],
-    )
+    // 独立于气泡缓存：补拉旧消息后，原气泡里的标记也能查到后来补齐的来源。
+    const quoteAnnotationLookup = useMemo(() => createQuoteAnnotationLookup(rawBlocks), [rawBlocks])
 
     // 传给 BubbleListChat 的稳定回调：内联箭头每次渲染换引用，会让其内部
     // 上抛阅读状态的 effect 每帧重跑
@@ -1231,7 +1227,6 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
             turnResultActions: (block) => turnResultActionsByKey.get(block.id),
             onEditSketchBlock: (block) => { void handleEditSketchFromBubble(block) },
             onQuoteLocate: handleQuoteLocate,
-            resolveQuoteAnnotations: (agentMessageId) => quoteAnnotationsByAgentId.get(agentMessageId),
             errorCard: errorCardContext,
         }
         const baseItems = buildChatBubbleItems(
@@ -1714,18 +1709,20 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                             ? <ChatLoadFailed retrying={messagesLoading} onRetry={() => { void retryLatest() }} />
                             : <ChatWelcome sessionId={sessionId} />
                 ) : (
-                    <BubbleListChat
-                        ref={chatListRef}
-                        historyLoading={!hasFetchedLatest}
-                        items={bubbleItems}
-                        hasNextPage={hasNextPage}
-                        isFetchingNextPage={isFetchingNextPage}
-                        oldestSeq={oldestSeq}
-                        onLoadMore={fetchNextPage}
-                        onReadingChange={handleReadingChange}
-                        initialPosition={sessionReadingPositions.get(sessionId)}
-                        onLeavePosition={rememberReadingPosition}
-                    />
+                    <QuoteAnnotationLookupContext.Provider value={quoteAnnotationLookup}>
+                        <BubbleListChat
+                            ref={chatListRef}
+                            historyLoading={!hasFetchedLatest}
+                            items={bubbleItems}
+                            hasNextPage={hasNextPage}
+                            isFetchingNextPage={isFetchingNextPage}
+                            oldestSeq={oldestSeq}
+                            onLoadMore={fetchNextPage}
+                            onReadingChange={handleReadingChange}
+                            initialPosition={sessionReadingPositions.get(sessionId)}
+                            onLeavePosition={rememberReadingPosition}
+                        />
+                    </QuoteAnnotationLookupContext.Provider>
                 )}
                 {/* 已有实时行但历史没加载出来：列表顶部浮一条失败提示与重试入口 */}
                 {latestLoadFailed && !listEmpty && (

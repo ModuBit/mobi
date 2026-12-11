@@ -21,7 +21,7 @@
  * 数据（触发本轮回复的 user 消息 quote blocks，按 index 对齐），hover 看引用原文与
  * 评论、点击定位跳转源消息。
  *
- * 无批注数据可解析（伪造/越界索引、非批注场景的字面量）时按 directive 原文降级呈现。
+ * 无目标时展示静态编号，不弹空提示、不接受点击。完整回显和非批注场景仍保留原文。
  */
 
 import { createContext, useContext, type FC, type ReactNode } from 'react'
@@ -38,18 +38,20 @@ import {
 } from '@mobi/shared'
 import { parseDirectiveHits, parseDirectiveParams, XML_DIRECTIVE_TAG_NAMES } from '@/domain/chat/directives'
 import { QuoteLocateFn, quoteOffsetsOf } from '@/core/lib/quoteLocate'
-import { QUOTE_DIRECTIVE_NAME } from '@/domain/chat/quoteDirectives'
+import { QUOTE_DIRECTIVE_NAME, type QuoteAnnotationLookup } from '@/domain/chat/quoteDirectives'
 import { ARTIFACT_DIRECTIVE_NAME } from '@/domain/chat/artifactDirectives'
 import { ArtifactDirectiveView } from '@/ui/shared/artifactDirectiveComponents'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 
-/** 批注数据 Context：quotes 按 directive index 对齐（位置 i = 注释 i+1），由 agent-text 渲染分支注入 */
 interface QuoteAnnotations {
-    quotes: readonly UserQuoteBlock[]
+    agentId?: string
+    quotes?: readonly UserQuoteBlock[]
     onLocate: QuoteLocateFn
 }
 
 export const QuoteAnnotationsContext = createContext<QuoteAnnotations | undefined>(undefined)
+/** 挂在列表外，缓存的消息气泡也能响应引用来源补齐。 */
+export const QuoteAnnotationLookupContext = createContext<QuoteAnnotationLookup | undefined>(undefined)
 
 /** tooltip 内容：引用原文 + 用户评论（有则显示）。antd Tooltip 恒深色浮层，评论
  *  色不能取主题 text token（light 主题下深灰落在深色浮层上不可读，2026-09-23 验收），
@@ -68,26 +70,33 @@ function AnnotationTooltipContent({ quote }: { quote: UserQuoteBlock }) {
 /** 「引用 N」行内标记（默认色 tag + 引用 icon）：line-height:0 零行盒影响 + vertical-align
  *  middle 与正文垂直居中——tag 视觉溢出不参与行高，首行与其余行基线严格一致。参数由 MobiDirective
  *  从指令 attrs 解析后注入（index 缺省/非法按原文降级——伪造索引/越界/用户手打字面量） */
-export const QuoteDirectiveMarker: FC<{ index?: string; children?: ReactNode }> = ({ index, children }) => {
+export const QuoteDirectiveMarker: FC<{
+    index?: string; source?: string; children?: ReactNode; hasEchoBody?: boolean
+}> = ({ index, source, children, hasEchoBody }) => {
     const { token } = theme.useToken()
     const { t } = useTranslation()
     const annotations = useContext(QuoteAnnotationsContext)
-    const idx = parseInt(index ?? '0', 10)
-    const quote = annotations?.quotes[idx - 1]
+    const lookup = useContext(QuoteAnnotationLookupContext)
+    const idx = parseQuoteIndexAttr(index)
+    const quote = idx === null ? undefined
+        : annotations?.agentId !== undefined ? lookup?.(annotations.agentId, idx, source)
+            : source === undefined ? annotations?.quotes?.[idx - 1] : undefined
+    const onLocate = annotations?.onLocate
+    const linked = quote?.role === 'agent' && onLocate !== undefined
 
-    // 无批注数据：诚实降级为 directive 原文（MobiDirective 塞进 children 的原始字面量）
-    if (!annotations || !quote) {
+    if (!annotations || idx === null || (!linked && hasEchoBody)) {
         return <span style={{ fontSize: '0.85em', color: token.colorTextTertiary }}>{children}</span>
     }
 
     const marker = (
         <sup
             className="quote-directive"
-            data-testid={`quote-annotation-${idx}`}
-            onClick={(e) => {
+            data-testid={linked ? `quote-annotation-${idx}` : undefined}
+            data-quote-unavailable={linked ? undefined : ''}
+            onClick={linked ? (e) => {
                 e.stopPropagation()
-                annotations.onLocate(quote.messageId, quoteOffsetsOf(quote))
-            }}
+                onLocate(quote.messageId, quoteOffsetsOf(quote))
+            } : undefined}
             style={{
                 // 零行盒影响方案（2026-09-23 三轮验收收敛）：整体纯 inline + line-height:0——
                 // inline 非替换元素的行盒贡献只由 line-height 决定；仿 tag 的 border/background
@@ -102,7 +111,8 @@ export const QuoteDirectiveMarker: FC<{ index?: string; children?: ReactNode }> 
                 lineHeight: 0,
                 fontSize: '0.72em',
                 margin: '0 2px',
-                cursor: 'pointer',
+                cursor: linked ? 'pointer' : 'default',
+                opacity: linked ? 1 : 0.65,
                 userSelect: 'none',
                 whiteSpace: 'nowrap',
             }}
@@ -128,21 +138,21 @@ export const QuoteDirectiveMarker: FC<{ index?: string; children?: ReactNode }> 
         </sup>
     )
 
-    return (
+    return linked ? (
         <AppTooltip title={<AnnotationTooltipContent quote={quote} />} mouseEnterDelay={0.4}>
             {marker}
         </AppTooltip>
-    )
+    ) : marker
 }
 
-/** Context 供应壳：quotes 缺省给空数组（组件按越界降级），避免调用方判空 */
-export function QuoteAnnotationsProvider({ quotes, onLocate, children }: {
+export function QuoteAnnotationsProvider({ agentId, quotes, onLocate, children }: {
+    agentId?: string
     quotes?: readonly UserQuoteBlock[]
     onLocate: QuoteLocateFn
     children: ReactNode
 }) {
     return (
-        <QuoteAnnotationsContext.Provider value={{ quotes: quotes ?? [], onLocate }}>
+        <QuoteAnnotationsContext.Provider value={{ agentId, quotes, onLocate }}>
             {children}
         </QuoteAnnotationsContext.Provider>
     )
@@ -150,16 +160,13 @@ export function QuoteAnnotationsProvider({ quotes, onLocate, children }: {
 
 /** 指令名 → 渲染组件路由表：新内联指令在此加一行（语法/去重管线单源 domain/chat/directives） */
 const DIRECTIVE_COMPONENTS: Record<string, FC<Record<string, string> & { children?: ReactNode }>> = {
-    [QUOTE_DIRECTIVE_NAME]: QuoteDirectiveMarker,
+    [QUOTE_DIRECTIVE_NAME]: ({ index, children }) => <QuoteDirectiveMarker index={index}>{children}</QuoteDirectiveMarker>,
     [ARTIFACT_DIRECTIVE_NAME]: ArtifactDirectiveView,
 }
 
 /** XML 族 quote 标签视图：index 合法性单源 parseQuoteIndexAttr，非法按原文降级 */
 const QuoteXmlView: FC<{ hit: XmlTagHit; raw: string }> = ({ hit, raw }) => {
-    const index = parseQuoteIndexAttr(hit.attrs.index)
-    return index !== null
-        ? <QuoteDirectiveMarker index={String(index)}>{raw}</QuoteDirectiveMarker>
-        : <span>{raw}</span>
+    return <QuoteDirectiveMarker index={hit.attrs.index} source={hit.attrs.source} hasEchoBody={!hit.raw.endsWith('/>')}>{raw}</QuoteDirectiveMarker>
 }
 
 /** XML 族 artifact 标签视图：参数判定与非法降级（警示卡）单源 ArtifactDirectiveView——

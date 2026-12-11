@@ -79,6 +79,14 @@ describe('resolveUserMessageContent（onUserMessage 消费段纯函数）', () =
         })
     })
 
+    it('带引用的消息把发送标识写进模型可回传的标记', () => {
+        const content = [{ type: 'quote', role: 'agent', messageId: 'original', excerpt: '原文' }]
+        expect(resolveUserMessageContent(content, 'local-first')?.formattedPrompt).toContain(
+            '<mobi:quote index="1" source="local-first" role="agent">原文</mobi:quote>',
+        )
+        expect(resolveUserMessageContent('追发正文', 'local-second')?.formattedPrompt).toBe('追发正文')
+    })
+
     it('旧平铺（text + attachments）→ 与旧 formatMessageWithAttachments 逐字节一致', () => {
         const r = resolveUserMessageContent({
             type: 'text', text: '正文',

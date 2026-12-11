@@ -78,7 +78,7 @@ export function renderChatBlock(block: ChatBlock, ctx: ChatBlockContext): React.
                     })}
                 >
                     <QuoteAnnotationsProvider
-                        quotes={ctx.resolveQuoteAnnotations?.(block.id)}
+                        agentId={block.id}
                         onLocate={ctx.onQuoteLocate ?? locateQuotedMessage}
                     >
                         {/* 产物声明寻址上下文（read-file / file/open 构造所需），与引用批注同点注入；
