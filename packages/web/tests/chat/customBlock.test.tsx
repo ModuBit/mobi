@@ -25,7 +25,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ComponentType, ReactNode } from 'react'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { message } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 
 // ============ mock（hook/函数均返回稳定引用，避免 effect 死循环——工作区已知坑） ============
 
@@ -52,11 +52,11 @@ vi.mock('react-i18next', async (orig) => {
 })
 
 // antd message 静态 API spy（不整包 mock，theme 等走真实实现）
-const messageInfoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as never)
+const feedbackInfoSpy = vi.spyOn(feedback, 'info').mockImplementation(() => {})
 
 beforeEach(() => {
     navigateSpy.mockClear()
-    messageInfoSpy.mockClear()
+    feedbackInfoSpy.mockClear()
 })
 
 // XMarkdown mock：极简 md 链接解析——[label](href) 经注入的 a 渲染器出真实 <a>，其余文本原样
@@ -111,7 +111,7 @@ describe('CustomBlockView', () => {
         expect(navigateSpy).toHaveBeenCalledWith(
             expect.objectContaining({ params: { sessionId: 'parent-1' } }),
         )
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 
     it('text 含未注册 mobi URI：点击 toast 不跳转', () => {
@@ -119,7 +119,7 @@ describe('CustomBlockView', () => {
             { type: 'text', text: '看看 [文件](mobi://file/download?path=x)' },
         ]))
         fireEvent.click(screen.getByRole('link', { name: '文件' }))
-        expect(messageInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
+        expect(feedbackInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
         expect(navigateSpy).not.toHaveBeenCalled()
     })
 

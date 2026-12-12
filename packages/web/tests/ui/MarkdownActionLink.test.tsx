@@ -27,7 +27,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ComponentType, ReactNode } from 'react'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { message } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 
 // ============ mock（hook/函数均返回稳定引用，避免 effect 死循环——工作区已知坑） ============
 
@@ -54,11 +54,11 @@ vi.mock('react-i18next', async (orig) => {
 })
 
 // antd message 静态 API spy（不整包 mock，theme 等走真实实现）
-const messageInfoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as never)
+const feedbackInfoSpy = vi.spyOn(feedback, 'info').mockImplementation(() => {})
 
 beforeEach(() => {
     navigateSpy.mockClear()
-    messageInfoSpy.mockClear()
+    feedbackInfoSpy.mockClear()
 })
 
 // XMarkdown mock：content 即 href，复用注入的 a 渲染器渲染链接（ExternalLink 分支由此驱动）
@@ -93,7 +93,7 @@ describe('Markdown mobi:// 链接拦截', () => {
         expect(navigateSpy).toHaveBeenCalledWith(
             expect.objectContaining({ params: { sessionId: 's1' } }),
         )
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 
     it('scheme 大小写不敏感（MOBI://）同样识别并分发', () => {
@@ -107,14 +107,14 @@ describe('Markdown mobi:// 链接拦截', () => {
     it('未注册动作（file/download）：正常链接样式，点击 toast 不跳转', () => {
         renderLink('mobi://file/download?path=x')
         fireEvent.click(screen.getByRole('link'))
-        expect(messageInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
+        expect(feedbackInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
         expect(navigateSpy).not.toHaveBeenCalled()
     })
 
     it('畸形 URI（mobi://session）：点击 toast 不抛错', () => {
         renderLink('mobi://session')
         fireEvent.click(screen.getByRole('link'))
-        expect(messageInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
+        expect(feedbackInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
         expect(navigateSpy).not.toHaveBeenCalled()
     })
 
@@ -125,6 +125,6 @@ describe('Markdown mobi:// 链接拦截', () => {
         expect(link.getAttribute('rel')).toBe('noopener noreferrer')
         fireEvent.click(link)
         expect(navigateSpy).not.toHaveBeenCalled()
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 })

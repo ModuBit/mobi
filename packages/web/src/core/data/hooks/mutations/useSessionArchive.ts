@@ -75,11 +75,10 @@ export function useSessionArchive() {
  * 409 blockers → 逐项原因；其余 → 通用错误 toast。两个动作的文案键不同，故各一个入口。
  */
 export function reportArchiveFailure(
-    message: Parameters<typeof reportBlockedError>[0],
-    t: Parameters<typeof reportBlockedError>[1],
+    t: Parameters<typeof reportBlockedError>[0],
     error: unknown,
 ): void {
-    reportBlockedError(message, t, error, {
+    reportBlockedError(t, error, {
         blockedKey: 'session.archive.blocked',
         fallbackKey: 'common.error',
         fallbackVariant: 'error',
@@ -87,11 +86,10 @@ export function reportArchiveFailure(
 }
 
 export function reportUnarchiveFailure(
-    message: Parameters<typeof reportBlockedError>[0],
-    t: Parameters<typeof reportBlockedError>[1],
+    t: Parameters<typeof reportBlockedError>[0],
     error: unknown,
 ): void {
-    reportBlockedError(message, t, error, {
+    reportBlockedError(t, error, {
         blockedKey: 'archived.unarchiveBlocked',
         fallbackKey: 'common.error',
         fallbackVariant: 'error',

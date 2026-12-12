@@ -15,7 +15,8 @@
  */
 
 import { useState, useCallback, useMemo, useRef, useEffect, type ReactNode } from 'react'
-import { App, Spin, Segmented, theme as antTheme } from 'antd'
+import { Spin, Segmented, theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { ChatInput, type ChatInputHandle, type ChatInputUpdateContext } from '@/ui/base/interactive/chat-input'
@@ -177,7 +178,6 @@ const InputCard = styled.div`
 export function NewSessionPage() {
     const { t } = useTranslation()
     const { token } = useToken()
-    const { message: messageApi } = App.useApp()
     const navigate = useNavigate()
     const { workspaceId: initialWorkspaceId } = useSearch({ strict: false }) as { workspaceId?: string }
     const api = useMobiApi()
@@ -410,7 +410,7 @@ export function NewSessionPage() {
             // 首次解锁时轻提示；已解锁过则静默（vConsole 仍触发）
             if (!isDebugUnlocked()) {
                 unlockDebug()
-                messageApi.success(t('debug.unlocked'))
+                feedback.success(t('debug.unlocked'))
             }
             return
         }
@@ -418,7 +418,7 @@ export function NewSessionPage() {
             state.count = 0
             state.timer = null
         }, 1500)
-    }, [messageApi, t])
+    }, [t])
 
     // 键盘导航（ChatInput 转发原生 KeyboardEvent；返回 true = 已消费，拦下内置 Enter 提交判定）
     // 面板键位与 ChatComposer 共用单源：Tab/Enter 选择、Escape/Arrow 委托
@@ -445,7 +445,7 @@ export function NewSessionPage() {
             attachments: attachmentsRef.current,
         })
         if (!resolution.ok && resolution.blocked === 'uploading') {
-            messageApi.warning(t('composer.uploadPendingWarning'))
+            feedback.warning(t('composer.uploadPendingWarning'))
             return
         }
         submittingRef.current = true
@@ -477,7 +477,7 @@ export function NewSessionPage() {
             const result = await spawnSession(input)
 
             if (result.type !== 'success' || !result.sessionId) {
-                messageApi.error(result.type === 'error' ? (result.message || '创建会话失败') : '创建会话失败')
+                feedback.error(result.type === 'error' ? (result.message || '创建会话失败') : '创建会话失败')
                 return
             }
 
@@ -503,7 +503,7 @@ export function NewSessionPage() {
 
             navigate({ to: '/sessions/$sessionId', params: { sessionId } })
         } catch (e) {
-            messageApi.error(describeActionError(e, t, 'newSession.createFailed'))
+            feedback.error(describeActionError(e, t, 'newSession.createFailed'))
         } finally {
             submittingRef.current = false
             setIsPending(false)
@@ -511,7 +511,7 @@ export function NewSessionPage() {
     }, [
         selectedDirectory, isPending,
         agent, model, effort, fastMode, permissionMode, outputStyle, sessionType, worktreeName,
-        selectedWorkspaceId, spawnSession, navigate, messageApi, api.messages,
+        selectedWorkspaceId, spawnSession, navigate, api.messages,
     ])
 
     // ============ 按钮状态 ============

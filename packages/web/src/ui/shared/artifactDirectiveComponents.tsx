@@ -28,7 +28,8 @@
  */
 
 import { createContext, useCallback, useContext, useMemo, type FC, type ReactNode } from 'react'
-import { message, theme } from 'antd'
+import { theme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Alert } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, File, FileText, Globe, Image as ImageIcon, Link2, Music, Video } from 'lucide-react'
@@ -123,7 +124,7 @@ const ArtifactCard: FC<{ path: string, reason?: ArtifactCardReason, sessionId?: 
     const copyLink = sessionId && reason !== 'missing'
         ? () => {
             void copyTextToClipboard(buildReadFileUrl(sessionId, path))
-            message.success(t('chat.copied'))
+            feedback.success(t('chat.copied'))
         }
         : undefined
 

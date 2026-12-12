@@ -159,7 +159,6 @@ packages/web/src/
 │   │       │   ├── useWorkspaceMutations.ts 工作区 CRUD（创建/改名/改 folders/删除）
 │   │       │   └── useSpawnSession.ts    启动新会话（可带 workspaceId）
 │   │       ├── useMediaQuery.ts          响应式断点
-│   │       ├── useNotify.ts             通知 Hook
 │   │       └── useNotificationSetup.ts   通知权限 + Web Push 订阅
 │   ├── notifications/          通知决策（纯函数）
 │   │   ├── toastDecision.ts    decideToastAction() — toast 三分支决策（忽略/页面 Toast+角标/系统通知）
@@ -275,7 +274,7 @@ packages/web/src/
 │   ├── layout/                 布局
 │   │   ├── MainLayout.tsx / MobileMenu.tsx / PageHeader.tsx / navConfig.ts
 │   │   ├── SidebarWorkspaces.tsx / MobileWorkspaceList.tsx / AssignWorkspaceModal.tsx
-│   │   └── UpdatePrompt.tsx / NotificationPermissionGate.tsx / useReadyNotification.ts
+│   │   └── UpdatePrompt.tsx / NotificationPermissionGate.tsx / ReadyNotificationHeader.tsx
 │   ├── login/                  登录页角色带
 │   │   ├── CharacterBand.tsx / EyeBall.tsx
 │   │   └── useCharacterAnimation.ts / useMouseLook.ts
@@ -466,8 +465,10 @@ daemon 的 broadcast 不重放断连期间的事件：`message-received` 错过�
 
 ### 通知与权限引导
 
-- `SSEProvider` 分派前后台通知：前台审批进入审批信箱，卡片有 `requestId` 时只认 `session.agentState.requests` 中的原请求；原请求消失便收起。普通完成提醒由 `App` 注入的 `useReadyNotification` 展示。审批在顶栏下、完成在底部，分开堆叠。系统通知和降级路径仍由 SSE 层处理。
-- 断连提示（`sse-disconnected`，常驻到重连为止）同审批一样固定在页头之下：`useNotify` 按条接受 `placement` / `className`，断连提示走 `placement: 'top'` + `mobi-conn-notice`，进审批所在的顶部组——手机上 antd 默认角位会盖住左上角菜单按钮。落点（页头净空、桌面端靠右、列表内容层不吃点击、只在落点淡入淡出）由 `styles/antd.css` 的通知组规则统一兑现，三类通知的类名都列在同一组选择器里，新增一类要一并加进去。
+- `SSEProvider` 分派前后台通知：前台审批进入审批信箱，卡片有 `requestId` 时只认 `session.agentState.requests` 中的原请求；原请求消失便收起。普通完成提醒进 `readyNotificationStore`，按会话去重，由 `ReadyNotificationHeader` 在当前聊天页头显示胶囊，没有可见聊天页头时落在应用页头。单条点按直达，多条展开选择；胶囊收起不清会话未读角标。系统通知和降级路径仍由 SSE 层处理。
+- 短操作反馈统一调用 `core/feedback/feedback.ts`，无需组件上下文。登录和主界面共用应用根的 `FeedbackViewport`；UIArc Toast Stack 从顶部向下展开，按 ID 更新，可带一个动作。退登时清理队列。它不接收会话完成、断连、待审批或系统通知。
+- `PageFeedbackPlacement` 将断连 UIArc Alert 放在可见聊天页头下的正常布局里，无聊天页头时由应用壳承载。重复断连只保留一份，关闭只隐藏本次，重连静默撤下；补拉与重试不变。
+- `ApprovalNotificationHost` 在主 React 树中直渲染独立审批卡，不重复建立主题或 Query 根。桌面靠右、手机居中，按可用高度滚动，不受普通 Toast 的倒计时和队列淘汰影响。顶部落点避开页头与断连行，短 Toast 接在审批栈下方。
 - 点击前台通知跳转时，若移动菜单仍在场，等其离场后再执行；切到桌面而直接卸载菜单时，当场结算已登记的导航，不等离场回调。
 - `ChatContainer` 发现已成功完成的非空回合后，`NotificationPermissionGate` 才可在输入区上方提示。浏览器权限仍为 `default` 且未跳过时才显示，用户点按后才发起授权；关闭浏览器提示不等于主动跳过，仍可重试。引导不查询 daemon 的订阅状态；通知设置页仍读取订阅状态。
 

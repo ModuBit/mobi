@@ -294,6 +294,7 @@
         "org_policy_denied": "Blocked by organization policy",
         "org_disabled": "Organization access disabled",
         "usage_policy": "Blocked by content policy",
+        "model_refusal": "Model declined to continue",
         "image_dimension": "Image is too large",
         "image_invalid": "Image cannot be read",
         "request_too_large": "Request is too large",
@@ -316,6 +317,7 @@
         "permission_denied": "This account is not allowed to make this request. Start a new session another way, or contact an administrator.",
         "org_policy_denied": "Your organization's policy blocks this request. An administrator needs to adjust it first.",
         "org_disabled": "Access for your organization has been disabled. Contact your administrator.",
+        "model_refusal": "The model declined to continue. This turn did not complete. Any content already generated is still available.",
         "usage_policy": "The message was blocked by the content policy. Rephrase it or remove related quotes, or rewind and edit the previous message.",
         "image_dimension": "The image is larger than the model allows. Rewind and use a smaller image.",
         "image_invalid": "The image could not be read or its format is unsupported. Rewind and pick another file.",
@@ -1513,6 +1515,9 @@
     "percentLeft": "{{percent}}% left"
   },
   "notification": {
+    "feedbackRegion": "Operation feedback",
+    "feedbackWarning": "Warning",
+    "feedbackInfo": "Information",
     "sseDisconnected": "Connection Lost",
     "sseDisconnectedDesc": "Disconnected from server, attempting to reconnect...",
     "sseReconnected": "Connection Restored",
@@ -1522,6 +1527,10 @@
     "permissionLater": "Not now",
     "openSession": "Open session",
     "openSessionToHandle": "This request can only be handled in its session.",
+    "replyReady": "Reply complete",
+    "replyReadyNamed": "Complete · {{name}}",
+    "replyReadyCount_one": "{{count}} session complete",
+    "replyReadyCount_other": "{{count}} sessions complete",
     "permissionRequestBtn": "Allow Notifications",
     "settings": {
       "title": "Notifications",

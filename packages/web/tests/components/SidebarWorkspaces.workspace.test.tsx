@@ -18,7 +18,9 @@ import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vite
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import { RouterContextProvider } from '@tanstack/react-router'
 import { makeSessionRouter } from '../helpers/makeSessionRouter'
 import type { ReactNode } from 'react'
@@ -148,11 +150,10 @@ function setup(opts: { workspaces?: Workspace[]; workspaceSessionsMap?: Record<s
     render(
         <QueryClientProvider client={qc}>
             <ConfigProvider>
-                <AntdApp>
-                    <RouterContextProvider router={makeSessionRouter()}>
-                        <SidebarWorkspaces />
-                    </RouterContextProvider>
-                </AntdApp>
+                <RouterContextProvider router={makeSessionRouter()}>
+                    <SidebarWorkspaces />
+                </RouterContextProvider>
+                <FeedbackViewport />
             </ConfigProvider>
         </QueryClientProvider>
     )
@@ -160,7 +161,10 @@ function setup(opts: { workspaces?: Workspace[]; workspaceSessionsMap?: Record<s
 }
 
 // vitest 未开 globals：渲染型测试必须显式 cleanup，否则 DOM 累积致 getBy* 多元素报错——工作区已知坑
-afterEach(() => cleanup())
+afterEach(() => {
+    cleanup()
+    feedback.dismiss()
+})
 
 describe('SidebarWorkspaces 工作区实体化', () => {
     beforeEach(() => {

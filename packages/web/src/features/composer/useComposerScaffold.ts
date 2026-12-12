@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { message } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import type { FileSuggestionItem } from './useSessionFileListing'
 import type { ChatInputHandle } from '@/ui/base/interactive/chat-input'
 import { useDirectoryCapabilities, type CapabilityTarget } from '@/core/data/hooks/queries/useDirectoryCapabilities'
@@ -83,7 +83,7 @@ export function useComposerScaffold(params: UseComposerScaffoldParams) {
         searchFiles: capabilities.searchFiles,
         listDirectory: capabilities.listDirectory,
         workingDir,
-        onUnsupportedPath: () => { message.warning(t('composer.mentionUnsupportedPath')) },
+        onUnsupportedPath: () => { feedback.warning(t('composer.mentionUnsupportedPath')) },
     })
     const slash = useSlashCommandInteraction({ commandsData, commandsLoading, workingDir })
 

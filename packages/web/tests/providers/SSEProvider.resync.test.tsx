@@ -15,12 +15,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, act } from '@testing-library/react'
+import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
 import { _resetForTest, GAP_RESYNC_RETRY_DELAYS_MS } from '@/core/data/stores/messageWindowStore'
 import { useMessages } from '@/core/data/hooks/queries/useMessages'
+import { PageFeedbackHeader, PageFeedbackPlacement } from '@/features/layout/PageFeedbackPlacement'
 
 // 捕获 SSEClient.subscribe 注册的事件回调,测试可手动派发 SSE 事件
 const sseListener = vi.hoisted(() => ({ current: null as ((e: any) => void) | null }))
@@ -57,17 +58,13 @@ vi.mock('@/core/data/realtime/sseClient', () => ({
     }),
 }))
 vi.mock('@/core/data/api/client', () => ({ useMobiApi: () => mockApi.api }))
+const logout = vi.hoisted(() => vi.fn())
 vi.mock('@/core/data/stores/authStore', () => ({
-    useAuthStore: () => ({ authenticated: true, logout: vi.fn() }),
+    useAuthStore: () => ({ authenticated: true, logout }),
 }))
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => vi.fn(),
     useLocation: () => ({ pathname: '/' }),
-}))
-/** useNotify 替身（稳定引用）：断连提示的落点断言用 */
-const notifySpy = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), info: vi.fn(), error: vi.fn(), destroy: vi.fn() }))
-vi.mock('@/core/data/hooks/useNotify', () => ({
-    useNotify: () => notifySpy,
 }))
 vi.mock('@/core/notifications/permissionPrompt', () => ({
     resetPermissionPrompt: vi.fn(),
@@ -75,33 +72,29 @@ vi.mock('@/core/notifications/permissionPrompt', () => ({
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (k: string) => k }),
 }))
-vi.mock('antd', async (orig) => {
-    const actual = await orig()
-    return {
-        ...actual,
-        App: {
-            ...actual.App,
-            useApp: () => ({
-                notification: { info: vi.fn(), destroy: vi.fn() },
-                message: { error: vi.fn() },
-            }),
-        },
-    }
-})
 
-async function renderProvider() {
+async function renderProvider(mode: 'chat' | 'shell' | 'none' = 'none') {
     const { SSEProvider } = await import('@/core/providers/SSEProvider')
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const tree = (
+    const makeTree = (slot: typeof mode) => (
         <QueryClientProvider client={qc}>
             <ConfigProvider>
-                <AntdApp>
-                    <SSEProvider><div /></SSEProvider>
-                </AntdApp>
+                <SSEProvider>
+                    {slot !== 'none' && (
+                        <PageFeedbackPlacement>
+                            <section aria-label="聊天区">
+                                <PageFeedbackHeader active={slot === 'chat'}>
+                                    <header><button type="button">打开菜单</button></header>
+                                </PageFeedbackHeader>
+                                <input aria-label="草稿" />
+                            </section>
+                        </PageFeedbackPlacement>
+                    )}
+                </SSEProvider>
             </ConfigProvider>
         </QueryClientProvider>
     )
-    return { ...render(tree), queryClient: qc }
+    return { ...render(makeTree(mode)), queryClient: qc, makeTree }
 }
 
 function setHidden(hidden: boolean) {
@@ -167,15 +160,47 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         vi.useRealTimers()
     })
 
-    it('断连提示落在页头之下的顶部组——默认角位在手机上会盖住左上角菜单按钮', async () => {
-        await renderProvider()
-        sseListener.current!({ type: 'connection-changed', connected: false })
-        expect(notifySpy.warning).toHaveBeenCalledWith(expect.objectContaining({
-            key: 'sse-disconnected',
-            duration: 0,
-            placement: 'top',
-            className: 'mobi-conn-notice',
-        }))
+    it('断连后在聊天页头下只显示一条重连状态，恢复后静默收起且不抢焦点', async () => {
+        await renderProvider('chat')
+        const chat = screen.getByRole('region', { name: '聊天区' })
+        const menu = within(chat).getByRole('button', { name: '打开菜单' })
+        const draft = within(chat).getByRole('textbox', { name: '草稿' })
+        draft.focus()
+        fireEvent.change(draft, { target: { value: '未发送' } })
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
+
+        const warning = screen.getByRole('status')
+        expect(chat).toContainElement(warning)
+        expect(warning).toHaveTextContent('notification.sseDisconnectedDesc')
+        expect(menu.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(warning.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(draft).toHaveFocus()
+
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: true, reconnected: true }))
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        expect(draft).toHaveFocus()
+        expect(draft).toHaveValue('未发送')
+    })
+
+    it('没有可见聊天页头时交给应用壳；手动收起只对本次断连有效', async () => {
+        const result = await renderProvider('shell')
+        const chat = screen.getByRole('region', { name: '聊天区' })
+        const disconnect = () => fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
+        disconnect()
+        expect(chat).not.toContainElement(screen.getByRole('status'))
+
+        result.rerender(result.makeTree('chat'))
+        expect(chat).toContainElement(screen.getByRole('status'))
+        fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        disconnect()
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+        fire(() => sseListener.current!({ type: 'connection-changed', connected: true, reconnected: true }))
+        expect(screen.queryByRole('status')).not.toBeInTheDocument()
+        disconnect()
+        expect(chat).toContainElement(screen.getByRole('status'))
     })
 
     it('回前台 → reconnectIfStale 被调用(断线时 subscriptionId 已清空,不得早退跳过)', async () => {

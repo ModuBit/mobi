@@ -15,7 +15,8 @@
  */
 
 import { useMemo } from 'react'
-import { theme, message } from 'antd'
+import { theme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton } from '@/ui/base/interactive/IconButton'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
@@ -59,7 +60,6 @@ export function QueuedMessagesBar(props: QueuedMessagesBarProps): React.ReactEle
     const { sessionId, messages } = props
     const { t } = useTranslation()
     const { token } = theme.useToken()
-    const [messageApi, contextHolder] = message.useMessage()
     const cancelMutation = useCancelQueuedMessage(sessionId)
     const steerMutation = useSteerQueuedMessage(sessionId)
 
@@ -111,13 +111,12 @@ export function QueuedMessagesBar(props: QueuedMessagesBarProps): React.ReactEle
     const handleSteer = (msg: DecryptedMessage) => {
         if (!msg.localId) return
         steerMutation.mutate(msg.localId, {
-            onError: () => messageApi.info(t('chat.queued.steerFailed')),
+            onError: () => feedback.info(t('chat.queued.steerFailed')),
         })
     }
 
     return (
         <div style={{ padding: '0 12px' }}>
-            {contextHolder}
             <div style={{
                 background: token.colorFillQuaternary,
                 borderRadius: token.borderRadiusLG,

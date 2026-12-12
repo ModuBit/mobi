@@ -21,6 +21,8 @@ import { useTranslation } from 'react-i18next'
 import { PanelRight } from 'lucide-react'
 import styled from '@emotion/styled'
 import { PageHeader } from '@/features/layout/PageHeader'
+import { PageFeedbackHeader } from '@/features/layout/PageFeedbackPlacement'
+import { ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
 import { LiveSystemNoticeBar } from '@/pages/session/LiveSystemNoticeBar'
 import { SessionContextBar } from '@/pages/session/SessionContextBar'
 import { ChatContainer } from '@/pages/session/ChatContainer'
@@ -64,12 +66,15 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
     const { t } = useTranslation()
     const isMobile = useIsMobile()
     const expanded = useWorkspaceStore((s) => s.getSession(sessionId).expanded)
+    const chatHidden = useWorkspaceStore((s) => s.getSession(sessionId).chatHidden)
     const setExpanded = useWorkspaceStore((s) => s.setExpanded)
     // 移动端水位环挂在 header、不经过 composer：压缩动作就地走同一条发送管线
     const running = session.running ?? false
     const compactSend = useSendMessage(sessionId, running)
 
     const showExpand = !expanded
+    // 小屏展开检查器、或桌面检查器独占时，通知交回应用壳，不挂进不可见的聊天栏。
+    const showHeaderNotices = !(expanded && (isMobile || chatHidden))
 
     // header 内容两分支复用（同一时刻只渲染一支，元素复用安全）
     const headerLeft = (
@@ -95,6 +100,7 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
 
     const headerRight = (
         <>
+            {showHeaderNotices && <ReadyNotificationHeaderSlot />}
             {/* 移动端水位圆环（PC 挂 composer 工具栏）——参照 codex/chatgpt 双端分流 */}
             {isMobile && session.runtimeState?.contextUsage ? (
                 <ContextRing
@@ -128,7 +134,9 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
 
     return (
         <Layout style={{ height: '100%' }}>
-            <PageHeader left={headerLeft} right={headerRight} edgeSwipe={isMobile} />
+            <PageFeedbackHeader active={showHeaderNotices}>
+                <PageHeader left={headerLeft} right={headerRight} edgeSwipe={isMobile} />
+            </PageFeedbackHeader>
 
             {/* 实时系统提示横幅（02 票）：warning informational 的 SSE 到达提示，纯内存态刷新即消失 */}
             <LiveSystemNoticeBar sessionId={sessionId} />

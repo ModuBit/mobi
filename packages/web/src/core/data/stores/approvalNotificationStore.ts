@@ -25,7 +25,7 @@ import { create } from 'zustand'
  * 由 app 层挂载的 `ApprovalNotificationHost` 消费并渲染，装配权留在组装层。
  */
 export type ApprovalNotificationItem = {
-    /** antd notification key（每条独立，避免同类通知互相吞） */
+    /** 每条通知的独立身份，不按同类或同会话覆盖。 */
     key: string
     sessionId: string
     /** 触发本次通知的审批请求 id；老 daemon / 非审批链路缺省时为 null，卡片回退到首条待审批 */

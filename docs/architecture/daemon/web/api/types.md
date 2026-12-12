@@ -251,7 +251,7 @@ type SyncEvent =
     | { type: 'session-removed', sessionId: string, namespace?: string }
     | { type: 'message-received', sessionId: string, message: DecryptedMessage, namespace?: string }
     | { type: 'daemon-status', data?: unknown, namespace?: string }
-    | { type: 'toast', data: { title: string, body: string, sessionId: string, url: string, kind: 'ready' | 'permission' }, namespace?: string }
+    | { type: 'toast', data: { title: string, body: string, sessionId: string, url: string, kind: 'ready' | 'permission', sessionName?: string, requestId?: string }, namespace?: string }
     | { type: 'message-snapshot', sessionId: string, message: DecryptedMessage, namespace?: string }
     | { type: 'heartbeat', data?: { timestamp: number }, namespace?: string }
     | { type: 'connection-changed', data?: { status: string, subscriptionId?: string }, connected?: boolean, reconnected?: boolean, namespace?: string }
@@ -268,7 +268,7 @@ type SyncEvent =
 | `session-removed` | 会话从缓存/数据库中删除 |
 | `message-received` | 收到新消息 |
 | `daemon-status` | executor 状态变化（就绪/spawn 结果/关停，权威源 executorRuntime 内存单例） |
-| `toast` | 需要展示 Toast 通知（`kind: 'ready'` = Agent 等待输入，`kind: 'permission'` = CLI 请求权限） |
+| `toast` | `ready` = Agent 回复完成（`sessionName` 供页头胶囊显示）；`permission` = CLI 请求确认（`requestId` 锚定审批卡片） |
 | `message-snapshot` | 流式快照消息（未落库，daemon 直接透传给 Web） |
 | `heartbeat` | 心跳事件 |
 | `connection-changed` | 连接状态变化 |

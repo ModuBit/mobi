@@ -80,17 +80,6 @@ function AntThemeConfig({ config, children }: { config: ReturnType<typeof useRes
     )
 }
 
-/**
- * 主题作用域：只给「独立 React 根」里的内容补 antd 主题/语言上下文。
- *
- * 通知、portal 这类内容不继承主树 context，但也不需要 ThemeProvider 的文档级副作用
- * （订阅 OS 主题、写 data-theme/.dark、注入 shadcn 变量、切 i18n 语言）——那些是
- * 全站单例，由 ThemeProvider 独占；在条目上再挂一份会重复触发全站重渲与样式表重写。
- */
-export function ThemeScope({ children }: { children: React.ReactNode }) {
-    return <AntThemeConfig config={useResolvedTheme()}>{children}</AntThemeConfig>
-}
-
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
     const config = useResolvedTheme()
     const { mode, isDark, locale } = config

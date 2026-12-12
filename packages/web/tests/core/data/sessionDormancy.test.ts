@@ -19,11 +19,15 @@
  * 不再提供「仍要退出」强制兜底（close 语义已作废），因此不存在第二个 API 调用。
  */
 
-import { describe, it, expect, vi } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import type { TFunction } from 'i18next'
 import type { QueryClient } from '@tanstack/react-query'
 import { dormantSessionWithFeedback } from '@/core/data/sessionDormancy'
 import type { DormancyActionDeps } from '@/core/data/sessionDormancy'
+
+const feedbackSpy = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
+vi.mock('@/core/feedback/feedback', () => ({ feedback: feedbackSpy }))
+afterEach(() => vi.clearAllMocks())
 
 /** 模拟 axios 版的 409 blocker 错误（extractBlockers 只看 isAxiosError + response.data.blockers） */
 const blockedError = () => ({ isAxiosError: true, response: { status: 409, data: { blockers: ['running'] } } })
@@ -33,7 +37,6 @@ function makeDeps(dormant: ReturnType<typeof vi.fn>) {
         api: { sessions: { dormant } } as unknown as DormancyActionDeps['api'],
         queryClient: { invalidateQueries: vi.fn() } as unknown as QueryClient,
         t: ((key: string) => key) as unknown as TFunction,
-        message: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } as unknown as DormancyActionDeps['message'],
     }
     return deps
 }
@@ -47,7 +50,7 @@ describe('dormantSessionWithFeedback', () => {
         await dormantSessionWithFeedback(deps, 'session-1', onDone)
 
         expect(dormant).toHaveBeenCalledTimes(1)
-        expect(deps.message.warning).toHaveBeenCalledWith('session.dormancy.blocked')
+        expect(feedbackSpy.warning).toHaveBeenCalledWith('session.dormancy.blocked')
         expect(onDone).toHaveBeenCalledTimes(1)
     })
 
@@ -57,7 +60,7 @@ describe('dormantSessionWithFeedback', () => {
 
         await dormantSessionWithFeedback(deps, 'session-1', vi.fn())
 
-        expect(deps.message.warning).toHaveBeenCalledWith('session.dormancy.failed')
+        expect(feedbackSpy.warning).toHaveBeenCalledWith('session.dormancy.failed')
     })
 
     it('成功时提示并失效会话视图', async () => {
@@ -66,7 +69,7 @@ describe('dormantSessionWithFeedback', () => {
 
         await dormantSessionWithFeedback(deps, 'session-1', vi.fn())
 
-        expect(deps.message.success).toHaveBeenCalledWith('common.success')
+        expect(feedbackSpy.success).toHaveBeenCalledWith('common.success')
         expect(deps.queryClient.invalidateQueries).toHaveBeenCalled()
     })
 })

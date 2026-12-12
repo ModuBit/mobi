@@ -14,21 +14,17 @@
  * limitations under the License.
  */
 
-import type { App } from 'antd'
 import axios from 'axios'
 import type { QueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import type { MobiApi } from '@/core/data/api/client'
+import { feedback } from '@/core/feedback/feedback'
 import { invalidateSessionViews } from '@/core/lib/invalidateViews'
-
-type AppMessage = ReturnType<typeof App.useApp>['message']
 
 export interface DormancyActionDeps {
     api: MobiApi
     queryClient: QueryClient
     t: TFunction
-    /** App.useApp() 的 message 实例：反馈 toast 与 modal 同走主题上下文，不用静态方法 */
-    message: AppMessage
 }
 
 /** 从 axios 错误中提取 409 携带的逐项 blocker code（非 axios / 无字段返回空）。
@@ -65,19 +61,18 @@ export interface BlockedErrorReport {
  * 重试，warning 档更贴语义）；其余失败 → fallback 档位 + 文案。
  */
 export function reportBlockedError(
-    message: AppMessage,
     t: TFunction,
     error: unknown,
     opts: BlockedErrorReport = {},
 ): void {
     const blockers = extractBlockers(error)
     if (blockers.length > 0) {
-        void message.warning(dormancyBlockedText(blockers, t, opts.blockedKey ?? 'session.dormancy.blocked'))
+        feedback.warning(dormancyBlockedText(blockers, t, opts.blockedKey ?? 'session.dormancy.blocked'))
         return
     }
     const fallbackKey = opts.fallbackKey ?? 'session.dormancy.failed'
-    if (opts.fallbackVariant === 'error') void message.error(t(fallbackKey))
-    else void message.warning(t(fallbackKey))
+    if (opts.fallbackVariant === 'error') feedback.error(t(fallbackKey))
+    else feedback.warning(t(fallbackKey))
 }
 
 /**
@@ -101,13 +96,13 @@ export async function dormantSessionWithFeedback(
     sessionId: string,
     onDone: () => void,
 ): Promise<void> {
-    const { api, queryClient, t, message } = deps
+    const { api, queryClient, t } = deps
     try {
         await api.sessions.dormant(sessionId)
-        void message.success(t('common.success'))
+        feedback.success(t('common.success'))
         await invalidateSessionViews(queryClient, [sessionId])
     } catch (error) {
-        reportBlockedError(message, t, error)
+        reportBlockedError(t, error)
     } finally {
         onDone()
     }

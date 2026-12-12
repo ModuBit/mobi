@@ -14,18 +14,18 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { MockInstance } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { App, ConfigProvider } from 'antd'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import type { RetainedWorktree } from '@mobi/shared'
 import type { Translate } from '@/core/config/i18n/translate'
 import { notifyRetainedWorktree, notifyTranscriptRetained } from '@/features/layout/retainedWorktreeNotice'
 
-type NotificationApi = ReturnType<typeof App.useApp>['notification']
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
-const t: Translate = (key) => key
+const t: Translate = (key, options) => options ? `${key} ${Object.values(options).join(' ')}` : key
 
 const retained: RetainedWorktree = {
     name: 'feat-a',
@@ -35,74 +35,47 @@ const retained: RetainedWorktree = {
     dirtyFileCount: 2,
 }
 
-/**
- * 装配壳：把 antd 的**真实**通知实例交给两条提示。这里不 mock antd——弃用与否由 antd
- * 自己裁决，载荷里带 message / btn 键它就会打弃用告警，mock 掉就看不出来。
- */
 function Harness({ onManage }: { onManage: () => void }) {
-    const { notification } = App.useApp()
     return (
         <>
-            <button onClick={() => notifyTranscriptRetained({ notification, t, reason: 'path-missing' })}>
+            <button onClick={() => notifyTranscriptRetained({ t, reason: 'path-missing' })}>
                 transcript
             </button>
-            <button onClick={() => notifyRetainedWorktree({ notification, t, retained, onManage })}>
+            <button onClick={() => notifyRetainedWorktree({ t, retained, onManage })}>
                 worktree
             </button>
+            <FeedbackViewport />
         </>
     )
 }
 
-function mount(onManage: () => void = () => {}) {
-    return render(
-        <ConfigProvider>
-            <App>
-                <Harness onManage={onManage} />
-            </App>
-        </ConfigProvider>,
-    )
-}
+afterEach(() => {
+    cleanup()
+    feedback.dismiss()
+})
 
-describe('retainedWorktreeNotice：发给 antd 通知的载荷不带已弃用的键', () => {
-    // antd 的弃用告警走 console；测试环境下它每次都重新告警，不会被「同一条只报一次」吞掉
-    let consoleError: MockInstance<typeof console.error>
-    let consoleWarn: MockInstance<typeof console.warn>
-
-    beforeEach(() => {
-        consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-        consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    })
-
-    afterEach(() => {
-        // 整树卸载：通知的自动关闭定时器随实例一起收走，不留到 jsdom 销毁之后
-        cleanup()
-        consoleError.mockRestore()
-        consoleWarn.mockRestore()
-    })
-
-    /** antd 打出的弃用告警（console.error / console.warn 都看） */
-    const deprecatedWarnings = () =>
-        [...consoleError.mock.calls, ...consoleWarn.mock.calls]
-            .map((call) => call.map(String).join(' '))
-            .filter((text) => text.includes('deprecated'))
-
-    it('「对话记录未删除」提示：标题照常显示，且不打弃用告警', async () => {
-        mount()
+describe('会话删除后的保留提示', () => {
+    it('「对话记录未删除」提示说明保留原因', async () => {
+        render(<Harness onManage={vi.fn()} />)
         fireEvent.click(screen.getByRole('button', { name: 'transcript' }))
 
         expect(await screen.findByText('session.delete.transcriptRetainedTitle')).toBeInTheDocument()
-        expect(deprecatedWarnings()).toEqual([])
+        expect(screen.getByText('session.delete.transcriptRetainedDesc path-missing')).toBeInTheDocument()
     })
 
-    it('「worktree 已保留」提示：标题与「去管理」按钮照常显示，按钮点了会通知调用方', async () => {
+    it('重复的工作树提示不叠加；去管理只关闭工作树提示，不影响对话记录提示', async () => {
         const onManage = vi.fn()
-        mount(onManage)
+        render(<Harness onManage={onManage} />)
+        fireEvent.click(screen.getByRole('button', { name: 'transcript' }))
+        fireEvent.click(screen.getByRole('button', { name: 'worktree' }))
         fireEvent.click(screen.getByRole('button', { name: 'worktree' }))
 
-        expect(await screen.findByText('settings.worktrees.retainedTitle')).toBeInTheDocument()
-        expect(deprecatedWarnings()).toEqual([])
+        expect(await screen.findAllByText('settings.worktrees.retainedTitle')).toHaveLength(1)
+        expect(screen.getByText('settings.worktrees.retainedDesc feat-a 2')).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'settings.worktrees.goManage' }))
 
-        fireEvent.click(screen.getByText('settings.worktrees.goManage'))
         expect(onManage).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(screen.queryByRole('button', { name: 'settings.worktrees.goManage' })).not.toBeInTheDocument())
+        expect(screen.getByRole('listitem', { name: 'session.delete.transcriptRetainedTitle' })).toBeInTheDocument()
     })
 })

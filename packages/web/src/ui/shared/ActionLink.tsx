@@ -15,7 +15,7 @@
  */
 
 import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { message } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { parseActionUri, type ActionKey, type RegisteredAction } from '@mobi/shared'
@@ -78,7 +78,7 @@ export function useActionDispatcher() {
         if (!parsed?.key) {
             // 未注册（key=null）与畸形（null）统一降级为「不支持的操作」——
             // spec Q10-A：单条文案，不区分参数问题（三态返回保留给未来细分）
-            message.info(t('chat.action.unsupported'))
+            feedback.info(t('chat.action.unsupported'))
             return
         }
         // 分发点：parsed.key 与 parsed.params 是同一注册键的关联联合，桥接处收窄一次

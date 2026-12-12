@@ -35,7 +35,7 @@ beforeAll(() => {
 })
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { message } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 
 const navigateSpy = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({
@@ -68,11 +68,11 @@ vi.mock('@/core/data/api/client', async (orig) => {
     }
 })
 
-const messageInfoSpy = vi.spyOn(message, 'info').mockImplementation(() => undefined as never)
+const feedbackInfoSpy = vi.spyOn(feedback, 'info').mockImplementation(() => {})
 
 beforeEach(() => {
     navigateSpy.mockClear()
-    messageInfoSpy.mockClear()
+    feedbackInfoSpy.mockClear()
     resumeSpy.mockClear()
     sessionState.active = true
     // 全局 inspector store / queryClient 缓存跨用例残留，逐用例清空
@@ -104,7 +104,7 @@ describe('Markdown mobi:// 链接拦截（真实渲染管线）', () => {
         expect(navigateSpy).toHaveBeenCalledWith(
             expect.objectContaining({ params: { sessionId: 's1' } }),
         )
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 
     it('未注册动作（file/download）保留 href（正常链接样式），点击 toast 不跳转', async () => {
@@ -112,7 +112,7 @@ describe('Markdown mobi:// 链接拦截（真实渲染管线）', () => {
         const link = await waitFor(() => screen.getByRole('link', { name: '下载文件' }))
         expect(link.getAttribute('href')).toBe('mobi://file/download?path=/tmp/x.txt')
         fireEvent.click(link)
-        expect(messageInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
+        expect(feedbackInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
         expect(navigateSpy).not.toHaveBeenCalled()
     })
 
@@ -121,7 +121,7 @@ describe('Markdown mobi:// 链接拦截（真实渲染管线）', () => {
         const link = await waitFor(() => screen.getByRole('link', { name: '坏链接' }))
         expect(link.getAttribute('href')).toBe('mobi://session')
         fireEvent.click(link)
-        expect(messageInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
+        expect(feedbackInfoSpy).toHaveBeenCalledWith('chat.action.unsupported')
         expect(navigateSpy).not.toHaveBeenCalled()
     })
 
@@ -131,7 +131,7 @@ describe('Markdown mobi:// 链接拦截（真实渲染管线）', () => {
         expect(link.getAttribute('target')).toBe('_blank')
         fireEvent.click(link)
         expect(navigateSpy).not.toHaveBeenCalled()
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 
     it('mention（raw HTML 形态 mobi 链接）同样被拦截为 ActionLink，点击打开 inspector tab', async () => {
@@ -149,7 +149,7 @@ describe('Markdown mobi:// 链接拦截（真实渲染管线）', () => {
             expect(s.tabs[0]).toMatchObject({ mode: 'file', filePath: 'src/main.ts', fileName: 'main.ts' })
         })
         expect(useWorkspaceStore.getState().getSession('sess-1').expanded).toBe(true)
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 
     it('休眠会话点击 file/open：不弹恢复守卫，直接执行动作（文件 RPC 已 machine 化，dormancy）', async () => {
@@ -164,6 +164,6 @@ describe('Markdown mobi:// 链接拦截（真实渲染管线）', () => {
             expect(s.tabs[0]).toMatchObject({ mode: 'file', filePath: 'src/main.ts' })
         })
         expect(resumeSpy).not.toHaveBeenCalled()
-        expect(messageInfoSpy).not.toHaveBeenCalled()
+        expect(feedbackInfoSpy).not.toHaveBeenCalled()
     })
 })

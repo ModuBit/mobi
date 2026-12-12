@@ -15,7 +15,8 @@
  */
 
 import { useState, useEffect } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { SyncOutlined } from '@ant-design/icons'
 import { Bell, Cloud, Volume2, Vibrate } from 'lucide-react'
@@ -99,7 +100,6 @@ export function NotificationSettings({ namespace }: NotificationSettingsProps) {
     const { t } = useTranslation()
     const vibrationTargetRef = useSettingTarget<HTMLButtonElement>(VIBRATION_TARGET)
     const { permission, subscribed, error, enable, refreshPermission } = useNotificationSetup(namespace)
-    const { message } = App.useApp()
     // 反馈开关（默认开；persist 跟随用户偏好）
     const soundFeedbackEnabled = useUiStore((s) => s.soundFeedbackEnabled)
     const hapticFeedbackEnabled = useUiStore((s) => s.hapticFeedbackEnabled)
@@ -111,15 +111,16 @@ export function NotificationSettings({ namespace }: NotificationSettingsProps) {
     // 订阅失败反馈：error 变化时显示对应文案（ready 超时提示刷新，订阅异常提示重试）
     useEffect(() => {
         if (!error) return
-        // 固定 key 去重:连续订阅失败(反复点重新订阅)时同 key 更新,而非堆叠多个 toast
-        message.error({
-            key: 'notification-subscribe-error',
-            content:
-                error.kind === 'timeout'
-                    ? t('notification.settings.swReadyTimeout')
-                    : t('notification.settings.subscribeFailed'),
+        // 同一订阅错误更新原提示，不因反复重试而叠加。
+        feedback.show({
+            type: 'error',
+            id: 'notification-subscribe-error',
+            title: error.kind === 'timeout'
+                ? t('notification.settings.swReadyTimeout')
+                : t('notification.settings.subscribeFailed'),
+            durationMs: 3000,
         })
-    }, [error, message, t])
+    }, [error, t])
 
     /** 发送测试通知：通过 SW registration.showNotification（移动端 Android Chrome / iOS Safari 不支持页面层 new Notification，必须走 SW）。
      *  带 data.url,点击通知可验证「打开应用 + 跳转会话列表」链路(sw.ts notificationclick → SSEProvider NAVIGATE)。 */
@@ -133,7 +134,7 @@ export function NotificationSettings({ namespace }: NotificationSettingsProps) {
                 data: { url: '/sessions' },
             })
         } catch {
-            message.error(t('notification.settings.testFailed'))
+            feedback.error(t('notification.settings.testFailed'))
         }
     }
 

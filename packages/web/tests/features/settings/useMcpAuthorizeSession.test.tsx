@@ -16,7 +16,8 @@
 
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { App as AntdApp } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { McpOAuthFlowStatus, McpServerInfo } from '@mobi/shared'
 import { MCP_AUTHORIZE_POLL_MS, MCP_AUTHORIZE_TIMEOUT_MS, useMcpAuthorizeSession } from '@/features/settings/mcp/useMcpAuthorizeSession'
@@ -51,13 +52,14 @@ function renderSession() {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const invalidate = vi.spyOn(qc, 'invalidateQueries')
     return { ...renderHook(useMcpAuthorizeSession, {
-        wrapper: ({ children }) => <QueryClientProvider client={qc}><AntdApp>{children}</AntdApp></QueryClientProvider>,
+        wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}<FeedbackViewport /></QueryClientProvider>,
     }), qc, invalidate }
 }
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => {
     cleanup()
+    feedback.dismiss()
     vi.useRealTimers()
     vi.resetAllMocks()
 })

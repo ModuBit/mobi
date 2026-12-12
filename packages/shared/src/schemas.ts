@@ -1093,6 +1093,8 @@ export const SyncEventSchema = z.discriminatedUnion('type', [
             body: z.string(),
             sessionId: z.string(),
             url: z.string(),
+            /** 完成提醒的会话名；旧发送方可省略，正文仍可用于系统通知。 */
+            sessionName: z.string().optional(),
             /**
              * 触发本次通知的审批请求 id（kind=permission 时给）。
              * 前端据此在通知里就地渲染可操作的审批卡片——请求本体仍以 session.agentState.requests

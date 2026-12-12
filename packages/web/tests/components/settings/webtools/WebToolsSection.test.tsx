@@ -17,7 +17,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // 稳定引用（模块级单例）：useMobiApi 每次渲染返回同一对象，避免 effect 无限循环（worker OOM 前车之鉴）
@@ -104,15 +106,14 @@ vi.mock('@/features/settings/webtools/CredentialEditor', async (importOriginal) 
 
 import { WebToolsSection } from '@/features/settings/sections/WebToolsSection'
 
-/** 渲染：QueryClientProvider（数据层 react-query）+ ConfigProvider + AntdApp（toast 可断言）；每渲染独立 QueryClient 防缓存串测 */
+/** 每次渲染使用独立 QueryClient 防止缓存串测；真实反馈视口供结果断言。 */
 function renderSection() {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return render(
         <QueryClientProvider client={queryClient}>
             <ConfigProvider>
-                <AntdApp>
-                    <WebToolsSection />
-                </AntdApp>
+                <WebToolsSection />
+                <FeedbackViewport />
             </ConfigProvider>
         </QueryClientProvider>,
     )
@@ -146,7 +147,10 @@ describe('WebToolsSection', () => {
         editorState.onSave = null
         editorState.onSaveByProvider = {}
     })
-    afterEach(() => cleanup())
+    afterEach(() => {
+        cleanup()
+        feedback.dismiss()
+    })
 
     it('路由卡渲染：web_search / web_fetch 两行出现', async () => {
         mockLoadConfig({ searchProviderId: 'tavily', fetchProviderId: 'tavily' })

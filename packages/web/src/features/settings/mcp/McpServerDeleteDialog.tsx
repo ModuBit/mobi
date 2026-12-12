@@ -22,7 +22,8 @@
  * 写目标恒 user scope（入口只在个人 tab；项目 tab 写入口归后续票）。
  */
 import { useState } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import type { McpServerInfo } from '@mobi/shared'
@@ -74,7 +75,6 @@ export interface McpServerDeleteDialogProps {
 export function McpServerDeleteDialog({ open, onClose, server, viewId }: McpServerDeleteDialogProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const removeMutation = useMcpRemove()
     /** daemon 400/502 透传（CLI stderr 原文） */
     const [submitError, setSubmitError] = useState<string | null>(null)
@@ -88,7 +88,7 @@ export function McpServerDeleteDialog({ open, onClose, server, viewId }: McpServ
             // scope/视角策略经 mcpWriteTarget 单源投影
             const target = mcpWriteTarget(server, viewId)
             await removeMutation.mutateAsync({ name: server.name, request: { scope: target.scope, workspaceId: target.workspaceId }, viewId: target.cacheViewId })
-            message.success(t('settings.mcp.toastDeleted'))
+            feedback.success(t('settings.mcp.toastDeleted'))
             onClose()
         } catch (error) {
             setSubmitError(extractHttpDetail(error) ?? t('settings.mcp.toastFailed'))

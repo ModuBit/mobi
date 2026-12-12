@@ -19,7 +19,7 @@
  * 「mutation + toast + 确认弹窗」流程收进一个 hook——此前内联在 SkillsSection，
  * 测试只能 mock 整个模块世界；收口后 section 只剩布局与呈现，mock 边界收窄到本 hook。
  */
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import { extractHttpDetail, isSkillShadowed, type SkillInfo, type SkillRegistrySkill, type SkillUpdateCheckStatus } from '@mobi/shared'
 import { useSkillAvailable, useSkillUpdateCheck, useSkillDelete, useSkillFind, useSkillInstall, useSkillUpdate, useSkillVisibility } from '@/core/data/hooks/queries/useSkills'
@@ -28,7 +28,6 @@ import { useSkillAvailable, useSkillUpdateCheck, useSkillDelete, useSkillFind, u
 
 export function useSkillsActions() {
     const { t } = useTranslation()
-    const { message } = App.useApp()
 
     const visibility = useSkillVisibility()
     const deletion = useSkillDelete()
@@ -47,11 +46,11 @@ export function useSkillsActions() {
             {
                 onSuccess: (refreshed) => {
                     if (isSkillShadowed(refreshed)) {
-                        message.warning(t('settings.skills.shadowedToast'))
+                        feedback.warning(t('settings.skills.shadowedToast'))
                     }
                 },
                 onError: () => {
-                    message.error(t('settings.skills.toggleFailed'))
+                    feedback.error(t('settings.skills.toggleFailed'))
                 },
             },
         )
@@ -61,10 +60,10 @@ export function useSkillsActions() {
     const update = async (skill: SkillInfo, scope: string): Promise<boolean> => {
         try {
             await updater.mutateAsync({ name: skill.name, workspaceId: scope })
-            message.success(t('settings.skills.updated'))
+            feedback.success(t('settings.skills.updated'))
             return true
         } catch (error) {
-            message.error(extractHttpDetail(error) || t('settings.skills.updateFailed'))
+            feedback.error(extractHttpDetail(error) || t('settings.skills.updateFailed'))
             return false
         }
     }
@@ -87,12 +86,12 @@ export function useSkillsActions() {
             const res = await installer.mutateAsync({ source, scope, skills })
             const failed = res.data.failed ?? []
             if (failed.length > 0) {
-                for (const f of failed) message.warning(`${f.skill}: ${f.error}`)
+                for (const f of failed) feedback.warning(`${f.skill}: ${f.error}`)
             }
-            message.success(t('settings.skills.installed'))
+            feedback.success(t('settings.skills.installed'))
             return true
         } catch (error) {
-            message.error(extractHttpDetail(error) || t('settings.skills.installFailed'))
+            feedback.error(extractHttpDetail(error) || t('settings.skills.installFailed'))
             return false
         }
     }
@@ -103,7 +102,7 @@ export function useSkillsActions() {
             const res = await available.mutateAsync({ source, workspaceId: scope })
             return res.data.skills
         } catch (error) {
-            message.error(extractHttpDetail(error) || t('settings.skills.installFailed'))
+            feedback.error(extractHttpDetail(error) || t('settings.skills.installFailed'))
             return null
         }
     }
@@ -114,7 +113,7 @@ export function useSkillsActions() {
             const res = await finder.mutateAsync(query)
             return res.data.skills
         } catch (error) {
-            message.error(extractHttpDetail(error) || t('settings.skills.findFailed'))
+            feedback.error(extractHttpDetail(error) || t('settings.skills.findFailed'))
             return null
         }
     }
@@ -125,10 +124,10 @@ export function useSkillsActions() {
         deleteDirect: async (skill: SkillInfo, scope: string) => {
             try {
                 await deletion.mutateAsync({ name: skill.name, workspaceId: scope })
-                message.success(t('settings.skills.deleted'))
+                feedback.success(t('settings.skills.deleted'))
                 return true
             } catch (error) {
-                message.error(extractHttpDetail(error) || t('settings.skills.deleteFailed'))
+                feedback.error(extractHttpDetail(error) || t('settings.skills.deleteFailed'))
                 return false
             }
         },

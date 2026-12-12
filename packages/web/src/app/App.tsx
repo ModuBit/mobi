@@ -24,14 +24,14 @@ import { ErrorBoundary } from '@/ui/base/layout/ErrorBoundary'
 import { prefetchRouteChunks } from '@/app/routeChunks'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
 import { ensureKeyboardViewportWatchers } from '@/features/chat/useKeyboardViewport'
-import { useReadyNotification } from '@/features/layout/useReadyNotification'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 
 export function App() {
     const { authenticated, logout } = useAuthStore()
     // 启动态：cookie 是登录态真源，authenticated 不持久化，启动时调 /api/auth/status 判定
     const [bootstrapped, setBootstrapped] = useState(false)
     const navigate = useNavigate()
-    const onReadyNotification = useReadyNotification()
     const location = useLocation()
     const api = useMobiApi()
 
@@ -72,6 +72,11 @@ export function App() {
         return cleanup // 组件卸载时清理
     }, [api, logout, navigate])
 
+    // 只在离开登录态时清理，初次连接失败以及成功过渡到主界面的提示仍可阅读。
+    useEffect(() => useAuthStore.subscribe((next, previous) => {
+        if (previous.authenticated && !next.authenticated) feedback.dismiss()
+    }), [])
+
     // 自动重定向到登录页（等启动认证检查完成后再判定，避免刷新瞬间闪登录页）
     useEffect(() => {
         if (!bootstrapped) return
@@ -103,13 +108,14 @@ export function App() {
 
     return (
         <ErrorBoundary>
-            <SSEProvider onReadyNotification={onReadyNotification}>
+            <SSEProvider>
                 {/* root 级懒加载兜底：只接 MainLayout/LoginPage 自身 chunk 的 suspend。
                     页面级 chunk 由 MainLayout 内容区的内层 Suspense 兜——跳转时布局不动 */}
                 <Suspense fallback={<RouteLoadingFallback />}>
                     <Outlet />
                 </Suspense>
             </SSEProvider>
+            <FeedbackViewport />
         </ErrorBoundary>
     )
 }

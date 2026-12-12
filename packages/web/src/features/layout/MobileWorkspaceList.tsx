@@ -15,7 +15,8 @@
  */
 
 import { useState, useCallback, useEffect } from 'react'
-import { App as AntdApp, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
 import {
@@ -72,7 +73,6 @@ const { useToken } = antTheme
 export function MobileWorkspaceList() {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message: messageApi, notification } = AntdApp.useApp()
     const navigate = useNavigate()
     const navigateFromMenu = useMenuNavigate()
     const queryClient = useQueryClient()
@@ -106,11 +106,11 @@ export function MobileWorkspaceList() {
             setActionSessionId(null)
         } catch {
             // mutation hook 无 onError，这里与桌面端 SidebarWorkspaces 对齐：失败弹全局错误提示
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         } finally {
             setPinLoadingId(null)
         }
-    }, [pinMutation, messageApi, t])
+    }, [pinMutation, t])
 
     const renameActions = useSessionActions(renameSessionId)
 
@@ -149,14 +149,14 @@ export function MobileWorkspaceList() {
         setActionLoading('moveToRecent')
         try {
             await assignMutation.mutateAsync({ sessionId: actionSessionId, workspaceId: null })
-            messageApi.success(t('common.success'))
+            feedback.success(t('common.success'))
             setActionSessionId(null)
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         } finally {
             setActionLoading(null)
         }
-    }, [actionSessionId, assignMutation, messageApi, t])
+    }, [actionSessionId, assignMutation, t])
 
     // 关闭会话操作菜单（执行中否决关闭：BottomSheet 收到否决即沉降回原位）
     const closeActionSheet = useCallback(() => {
@@ -210,14 +210,14 @@ export function MobileWorkspaceList() {
         setActionLoading('dormant')
         const target = actionSessionId
         await dormantSessionWithFeedback(
-            { api, queryClient, t, message: messageApi },
+            { api, queryClient, t },
             target,
             () => {
                 setActionLoading(null)
                 setActionSessionId(null)
             },
         )
-    }, [actionSessionId, api, queryClient, t, messageApi])
+    }, [actionSessionId, api, queryClient, t])
 
     // 归档（session-retention 票 04）：在线会话 daemon 先自动休眠，gate 阻塞 409 透出原因；
     // 成功后会话从主列表消失（行消失即反馈）
@@ -229,11 +229,11 @@ export function MobileWorkspaceList() {
             await archive.mutateAsync(actionSessionId)
             setActionSessionId(null)
         } catch (error) {
-            reportArchiveFailure(messageApi, t, error)
+            reportArchiveFailure(t, error)
         } finally {
             setActionLoading(null)
         }
-    }, [actionSessionId, archive, t, messageApi])
+    }, [actionSessionId, archive, t])
 
     // 恢复
     const handleResume = useCallback(async () => {
@@ -265,7 +265,6 @@ export function MobileWorkspaceList() {
             const deleted = await api.sessions.delete(sessionId)
             if (deleted.data.retainedWorktree) {
                 notifyRetainedWorktree({
-                    notification,
                     t,
                     retained: deleted.data.retainedWorktree,
                     onManage: () => navigateFromMenu(() => navigate({ to: '/settings/worktrees' }))
@@ -275,12 +274,11 @@ export function MobileWorkspaceList() {
                 // transcript 诚实告知（票 07）：与桌面端 SidebarWorkspaces 同形；与 worktree
                 // 保留独立告知（两者可同现，互斥链会吞一边）
                 notifyTranscriptRetained({
-                    notification,
                     t,
                     reason: deleted.data.transcriptRetainedReason ?? '',
                 })
             } else if (!deleted.data.retainedWorktree) {
-                messageApi.success(t('common.success'))
+                feedback.success(t('common.success'))
             }
             // 结果落定即关 sheet + 离场；缓存清理转后台（evictSession 会等全部活跃查询
             // 重拉落定，axios 无超时无上界——不得持有 loading 锁，同桌面弹窗锁死实锤）
@@ -295,12 +293,12 @@ export function MobileWorkspaceList() {
             // gate 阻塞（daemon 删除前自动休眠被挡）→ 逐项原因文案；其余保持静默（原行为）
             const text = deleteBlockedText(error, t)
             if (text) {
-                messageApi.error(text)
+                feedback.error(text)
             }
         } finally {
             setActionLoading(null)
         }
-    }, [actionSessionId, api, queryClient, activeSessionId, navigate, navigateFromMenu, t, messageApi, notification])
+    }, [actionSessionId, api, queryClient, activeSessionId, navigate, navigateFromMenu, t])
 
     // ActionSheet 当前操作的 session
     const actionSession = actionSessionId ? findSession(actionSessionId) : null

@@ -17,7 +17,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import { NotificationSettings } from '@/features/settings/NotificationSettings'
 
 // 可变 mock 状态：每个用例可单独设置 permission / isPwa
@@ -29,9 +31,6 @@ const mockState = vi.hoisted(() => ({
     isPwa: false,
     error: null as { kind: 'timeout' | 'subscribe' } | null,
 }))
-
-// message.error spy：mock antd App.useApp，捕获失败反馈调用
-const messageErrorSpy = vi.hoisted(() => vi.fn())
 
 // mock useNotificationSetup(避免真实 pushManager/Service Worker/hook 逻辑)。
 // awaitServiceWorkerReady 已移到独立模块(pwa/swReady),NotificationSettings 直接 import,真实可用。
@@ -72,29 +71,18 @@ vi.mock('@/core/data/stores/uiStore', () => ({
         selector ? selector(feedbackState) : feedbackState,
 }))
 
-// mock antd App.useApp：拦截 message.error（其余 antd 真实，含 ConfigProvider/Button）
-vi.mock('antd', async (orig) => {
-    const actual = await orig()
-    return {
-        ...actual,
-        App: {
-            ...actual.App,
-            useApp: () => ({ message: { error: messageErrorSpy } }),
-        },
-    }
-})
-
 // vi.mock 是 hoisted（在所有 import 之前执行），顶层 import 时各 mock 已生效。
 // 用同步 render 避免 async import 在测试 timeout 后才 resolve、render 读到已被
 // 下个测试 beforeEach 改写的 mockState 而污染 DOM（flaky multiple-match）。
 function renderUi() {
-    return render(
+    const ui = () => (
         <ConfigProvider>
-            <AntdApp>
-                <NotificationSettings namespace="ns1" />
-            </AntdApp>
+            <NotificationSettings namespace="ns1" />
+            <FeedbackViewport />
         </ConfigProvider>
     )
+    const view = render(ui())
+    return { ...view, refresh: () => view.rerender(ui()) }
 }
 
 describe('NotificationSettings', () => {
@@ -110,6 +98,7 @@ describe('NotificationSettings', () => {
 
     afterEach(() => {
         cleanup()
+        feedback.dismiss()
     })
 
     it('permission=default 显示「开启通知」按钮', async () => {
@@ -192,7 +181,7 @@ describe('NotificationSettings', () => {
         Object.defineProperty(nav, 'serviceWorker', { value: original, configurable: true })
     })
 
-    it('测试通知发送失败时 message.error 提示', async () => {
+    it('测试通知发送失败时展示失败提示', async () => {
         mockState.permission = 'granted'
         const nav = navigator as any
         const original = nav.serviceWorker
@@ -203,9 +192,7 @@ describe('NotificationSettings', () => {
         const { fireEvent } = await import('@testing-library/react')
         renderUi()
         fireEvent.click(screen.getByText('notification.settings.test'))
-        await vi.waitFor(() =>
-            expect(messageErrorSpy).toHaveBeenCalledWith('notification.settings.testFailed'),
-        )
+        expect(await screen.findByText('notification.settings.testFailed')).toBeInTheDocument()
         Object.defineProperty(nav, 'serviceWorker', { value: original, configurable: true })
     })
 
@@ -298,24 +285,17 @@ describe('NotificationSettings', () => {
         expect(screen.getByText('notification.settings.osIos')).toBeInTheDocument()
     })
 
-    it('error.kind=timeout → message.error 带固定 key 去重 + swReadyTimeout 文案', async () => {
+    it('订阅失败时给出原因；重试失败更新原提示，不再叠一条', async () => {
         mockState.permission = 'granted'
         mockState.error = { kind: 'timeout' }
-        renderUi()
-        expect(messageErrorSpy).toHaveBeenCalledWith({
-            key: 'notification-subscribe-error',
-            content: 'notification.settings.swReadyTimeout',
-        })
-    })
+        const { refresh } = renderUi()
+        expect(await screen.findByText('notification.settings.swReadyTimeout')).toBeInTheDocument()
 
-    it('error.kind=subscribe → message.error 带固定 key 去重 + subscribeFailed 文案', async () => {
-        mockState.permission = 'granted'
         mockState.error = { kind: 'subscribe' }
-        renderUi()
-        expect(messageErrorSpy).toHaveBeenCalledWith({
-            key: 'notification-subscribe-error',
-            content: 'notification.settings.subscribeFailed',
-        })
+        refresh()
+
+        expect(await screen.findByText('notification.settings.subscribeFailed')).toBeInTheDocument()
+        expect(screen.queryByText('notification.settings.swReadyTimeout')).not.toBeInTheDocument()
     })
 
     it('声音/震动开关渲染且默认开，切换写回 uiStore 选择器', async () => {

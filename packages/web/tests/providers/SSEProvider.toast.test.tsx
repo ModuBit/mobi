@@ -15,17 +15,15 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup } from '@testing-library/react'
+import { render, cleanup, act, fireEvent, screen, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider, App as AntdApp } from 'antd'
 
 // 捕获 SSEClient.subscribe 注册的事件回调,测试可手动派发 SSE 事件
 const sseListener = vi.hoisted(() => ({ current: null as ((e: any) => void) | null }))
-// antd notification.info spy:捕获 page-toast 调用与 key
+// 审批和完成事件都不应直接调用普通文字弹卡。
 const notifyInfoSpy = vi.hoisted(() => vi.fn())
-// antd notification.destroy spy:验证点击 toast 后立即收回
-const notifyDestroySpy = vi.hoisted(() => vi.fn())
 // showSystemNotification spy(后台分支,默认成功显示)
 const showSysSpy = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 // 可变认证态(测 logout 场景时改为 false)
@@ -56,10 +54,10 @@ vi.mock('@/core/data/stores/authStore', () => ({
 }))
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => navigateSpy,
-    useLocation: () => ({ pathname: '/' }),
-}))
-vi.mock('@/core/data/hooks/useNotify', () => ({
-    useNotify: () => ({ warning: vi.fn(), success: vi.fn(), info: vi.fn(), error: vi.fn(), destroy: vi.fn() }),
+    useLocation: ({ select }: { select?: (location: { pathname: string }) => unknown } = {}) => {
+        const location = { pathname: window.location.pathname }
+        return select ? select(location) : location
+    },
 }))
 vi.mock('@/core/data/api/client', () => ({
     useMobiApi: () => ({ visibility: { report: vi.fn().mockResolvedValue(undefined) } }),
@@ -69,7 +67,9 @@ vi.mock('@/core/notifications/permissionPrompt', () => ({
 }))
 vi.mock('react-i18next', async (orig) => ({
     ...await orig<typeof import('react-i18next')>(),
-    useTranslation: () => ({ t: (k: string) => k }),
+    useTranslation: () => ({ t: (key: string, values?: { name?: string; count?: number }) => (
+        values?.name ? `${key}: ${values.name}` : values?.count ? `${key}: ${values.count}` : key
+    ) }),
 }))
 vi.mock('antd', async (orig) => {
     const actual = await orig()
@@ -78,7 +78,7 @@ vi.mock('antd', async (orig) => {
         App: {
             ...actual.App,
             useApp: () => ({
-                notification: { info: notifyInfoSpy, destroy: notifyDestroySpy },
+                notification: { info: notifyInfoSpy },
                 message: { error: vi.fn() },
             }),
         },
@@ -89,21 +89,25 @@ import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
 import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
 import { useUiStore } from '@/core/data/stores/uiStore'
-import { useReadyNotification } from '@/features/layout/useReadyNotification'
+import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
+import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
+import { ReadyNotificationHeader, ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
 import { SSEProvider } from '@/core/providers/SSEProvider'
 
-function ProviderWithNotifications({ children }: { children: React.ReactNode }) {
-    const onReadyNotification = useReadyNotification()
-    return <SSEProvider onReadyNotification={onReadyNotification}>{children}</SSEProvider>
-}
-
 async function renderProvider() {
+    useReadyNotificationStore.getState().clear()
+    useNotificationBadgeStore.getState().clearAll()
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const makeTree = () => (
         <QueryClientProvider client={qc}>
             <ConfigProvider>
                 <AntdApp>
-                    <ProviderWithNotifications><div /></ProviderWithNotifications>
+                    <SSEProvider>
+                        <ReadyNotificationHeader>
+                            <header aria-label="会话标题栏"><ReadyNotificationHeaderSlot /></header>
+                            <input aria-label="正在编辑" />
+                        </ReadyNotificationHeader>
+                    </SSEProvider>
                 </AntdApp>
             </ConfigProvider>
         </QueryClientProvider>
@@ -142,21 +146,66 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
         expect(notifyInfoSpy).not.toHaveBeenCalled()
     })
 
-    it('点击文本 toast → 立即收回该条(destroy 自己的 key)并跳转', async () => {
+    function ready(sessionId: string, sessionName?: string) {
+        act(() => sseListener.current!(toast({ kind: 'ready', sessionId, sessionName, title: 'Ready', body: 'Legacy text', url: `/sessions/${sessionId}` })))
+    }
+
+    it('单条显示在真实页头，保持输入焦点；点击后收起并跳转', async () => {
         await renderProvider()
-        sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
+        const editor = screen.getByRole('textbox', { name: '正在编辑' })
+        editor.focus()
+        ready('s1', '测试会话')
 
-        const call = notifyInfoSpy.mock.calls[0][0]
-        call.onClick()
-
-        expect(notifyDestroySpy).toHaveBeenCalledWith(call.key)
+        const header = screen.getByRole('banner', { name: '会话标题栏' })
+        const pill = within(header).getByRole('button', { name: 'notification.replyReadyNamed: 测试会话' })
+        expect(editor).toHaveFocus()
+        expect(screen.getByRole('status')).toHaveTextContent('测试会话')
+        expect(notifyInfoSpy).not.toHaveBeenCalled()
+        fireEvent.click(pill)
+        expect(pill).not.toBeInTheDocument()
         expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
     })
 
-    it('普通完成提醒独立成组，以非打断式状态播报', async () => {
+    it('按不同会话聚合；重复到达只更新该会话，列表能跳转选中的会话', async () => {
         await renderProvider()
-        sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
-        expect(notifyInfoSpy).toHaveBeenCalledWith(expect.objectContaining({ role: 'status', placement: 'bottom' }))
+        ready('s1', '第一项')
+        ready('s2', '第二项')
+        ready('s1', '第一项更新')
+        const button = screen.getByRole('button', { name: 'notification.replyReadyCount: 2' })
+        vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 4, 100, 40))
+        fireEvent.click(button)
+        const menu = await screen.findByRole('menu')
+        expect(within(menu).getAllByRole('menuitem')).toHaveLength(2)
+        expect(within(menu).getByRole('menuitem', { name: '第一项更新' })).toBeInTheDocument()
+        fireEvent.click(within(menu).getByRole('menuitem', { name: '第二项' }))
+        expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s2' })
+        expect(screen.getByRole('button', { name: 'notification.replyReadyNamed: 第一项更新' })).toBeInTheDocument()
+    })
+
+    it('胶囊到时收起但未读角标保留', async () => {
+        vi.useFakeTimers()
+        try {
+            await renderProvider()
+            ready('s1')
+            expect(screen.getByRole('button', { name: 'notification.replyReady' })).toBeInTheDocument()
+            await act(async () => { await vi.advanceTimersByTimeAsync(6000) })
+            expect(screen.queryByRole('button', { name: 'notification.replyReady' })).not.toBeInTheDocument()
+            expect(useNotificationBadgeStore.getState().getBadge('s1').ready).toBe(true)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('已在目标会话时，不提示也不加未读角标', async () => {
+        window.history.replaceState(null, '', '/sessions/s1')
+        try {
+            await renderProvider()
+            ready('s1', '当前会话')
+            expect(screen.queryByRole('button', { name: /notification.replyReady/ })).not.toBeInTheDocument()
+            expect(useNotificationBadgeStore.getState().getBadge('s1').ready).toBe(false)
+        } finally {
+            window.history.replaceState(null, '', '/')
+        }
     })
 
     it('移动菜单仍在场时，点击完成提醒先离场，再移除提醒并进入目标会话', async () => {
@@ -165,17 +214,17 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
         ui.setMobileMenuOpen(true)
         ui.setMenuSheetPresent(true)
         try {
-            sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
-            const [call] = notifyInfoSpy.mock.calls[0]!
-            call.onClick()
+            ready('s1', '测试会话')
+            const pill = screen.getByRole('button', { name: 'notification.replyReadyNamed: 测试会话' })
+            fireEvent.click(pill)
             expect(useUiStore.getState().mobileMenuOpen).toBe(false)
             expect(navigateSpy).not.toHaveBeenCalled()
-            expect(notifyDestroySpy).not.toHaveBeenCalled()
+            expect(pill).toBeInTheDocument()
 
             // 模拟菜单完成离场，取走待执行的导航。
             ui.setMenuSheetPresent(false)
-            ui.takeMenuNavigation()?.()
-            expect(notifyDestroySpy).toHaveBeenCalledWith(call.key)
+            act(() => ui.takeMenuNavigation()?.())
+            expect(pill).not.toBeInTheDocument()
             expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
         } finally {
             ui.setMenuSheetPresent(false)
@@ -184,18 +233,15 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
         }
     })
 
-    it('系统通知不可用的降级 toast 同样点击即收回', async () => {
+    it('系统通知不可用时，完成提醒仍可从页头跳转', async () => {
         showSysSpy.mockResolvedValueOnce(false)
         await renderProvider()
         Object.defineProperty(document, 'hidden', { value: true, configurable: true })
 
-        sseListener.current!(toast({ kind: 'ready', sessionId: 's1', title: 't1', body: 'b1', url: '/sessions/s1' }))
-        await vi.waitFor(() => expect(notifyInfoSpy).toHaveBeenCalledTimes(1))
-
-        const call = notifyInfoSpy.mock.calls[0][0]
-        call.onClick()
-
-        expect(notifyDestroySpy).toHaveBeenCalledWith(call.key)
+        ready('s1')
+        const pill = await screen.findByRole('button', { name: 'notification.replyReady' })
+        fireEvent.click(pill)
+        expect(pill).not.toBeInTheDocument()
         expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
     })
 

@@ -27,7 +27,7 @@
  */
 
 import { useState } from 'react'
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { DownloadOutlined } from '@ant-design/icons'
 import { Bug } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -40,7 +40,7 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { ROW_ICON_BUTTON_SIZE } from '@/ui/base/interactive/IconButton'
 
 /** 下载诊断数据为 JSON 文件（内容等价 window.__mobiDiag.dump()） */
-function downloadDiagData(message: ReturnType<typeof App.useApp>['message'], t: (k: string) => string): void {
+function downloadDiagData(t: (k: string) => string): void {
     try {
         const data = dumpDiag()
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
@@ -52,15 +52,14 @@ function downloadDiagData(message: ReturnType<typeof App.useApp>['message'], t: 
         a.click()
         document.body.removeChild(a)
         URL.revokeObjectURL(url)
-        message.success(t('debug.downloaded'))
+        feedback.success(t('debug.downloaded'))
     } catch {
-        message.error(t('debug.downloadFailed'))
+        feedback.error(t('debug.downloadFailed'))
     }
 }
 
 export function DebugSection() {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     // diag 模块级 enabled 非响应式，本地镜像状态驱动 Switch 渲染
     const [diagOn, setDiagOn] = useState(isDiagEnabled())
 
@@ -71,7 +70,7 @@ export function DebugSection() {
         if (diagOn) {
             disableDiag()
             setDiagOn(false)
-            message.success(t('debug.diagOff'))
+            feedback.success(t('debug.diagOff'))
         } else {
             // 手动开关 = 从空开始（禁用时 disableDiag 已清空内存与 LS 镜像，无可恢复的现场）。
             // 刷新/关页不丢由 initDiag 的持久化标记 + restoreFromLS 在页面加载时自动承担，
@@ -79,14 +78,14 @@ export function DebugSection() {
             // 使同批历史消息重放时旧 toolUseId 被当作新「created」重复记录（diag 刷屏）。
             enableDiag({ restore: false })
             setDiagOn(true)
-            message.success(t('debug.diagOn'))
+            feedback.success(t('debug.diagOn'))
         }
     }
 
     const handleDownload = () => {
         // 未开启时 dump 为空（enabled:false），提示后仍下载，便于查看数据格式
-        if (!isDiagEnabled()) message.warning(t('debug.diagNotEnabled'))
-        downloadDiagData(message, t)
+        if (!isDiagEnabled()) feedback.warning(t('debug.diagNotEnabled'))
+        downloadDiagData(t)
     }
 
     return (

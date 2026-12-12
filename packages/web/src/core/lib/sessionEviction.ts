@@ -21,6 +21,7 @@ import { clearMessageWindow } from '@/core/data/stores/messageWindowStore'
 import { clearSessionResources } from '@/core/lib/sessionResources'
 import { clearAttentionState } from '@/core/notifications/attentionFeedback'
 import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
+import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
 
 /**
  * 单会话瞬态清理全集（架构审查候选 A 收口）：会话从客户端消失时要一并清掉的
@@ -34,6 +35,7 @@ export function clearSessionTransientState(sessionId: string): void {
     clearAttentionState(sessionId)
     // 清理该 session 的瞬时建议, 避免删除会话后 bySession Map 残留
     usePromptSuggestionStore.getState().clearSession(sessionId)
+    useReadyNotificationStore.getState().remove(sessionId)
 }
 
 /**

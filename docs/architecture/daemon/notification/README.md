@@ -17,7 +17,7 @@ flowchart TB
     PNC --> Decide{"hasVisible()?<br/>|| !hasSubscription()?"}
     Decide -->|"是：前台 / 无订阅"| SSE[SSEManager<br/>sendToast<br/>投所有活跃连接]
     Decide -->|"否：后台 + 有订阅"| PS[PushService<br/>sendToNamespace<br/>Web Push]
-    SSE -->|前端本地判定| Branch[visible+当前 session→忽略<br/>visible+其他 session→页面 Toast+角标<br/>hidden→系统通知]
+    SSE -->|前端本地判定| Branch[visible+当前 session→忽略<br/>visible+其他 session→页头完成胶囊或审批卡+角标<br/>hidden→系统通知]
 
     subgraph notifications
         NH
@@ -120,7 +120,7 @@ shouldUseToast = hasVisibleConnection(ns) || !hasSubscription(ns)
 | 连接状态 + 当前路由 | 处理方式 |
 |------|---------|
 | visible 且当前路由在该 session | 忽略（用户已看到） |
-| visible 但不在该 session | 页面 Toast + 角标 |
+| visible 但不在该 session | 回复完成显示页头胶囊，权限或提问显示可操作卡片；都加未读角标 |
 | hidden | 系统通知（Web Notification） |
 
 多设备天然支持：每个活跃 SSE 连接独立在前端判定展示方式，daemon 不需关心各连接的可见性。

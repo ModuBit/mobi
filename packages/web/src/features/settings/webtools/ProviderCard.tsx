@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 // uiarc 自管件（antd Switch 迁移）：provider 启用开关
@@ -152,7 +153,6 @@ const CredentialTarget = styled.div<{ $token: Token }>`
 export function ProviderCard({ provider, referencedBy, expanded, skipExpandMotion, onExpandedChange, saving, onToggle, onSaveCredentials, onVerify }: ProviderCardProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
 
     // 展开区容器 id：卡头 aria-controls 关联（无障碍）
     const editorId = webToolsCredentialTarget(provider.id)
@@ -164,7 +164,7 @@ export function ProviderCard({ provider, referencedBy, expanded, skipExpandMotio
     /** 开关切换：关闭被路由引用的 provider 先拦截（写侧也会校验，此处避免必然失败的请求）；失败提示由上层负责 */
     const handleToggle = async (enabled: boolean) => {
         if (!enabled && referencedBy.length > 0) {
-            message.warning(
+            feedback.warning(
                 t('settings.webTools.disableReferenced', {
                     tools: referencedBy.map((r) => t(`settings.webTools.route.${r}`)).join(' / '),
                 }),

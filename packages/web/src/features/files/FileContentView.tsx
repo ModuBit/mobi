@@ -16,7 +16,8 @@
 
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Spin, Empty, App } from 'antd'
+import { Spin, Empty } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Copy, FileCode, Eye, RefreshCw, WrapText } from 'lucide-react'
@@ -51,7 +52,6 @@ interface FileContentViewProps {
 
 export default function FileContentView({ sessionId, tabId, filePath }: FileContentViewProps) {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const queryClient = useQueryClient()
     const state = useFileRenderState(sessionId, filePath)
 
@@ -128,7 +128,7 @@ export default function FileContentView({ sessionId, tabId, filePath }: FileCont
     const toggleWrap = onCodePath ? state.toggleWrap : undefined
 
     const copyPath = async () => {
-        if (await copyTextToClipboard(filePath)) message.success(t('files.pathCopied'))
+        if (await copyTextToClipboard(filePath)) feedback.success(t('files.pathCopied'))
     }
 
     const moreMenuItems: DropdownItem[] = [

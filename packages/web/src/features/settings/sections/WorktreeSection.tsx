@@ -22,7 +22,8 @@
  */
 
 import { useState } from 'react'
-import { Alert, App, theme as antTheme } from 'antd'
+import { Alert, theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from '@tanstack/react-router'
 import { FolderTree, GitBranch, RefreshCw } from 'lucide-react'
@@ -102,7 +103,6 @@ export function WorktreeSection() {
     const { token } = useToken()
     const { t } = useTranslation()
     const navigate = useNavigate()
-    const { message: messageApi } = App.useApp()
     const { data: worktrees, isLoading, isError, refetch, isFetching } = useWorktrees()
     const { discard, discarding } = useWorktreeActions()
     const [mergeTarget, setMergeTarget] = useState<WorktreeSummary | null>(null)
@@ -117,13 +117,13 @@ export function WorktreeSection() {
         try {
             const result = await discard(discardTarget.worktreePath)
             if (result.ok) {
-                messageApi.success(t('settings.worktrees.discarded'))
+                feedback.success(t('settings.worktrees.discarded'))
             } else {
-                messageApi.error(t('settings.worktrees.discardFailed'))
+                feedback.error(t('settings.worktrees.discardFailed'))
             }
         } catch {
             // 传输层失败（daemon 不可达等）：给出失败反馈，不让确认流程挂着未处理的 rejection
-            messageApi.error(t('settings.worktrees.discardFailed'))
+            feedback.error(t('settings.worktrees.discardFailed'))
         } finally {
             setDiscardTarget(null)
         }

@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { MCP_OAUTH_FLOW_TTL_MS, type McpServerInfo } from '@mobi/shared'
@@ -85,7 +85,6 @@ function openAuthorizationUrl(url: string): boolean {
 
 export function useMcpAuthorizeSession(): McpAuthorizeSession {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const queryClient = useQueryClient()
     const authorizeMutation = useMcpAuthorize()
     const loginStartMutation = useMcpLoginStart()
@@ -172,7 +171,7 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
             })
             if (latest.current !== submitting) return
             update(null)
-            message.success(t('settings.mcp.login.toastDone'))
+            feedback.success(t('settings.mcp.login.toastDone'))
         } catch (error) {
             if (latest.current !== submitting) return
             // 失败的回填可能已经消费；不再保留旧链接，也不允许再次提交旧码。
@@ -191,7 +190,7 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
             observer.abort()
             update(null)
             void cancel(dFlow.flowId).catch(() => {})
-            message.warning(t('settings.mcp.authorizeTimeout', { name: dFlow.server.name }))
+            feedback.warning(t('settings.mcp.authorizeTimeout', { name: dFlow.server.name }))
         }, Math.max(0, dFlow.deadline - Date.now()))
         async function poll(flow: NonNullable<typeof dFlow>) {
             try {
@@ -205,10 +204,10 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
                         if (!workspaceId && flow.viewId !== 'global') {
                             void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus('global') })
                         }
-                        message.success(t('settings.mcp.authorizeSuccess', { name: flow.server.name }))
+                        feedback.success(t('settings.mcp.authorizeSuccess', { name: flow.server.name }))
                     } else {
                         const key = status === 'expired' ? 'authorizeTimeout' : status === 'cancelled' ? 'authorizeCancelled' : 'authorizeFailed'
-                        message.warning(t(`settings.mcp.${key}`, { name: flow.server.name }))
+                        feedback.warning(t(`settings.mcp.${key}`, { name: flow.server.name }))
                     }
                     return
                 }
@@ -221,13 +220,13 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
             clearTimeout(timer)
             clearTimeout(timeout)
         }
-    }, [dFlow, getStatus, cancel, message, queryClient, t])
+    }, [dFlow, getStatus, cancel, queryClient, t])
 
     async function confirmClearAuth() {
         if (!clearTarget) return
         try {
             await clearAuthMutation.mutateAsync({ name: clearTarget.server.name, viewId: clearTarget.viewId })
-            message.success(t('settings.mcp.clearAuth.toastCleared'))
+            feedback.success(t('settings.mcp.clearAuth.toastCleared'))
             setClearTarget(null)
         } catch { /* 弹窗显示错误；允许重新清除。 */ }
     }

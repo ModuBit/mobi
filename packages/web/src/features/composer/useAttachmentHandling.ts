@@ -15,7 +15,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { message } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import type { DirectoryCapabilities } from '@/core/data/hooks/queries/useDirectoryCapabilities'
 import type { FileAttachment } from '@/core/lib/fileAttachments'
 import { createFileAttachment, validateFile, getAcceptExtensions } from '@/core/lib/fileAttachments'
@@ -173,7 +173,7 @@ export function useAttachmentHandling(
         for (const file of files) {
             const error = validateFile(file)
             if (error) {
-                message.warning(error)
+                feedback.warning(error)
                 continue
             }
             const attachment = createFileAttachment(file)
@@ -229,7 +229,7 @@ export function useAttachmentHandling(
     const addSketchFile = useCallback((file: File, sketch: SketchMark, replaceId?: string, replacePath?: string) => {
         const error = validateFile(file)
         if (error) {
-            message.warning(error)
+            feedback.warning(error)
             return
         }
         if (replaceId && replacePath) {
@@ -279,7 +279,7 @@ export function useAttachmentHandling(
                 // 先校验：失败（如超 50MB）则不阻止默认插入，避免静默丢失粘贴内容
                 const error = validateFile(file)
                 if (error) {
-                    message.warning(error)
+                    feedback.warning(error)
                     return
                 }
                 // 超阈值且校验通过：阻止默认插入，转为 .txt 附件

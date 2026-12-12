@@ -17,7 +17,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, within, cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { App as AntdApp, ConfigProvider } from 'antd'
+import { ConfigProvider } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import type { WorktreeSummary } from '@mobi/shared'
 import { WorktreeSection } from '@/features/settings/sections/WorktreeSection'
 
@@ -75,9 +77,8 @@ const RUNNING: WorktreeSummary = {
 function renderSection() {
     return render(
         <ConfigProvider>
-            <AntdApp>
-                <WorktreeSection />
-            </AntdApp>
+            <WorktreeSection />
+            <FeedbackViewport />
         </ConfigProvider>
     )
 }
@@ -88,7 +89,10 @@ describe('WorktreeSection（设置页 worktree 管理）', () => {
         state.discard.mockReset()
         state.discarding = false
     })
-    afterEach(cleanup)
+    afterEach(() => {
+        cleanup()
+        feedback.dismiss()
+    })
 
     it('渲染列表字段：名称/分支/脏文件数/占用/孤儿标记', () => {
         renderSection()
@@ -129,7 +133,6 @@ describe('WorktreeSection（设置页 worktree 管理）', () => {
         confirmButtons[confirmButtons.length - 1].click()
 
         await waitFor(() => expect(state.discard).toHaveBeenCalledWith('/repo-worktrees/feat-a'))
-        // 成功反馈走 messageApi.success（文案 key 直通）
         expect(await screen.findByText('settings.worktrees.discarded')).toBeInTheDocument()
     })
 

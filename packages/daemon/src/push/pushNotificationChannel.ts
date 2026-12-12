@@ -96,6 +96,7 @@ export class PushNotificationChannel implements NotificationChannel {
             title: payload.title,
             body: payload.body,
             sessionId: session.id,
+            sessionName: name,
             url
         })
         if (delivered) {

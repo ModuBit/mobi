@@ -57,7 +57,7 @@ flowchart TB
 | 连接状态 + 当前路由 | 处理方式 |
 |------|---------|
 | visible 且当前路由在该 session | 忽略（用户已看到） |
-| visible 但不在该 session | 页面 Toast + 角标 |
+| visible 但不在该 session | 回复完成显示页头胶囊，权限或提问显示可操作卡片；都加未读角标 |
 | hidden | 系统通知（Web Notification） |
 
 多设备天然支持：每个活跃 SSE 连接独立在前端判定展示方式。
@@ -120,7 +120,9 @@ block-beta
         body: string,       // 通知正文
         sessionId: string,  // 会话 ID
         url: string,        // 跳转路径
-        kind: 'ready' | 'permission'  // 通知类型（ready=等待输入, permission=权限请求）
+        kind: 'ready' | 'permission', // 通知类型（ready=等待输入, permission=权限请求）
+        sessionName?: string,         // 完成胶囊用会话名；不从系统通知正文截取
+        requestId?: string            // 审批卡片锚定的原请求 ID
     }
 }
 ```

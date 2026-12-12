@@ -26,7 +26,8 @@
  * 个人 tab；项目 tab 写入口归后续票）。
  */
 import { useEffect, useState } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import { Plus, X } from 'lucide-react'
@@ -229,7 +230,6 @@ export interface McpServerFormDialogProps {
 export function McpServerFormDialog({ open, onClose, server, viewId }: McpServerFormDialogProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const isEdit = !!server
 
     const createMutation = useMcpCreate()
@@ -313,10 +313,10 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                     request: { ...draftToEditRequest(draft, target.scope, target.workspaceId), expectedConfig: server.config },
                     viewId: target.cacheViewId,
                 })
-                message.success(t('settings.mcp.toastSaved'))
+                feedback.success(t('settings.mcp.toastSaved'))
             } else {
                 await createMutation.mutateAsync({ request: draftToCreateRequest(draft, target.scope, target.workspaceId), viewId: target.cacheViewId })
-                message.success(t('settings.mcp.toastCreated'))
+                feedback.success(t('settings.mcp.toastCreated'))
             }
             onClose()
         } catch (error) {
@@ -335,7 +335,7 @@ export function McpServerFormDialog({ open, onClose, server, viewId }: McpServer
                 request: { mode: 'json', name: server.name, scope: target.scope, workspaceId: target.workspaceId, json: server.config },
                 viewId: target.cacheViewId,
             })
-            message.success(t('settings.mcp.editConfirm.restored'))
+            feedback.success(t('settings.mcp.editConfirm.restored'))
             onClose()
         } catch (error) {
             setSubmitError({ message: extractHttpDetail(error) ?? t('settings.mcp.toastFailed'), recovery: 'missing' })

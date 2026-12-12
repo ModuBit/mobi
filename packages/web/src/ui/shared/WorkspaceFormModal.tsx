@@ -15,7 +15,8 @@
  */
 
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
-import { Alert, App, Form } from 'antd'
+import { Alert, Form } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Radio } from '@/ui/base/interactive/radio/Radio'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -152,7 +153,6 @@ export interface WorkspaceFormModalProps {
  */
 export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: WorkspaceFormModalProps) {
     const { t } = useTranslation()
-    const { message: messageApi } = App.useApp()
     const isEdit = !!workspace
 
     const { status: daemonStatus } = useDaemonStatus()
@@ -244,10 +244,10 @@ export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: Work
                 })
                 onCreated?.(created)
             }
-            messageApi.success(t('common.success'))
+            feedback.success(t('common.success'))
             onClose()
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         }
     }
 

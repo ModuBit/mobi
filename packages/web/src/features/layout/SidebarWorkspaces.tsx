@@ -16,7 +16,8 @@
 
 import type React from 'react'
 import { useCallback, useState } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { ChevronRight, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from '@tanstack/react-router'
@@ -59,7 +60,6 @@ export function SidebarWorkspaces() {
     const { token } = useToken()
     const { t } = useTranslation()
     const navigate = useNavigate()
-    const { message: messageApi } = App.useApp()
     const queryClient = useQueryClient()
     const api = useMobiApi()
     const params = useParams({ strict: false })
@@ -91,26 +91,26 @@ export function SidebarWorkspaces() {
     // 确认重命名
     const handleRenameConfirm = useCallback(async () => {
         if (!renameValue.trim() || !renamingSessionId) {
-            messageApi.error(t('session.actions.nameRequired'))
+            feedback.error(t('session.actions.nameRequired'))
             return
         }
         try {
             await renameActions.renameSession(renameValue.trim())
-            messageApi.success(t('common.success'))
+            feedback.success(t('common.success'))
             await invalidateSessionViews(queryClient, [renamingSessionId])
             cancelRename()
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         }
-    }, [renameValue, renamingSessionId, renameActions, t, queryClient, cancelRename, messageApi])
+    }, [renameValue, renamingSessionId, renameActions, t, queryClient, cancelRename])
 
     // 手动休眠（dormancy spec §D.11）：动作流收口在 sessionDormancy（gate 阻塞时展示
     // 逐项原因，无强制退出路径），这里只管 pending 态
     const [dormantPendingId, setDormantPendingId] = useState<string | null>(null)
     const handleDormant = useCallback((session: Session) => {
         setDormantPendingId(session.id)
-        void dormantSessionWithFeedback({ api, queryClient, t, message: messageApi }, session.id, () => setDormantPendingId(null))
-    }, [api, t, queryClient, messageApi])
+        void dormantSessionWithFeedback({ api, queryClient, t }, session.id, () => setDormantPendingId(null))
+    }, [api, t, queryClient])
 
     // 归档（session-retention 票 04）：在线会话 daemon 先自动休眠，gate 阻塞 409 透出原因；
     // 成功后会话从主列表消失（行消失本身即反馈，不再 toast）
@@ -119,21 +119,21 @@ export function SidebarWorkspaces() {
     const handleArchive = useCallback((session: Session) => {
         setArchivePendingId(session.id)
         archive.mutate(session.id, {
-            onError: (error) => reportArchiveFailure(messageApi, t, error),
+            onError: (error) => reportArchiveFailure(t, error),
             onSettled: () => setArchivePendingId(null),
         })
-    }, [archive, t, messageApi])
+    }, [archive, t])
 
     // 恢复会话（未活跃时），成功后跳转详情页
     const handleResume = useCallback(async (session: Session) => {
         try {
             const resumedSessionId = await resumeSession(api, session.id, queryClient)
-            messageApi.success(t('common.success'))
+            feedback.success(t('common.success'))
             navigate({ to: '/sessions/$sessionId', params: { sessionId: resumedSessionId } })
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         }
-    }, [api, queryClient, t, navigate, messageApi])
+    }, [api, queryClient, t, navigate])
 
     // 删除会话（动作流收口在 useSessionDelete，与归档页共用）
     const { confirmDelete: handleDelete, confirmNode: deleteConfirmNode } = useSessionDelete()
@@ -163,13 +163,13 @@ export function SidebarWorkspaces() {
         if (!deletingWorkspace) return
         try {
             await deleteWorkspaceMutation.mutateAsync(deletingWorkspace.workspace.id)
-            messageApi.success(t('common.success'))
+            feedback.success(t('common.success'))
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         } finally {
             setDeletingWorkspace(null)
         }
-    }, [deletingWorkspace, deleteWorkspaceMutation, messageApi, t])
+    }, [deletingWorkspace, deleteWorkspaceMutation, t])
     const deleteWorkspaceNode = (
         <AdaptiveDialog
             open={deletingWorkspace !== null}
@@ -206,11 +206,11 @@ export function SidebarWorkspaces() {
     const handleMoveToRecent = useCallback(async (session: Session) => {
         try {
             await assignMutation.mutateAsync({ sessionId: session.id, workspaceId: null })
-            messageApi.success(t('common.success'))
+            feedback.success(t('common.success'))
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         }
-    }, [assignMutation, t, messageApi])
+    }, [assignMutation, t])
 
     // 换工作区 / 归入工作区（打开弹窗，选项按会话机器过滤）
     const handleOpenAssign = useCallback((session: Session) => {
@@ -227,9 +227,9 @@ export function SidebarWorkspaces() {
         try {
             await pinMutation.mutateAsync({ sessionId: session.id, pinned: !session.pinned })
         } catch {
-            messageApi.error(t('common.error'))
+            feedback.error(t('common.error'))
         }
-    }, [pinMutation, t, messageApi])
+    }, [pinMutation, t])
 
     // 正在变更置顶态的会话 id（仅该行禁用，其余行不受牵连）
     const pinPendingSessionId = pinMutation.isPending

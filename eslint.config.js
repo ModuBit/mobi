@@ -81,6 +81,7 @@ module.exports = tseslint.config(
     },
     rules: {
       'mobi/filename-matches-export': 'error',
+      'mobi/no-antd-feedback': 'error',
     },
   },
 

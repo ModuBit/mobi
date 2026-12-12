@@ -121,13 +121,13 @@ describe('PushNotificationChannel', () => {
         })
     })
 
-    test('sendReady 的 SSE toast 带 kind=ready', async () => {
+    test('完成提醒携带独立的会话名，不需从系统通知正文提取', async () => {
         const conn = makeConnection('v1', 'visible')
         const { channel } = setup({ connections: [conn], hasPush: true })
 
-        await channel.sendReady(makeSession())
+        await channel.sendReady(makeSession({ metadata: { name: '检查登录流程' } }))
 
-        expect(toastKind(conn.calls)).toBe('ready')
+        expect(conn.calls[0]).toMatchObject({ data: { kind: 'ready', sessionName: '检查登录流程' } })
     })
 
     test('sendPermissionRequest 的 SSE toast 带 kind=permission', async () => {

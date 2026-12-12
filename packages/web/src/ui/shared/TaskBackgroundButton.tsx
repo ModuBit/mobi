@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { App, theme } from 'antd'
+import { theme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { SendToBack, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { create } from 'zustand'
@@ -80,7 +81,6 @@ function HandoffButton({ sessionId, toolUseId, taskId, api: providedApi }: {
     api?: MobiApi
 }) {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const defaultApi = useMobiApi()
     const api = providedApi ?? defaultApi
     const key = JSON.stringify([sessionId, toolUseId])
@@ -92,10 +92,10 @@ function HandoffButton({ sessionId, toolUseId, taskId, api: providedApi }: {
         try {
             const { data } = await api.sessions.backgroundTask(sessionId, toolUseId)
             if (!data.backgrounded && isStillForeground()) {
-                void message.info(t('chat.runningTasks.backgroundUnavailable'))
+                feedback.info(t('chat.runningTasks.backgroundUnavailable'))
             }
         } catch {
-            if (isStillForeground()) void message.warning(t('chat.runningTasks.backgroundFailed'))
+            if (isStillForeground()) feedback.warning(t('chat.runningTasks.backgroundFailed'))
         } finally {
             setPending(key, false)
         }

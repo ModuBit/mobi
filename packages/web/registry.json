@@ -77,6 +77,30 @@
             "note": "antd Modal 的桌面档替代实现（居中模态 + 标题/说明文字切换动效 + 内置关闭钮）。端别自适应入口是 ui/base/interactive/adaptiveDialog 的 AdaptiveDialog：PC 用本组件，移动端切 BottomSheet。antd Modal 已全站清零且 eslint 禁新增；命令式确认收为「hook 返回 confirmNode + 调用方渲染」。消费点见 docs/conventions/web.md 投影表"
         },
         {
+            "name": "alert",
+            "source": "arc",
+            "upstream": "tracked",
+            "migratedIn": "2026-12-12",
+            "localMods": [
+                "Apache 版权头；UIArc registry 快照 https://uiarc.dev/r/alert.json（SHA-256 5e9e750068e7c7b796c16363bf4ab72422d10f47828382c0493a185dcb264fed）",
+                "motionTokens 接项目单源；本地化关闭名称；离场撤掉交互及无障碍语义",
+                "CSS 上游原样 + 独立覆盖块：语义色接双档令牌、长文案换行、关闭钮热区及键盘焦点"
+            ],
+            "note": "断连状态在页头下方正常布局中展示；无可见聊天页头时由应用壳提供落点，恢复静默收起。"
+        },
+        {
+            "name": "toast-stack",
+            "source": "arc",
+            "upstream": "adopted",
+            "migratedIn": "2026-12-12",
+            "localMods": [
+                "Apache 版权头；UIArc registry 快照 https://uiarc.dev/r/toast-stack.json（SHA-256 c1729fc47152cdf33fa9d9e48d5b80ffa7ecbb89dab1399f888efc75148fb52f）",
+                "CSS 原样保留，末尾覆盖顶部下展/限高/安全区、空白穿透与双档令牌；批量描述保留换行",
+                "保留上游收拢/展开、暂停计时、滑关、ID 更新与动作语义；队列移到非 React 层，移除 Provider 与全局快捷键，异步动作只关闭未更新的条目；接全站动效、本地化与焦点处理"
+            ],
+            "note": "全站短操作反馈唯一队列。应用根挂载视口，登录也可用；断连、审批、回复胶囊与系统通知不入队。"
+        },
+        {
             "name": "resizable-panels",
             "source": "arc",
             "upstream": "tracked",

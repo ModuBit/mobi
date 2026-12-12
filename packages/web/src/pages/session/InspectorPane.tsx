@@ -15,7 +15,8 @@
  */
 
 import { Suspense, lazy, useCallback, useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { Layout, App, Spin } from 'antd'
+import { Layout, Spin } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
@@ -170,7 +171,6 @@ function ReviewTab({ sessionId, tabId }: { sessionId: string; tabId: string }) {
 
 export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const isMobile = useIsMobile()
     const expanded = useWorkspaceStore((s) => s.getSession(sessionId).expanded)
     const tabs = useWorkspaceStore((s) => s.getSession(sessionId).tabs)
@@ -225,12 +225,12 @@ export function InspectorPane({ sessionId, active = true }: InspectorPaneProps) 
             setConfirmOpen(false)
             for (const tabId of savedIds) closeTab(sessionId, tabId)
             if (failed > 0) {
-                message.error(t('files.saveFailed', '保存失败，请处理后重试'))
+                feedback.error(t('files.saveFailed', '保存失败，请处理后重试'))
             }
         } finally {
             setClosingSaving(false)
         }
-    }, [pendingClose, closeTab, sessionId, message, t])
+    }, [pendingClose, closeTab, sessionId, t])
     /** 关 tab 的唯一入口（按批）：终端先清缓存实例（dispose 发 terminal:close 杀 PTY + 断 socket），
      *  干净页签立即关闭，未保存的收成一批弹一次确认。页签上的 × 与页签菜单里的「关闭当前 / 其他 / 所有」都从这里进。
      *  切换 tab 不走此处，PTY 保留（keepalive）。 */

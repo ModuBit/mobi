@@ -47,9 +47,6 @@ vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => vi.fn(),
     useLocation: () => ({ pathname: '/' }),
 }))
-vi.mock('@/core/data/hooks/useNotify', () => ({
-    useNotify: () => ({ warning: vi.fn(), success: vi.fn(), info: vi.fn(), error: vi.fn(), destroy: vi.fn() }),
-}))
 vi.mock('@/core/notifications/permissionPrompt', () => ({
     resetPermissionPrompt: vi.fn(),
 }))

@@ -15,7 +15,8 @@
  */
 
 import { useMemo, useState } from 'react'
-import { Alert, App, Tag, theme as antTheme } from 'antd'
+import { Alert, Tag, theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -144,7 +145,6 @@ function buildMemoryPayload(
 export function MemorySection() {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const { settings, loaded, offline, save, check } = useMemorySettings()
     const workspacesQuery = useWorkspaces()
 
@@ -222,8 +222,8 @@ export function MemorySection() {
     /** 清除已存 token：语义动作直调落盘（成功提示是本动作的一部分，不走草稿纪律）；失败弹原因 */
     const clearToken = async () => {
         const result = await save({ apiToken: '' })
-        if (result.ok) message.success(t('settings.memory.tokenCleared'))
-        else message.error(result.error || t('settings.memory.saveFailed'))
+        if (result.ok) feedback.success(t('settings.memory.tokenCleared'))
+        else feedback.error(result.error || t('settings.memory.saveFailed'))
     }
 
     /** 按路径添加规则（输入非空才建；清空输入框等落盘成功后——失败保住键入可改） */
@@ -237,7 +237,7 @@ export function MemorySection() {
     /** 连接检查（草稿值；token 不在场 daemon 用已存值兜底） */
     const handleCheck = async () => {
         if (!draft.endpoint.trim()) {
-            message.warning(t('settings.memory.endpointRequired'))
+            feedback.warning(t('settings.memory.endpointRequired'))
             return
         }
         setCheckResult(await check({ endpoint: draft.endpoint, ...(draft.apiToken.trim() ? { apiToken: draft.apiToken.trim() } : {}) }))

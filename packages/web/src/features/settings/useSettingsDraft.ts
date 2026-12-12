@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 
 /**
@@ -58,7 +58,7 @@ export interface UseSettingsDraftOptions<Draft extends Record<string, unknown>, 
     buildPayload: (key: string, draft: Draft, baseline: Draft) => Partial<Draft> | Record<string, unknown> | null | { error: string }
     /** 落盘函数（分区查询 hook 的 save） */
     save: (patch: Record<string, unknown>) => Promise<{ ok: true } | { ok: false; error: string }>
-    /** 失败呈现策略覆写：默认 message.error(error || fallback)；inline 状态分区（如地图）覆写 */
+    /** 失败呈现策略覆写：默认 feedback.error(error || fallback)；inline 状态分区（如地图）覆写 */
     reportError?: (error: string, fallback: string) => void
     /** 提交成功呈现（默认无；inline 状态分区覆写） */
     onCommitSuccess?: () => void
@@ -104,7 +104,6 @@ export function useSettingsDraft<Draft extends Record<string, unknown>, S>(
     options: UseSettingsDraftOptions<Draft, S>,
 ): SettingsDraftApi<Draft> {
     const { loaded, settings, fields, buildPayload, save, reportError, onCommitSuccess, errorFallbackKey } = options
-    const { message } = App.useApp()
     const { t } = useTranslation()
 
     // 草稿：初值由 from(undefined) 给出（加载前兜底），loaded 后投影一次
@@ -124,7 +123,7 @@ export function useSettingsDraft<Draft extends Record<string, unknown>, S>(
     const draftRef = useRef(draft)
     draftRef.current = draft
 
-    const reportFailure = reportError ?? ((error: string, fallback: string) => { message.error(error || fallback) })
+    const reportFailure = reportError ?? ((error: string, fallback: string) => { feedback.error(error || fallback) })
 
     const commit = async (key = '', patch?: Partial<Draft>): Promise<boolean> => {
         // 合并 patch 后按字段声明做显示规范化（规范化值写回草稿，对齐既有「失焦整数化」行为）

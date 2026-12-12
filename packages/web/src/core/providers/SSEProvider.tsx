@@ -20,8 +20,7 @@ import { SSEClient } from '@/core/data/realtime/sseClient'
 import { useAuthStore } from '@/core/data/stores/authStore'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { queryKeys } from '@/core/lib/queryKeys'
-import { useTranslation } from 'react-i18next'
-import { useNotify } from '@/core/data/hooks/useNotify'
+import { useSseDisconnectNoticeStore } from '@/core/data/stores/sseDisconnectNoticeStore'
 import { useMobiApi } from '@/core/data/api/client'
 import { resetPermissionPrompt } from '@/core/notifications/permissionPrompt'
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
@@ -36,6 +35,7 @@ import {
 } from '@/core/notifications/attentionFeedback'
 import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
+import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
 import { usePromptSuggestionStore, extractPromptSuggestion } from '@/core/data/stores/promptSuggestionStore'
 import { clearSessionTransientState } from '@/core/lib/sessionEviction'
 import { clearAllSessionResources } from '@/core/lib/sessionResources'
@@ -255,18 +255,11 @@ type PendingInvalidations = {
     sessionIds: Set<string>
 }
 
-export type ReadyNotification = { key: string; title: string; body: string; url: string }
-
 /**
  * SSE Provider：全局管理唯一的 SSE 连接
  * 负责连接生命周期、事件处理和缓存更新
  */
-export function SSEProvider({ children, onReadyNotification }: {
-    children: ReactNode
-    onReadyNotification?: (notification: ReadyNotification) => void
-}) {
-    const onReadyNotificationRef = useRef(onReadyNotification)
-    onReadyNotificationRef.current = onReadyNotification
+export function SSEProvider({ children }: { children: ReactNode }) {
     const { authenticated, logout } = useAuthStore()
     const queryClient = useQueryClient()
     const clientRef = useRef<SSEClient | null>(null)
@@ -275,9 +268,6 @@ export function SSEProvider({ children, onReadyNotification }: {
     const navigateRef = useRef(navigate)
     navigateRef.current = navigate
     const location = useLocation()
-    const notify = useNotify()
-    const notifyRef = useRef(notify)
-    notifyRef.current = notify
     const api = useMobiApi()
     const apiRef = useRef(api)
     apiRef.current = api
@@ -289,9 +279,6 @@ export function SSEProvider({ children, onReadyNotification }: {
     const clearAllBadges = useNotificationBadgeStore((s) => s.clearAll)
     const clearAllBadgesRef = useRef(clearAllBadges)
     clearAllBadgesRef.current = clearAllBadges
-    const { t } = useTranslation()
-    const tRef = useRef(t)
-    tRef.current = t
 
     // 批处理失效相关 refs
     const invalidationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -404,7 +391,6 @@ export function SSEProvider({ children, onReadyNotification }: {
     // 所有依赖通过 ref 访问，确保回调引用稳定
     const handleSyncEvent = useCallback((event: SyncEvent) => {
         const qc = queryClientRef.current
-        const nt = notifyRef.current
 
         // rewind 两段回报（rewind-truncated / rewind-completed）：shared SyncEventSchema
         // 由 daemon 线并行扩展中，web 侧按 type 字段先行接入（SSEClient 只 JSON.parse 不做 zod
@@ -570,58 +556,44 @@ export function SSEProvider({ children, onReadyNotification }: {
                     hadGapRef.current = true
                     // 消息窗口记缺口欠账（在场与否都记：离场的窗口回到会话页时再补）
                     noteConnectionGap()
-                    nt.warning({
-                        key: 'sse-disconnected',
-                        message: tRef.current('notification.sseDisconnected'),
-                        description: tRef.current('notification.sseDisconnectedDesc'),
-                        duration: 0,
-                        // 常驻到重连为止：进「页头之下」的顶部组（styles/antd.css）。
-                        // 默认角位在手机上盖住左上角菜单按钮，要先关提示才能开菜单
-                        placement: 'top',
-                        className: 'mobi-conn-notice',
-                    })
+                    useSseDisconnectNoticeStore.getState().showOnDisconnect()
                 }
                 if (event.reconnected) {
-                    // 静默恢复：仅关闭断开提示 + 状态对账，不再弹"连接已恢复" toast
-                    // 移动端后台→前台频繁触发重连，success 提示打扰用户且无信息价值；
-                    // 真实断网仍由上方 connected===false 的 warning 提示。
-                    // 消息补拉不在此处发起：onopen 只代表响应头到达，等服务端的订阅确认
-                    nt.destroy('sse-disconnected')
+                    // 静默恢复：仅关闭断开提示 + 状态对账，不另发恢复提示。
+                    // 消息补拉仍锚定服务端的订阅确认，而非仅收到响应头的 onopen。
+                    useSseDisconnectNoticeStore.getState().reset()
                     hadGapRef.current = false
                     resyncStateAfterGap()
                 }
                 break
             case 'toast': {
                 if (!event.data) break
-                const { kind, sessionId, title, body, url, requestId } = event.data
+                const { kind, sessionId, title, body, url, requestId, sessionName } = event.data
                 const action = decideToastAction(sessionId, {
                     activeSessionId: parseActiveSessionId(window.location.pathname),
                     isHidden: document.hidden,
                 })
                 if (action === 'ignore') break
 
-                // 前台 Toast 用递增 key(每条都显示,避免 antd 同 key 互相吞);
-                // 后台系统通知用固定 tag 聚合(见 system-notification 分支),避免堆积触发 Chrome 反垃圾
-                const notifyKey = `${kind}-${sessionId}-${++toastSeq}`
-
-                const presentToast = () => {
+                const presentInPage = () => {
                     if (kind === 'permission') {
-                        // 请求本体仍由卡片从 session.agentState.requests 读取。
+                        // 请求本体仍由卡片从 session.agentState.requests 读取；连发审批不能互相覆盖。
                         useApprovalNotificationStore.getState().push({
-                            key: notifyKey,
+                            key: `permission-${sessionId}-${++toastSeq}`,
                             sessionId,
                             requestId: requestId ?? null,
                             body,
                             url,
                         })
-                    } else {
-                        onReadyNotificationRef.current?.({ key: notifyKey, title, body, url })
+                    } else if (parseActiveSessionId(window.location.pathname) !== sessionId) {
+                        // 后台尝试显示系统通知期间，用户可能已经切到了这场会话。
+                        useReadyNotificationStore.getState().push({ sessionId, sessionName, body, url })
                     }
                 }
 
                 if (action === 'system-notification') {
                     // 场景③ 后台:SW 系统通知（移动端不支持页面层 new Notification），
-                    // 点击跳转由 sw.ts notificationclick 处理（读 data.url）；SW 不可用则降级 antd。
+                    // 点击跳转由 sw.ts notificationclick 处理（读 data.url）；SW 不可用则降级为页面提醒。
                     // 聚合:固定 tag(按 kind+session)让同会话新通知替换旧的,通知中心只留一条而非堆积
                     // (Chrome 见堆积+低点击 → 判定垃圾内容);renotify=true 替换时再次提醒,避免静默漏看。
                     // vibrate 显式携带:页面 hidden 时页面层震动被 Chrome 拦截,触觉反馈只能走系统通知通道。
@@ -639,14 +611,14 @@ export function SSEProvider({ children, onReadyNotification }: {
                         data: { url },
                     }).then((ok) => {
                         if (ok) return
-                        presentToast()
+                        presentInPage()
                     })
                     markUnreadRef.current(sessionId, kind)
                     break
                 }
 
-                // 场景② 前台但不在该 session:审批类弹可操作卡片,其余弹文本 Toast + 角标
-                presentToast()
+                // 场景② 前台但不在该 session:审批类弹可操作卡片，完成类进入页头；两者都加角标。
+                presentInPage()
                 markUnreadRef.current(sessionId, kind)
                 break
             }
@@ -673,6 +645,7 @@ export function SSEProvider({ children, onReadyNotification }: {
     useEffect(() => {
         if (!authenticated) {
             clearAllBadgesRef.current()
+            useReadyNotificationStore.getState().clear()
             // 清理换号后的运行态；持久化的站点级引导选择不随登出撤销。
             useNotificationStore.getState().reset()
             resetPermissionPrompt()
@@ -748,6 +721,7 @@ export function SSEProvider({ children, onReadyNotification }: {
             document.removeEventListener('visibilitychange', handleVisibilityChange)
             unsubscribe()
             client.disconnect()
+            useSseDisconnectNoticeStore.getState().reset()
             // 清理 subscriptionId
             subscriptionIdRef.current = null
             // 清理批处理定时器

@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { Alert, App } from 'antd'
+import { Alert } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Activity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
@@ -60,7 +61,6 @@ const parseHeadersDraft = (trimmed: string): Record<string, string> | { invalid:
  */
 export function TelemetrySection() {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const { settings, loaded, offline, save } = useTelemetrySettings()
 
     const draftApi = useSettingsDraft<TelemetryDraft, TelemetrySettings | null>({
@@ -100,7 +100,7 @@ export function TelemetrySection() {
     const switchEnabled = (next: boolean) => {
         if (next && !draft.endpoint.trim()) {
             draftApi.setDraft({ enabled: next })
-            message.warning(t('settings.telemetry.endpointRequired'))
+            feedback.warning(t('settings.telemetry.endpointRequired'))
             return
         }
         void draftApi.commit('enabled', { enabled: next })

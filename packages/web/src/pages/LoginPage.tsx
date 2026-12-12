@@ -14,7 +14,8 @@
  * limitations under the License.
  */
 
-import { Form, App } from 'antd'
+import { Form } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { PasswordField } from '@/ui/base/interactive/password-field/PasswordField'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton, ROW_ICON_BUTTON_SIZE } from '@/ui/base/interactive/IconButton'
@@ -220,7 +221,6 @@ export function LoginPage() {
     const { resolvedTheme, locale, toggleTheme, toggleLocale } =
         useThemeLocaleToggle()
     const isDark = resolvedTheme === 'dark'
-    const { message } = App.useApp()
     const { t } = useTranslation()
 
     const baseUrl = window.location.origin
@@ -244,13 +244,13 @@ export function LoginPage() {
 
             // 置 authenticated（驱动路由/SSE/socket.io terminal）；登录态真源是 httpOnly cookie
             setAuthenticated(true)
-            message.success(t('login.connectSuccess'))
+            feedback.success(t('login.connectSuccess'))
             navigate({ to: '/' })
         } catch (err) {
             console.error('Login error:', err)
             // daemon 下发的失败原因（如 token 无效）拼接展示，否则通用文案（extractHttpDetail 单源）
             const detail = extractHttpDetail(err)
-            message.error(detail ? `${t('login.authFailed')}：${detail}` : t('login.authFailed'))
+            feedback.error(detail ? `${t('login.authFailed')}：${detail}` : t('login.authFailed'))
         } finally {
             setLoading(false)
         }

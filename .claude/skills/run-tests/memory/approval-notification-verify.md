@@ -1,9 +1,9 @@
 ---
 name: approval-notification-verify
-description: 审批通知卡片（通知里就地渲染 PermissionFooter / AskUserQuestion）全链路验证 —— 双会话、Playwright 兜底、antd v6 通知内容独立 React 根
+description: 跨会话审批与 AskUserQuestion 卡片验证 —— 两类请求、真触屏菜单离场、无模型宿主夹具
 metadata:
   type: recipe
-  last_verified: 2026-12-09
+  last_verified: 2026-12-12
 ---
 
 # 审批通知卡片验证
@@ -32,10 +32,8 @@ metadata:
 
 ## 坑
 
-- **antd v6 通知内容渲染在独立 React 根，不继承主树 context**（2026-10-21 实锤）：卡片里的
-  `useQueryClient()` 直接抛 `No QueryClient set`，通知弹不出来（页面只报 `PAGEERROR`）。
-  修法 = 在 `description` 里重新套 `QueryClientProvider` + `ThemeProvider`；否则 antd token 也是默认值
-- **antd v6 `message` 已废弃**：用 `title`，否则控制台刷 deprecation
+- 只验卡片外壳、几何和导航时可免模型：先在隔离库 seed 当前会话和不同的审批目标；宿主 Socket `/cli` 依次发 `session-alive` 和 `update-state`（带该行 `agentStateVersion`，为两个目标填独立 `requests`）。换视口如果浏览器重载，使用**新目标会话**重发，不用同一目标的在途审批冒充新事件。
+- 卡片现在是主 React 树中的独立审批浮层，列表超高可滚。窄屏先开菜单，再用受信点击卡片的「打开会话」；页面须进入正确的目标，菜单已摘除，`elementFromPoint` 命中菜单与发送按钮。普通短反馈不进审批信箱。
 - **按钮文本带图标**：`hasText: /^允许$/` 匹配不到（可访问名含 ✓）。用
   `locator('... button').evaluateAll(bs => bs.findIndex(b => b.textContent.trim() === '允许'))` 再 `nth(i).click()`
 - **Chrome DevTools MCP 可能被别的会话占用**（`browser already running for chrome-profile`）：

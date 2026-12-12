@@ -22,7 +22,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, fireEvent, waitFor, screen } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { App as AntdApp } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Session } from '@/core/data/api/types'
@@ -115,9 +116,10 @@ function makeWrapper() {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     return function Wrapper({ children }: { children: ReactNode }) {
         return (
-            <AntdApp>
-                <QueryClientProvider client={qc}>{children}</QueryClientProvider>
-            </AntdApp>
+            <QueryClientProvider client={qc}>
+                {children}
+                <FeedbackViewport />
+            </QueryClientProvider>
         )
     }
 }
@@ -128,7 +130,10 @@ describe('MobileWorkspaceList ActionSheet 归属操作', () => {
         deleteMock.mockReset()
     })
 
-    afterEach(cleanup)
+    afterEach(() => {
+        cleanup()
+        feedback.dismiss()
+    })
 
     it('游离会话：只显示「归入工作区」，无「换工作区/移至最近」', () => {
         fixtures.sessions = [freeSession]

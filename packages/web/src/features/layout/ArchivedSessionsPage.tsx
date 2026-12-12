@@ -16,7 +16,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { App, Listy, Spin, theme as antTheme } from 'antd'
+import { Listy, Spin, theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
 import { Archive as ArchiveIcon, ArchiveRestore, Clock, Folder, MoreHorizontal, Trash2 } from 'lucide-react'
@@ -371,6 +372,7 @@ interface PendingBatchDelete {
 }
 
 const WORKSPACE_ALL = '__all__'
+const ARCHIVE_BATCH_FEEDBACK_ID = 'archived-batch-result'
 /** 「未归入工作区」的过滤值 = wire 哨兵（单源在 @mobi/shared，UI 侧复用同一值） */
 const WORKSPACE_NONE = ARCHIVED_WORKSPACE_NONE
 
@@ -387,7 +389,6 @@ const WORKSPACE_NONE = ARCHIVED_WORKSPACE_NONE
 export function ArchivedSessionsPage() {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message: messageApi, notification } = App.useApp()
     const api = useMobiApi()
     const queryClient = useQueryClient()
     const { data: workspaces = [] } = useWorkspaces()
@@ -465,11 +466,11 @@ export function ArchivedSessionsPage() {
     }, [listShell, listHeight])
 
     // 取消归档：409（gate）原样透出逐项原因，其余通用错误
-    const handleUnarchive = (session: Session) => {
+    const handleUnarchive = useCallback((session: Session) => {
         unarchive.mutate(session.id, {
-            onError: (error) => reportUnarchiveFailure(messageApi, t, error),
+            onError: (error) => reportUnarchiveFailure(t, error),
         })
-    }
+    }, [unarchive, t])
 
     // 批量操作范围 → daemon workspaceId 三态（页面级跟随当前过滤；组级即组归属）
     const scopeWorkspaceId = (scope: PendingBatchDelete['scope']): string | null | undefined => {
@@ -480,7 +481,7 @@ export function ArchivedSessionsPage() {
     }
 
     // daemon 逐条结果 → 展示聚合（name 从已加载行取显示名，未加载行退化为 id）
-    const toBatchResults = (results: Array<{ sessionId: string; ok: boolean; error?: string }>): BatchItemResult[] => {
+    const toBatchResults = useCallback((results: Array<{ sessionId: string; ok: boolean; error?: string }>): BatchItemResult[] => {
         const nameById = new Map(sessions.map(s => [s.id, getSessionDisplayName(s)]))
         return results.map(r => ({
             sessionId: r.sessionId,
@@ -488,41 +489,43 @@ export function ArchivedSessionsPage() {
             ok: r.ok,
             reason: r.error,
         }))
-    }
+    }, [sessions])
 
     // 批量请求整体失败（网络中断 / 5xx）：必须给反馈——弹窗会在 finally 关闭，
     // 没有这条 catch 就是「弹窗一闪、列表不动、零提示」的静默失败
-    const reportBatchFailure = (error: unknown) => {
-        notification.error({
-            key: 'archived-batch-result',
+    const reportBatchFailure = useCallback((error: unknown) => {
+        feedback.show({
+            type: 'error',
+            id: ARCHIVE_BATCH_FEEDBACK_ID,
             title: t('archived.batch.resultTitle'),
             description: describeActionError(error, t, 'common.error'),
-            duration: 6,
+            durationMs: 6000,
         })
-    }
+    }, [t])
 
     // 批量取消归档（组级）：可逆动作不设输入门槛，聚合报告
-    const runBatchUnarchive = async (workspaceId: string | null) => {
+    const runBatchUnarchive = useCallback(async (workspaceId: string | null) => {
         setBatchRunning(true)
         try {
             const response = await api.sessions.unarchiveArchivedSessions(workspaceId)
             const results = toBatchResults(response.data.results)
             await invalidateSessionViews(queryClient, results.filter(r => r.ok).map(r => r.sessionId))
-            notification.info({
-                key: 'archived-batch-result',
+            feedback.show({
+                type: 'info',
+                id: ARCHIVE_BATCH_FEEDBACK_ID,
                 title: t('archived.batch.resultTitle'),
                 description: summarizeBatch(results, t, {
                     successKey: 'archived.batch.unarchiveSuccess',
                     failedKey: 'archived.batch.itemFailed',
                 }),
-                duration: 6,
+                durationMs: 6000,
             })
         } catch (error) {
             reportBatchFailure(error)
         } finally {
             setBatchRunning(false)
         }
-    }
+    }, [api, queryClient, reportBatchFailure, t, toBatchResults])
 
     // 批量删除：Modal 确认通过后执行；daemon 批量端点单条失败不回滚，聚合报告逐条原因
     const runBatchDelete = async (scope: PendingBatchDelete['scope']) => {
@@ -540,21 +543,23 @@ export function ArchivedSessionsPage() {
             })
             const okCount = okIds.length
             if (okCount === results.length) {
-                notification.success({
-                    key: 'archived-batch-result',
+                feedback.show({
+                    type: 'success',
+                    id: ARCHIVE_BATCH_FEEDBACK_ID,
                     title: t('archived.batch.resultTitle'),
                     description: t('archived.batch.deleteSuccess', { count: okCount }),
-                    duration: 4,
+                    durationMs: 4000,
                 })
             } else {
-                notification.warning({
-                    key: 'archived-batch-result',
+                feedback.show({
+                    type: 'warning',
+                    id: ARCHIVE_BATCH_FEEDBACK_ID,
                     title: t('archived.batch.resultTitle'),
                     description: summarizeBatch(results, t, {
                         successKey: 'archived.batch.deleteSuccess',
                         failedKey: 'archived.batch.itemFailed',
                     }),
-                    duration: 8,
+                    durationMs: 8000,
                 })
             }
         } catch (error) {
@@ -565,9 +570,9 @@ export function ArchivedSessionsPage() {
         }
     }
 
-    const openBatchDelete = (scope: PendingBatchDelete['scope']) => {
+    const openBatchDelete = useCallback((scope: PendingBatchDelete['scope']) => {
         setPendingDelete({ scope })
-    }
+    }, [])
 
     // Listy 分组：key 即工作区归属；title 渲染组头（真实计数 + ⋯ 菜单）
     const renderGroupHeader = useCallback((wsId: string | null): ReactNode => {
@@ -611,7 +616,7 @@ export function ArchivedSessionsPage() {
                 </GroupActions>
             </GroupHeader>
         )
-    }, [workspaceName, workspaceCounts, token, t, batchRunning, messageApi])
+    }, [workspaceName, workspaceCounts, token, t, batchRunning, openBatchDelete, runBatchUnarchive])
 
     const renderRow = useCallback((row: AnnotatedRow) => {
         const session = row.session
@@ -658,7 +663,7 @@ export function ArchivedSessionsPage() {
                 </RowActions>
             </ArchivedRow>
         )
-    }, [token, t, confirmDelete, unarchive, messageApi])
+    }, [token, t, confirmDelete, unarchive, handleUnarchive])
 
     // 加载中先给占位：标题行（含头部锚位）恒渲染，列表区给加载占位
     if (isLoading) {

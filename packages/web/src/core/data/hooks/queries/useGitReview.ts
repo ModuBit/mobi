@@ -188,7 +188,7 @@ export function useReviewContents(sessionId: string, target: DiffTarget | null, 
 export interface ReviewInitResult {
     init: () => void
     isPending: boolean
-    /** 失败文案（业务错误或网络错误）；组件侧 message.error 呈现 */
+    /** 失败文案（业务错误或网络错误）；组件侧以短反馈呈现 */
     error: string | null
     /** 成功时刻（dataUpdatedAt，0=未成功过）：组件侧成功 toast 的信号源 */
     succeededAt: number

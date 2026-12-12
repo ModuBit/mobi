@@ -31,6 +31,8 @@ import { useEffect, useRef, useState, Suspense, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Helmet } from 'react-helmet-async'
 import { UpdatePrompt } from './UpdatePrompt'
+import { ReadyNotificationHeader } from './ReadyNotificationHeader'
+import { PageFeedbackPlacement } from './PageFeedbackPlacement'
 import { registerServiceWorker } from '@/core/pwa/registerSW'
 import { setUpdateReload, useUpdateAvailable } from '@/core/pwa/useUpdateAvailable'
 import { startLayoutShiftObserver } from '@/core/lib/layoutShiftObserver'
@@ -245,27 +247,31 @@ export function MainLayout() {
                 overflow: 'hidden',
             }}>
                 {isWco && <WcoTitleBar />}
-                <Layout style={{
-                    flex: 1,
-                    minHeight: 0,
-                    overflow: 'hidden',
-                    flexDirection: 'row',
-                    background: token.colorBgContainer,
-                }}>
-                    {/* 侧边栏与内容区分栏。树结构在移动端 / 设置接管 / 桌面三态下完全一致，只靠面板级 hidden 隐藏侧栏——
-                        AppSidebar 与页面子树（Outlet）在任何状态下都不重挂（返回零 refetch、页面状态不丢） */}
-                    <SidebarSplit
-                        hidden={sidebarHidden}
-                        sidebar={<AppSidebar />}
-                        content={(
-                            /* 页面级懒加载 chunk 的内层边界：跳转时只内容区出 loading，
-                               侧边栏/布局骨架保持不动（外层 App 的 Suspense 只兜 MainLayout 自身） */
-                            <Suspense fallback={<ContentLoadingFallback />}>
-                                <Outlet />
-                            </Suspense>
-                        )}
-                    />
-                </Layout>
+                <ReadyNotificationHeader>
+                    <PageFeedbackPlacement>
+                        <Layout style={{
+                            flex: 1,
+                            minHeight: 0,
+                            overflow: 'hidden',
+                            flexDirection: 'row',
+                            background: token.colorBgContainer,
+                        }}>
+                            {/* 侧边栏与内容区分栏。树结构在移动端 / 设置接管 / 桌面三态下完全一致，只靠面板级 hidden 隐藏侧栏——
+                                AppSidebar 与页面子树（Outlet）在任何状态下都不重挂（返回零 refetch、页面状态不丢） */}
+                            <SidebarSplit
+                                hidden={sidebarHidden}
+                                sidebar={<AppSidebar />}
+                                content={(
+                                    /* 页面级懒加载 chunk 的内层边界：跳转时只内容区出 loading，
+                                       侧边栏/布局骨架保持不动（外层 App 的 Suspense 只兜 MainLayout 自身） */
+                                    <Suspense fallback={<ContentLoadingFallback />}>
+                                        <Outlet />
+                                    </Suspense>
+                                )}
+                            />
+                        </Layout>
+                    </PageFeedbackPlacement>
+                </ReadyNotificationHeader>
             </div>
             {/* 移动端底部弹出菜单 */}
             <MobileMenuDrawer />

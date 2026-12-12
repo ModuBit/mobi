@@ -98,18 +98,15 @@ export function ApprovalNotificationCard({ item, onResolved, onOpen }: ApprovalN
 
     return (
         // 操作区与通知整体点击（跳转）隔开：点按钮不跳走，点空白/标题才跳。
-        // 内容高度不设限时，多题问答/长选项列表会把通知撑出屏幕——限高内滚，
-        // overscroll 收在卡片里，避免滚到底后带动页面（移动端尤其明显）
+        // 整组卡片由宿主统一限高滚动，问答内部不再套第二层滚动区。
         <div
             onClick={(e) => e.stopPropagation()}
             style={{
                 display: 'flex',
                 flexDirection: 'column',
                 gap: 8,
-                maxHeight: 'min(60dvh, 560px)',
-                overflowY: 'auto',
-                overscrollBehavior: 'contain',
-                paddingRight: 2,
+                minWidth: 0,
+                overflowWrap: 'anywhere',
             }}
         >
             {/* 会话跳转入口在通知标题行（见 ApprovalNotificationHost），卡片只留请求本身的内容 */}

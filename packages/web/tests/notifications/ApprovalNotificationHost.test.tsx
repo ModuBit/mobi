@@ -15,137 +15,188 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, act } from '@testing-library/react'
+import { render, cleanup, act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-
-// antd notification spy：捕获弹出参数（含 title/description 节点与 onClick）
-const notifyOpenSpy = vi.hoisted(() => vi.fn())
-const notifyDestroySpy = vi.hoisted(() => vi.fn())
-const navigateSpy = vi.hoisted(() => vi.fn())
-
-vi.mock('antd', async (orig) => {
-    const actual = await orig()
-    return {
-        ...actual,
-        App: {
-            ...actual.App,
-            useApp: () => ({ notification: { open: notifyOpenSpy, destroy: notifyDestroySpy } }),
-        },
-    }
-})
-vi.mock('@tanstack/react-router', () => ({
-    useNavigate: () => navigateSpy,
-}))
-
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
+import { useUiStore } from '@/core/data/stores/uiStore'
+import { queryKeys } from '@/core/lib/queryKeys'
+import type { PendingRequest } from '@/domain/tool/pendingRequest'
 import { ApprovalNotificationHost } from '@/features/chat/notificationApproval/ApprovalNotificationHost'
 import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
-import { useUiStore } from '@/core/data/stores/uiStore'
 
-const ITEM = {
-    key: 'permission-s1-1',
-    sessionId: 's1',
-    requestId: 'r1',
-    body: 'Demo (Bash)',
-    url: '/sessions/s1',
-}
+const { navigateSpy, api } = vi.hoisted(() => ({
+    navigateSpy: vi.fn(),
+    api: {
+        sessions: { get: vi.fn() },
+        permissions: { approve: vi.fn(), deny: vi.fn() },
+    },
+}))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigateSpy }))
+vi.mock('@/core/data/api/client', () => ({ useMobiApi: () => api }))
+vi.mock('react-i18next', async (importOriginal) => ({
+    ...await importOriginal<typeof import('react-i18next')>(),
+    useTranslation: () => ({ t: (key: string) => key }),
+}))
+
+const FIRST = { key: 'p1', sessionId: 's1', requestId: 'r1', body: '请求一', url: '/sessions/s1' }
+const SECOND = { key: 'p2', sessionId: 's1', requestId: 'r2', body: '请求二', url: '/sessions/s1' }
+const OTHER_SESSION = { ...SECOND, sessionId: 's2', url: '/sessions/s2' }
+const bash = (command: string): PendingRequest => ({ tool: 'Bash', arguments: { command }, sdkHints: { suppressAlwaysAllowRule: true } })
+const defaultRequests = { r1: bash('pwd'), r2: bash('ls') }
 
 function HostWithLayoutNavigation() {
-    return <ApprovalNotificationHost navigateAfterMenu={useMenuNavigate()} />
-}
-
-/** 宿主用 useQueryClient 给通知内容补 provider（通知内容渲染在独立 React 根，不继承 context） */
-function renderHost() {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    return render(
-        <QueryClientProvider client={qc}>
-            <HostWithLayoutNavigation />
-        </QueryClientProvider>,
+    return (
+        <>
+            <input aria-label="当前草稿" />
+            <ApprovalNotificationHost navigateAfterMenu={useMenuNavigate()} />
+        </>
     )
 }
+
+function renderHost(requests: Record<string, PendingRequest> = defaultRequests) {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+    const replaceRequests = (next: Record<string, PendingRequest>, sessionId = FIRST.sessionId) => {
+        qc.setQueryData(queryKeys.session(sessionId), { agentState: { requests: next } })
+    }
+    api.sessions.get.mockImplementation(async (sessionId: string) => ({ data: { session: qc.getQueryData(queryKeys.session(sessionId)) } }))
+    replaceRequests(requests)
+    replaceRequests({ r2: bash('ls') }, OTHER_SESSION.sessionId)
+    render(<QueryClientProvider client={qc}><HostWithLayoutNavigation /></QueryClientProvider>)
+    return replaceRequests
+}
+
+const card = (body: string) => screen.getByRole('article', { name: new RegExp(body) })
+const open = (panel: HTMLElement) => fireEvent.click(within(panel).getByRole('button', { name: 'notification.openSession' }))
+const dismiss = (panel: HTMLElement) => fireEvent.click(within(panel).getByRole('button', { name: 'common.close' }))
+const push = (...items: typeof FIRST[]) => act(() => items.forEach(useApprovalNotificationStore.getState().push))
+const finishMenuExit = () => act(() => {
+    const menu = useUiStore.getState()
+    menu.setMenuSheetPresent(false)
+    menu.takeMenuNavigation()?.()
+})
 
 describe('ApprovalNotificationHost', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        api.permissions.approve.mockResolvedValue(undefined)
+        api.permissions.deny.mockResolvedValue(undefined)
         useApprovalNotificationStore.getState().clearAll()
     })
     afterEach(() => {
-        useUiStore.setState({ mobileMenuOpen: false, menuSheetPresent: false, pendingMenuNavigation: null })
         cleanup()
+        useUiStore.setState({ mobileMenuOpen: false, menuSheetPresent: false, pendingMenuNavigation: null })
     })
 
-    it.each([false, true])('在双端使用审批顶部组（宽屏匹配=%s），常驻且保留会话跳转入口', (wide) => {
-        const defaultMatchMedia = window.matchMedia
-        const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
-            ...defaultMatchMedia(query),
-            matches: wide && query === '(min-width: 768px)',
-        }))
-        try {
-            renderHost()
-            act(() => useApprovalNotificationStore.getState().push(ITEM))
-
-            expect(notifyOpenSpy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-                key: ITEM.key,
-                duration: 0,
-                placement: 'top',
-                title: expect.anything(),
-                description: expect.anything(),
-            }))
-        } finally {
-            matchMedia.mockRestore()
-        }
-    })
-
-    it('条目被移除（处理完 / 登出）→ 收起对应通知', async () => {
+    it('同会话的两张卡各自操作原请求，不导航且不抢输入焦点', async () => {
         renderHost()
-        act(() => useApprovalNotificationStore.getState().push(ITEM))
-        expect(notifyDestroySpy).not.toHaveBeenCalled()
+        const draft = screen.getByRole('textbox', { name: '当前草稿' })
+        draft.focus()
+        push(FIRST, SECOND)
+        expect(draft).toHaveFocus()
+        const first = card(FIRST.body)
+        const second = card(SECOND.body)
 
-        act(() => useApprovalNotificationStore.getState().remove(ITEM.key))
-
-        expect(notifyDestroySpy).toHaveBeenCalledWith(ITEM.key)
+        fireEvent.click(within(first).getByRole('button', { name: 'chat.tool.allow' }))
+        await waitFor(() => expect(first).not.toBeInTheDocument())
+        expect(api.permissions.approve).toHaveBeenCalledExactlyOnceWith('s1', 'r1')
+        expect(second).toBeInTheDocument()
+        fireEvent.click(within(second).getByRole('button', { name: 'chat.tool.deny' }))
+        await waitFor(() => expect(second).not.toBeInTheDocument())
+        expect(api.permissions.deny).toHaveBeenCalledExactlyOnceWith('s1', 'r2')
+        expect(navigateSpy).not.toHaveBeenCalled()
     })
 
-    it('移动菜单在场时先让它离场，导航真正提交时才收起通知', () => {
+    it('另一处处理只收对应请求，关闭剩余卡片不提交决定', async () => {
+        const replaceRequests = renderHost()
+        push(FIRST, SECOND)
+        const first = card(FIRST.body)
+        const second = card(SECOND.body)
+        act(() => replaceRequests({ r2: defaultRequests.r2 }))
+        await waitFor(() => expect(first).not.toBeInTheDocument())
+        expect(second).toBeInTheDocument()
+        dismiss(second)
+        expect(second).not.toBeInTheDocument()
+        expect(api.permissions.approve).not.toHaveBeenCalled()
+        expect(api.permissions.deny).not.toHaveBeenCalled()
+        expect(navigateSpy).not.toHaveBeenCalled()
+    })
+
+    it('选择选项、填写第二题并在原处提交，不触发会话跳转', async () => {
+        renderHost({ r1: { tool: 'AskUserQuestion', arguments: { questions: [
+            { header: '计划', question: '做什么？', options: [{ label: '继续', description: '继续流程' }, { label: '稍后', description: '稍后处理' }] },
+            { header: '说明', question: '补充说明？', options: [{ label: '没有', description: '不需要补充' }, { label: '不确定', description: '先确认' }] },
+        ] } } })
+        push(FIRST)
+        const question = card(FIRST.body)
+        const panel = within(question)
+        fireEvent.click(panel.getByText('继续'))
+        fireEvent.click(panel.getByRole('button', { name: 'chat.tool.askUserQuestion.next' }))
+        fireEvent.click(panel.getByText('chat.tool.other'))
+        const answer = panel.getByRole('textbox')
+        fireEvent.click(answer)
+        fireEvent.change(answer, { target: { value: '保留草稿' } })
+        fireEvent.click(panel.getByRole('button', { name: 'chat.tool.submit' }))
+
+        await waitFor(() => expect(question).not.toBeInTheDocument())
+        expect(api.permissions.approve).toHaveBeenCalledExactlyOnceWith('s1', 'r1', { answers: {
+            '做什么？': ['继续'], '补充说明？': ['保留草稿'],
+        } })
+        expect(navigateSpy).not.toHaveBeenCalled()
+    })
+
+    it('清空审批信箱后旧账号卡片全部离场', () => {
+        renderHost()
+        push(FIRST, SECOND)
+        expect(screen.getAllByRole('article')).toHaveLength(2)
+        act(() => useApprovalNotificationStore.getState().clearAll())
+        expect(screen.queryAllByRole('article')).toHaveLength(0)
+    })
+
+    it('菜单离场前保留审批，快速连点只提交最近一次导航', () => {
         useUiStore.setState({ mobileMenuOpen: true, menuSheetPresent: true })
         renderHost()
-        act(() => useApprovalNotificationStore.getState().push(ITEM))
-
-        act(() => notifyOpenSpy.mock.calls[0][0].onClick())
+        push(FIRST, OTHER_SESSION)
+        const first = card(FIRST.body)
+        const second = card(OTHER_SESSION.body)
+        open(first)
+        open(second)
         expect(useUiStore.getState().mobileMenuOpen).toBe(false)
+        expect(first).toBeInTheDocument()
+        expect(second).toBeInTheDocument()
         expect(navigateSpy).not.toHaveBeenCalled()
-        expect(notifyDestroySpy).not.toHaveBeenCalled()
 
-        act(() => {
-            const menu = useUiStore.getState()
-            menu.setMenuSheetPresent(false)
-            menu.takeMenuNavigation()?.()
-        })
-        expect(navigateSpy).toHaveBeenCalledExactlyOnceWith({ to: ITEM.url })
-        expect(notifyDestroySpy).toHaveBeenCalledWith(ITEM.key)
+        finishMenuExit()
+        expect(navigateSpy).toHaveBeenCalledExactlyOnceWith({ to: OTHER_SESSION.url })
+        expect(first).toBeInTheDocument()
+        expect(second).not.toBeInTheDocument()
     })
 
-    it('离场途中重新打开菜单，仍可从原通知重试', () => {
+    it('离场途中重新打开菜单，保留原卡并允许稍后重试', () => {
         useUiStore.setState({ mobileMenuOpen: true, menuSheetPresent: true })
         renderHost()
-        act(() => useApprovalNotificationStore.getState().push(ITEM))
-        act(() => notifyOpenSpy.mock.calls[0][0].onClick())
+        push(FIRST)
+        const first = card(FIRST.body)
+        open(first)
         act(() => useUiStore.getState().setMobileMenuOpen(true))
-        expect(useUiStore.getState().takeMenuNavigation()).toBeNull()
+        finishMenuExit()
         expect(navigateSpy).not.toHaveBeenCalled()
-        expect(useApprovalNotificationStore.getState().items).toEqual([ITEM])
+        expect(first).toBeInTheDocument()
+
+        useUiStore.setState({ mobileMenuOpen: false })
+        fireEvent.click(first)
+        expect(navigateSpy).toHaveBeenCalledExactlyOnceWith({ to: FIRST.url })
+        expect(first).not.toBeInTheDocument()
     })
 
-    it('点通知 → 收起并跳转该会话', async () => {
+    it('等菜单离场期间如果关掉了卡片，不再提交旧导航', () => {
+        useUiStore.setState({ mobileMenuOpen: true, menuSheetPresent: true })
         renderHost()
-        act(() => useApprovalNotificationStore.getState().push(ITEM))
-
-        act(() => notifyOpenSpy.mock.calls[0][0].onClick())
-
-        // 落地地址由 daemon 随通知下发（item.url），不在前端重拼路由
-        expect(navigateSpy).toHaveBeenCalledWith({ to: ITEM.url })
-        expect(useApprovalNotificationStore.getState().items).toHaveLength(0)
-        expect(notifyDestroySpy).toHaveBeenCalledWith(ITEM.key)
+        push(FIRST)
+        const first = card(FIRST.body)
+        open(first)
+        dismiss(first)
+        finishMenuExit()
+        expect(navigateSpy).not.toHaveBeenCalled()
     })
 })

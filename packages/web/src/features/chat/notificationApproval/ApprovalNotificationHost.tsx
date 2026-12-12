@@ -14,138 +14,157 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRightOutlined } from '@ant-design/icons'
-import { useQueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ArrowRight, X } from 'lucide-react'
 import { useNavigate } from '@tanstack/react-router'
-import { ThemeScope } from '@/core/config/theme/ThemeProvider'
-import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
-import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
+import styled from '@emotion/styled'
+import { useApprovalNotificationStore, type ApprovalNotificationItem } from '@/core/data/stores/approvalNotificationStore'
 import { Button } from '@/ui/base/interactive/button/Button'
+import { IconButton } from '@/ui/base/interactive/IconButton'
 import { ApprovalNotificationCard } from './ApprovalNotificationCard'
 
-/** 关闭钮宽度占 controlHeightLG 的比例（antd notification 的派生公式） */
-const CLOSE_BUTTON_RATIO = 0.55
-/** 关闭钮与标题行内按钮之间的间隙 */
-const CLOSE_BUTTON_GAP = 8
+const Viewport = styled.div`
+    --approval-top: var(--mobi-page-feedback-top, calc(64px + env(safe-area-inset-top, 0px) + env(titlebar-area-height, 0px)));
+    --approval-gutter-start: max(12px, env(safe-area-inset-left, 0px));
+    --approval-gutter-end: max(12px, env(safe-area-inset-right, 0px));
+    /* 键盘已在场时优先保证答题空间；否则下方保留 Sender、提示间隙及至少一条短反馈。 */
+    --approval-content-reserve: max(0px, calc(184px - var(--kb-inset, 0px)));
+    position: fixed;
+    /* 与旧通知一样在菜单遮罩上方，才能点「打开会话」并把导航交给菜单离场。 */
+    z-index: calc(var(--mobi-z-overlay) + 1000);
+    inset-block-start: var(--approval-top);
+    inset-inline-end: var(--approval-gutter-end);
+    width: min(420px, calc(100% - var(--approval-gutter-start) - var(--approval-gutter-end)));
+    max-height: clamp(0px, calc(100dvh - var(--approval-top) - var(--kb-inset, 0px) - max(12px, env(safe-area-inset-bottom, 0px)) - var(--approval-content-reserve)), 60dvh);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    overflow: auto;
+    overscroll-behavior: contain;
+    pointer-events: none;
 
-type ApprovalNotificationHostProps = {
+    @media (max-width: 767px) {
+        inset-inline-start: var(--approval-gutter-start);
+        margin-inline: auto;
+    }
+`
+
+const Surface = styled.article`
+    pointer-events: auto;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background: var(--surface-raised);
+    color: var(--foreground);
+    box-shadow: var(--shadow-resting);
+`
+
+const Heading = styled.header`
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+`
+
+const Title = styled.strong`
+    flex: 1;
+    min-width: 0;
+    font-size: var(--text-sm);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+`
+
+const VisitButton = styled(Button)`
+    flex-shrink: 0;
+    @media (pointer: coarse) { min-height: 44px; }
+`
+
+const DismissButton = styled(IconButton)`
+    flex-shrink: 0;
+    @media (pointer: coarse) { min-width: 44px; min-height: 44px; }
+`
+
+interface ApprovalNotificationHostProps {
     /** 组装层注入布局的导航协调；菜单不在场就立即执行。 */
     navigateAfterMenu: (go: () => void) => void
 }
 
-/**
- * 审批通知宿主：把 SSE 投递到信箱的审批请求渲染成**可操作的通知卡片**。
- *
- * 挂载点必须在 app 组装层（MainLayoutHost）：卡片复用 features/chat 的审批面板，
- * 而 core 的 SSEProvider 不许向上引 features，故经 store 信箱解耦（见 approvalNotificationStore）。
- *
- * 生命周期：
- * - 信箱新增条目 → 弹通知（duration 0，处理完才消失）
- * - 卡片里操作成功 / 请求在别处被处理 → 卡片回调 onResolved → 移除条目 → 收起通知
- * - 点通知空白处 → 收起通知并跳转对应会话（跳转能力保留）
- */
+/** 信箱一条对应主树里的一个可操作面板，无倒计时、无淘汰，也不重建查询或主题 Provider。 */
 export function ApprovalNotificationHost({ navigateAfterMenu }: ApprovalNotificationHostProps) {
-    const { notification } = App.useApp()
-    const { token } = antTheme.useToken()
     const { t } = useTranslation()
-    const queryClient = useQueryClient()
+    const items = useApprovalNotificationStore(s => s.items)
+    const viewportRef = useRef<HTMLDivElement>(null)
+    const hasItems = items.length > 0
+
+    useLayoutEffect(() => {
+        const viewport = viewportRef.current
+        if (!hasItems || !viewport) return
+        const root = document.documentElement
+        const remeasure = () => {
+            // Toast 为卡片的实际可见高度让位；多张卡片滚动时不按全部内容的高度占位。
+            const height = Math.ceil(viewport.getBoundingClientRect().height)
+            root.style.setProperty('--mobi-approval-notices-height', `${height}px`)
+            root.style.setProperty('--mobi-approval-notices-gap', height ? '8px' : '0px')
+        }
+        remeasure()
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(remeasure)
+        observer?.observe(viewport)
+        return () => {
+            observer?.disconnect()
+            root.style.removeProperty('--mobi-approval-notices-height')
+            root.style.removeProperty('--mobi-approval-notices-gap')
+        }
+    }, [hasItems])
+
+    return (
+        <>
+            <span className="sr-only" role="status">
+                {hasItems && `${t('chat.tool.waitingForApproval')}: ${items.map(item => item.body).join(' · ')}`}
+            </span>
+            {hasItems && (
+                <Viewport ref={viewportRef}>
+                    {items.map(item => <ApprovalNotice key={item.key} item={item} navigateAfterMenu={navigateAfterMenu} />)}
+                </Viewport>
+            )}
+        </>
+    )
+}
+
+function ApprovalNotice({ item, navigateAfterMenu }: ApprovalNotificationHostProps & { item: ApprovalNotificationItem }) {
+    const { t } = useTranslation()
     const navigate = useNavigate()
-    const isMobile = useIsMobile()
-    const items = useApprovalNotificationStore((s) => s.items)
-    const remove = useApprovalNotificationStore((s) => s.remove)
-    /** 已弹过的通知 key：effect 每次随 store 变化重跑，靠它避免重复 info */
-    const openedRef = useRef(new Set<string>())
-    const closeButtonSize = Math.round(token.controlHeightLG * CLOSE_BUTTON_RATIO)
+    const remove = useApprovalNotificationStore(s => s.remove)
+    const dismiss = useCallback(() => remove(item.key), [item.key, remove])
+    const openSession = () => navigateAfterMenu(() => {
+        // 重开菜单会取消导航；已经关闭或处理的卡片也不再提交在途跳转。
+        if (!useApprovalNotificationStore.getState().items.some(i => i.key === item.key)) return
+        // 落地地址由 daemon 随通知下发，不在前端重拼路由。
+        void navigate({ to: item.url })
+        dismiss()
+    })
+    const title = t('chat.tool.waitingForApproval')
 
-    useEffect(() => {
-        const liveKeys = new Set(items.map((i) => i.key))
-
-        // 先收：条目已移除（处理完 / 登出清空）的通知
-        for (const key of [...openedRef.current]) {
-            if (!liveKeys.has(key)) {
-                openedRef.current.delete(key)
-                notification.destroy(key)
-            }
-        }
-
-        // 再弹：新到条目
-        for (const item of items) {
-            if (openedRef.current.has(item.key)) continue
-            openedRef.current.add(item.key)
-
-            const openSession = () => navigateAfterMenu(() => {
-                // 菜单滑出过程中若被重新打开，导航会取消；此时仍留通知给用户重试。
-                remove(item.key)
-                // 落地地址由 daemon 随通知下发（与普通 toast 同源），避免路由两处拼。
-                void navigate({ to: item.url })
-            })
-
-            // 移动端卡片只有 342px 宽，antd 默认左右各 24px 内衬太吃宽度；桌面保留默认值。
-            // 关闭钮绝对定位，内衬改了要把它的 insetInlineEnd 一起对齐，否则会错位。
-            const paddingX = isMobile ? 16 : token.paddingContentHorizontalLG
-
-            // 不用 notification.info：类型图标会额外占一列（icon 24 + gap 12），
-            // 内容区被整体右推、左右留白不对称（移动端实测左 60 / 右 24）
-            notification.open({
-                key: item.key,
-                // 跳转入口放标题行，不进审批卡片——卡片里全是操作按钮，混在一起既挤又容易误点。
-                // 这里只有 span + 自管 Button（样式走 :root CSS 变量），不需要主题上下文
-                title: (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {t('chat.tool.waitingForApproval')}
-                        </span>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => {
-                                // 通知整体 onClick 也会跳转，这里必须拦掉，避免重复触发
-                                e.stopPropagation()
-                                openSession()
-                            }}
-                            style={{ flexShrink: 0 }}
-                        >
-                            {t('notification.openSession')} <ArrowRightOutlined />
-                        </Button>
-                    </div>
-                ),
-                // antd 的通知内容渲染在**独立 React 根**里，不继承主树 context：
-                // react-query / antd 主题必须在内容里重新提供，否则卡片里的
-                // useQueryClient / useToken 直接抛错（2026-10-21 E2E 实锤）。
-                // 用 ThemeScope 而非 ThemeProvider：后者挂全站副作用（OS 订阅 / data-theme /
-                // 注入 shadcn 变量 / 切 i18n），每条通知再挂一份会重复触发全站重渲
-                description: (
-                    <QueryClientProvider client={queryClient}>
-                        <ThemeScope>
-                            <ApprovalNotificationCard
-                                item={item}
-                                onResolved={() => remove(item.key)}
-                                onOpen={openSession}
-                            />
-                        </ThemeScope>
-                    </QueryClientProvider>
-                ),
-                // 审批卡片不该自己倒计时消失：处理完（或请求消失）才收
-                duration: 0,
-                // 双端固定在审批顶部组：移动端居中，桌面端由 CSS 靠右；完成提醒不进这个栈。
-                placement: 'top',
-                className: 'mobi-approval-notice',
-                style: isMobile
-                    ? { width: 'calc(100vw - 24px)', padding: `${token.paddingMD}px ${paddingX}px` }
-                    : { width: 420, maxWidth: 'calc(100vw - 32px)', padding: `${token.paddingMD}px ${paddingX}px` },
-                // 标题行右侧按钮要给关闭钮让位（内衬 + 关闭钮宽 + 间隙）。
-                // 关闭钮尺寸取 antd 的派生公式，token 改了也不会错位
-                styles: {
-                    title: { paddingInlineEnd: paddingX + closeButtonSize + CLOSE_BUTTON_GAP },
-                    close: { insetInlineEnd: paddingX },
-                },
-                onClick: openSession,
-            })
-        }
-    }, [items, notification, navigate, navigateAfterMenu, remove, isMobile, t, token, closeButtonSize])
-
-    return null
+    return (
+        <Surface aria-label={item.body ? `${title}: ${item.body}` : title} onClick={openSession}>
+            <Heading>
+                <Title>{title}</Title>
+                <VisitButton variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openSession() }}>
+                    {t('notification.openSession')} <ArrowRight size={14} aria-hidden="true" />
+                </VisitButton>
+                <DismissButton
+                    type="button"
+                    size={32}
+                    icon={<X size={16} strokeWidth={1.75} aria-hidden="true" />}
+                    aria-label={t('common.close')}
+                    onClick={e => { e.stopPropagation(); dismiss() }}
+                />
+            </Heading>
+            <ApprovalNotificationCard item={item} onResolved={dismiss} onOpen={openSession} />
+        </Surface>
+    )
 }

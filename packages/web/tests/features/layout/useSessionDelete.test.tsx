@@ -18,7 +18,9 @@ import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vite
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 
 // jsdom 没有 ResizeObserver（antd / Dialog 依赖）
 beforeAll(() => {
@@ -104,9 +106,8 @@ async function renderAndOpenDialog(session: Session) {
     render(
         <QueryClientProvider client={new QueryClient()}>
             <ConfigProvider>
-                <AntdApp>
-                    <DeleteHarness session={session} />
-                </AntdApp>
+                <DeleteHarness session={session} />
+                <FeedbackViewport />
             </ConfigProvider>
         </QueryClientProvider>
     )
@@ -121,7 +122,10 @@ describe('useSessionDelete 弹窗锁范围', () => {
         sessionsDelete.mockResolvedValue({ data: { transcriptDeleted: true } })
     })
 
-    afterEach(cleanup)
+    afterEach(() => {
+        cleanup()
+        feedback.dismiss()
+    })
 
     it('服务端删除落定后即解锁弹窗——缓存收敛停滞不持 UI 锁', async () => {
         await renderAndOpenDialog(makeSession('s-active'))

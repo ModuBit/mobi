@@ -20,22 +20,16 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import type { SkillInfo } from '@mobi/shared'
 
 /** vi.mock 工厂提升先于 const 声明，被工厂引用的桩须 vi.hoisted */
-const { mockMessage, mockMutate, mockVisibility, mockModal, mockDeleteAsync, mockInstallAsync, mockUpdateAsync, mockCheckAsync, mockBundled, mockNavigate, mockSaveDraftText, mockFindAsync } = vi.hoisted(() => {
+const { mockFeedback, mockMutate, mockVisibility, mockDeleteAsync, mockInstallAsync, mockUpdateAsync, mockCheckAsync, mockBundled, mockNavigate, mockSaveDraftText, mockFindAsync } = vi.hoisted(() => {
     return {
-        /** toast 断言靶（App.useApp 返回的 message） */
-        mockMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
+        /** 短反馈契约断言 */
+        mockFeedback: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
         /** 票 03 启停 mutation 桩：默认静默成功，用例可改写 mutate 行为 */
         mockMutate: vi.fn(),
         mockVisibility: {
             mutate: null as unknown as ReturnType<typeof vi.fn>,
             isPending: false,
             variables: null as { name: string } | null,
-        },
-        /** 票 04：modal.confirm 桩——捕获配置并同步执行 onOk */
-        mockModal: {
-            confirm: vi.fn((opts: { onOk?: () => Promise<void> }) => {
-                void opts.onOk?.()
-            }),
         },
         mockDeleteAsync: vi.fn(),
         mockInstallAsync: vi.fn(),
@@ -82,14 +76,7 @@ vi.mock('@/ui/base/interactive/confirm-morph/ConfirmMorph', () => ({
         )
     },
 }))
-vi.mock('antd', async (importOriginal) => {
-    const actual = await importOriginal<typeof import('antd')>()
-    return {
-        ...actual,
-        // App.useApp 的 message/modal 走 mock（toast 与确认弹窗断言直接看调用）
-        App: { ...actual.App, useApp: () => ({ message: mockMessage, modal: mockModal }) },
-    }
-})
+vi.mock('@/core/feedback/feedback', () => ({ feedback: mockFeedback }))
 vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
     useWorkspaces: vi.fn(),
 }))
@@ -401,7 +388,7 @@ describe('SkillsSection（票 03：启停开关）', () => {
         fireEvent.click(switchOf('plain-off')) // off → on
         const opts = mockMutate.mock.calls[0]![1]!
         opts.onSuccess({ effectiveState: 'off' })
-        expect(mockMessage.warning).toHaveBeenCalledWith('settings.skills.shadowedToast')
+        expect(mockFeedback.warning).toHaveBeenCalledWith('settings.skills.shadowedToast')
     })
 
     it('打开后正常生效：不弹遮蔽提示', () => {
@@ -410,7 +397,7 @@ describe('SkillsSection（票 03：启停开关）', () => {
         fireEvent.click(switchOf('plain-off'))
         const opts = mockMutate.mock.calls[0]![1]!
         opts.onSuccess({ effectiveState: null })
-        expect(mockMessage.warning).not.toHaveBeenCalled()
+        expect(mockFeedback.warning).not.toHaveBeenCalled()
     })
 
     it('失败：弹错误提示', () => {
@@ -419,7 +406,7 @@ describe('SkillsSection（票 03：启停开关）', () => {
         fireEvent.click(switchOf('alpha'))
         const opts = mockMutate.mock.calls[0]![1]!
         opts.onError(new Error('x'))
-        expect(mockMessage.error).toHaveBeenCalledWith('settings.skills.toggleFailed')
+        expect(mockFeedback.error).toHaveBeenCalledWith('settings.skills.toggleFailed')
     })
 })
 
@@ -462,7 +449,7 @@ describe('SkillsSection（票 04：删除——详情 sheet 内 ConfirmMorph 就
         await confirmDelete()
 
         await waitFor(() => expect(mockDeleteAsync).toHaveBeenCalledWith({ name: 'alpha', workspaceId: 'global' }))
-        expect(mockMessage.success).toHaveBeenCalledWith('settings.skills.deleted')
+        expect(mockFeedback.success).toHaveBeenCalledWith('settings.skills.deleted')
     })
 
     it('tracked 卸载：确认提示用 CLI 卸载文案（带安装来源）', async () => {
@@ -486,7 +473,7 @@ describe('SkillsSection（票 04：删除——详情 sheet 内 ConfirmMorph 就
         await screen.findByText('settings.skills.detail.delete')
         await confirmDelete()
 
-        await waitFor(() => expect(mockMessage.error).toHaveBeenCalledWith('settings.skills.deleteFailed'))
+        await waitFor(() => expect(mockFeedback.error).toHaveBeenCalledWith('settings.skills.deleteFailed'))
     })
 
     it('失败（daemon 透传 CLI 输出）：输出原样呈现', async () => {
@@ -497,7 +484,7 @@ describe('SkillsSection（票 04：删除——详情 sheet 内 ConfirmMorph 就
         await screen.findByText('settings.skills.detail.delete')
         await confirmDelete()
 
-        await waitFor(() => expect(mockMessage.error).toHaveBeenCalledWith('npm error: not found in lock'))
+        await waitFor(() => expect(mockFeedback.error).toHaveBeenCalledWith('npm error: not found in lock'))
     })
 })
 
@@ -533,7 +520,7 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         await waitFor(() => {
             expect(mockUpdateAsync).toHaveBeenCalledWith({ name: 'beta', workspaceId: 'global' })
         })
-        expect(mockMessage.success).toHaveBeenCalledWith('settings.skills.updated')
+        expect(mockFeedback.success).toHaveBeenCalledWith('settings.skills.updated')
     })
 
     it('检查结果「已是最新」：prompt 文案正确（强制更新出口=确认钮仍在）', async () => {
@@ -595,7 +582,7 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         fireEvent.click(screen.getByText('settings.skills.installFetch'))
         await waitFor(() =>
             expect(mockInstallAsync).toHaveBeenCalledWith({ source: 'vercel-labs/skills', scope: 'global', skills: ['only-skill'] }))
-        expect(mockMessage.success).toHaveBeenCalledWith('settings.skills.installed')
+        expect(mockFeedback.success).toHaveBeenCalledWith('settings.skills.installed')
     })
 
     it('owner/repo → 多 skill 选择段（已装 readonly 默认排除）→ 提交携带勾选', async () => {
@@ -656,7 +643,7 @@ describe('SkillsSection（票 05：安装与更新）', () => {
         const input = await openInstall()
         fireEvent.change(input, { target: { value: 'bad/repo' } })
         fireEvent.click(screen.getByText('settings.skills.installFetch'))
-        await waitFor(() => expect(mockMessage.error).toHaveBeenCalledWith('settings.skills.installFailed'))
+        await waitFor(() => expect(mockFeedback.error).toHaveBeenCalledWith('settings.skills.installFailed'))
 
         // 弹窗未关：输入框仍在
         expect(screen.getByPlaceholderText('settings.skills.installSearchPlaceholder')).toBeTruthy()

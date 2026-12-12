@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import {
     WEB_TOOL_PROVIDER_IDS,
@@ -64,14 +64,13 @@ interface SubmissionIntent {
  * - 路由字段三义性：意图方法的参数即意图（setRoute/clearRoute），payload 构造时区分
  *   「未提及（回填现值）」与「显式清除（字段缺席）」
  * - 凭据键不在场 = 保持旧值（编辑器只提交编辑中的键）；机器尚无条目时首存凭据连带启用
- * - 失败呈现收口：message.error 透传 daemon 原因，编辑器静默依赖本约定（收到 false 保持编辑态）
+ * - 失败呈现收口：feedback.error 透传 daemon 原因，编辑器静默依赖本约定（收到 false 保持编辑态）
  * - 成功后 invalidate 重读由 useWebToolsConfig 负责（共享缓存自动重读）
  *
  * 调用方（RouteCard / ProviderCard / CredentialEditor）只表达意图，协议不可说错。
  */
 export function useWebToolsSubmission(): WebToolsSubmissionApi {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const { config, offline, loadError, loaded, saving, save } = useWebToolsConfig()
 
     const providerEntry = (id: WebToolProviderId): ProviderEntry | undefined =>
@@ -113,7 +112,7 @@ export function useWebToolsSubmission(): WebToolsSubmissionApi {
                 : providersWith(),
         })
         if (!result.ok) {
-            message.error(result.error || t('settings.webTools.saveFailed'))
+            feedback.error(result.error || t('settings.webTools.saveFailed'))
             return false
         }
         return true

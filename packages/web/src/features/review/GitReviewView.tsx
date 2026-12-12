@@ -27,7 +27,8 @@
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { App, Collapse, Empty, Flex, Spin } from 'antd'
+import { Collapse, Empty, Flex, Spin } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton } from '@/ui/base/interactive/IconButton'
@@ -236,7 +237,6 @@ export const GitReviewView = memo(function GitReviewView({
     deps?: GitReviewDeps
 }) {
     const { t } = useTranslation()
-    const { message } = App.useApp()
     const [targetState, setTargetState] = useState<DiffTarget>({ kind: 'turn' })
     const target = targetProp ?? targetState
     const changeTarget = onTargetChange ?? setTargetState
@@ -306,14 +306,14 @@ export const GitReviewView = memo(function GitReviewView({
     // init 失败 toast（mutation 错误文案）；成功 toast 一次性（succeededAt 变化沿触发）
     const succeededAtRef = useRef(0)
     useEffect(() => {
-        if (initGit.error) void message.error(initGit.error)
-    }, [initGit.error, message])
+        if (initGit.error) feedback.error(initGit.error)
+    }, [initGit.error])
     useEffect(() => {
         if (initGit.succeededAt && initGit.succeededAt !== succeededAtRef.current) {
             succeededAtRef.current = initGit.succeededAt
-            void message.success(t('review.initRepoSuccess'))
+            feedback.success(t('review.initRepoSuccess'))
         }
-    }, [initGit.succeededAt, message, t])
+    }, [initGit.succeededAt, t])
 
     // 审查数据是易变工作区事实：tab 常挂不卸载，靠「running→idle 翻转」驱动 refetch——
     // 开着审查 tab 跑新轮次，turn 结束后上一轮档自动刷新（E2E 实证缺失此刷新的坑）

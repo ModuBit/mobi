@@ -19,7 +19,7 @@
 // ②motionTokens 改引 @/ui/base/motion/motionTokens（上游 ../lib/motion-tokens 不存在）
 // ③arc foundation 变量消费 cssVars.ts :root 单源（UIARC_ALIAS_VARS），组件 css 无本地映射块
 // 其余与上游一致；antd 迁移映射（spec：.scratch/button-migration/spec.md）：
-// <Button loading onClick={async () => {...}} /> + message.success 的「执行中/已成功」双态
+// <Button loading onClick={async () => {...}} /> + 成功提示的「执行中/已成功」双态
 // → onAction 返回 Promise + successLabel/resetAfterMs（状态内聚在按钮内，无需外部反馈）。
 "use client";
 

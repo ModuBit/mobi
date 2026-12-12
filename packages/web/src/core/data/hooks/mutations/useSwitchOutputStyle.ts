@@ -15,7 +15,7 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
@@ -31,8 +31,6 @@ export function useSwitchOutputStyle() {
     const api = useMobiApi()
     const queryClient = useQueryClient()
     const { t } = useTranslation()
-    // mutation 层经 App.useApp 拿 message（同 useNotify 模式，组件树在 <App> 内即可用）
-    const { message: messageApi } = App.useApp()
 
     return useMutation({
         mutationFn: ({ sessionId, style }: { sessionId: string; style: string }) =>
@@ -42,7 +40,7 @@ export function useSwitchOutputStyle() {
             void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
         },
         onError: () => {
-            messageApi.error(t('composer.outputStyleSwitchFailed'))
+            feedback.error(t('composer.outputStyleSwitchFailed'))
         },
     })
 }

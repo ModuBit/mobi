@@ -8,6 +8,7 @@
 const noInternalImport = require('./no-internal-import')
 const enforceLicenseHeader = require('./enforce-license-header')
 const filenameMatchesExport = require('./filename-matches-export')
+const noAntdFeedback = require('./no-antd-feedback')
 
 const plugin = {
   meta: {
@@ -18,6 +19,7 @@ const plugin = {
     'no-internal-import': noInternalImport,
     'enforce-license-header': enforceLicenseHeader,
     'filename-matches-export': filenameMatchesExport,
+    'no-antd-feedback': noAntdFeedback,
   },
 }
 

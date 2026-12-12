@@ -16,7 +16,8 @@
 
 import { useState, useCallback, useMemo, useRef, useEffect, useImperativeHandle, lazy, Suspense, type Ref } from 'react'
 import styled from '@emotion/styled'
-import { theme, message } from 'antd'
+import { theme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { InboxOutlined } from '@ant-design/icons'
 import { ChatInput, type ChatInputHandle } from '@/ui/base/interactive/chat-input'
 import { useTranslation } from 'react-i18next'
@@ -447,7 +448,7 @@ export function ChatComposer(props: ChatComposerProps) {
     const sketchSession = useSketchSession({
         addSketchFile,
         removeAttachment: handleRemoveAttachment,
-        notifyLoadFailed: () => message.warning(t('sketch.loadFailed')),
+        notifyLoadFailed: () => feedback.warning(t('sketch.loadFailed')),
         resolveContext,
     })
     const { session: sketch, everOpened: sketchEverOpened, openNew: handleOpenSketch, openForAttachment: handleSketchEditAttachment, complete: handleSketchComplete, cancel: handleSketchCancel } = sketchSession
@@ -636,7 +637,7 @@ export function ChatComposer(props: ChatComposerProps) {
         })
         if (!resolution.ok) {
             // 上传中附件没有 path，进不了分段会被静默丢弃，故阻止发送并提示
-            if (resolution.blocked === 'uploading') message.warning(t('composer.uploadPendingWarning'))
+            if (resolution.blocked === 'uploading') feedback.warning(t('composer.uploadPendingWarning'))
             return
         }
 

@@ -22,33 +22,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedback } from '@/core/feedback/feedback'
 import { DebugSection } from '@/features/settings/blocks/DebugSection'
 import { unlockDebug, lockDebug } from '@/core/lib/debug'
 import { enableDiag, disableDiag, dumpDiag } from '@/core/lib/diag'
-
-const messageSpy = vi.hoisted(() => ({
-    success: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-}))
 
 // t(key) 直接返回 key（与 NotificationSettings.test.tsx 一致）
 vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
-
-// mock antd App.useApp：拦截 message（其余 antd 真实）
-vi.mock('antd', async (orig) => {
-    const actual = await orig()
-    return {
-        ...actual,
-        App: {
-            ...actual.App,
-            useApp: () => ({ message: messageSpy }),
-        },
-    }
-})
 
 describe('DebugSection', () => {
     beforeEach(() => {
@@ -60,14 +44,14 @@ describe('DebugSection', () => {
 
     afterEach(() => {
         cleanup()
+        feedback.dismiss()
     })
 
     function renderUi() {
         return render(
             <ConfigProvider>
-                <AntdApp>
-                    <DebugSection />
-                </AntdApp>
+                <DebugSection />
+                <FeedbackViewport />
             </ConfigProvider>
         )
     }
@@ -90,7 +74,7 @@ describe('DebugSection', () => {
         renderUi()
         fireEvent.click(screen.getByRole('switch'))
         expect(dumpDiag().enabled).toBe(true)
-        expect(messageSpy.success).toHaveBeenCalledWith('debug.diagOn')
+        expect(screen.getByText('debug.diagOn')).toBeInTheDocument()
     })
 
     it('diag 开启时点击开关调用 disableDiag 并提示关闭', () => {
@@ -99,7 +83,7 @@ describe('DebugSection', () => {
         renderUi()
         fireEvent.click(screen.getByRole('switch'))
         expect(dumpDiag().enabled).toBe(false)
-        expect(messageSpy.success).toHaveBeenCalledWith('debug.diagOff')
+        expect(screen.getByText('debug.diagOff')).toBeInTheDocument()
     })
 
     it('关闭后再开启从空开始（不 restore 旧镜像，避免历史重放重复记录）', () => {
@@ -135,7 +119,7 @@ describe('DebugSection', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'debug.download' }))
 
-        expect(messageSpy.warning).toHaveBeenCalledWith('debug.diagNotEnabled')
+        expect(screen.getByText('debug.diagNotEnabled')).toBeInTheDocument()
         expect(clickSpy).toHaveBeenCalled()
         expect(createURLSpy).toHaveBeenCalled()
         expect(revokeURLSpy).toHaveBeenCalled()
@@ -157,7 +141,7 @@ describe('DebugSection', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'debug.download' }))
 
-        expect(messageSpy.warning).not.toHaveBeenCalled()
+        expect(screen.queryByText('debug.diagNotEnabled')).not.toBeInTheDocument()
         expect(clickSpy).toHaveBeenCalled()
         // blob 内容为 dumpDiag() 的 JSON（含 enabled:true 与工具轨迹结构）
         expect(createURLSpy).toHaveBeenCalled()

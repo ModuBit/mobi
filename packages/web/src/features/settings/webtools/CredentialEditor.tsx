@@ -15,7 +15,8 @@
  */
 
 import { useState } from 'react'
-import { App, theme as antTheme } from 'antd'
+import { theme as antTheme } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { useTranslation } from 'react-i18next'
@@ -108,7 +109,6 @@ const VerifyOutcome = styled.span<{ $token: Token; $ok: boolean }>`
 export function CredentialEditor({ provider, onSave, onVerify }: CredentialEditorProps) {
     const { token } = useToken()
     const { t } = useTranslation()
-    const { message } = App.useApp()
 
     const keys = credentialKeysFor(provider.id)
 
@@ -164,7 +164,7 @@ export function CredentialEditor({ provider, onSave, onVerify }: CredentialEdito
         try {
             const ok = await onSave(changedCredentials())
             if (ok) {
-                message.success(t('settings.webTools.saved'))
+                feedback.success(t('settings.webTools.saved'))
                 setEditing(false)
                 setVerifyResult(null)
             }

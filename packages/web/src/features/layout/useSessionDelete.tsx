@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useState, type ReactNode } from 'react'
-import { App } from 'antd'
+import { feedback } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
@@ -34,13 +34,11 @@ import type { Session } from '@/core/data/api/types'
  * 活跃查询重拉落定（axios 无超时，无上界），不得持有 UI 锁（2026-12-03 弹窗锁死实锤）。
  *
  * 返回 `{ confirmDelete, confirmNode }`：确认框走自管自适应壳（PC 居中 Dialog /
- * 移动端底部 sheet），`confirmNode` 由调用方渲染；删除中锁住关闭，结果反馈仍走
- * App 上下文的 message / notification。
+ * 移动端底部 sheet），`confirmNode` 由调用方渲染；删除中锁住关闭，结果走统一的短反馈。
  */
 export function useSessionDelete(): { confirmDelete: (session: Session) => void; confirmNode: ReactNode } {
     const { t } = useTranslation()
     const navigate = useNavigate()
-    const { message: messageApi, notification } = App.useApp()
     const queryClient = useQueryClient()
     const api = useMobiApi()
     const params = useParams({ strict: false })
@@ -60,7 +58,6 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
             const deleted = await api.sessions.delete(session.id)
             if (deleted.data.retainedWorktree) {
                 notifyRetainedWorktree({
-                    notification,
                     t,
                     retained: deleted.data.retainedWorktree,
                     onManage: () => { void navigate({ to: '/settings/worktrees' }) }
@@ -71,12 +68,11 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
                 // 与 worktree 保留独立告知——两者可同现（fork 行脏 worktree + 未绑 native id），
                 // 互斥链会吞掉一边
                 notifyTranscriptRetained({
-                    notification,
                     t,
                     reason: deleted.data.transcriptRetainedReason ?? '',
                 })
             } else if (!deleted.data.retainedWorktree) {
-                messageApi.success(t('common.success'))
+                feedback.success(t('common.success'))
             }
             // 用户可见结果至此落定：先离场，缓存清理降为后台事务。evictSession 里的
             // invalidateQueries 会等全部活跃查询重拉落定，而 axios 无超时——任一条重拉
@@ -90,12 +86,12 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
             })
         } catch (error) {
             // gate 阻塞（daemon 删除前自动休眠被挡）→ 逐项原因文案；其余通用错误
-            messageApi.error(deleteBlockedText(error, t) ?? t('common.error'))
+            feedback.error(deleteBlockedText(error, t) ?? t('common.error'))
         } finally {
             setDeleting(false)
             setTarget(null)
         }
-    }, [api, t, queryClient, activeSessionId, navigate, messageApi, notification, target])
+    }, [api, t, queryClient, activeSessionId, navigate, target])
 
     const confirmNode = (
         <AdaptiveDialog
