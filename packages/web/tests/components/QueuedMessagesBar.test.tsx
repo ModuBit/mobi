@@ -28,8 +28,7 @@ import type { DecryptedMessage } from '@/core/data/api/types'
 // mock useCancelQueuedMessage —— 隔离 mutation，仅验证组件交互
 const cancelMock = vi.hoisted(() => ({
     mutate: vi.fn(),
-    isPending: false,
-    variables: undefined as string | undefined,
+    pendingLocalId: undefined as string | undefined,
 }))
 vi.mock('@/core/data/hooks/mutations/useCancelQueuedMessage', () => ({
     useCancelQueuedMessage: () => cancelMock,
@@ -125,8 +124,7 @@ describe('QueuedMessagesBar', () => {
 
     beforeEach(() => {
         cancelMock.mutate.mockReset()
-        cancelMock.isPending = false
-        cancelMock.variables = undefined
+        cancelMock.pendingLocalId = undefined
         steerMock.mutate.mockReset()
         steerMock.isPending = false
         steerMock.variables = undefined

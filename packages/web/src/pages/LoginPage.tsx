@@ -15,7 +15,7 @@
  */
 
 import { Form } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { captureLoginFeedback } from '@/core/feedback/feedback'
 import { PasswordField } from '@/ui/base/interactive/password-field/PasswordField'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton, ROW_ICON_BUTTON_SIZE } from '@/ui/base/interactive/IconButton'
@@ -226,6 +226,7 @@ export function LoginPage() {
     const baseUrl = window.location.origin
 
     const handleSubmit = async (values: { token: string }) => {
+        const feedback = captureLoginFeedback()
         setLoading(true)
         try {
             const authRes = await axios.post(

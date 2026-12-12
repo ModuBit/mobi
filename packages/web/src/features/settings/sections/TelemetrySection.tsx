@@ -15,7 +15,7 @@
  */
 
 import { Alert } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Activity } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
@@ -60,6 +60,7 @@ const parseHeadersDraft = (trimmed: string): Record<string, string> | { invalid:
  * 内容分档显式知情。「下个新会话生效」语义不变——daemon spawn 时现读注入 OTEL_* env。
  */
 export function TelemetrySection() {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { settings, loaded, offline, save } = useTelemetrySettings()
 

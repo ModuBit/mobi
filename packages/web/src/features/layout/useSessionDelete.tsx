@@ -15,14 +15,14 @@
  */
 
 import { useCallback, useState, type ReactNode } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useMobiApi } from '@/core/data/api/client'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
-import { notifyRetainedWorktree, notifyTranscriptRetained } from './retainedWorktreeNotice'
+import { notifySessionDeleted } from './retainedWorktreeNotice'
 import { evictSession } from '@/core/lib/sessionEviction'
 import { deleteBlockedText } from '@/core/data/sessionDormancy'
 import type { Session } from '@/core/data/api/types'
@@ -37,6 +37,7 @@ import type { Session } from '@/core/data/api/types'
  * 移动端底部 sheet），`confirmNode` 由调用方渲染；删除中锁住关闭，结果走统一的短反馈。
  */
 export function useSessionDelete(): { confirmDelete: (session: Session) => void; confirmNode: ReactNode } {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const navigate = useNavigate()
     const queryClient = useQueryClient()
@@ -56,24 +57,12 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
         setDeleting(true)
         try {
             const deleted = await api.sessions.delete(session.id)
-            if (deleted.data.retainedWorktree) {
-                notifyRetainedWorktree({
-                    t,
-                    retained: deleted.data.retainedWorktree,
-                    onManage: () => { void navigate({ to: '/settings/worktrees' }) }
-                })
-            }
-            if (deleted.data.transcriptDeleted === false) {
-                // transcript 诚实告知（票 07）：删了 mobi 记录但 CC 对话记录还在，说明原因。
-                // 与 worktree 保留独立告知——两者可同现（fork 行脏 worktree + 未绑 native id），
-                // 互斥链会吞掉一边
-                notifyTranscriptRetained({
-                    t,
-                    reason: deleted.data.transcriptRetainedReason ?? '',
-                })
-            } else if (!deleted.data.retainedWorktree) {
-                feedback.success(t('common.success'))
-            }
+            notifySessionDeleted({
+                feedback,
+                t,
+                result: deleted.data,
+                onManage: () => { void navigate({ to: '/settings/worktrees' }) },
+            })
             // 用户可见结果至此落定：先离场，缓存清理降为后台事务。evictSession 里的
             // invalidateQueries 会等全部活跃查询重拉落定，而 axios 无超时——任一条重拉
             // 停滞即整体挂起（2026-12-03 生产实锤：删除成功 toast 已出，弹窗却因
@@ -91,7 +80,7 @@ export function useSessionDelete(): { confirmDelete: (session: Session) => void;
             setDeleting(false)
             setTarget(null)
         }
-    }, [api, t, queryClient, activeSessionId, navigate, target])
+    }, [api, t, queryClient, activeSessionId, navigate, target, feedback])
 
     const confirmNode = (
         <AdaptiveDialog

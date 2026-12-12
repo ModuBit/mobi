@@ -15,7 +15,7 @@
  */
 
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 // uiarc 自管件（antd Switch 迁移）：provider 启用开关
@@ -151,6 +151,7 @@ const CredentialTarget = styled.div<{ $token: Token }>`
  * 禁用预校验：provider 正承担 search/fetch 路由时拒绝关闭（提示先调整路由），不动开关不发 RPC。
  */
 export function ProviderCard({ provider, referencedBy, expanded, skipExpandMotion, onExpandedChange, saving, onToggle, onSaveCredentials, onVerify }: ProviderCardProps) {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
 

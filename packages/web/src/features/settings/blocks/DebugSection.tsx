@@ -27,7 +27,8 @@
  */
 
 import { useState } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import type { FeedbackSender } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { DownloadOutlined } from '@ant-design/icons'
 import { Bug } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -40,7 +41,7 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { ROW_ICON_BUTTON_SIZE } from '@/ui/base/interactive/IconButton'
 
 /** 下载诊断数据为 JSON 文件（内容等价 window.__mobiDiag.dump()） */
-function downloadDiagData(t: (k: string) => string): void {
+function downloadDiagData(t: (k: string) => string, feedback: FeedbackSender): void {
     try {
         const data = dumpDiag()
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
@@ -59,6 +60,7 @@ function downloadDiagData(t: (k: string) => string): void {
 }
 
 export function DebugSection() {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     // diag 模块级 enabled 非响应式，本地镜像状态驱动 Switch 渲染
     const [diagOn, setDiagOn] = useState(isDiagEnabled())
@@ -85,7 +87,7 @@ export function DebugSection() {
     const handleDownload = () => {
         // 未开启时 dump 为空（enabled:false），提示后仍下载，便于查看数据格式
         if (!isDiagEnabled()) feedback.warning(t('debug.diagNotEnabled'))
-        downloadDiagData(t)
+        downloadDiagData(t, feedback)
     }
 
     return (

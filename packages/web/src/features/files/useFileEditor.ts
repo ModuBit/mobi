@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useSaveFile } from '@/core/data/hooks/mutations/useSaveFile'
 import { AUTOSAVE_DEBOUNCE_MS } from '@/core/config/editConfig'
 
@@ -49,6 +49,7 @@ export function useFileEditor(
     filePath: string,
     initial: { text: string; etag: string },
 ): FileEditorState {
+    const feedback = usePageFeedback()
     const [baseText, setBaseText] = useState(initial.text)
     const [draft, setDraft] = useState<string | null>(null)
     const [conflict, setConflict] = useState<{ currentEtag: string } | null>(null)
@@ -119,7 +120,7 @@ export function useFileEditor(
         } finally {
             setSaving(false)
         }
-    }, [saveAsync, filePath, sessionId, setDraftSync])
+    }, [saveAsync, filePath, sessionId, setDraftSync, feedback])
 
     const update = useCallback((text: string) => {
         setConflict(null)

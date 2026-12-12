@@ -19,7 +19,7 @@ import { render, screen, cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { NotificationSettings } from '@/features/settings/NotificationSettings'
 
 // 可变 mock 状态：每个用例可单独设置 permission / isPwa
@@ -87,6 +87,7 @@ function renderUi() {
 
 describe('NotificationSettings', () => {
     beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
         vi.clearAllMocks()
         mockState.permission = 'default'
         mockState.subscribed = false
@@ -98,7 +99,7 @@ describe('NotificationSettings', () => {
 
     afterEach(() => {
         cleanup()
-        feedback.dismiss()
+        useAuthStore.getState().logout()
     })
 
     it('permission=default 显示「开启通知」按钮', async () => {

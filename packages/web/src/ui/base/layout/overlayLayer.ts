@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { Z_OVERLAY } from '@/core/config/theme/cssVars'
 
 /**
@@ -29,7 +29,8 @@ import { Z_OVERLAY } from '@/core/config/theme/cssVars'
  * 领号，关掉再开会继续用旧号，被后打开的浮层压住（真机：菜单关掉再开，里面的操作菜单又跑到
  * 后面）。BottomSheet 的 Sheet 只在 open 时挂载，天然是「打开时领号」。
  *
- * 层级封顶不设上限：一层占 2 个号（背板 / 主体），同层内主体压在背板上。
+ * 导航 sheet 是例外：它的锚定菜单和对话框都在其上，不与一般弹层争号。Toast 和审批保留
+ * 通知优先级，由主题变量在当前最高主体之上表达。同一普通弹层占两个号（背板 / 主体）。
  */
 
 /** 一个浮层占两个号：基准 = 背板，基准 + 1 = 主体（见 BottomSheet 的 --sheet-z / --sheet-z-top） */
@@ -51,10 +52,7 @@ let idleSince: number | null = null
  */
 const IDLE_RESET_MS = 600
 
-/**
- * 领一层号（该层的基准值，主体用基准 + 1）。单调递增，**不在这里重置**——同一批里连领
- * 两个号（同一 commit 里嵌套挂载）必须拿到不同的值，重置逻辑放在释放侧（见下）。
- */
+/** 领弹层的基准号，主体用基准 + 1；整轮关闭并静默后才复用号段。 */
 export function nextOverlayLayer(): number {
     if (idleSince !== null && Date.now() - idleSince >= IDLE_RESET_MS) seq = 0
     idleSince = null
@@ -64,9 +62,8 @@ export function nextOverlayLayer(): number {
 /**
  * 记一个「开着的浮层」直到关闭 / 卸载，返回释放函数。
  *
- * **全部关掉后层号归零**：号只用来排序「此刻还在屏幕上的这几层」，单调涨下去迟早会爬过
- * antd message / notification 的 z（2010 / 2050）——活到几天的 PWA 会话里几百次开合是常态，
- * 那时 toast 会被压在 sheet 后面。归零把值域钉在「同时打开层数」的量级上。
+ * **全部关掉后层号归零**：号只用来排序「此刻还在屏幕上的这几层」，不必长期累加。
+ * 只在提交时向 CSS 投影本轮最高的主体层号；离场期间不降级、下一轮领号重算。
  *
  * 计数挂在 **effect** 上而不是渲染期：StrictMode 会把 effect 跑两遍（挂载→清理→挂载），
  * 以 effect 为准才数得准；渲染期领号、effect 期计数，两侧各自幂等。离场窗口内不归零
@@ -75,6 +72,8 @@ export function nextOverlayLayer(): number {
 export function retainOverlayLayer(): () => void {
     live += 1
     idleSince = null
+    // 在布局 effect 中、首帧绘制前同步；关闭动画仍用旧层号，保留到下一轮。
+    document.documentElement.style.setProperty('--mobi-z-overlay-top', String(LAYER_BASE + seq * STEP + 1))
     return () => {
         live = Math.max(0, live - 1)
         if (live === 0) idleSince = Date.now()
@@ -96,7 +95,7 @@ export function useOpenOverlayLayer(open: boolean): number | undefined {
     } else if (!open && wasOpen.current) {
         wasOpen.current = false
     }
-    useEffect(() => (open ? retainOverlayLayer() : undefined), [open])
+    useLayoutEffect(() => (open ? retainOverlayLayer() : undefined), [open])
     return open ? layer.current : undefined
 }
 
@@ -105,4 +104,5 @@ export function __resetOverlayLayerForTest(): void {
     seq = 0
     live = 0
     idleSince = null
+    document.documentElement.style.removeProperty('--mobi-z-overlay-top')
 }

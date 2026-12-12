@@ -19,7 +19,7 @@ import { render, screen, waitFor, within, cleanup } from '@testing-library/react
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import type { WorktreeSummary } from '@mobi/shared'
 import { WorktreeSection } from '@/features/settings/sections/WorktreeSection'
 
@@ -85,13 +85,14 @@ function renderSection() {
 
 describe('WorktreeSection（设置页 worktree 管理）', () => {
     beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
         state.list = { data: [CLEAN, RUNNING], isLoading: false, isError: false, isFetching: false, refetch: vi.fn() }
         state.discard.mockReset()
         state.discarding = false
     })
     afterEach(() => {
         cleanup()
-        feedback.dismiss()
+        useAuthStore.getState().logout()
     })
 
     it('渲染列表字段：名称/分支/脏文件数/占用/孤儿标记', () => {

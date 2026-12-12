@@ -17,6 +17,7 @@
 import { create } from 'zustand'
 import { SyncEventSchema, type SyncEvent } from '@mobi/shared'
 import { rewindFrom } from '@/core/data/stores/messageWindowStore'
+import { captureAuthGeneration, type AuthGeneration } from './authGeneration'
 
 /**
  * rewind 生命周期 store（per-session keyed，SSEProvider 写入、ChatContainer 消费）。
@@ -38,6 +39,8 @@ export type RewindSseEvent = RewindTruncatedEvent | RewindCompletedEvent
 export type RewindProgress = {
     /** rewind 目标锚点（用户消息 nativeId）；远端发起进入时为空串（SSE 载荷不含锚点，仅存档不消费） */
     nativeId: string
+    /** 回退发起时的代际，仅限制页面短反馈，不改变状态机。 */
+    feedbackGeneration: AuthGeneration
     /** Web 确认 rewind 的时刻（POST 受理成功后） */
     startedAt: number
     /** rewind-truncated 到达时刻（null = 截断未回报）；30s 超时兜底自此起算 */
@@ -49,6 +52,7 @@ export type RewindProgress = {
 /** rewind 终态快照（保留供「已回退至此」分隔线与会话视图存续期渲染） */
 export type RewindCompletion = {
     nativeId: string
+    feedbackGeneration: AuthGeneration
     filesRestored: boolean
     error?: string
     /** 被安全护栏跳过的文件数（spec E2，symlink/链接） */
@@ -60,7 +64,7 @@ interface RewindState {
     progressBySession: Map<string, RewindProgress>
     completionBySession: Map<string, RewindCompletion>
     /** Web 确认 rewind（POST 受理成功）→ 进入进行中态（清掉旧终态） */
-    beginRewind: (sessionId: string, nativeId: string) => void
+    beginRewind: (sessionId: string, nativeId: string, feedbackGeneration?: AuthGeneration) => void
     /** SSE rewind-truncated → 记录截断回报（30s 超时兜底自此起算） */
     markTruncated: (sessionId: string, deleteFromSeq: number) => void
     /** SSE rewind-completed / 超时兜底 → 终态（清除进行中态）。返回是否生效（false = 守卫吞掉，无进行中态） */
@@ -75,10 +79,11 @@ export const useRewindStore = create<RewindState>((set) => ({
     progressBySession: new Map(),
     completionBySession: new Map(),
 
-    beginRewind: (sessionId, nativeId) =>
+    beginRewind: (sessionId, nativeId, feedbackGeneration = captureAuthGeneration()) =>
         set((state) => ({
             progressBySession: new Map(state.progressBySession).set(sessionId, {
                 nativeId,
+                feedbackGeneration,
                 startedAt: Date.now(),
                 truncatedAt: null,
                 deleteFromSeq: null,
@@ -120,6 +125,7 @@ export const useRewindStore = create<RewindState>((set) => ({
             const nativeId = prev?.nativeId ?? existingCompletion?.nativeId ?? ''
             nextCompletion.set(sessionId, {
                 nativeId,
+                feedbackGeneration: prev ? prev.feedbackGeneration : existingCompletion?.feedbackGeneration ?? null,
                 filesRestored,
                 error,
                 skippedLinks,

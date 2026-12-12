@@ -26,8 +26,6 @@ const sseListener = vi.hoisted(() => ({ current: null as ((e: any) => void) | nu
 const notifyInfoSpy = vi.hoisted(() => vi.fn())
 // showSystemNotification spy(后台分支,默认成功显示)
 const showSysSpy = vi.hoisted(() => vi.fn().mockResolvedValue(true))
-// 可变认证态(测 logout 场景时改为 false)
-const authState = vi.hoisted(() => ({ authenticated: true as boolean }))
 // navigate spy:验证 SW NAVIGATE 消息触发的 SPA 跳转
 const navigateSpy = vi.hoisted(() => vi.fn())
 // Gate.resetPermissionPrompt spy(验证换号重置引导 flag)
@@ -49,9 +47,6 @@ vi.mock('@/core/notifications', async (orig) => {
     const actual = await orig()
     return { ...actual, showSystemNotification: showSysSpy }
 })
-vi.mock('@/core/data/stores/authStore', () => ({
-    useAuthStore: () => ({ authenticated: authState.authenticated, logout: vi.fn() }),
-}))
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => navigateSpy,
     useLocation: ({ select }: { select?: (location: { pathname: string }) => unknown } = {}) => {
@@ -85,10 +80,10 @@ vi.mock('antd', async (orig) => {
     }
 })
 
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
 import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
-import { useUiStore } from '@/core/data/stores/uiStore'
 import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
 import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
 import { ReadyNotificationHeader, ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
@@ -124,7 +119,7 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         sseListener.current = null
-        authState.authenticated = true
+        useAuthStore.getState().setAuthenticated(true)
         Object.defineProperty(document, 'hidden', { value: false, configurable: true })
         // 信箱是模块级 store：清掉上个用例的残留，免得跨用例污染
         useApprovalNotificationStore.getState().clearAll()
@@ -208,31 +203,6 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
         }
     })
 
-    it('移动菜单仍在场时，点击完成提醒先离场，再移除提醒并进入目标会话', async () => {
-        await renderProvider()
-        const ui = useUiStore.getState()
-        ui.setMobileMenuOpen(true)
-        ui.setMenuSheetPresent(true)
-        try {
-            ready('s1', '测试会话')
-            const pill = screen.getByRole('button', { name: 'notification.replyReadyNamed: 测试会话' })
-            fireEvent.click(pill)
-            expect(useUiStore.getState().mobileMenuOpen).toBe(false)
-            expect(navigateSpy).not.toHaveBeenCalled()
-            expect(pill).toBeInTheDocument()
-
-            // 模拟菜单完成离场，取走待执行的导航。
-            ui.setMenuSheetPresent(false)
-            act(() => ui.takeMenuNavigation()?.())
-            expect(pill).not.toBeInTheDocument()
-            expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
-        } finally {
-            ui.setMenuSheetPresent(false)
-            ui.setMobileMenuOpen(true)
-            ui.setMobileMenuOpen(false)
-        }
-    })
-
     it('系统通知不可用时，完成提醒仍可从页头跳转', async () => {
         showSysSpy.mockResolvedValueOnce(false)
         await renderProvider()
@@ -243,6 +213,22 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
         fireEvent.click(pill)
         expect(pill).not.toBeInTheDocument()
         expect(navigateSpy).toHaveBeenCalledWith({ to: '/sessions/s1' })
+    })
+
+    it.each(['ready', 'permission'])('退登重登后，旧 %s 系统通知失败不会回写页面信箱', async (kind) => {
+        let finishSystemNotification!: (shown: boolean) => void
+        showSysSpy.mockReturnValueOnce(new Promise<boolean>(resolve => { finishSystemNotification = resolve }))
+        await renderProvider()
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+        sseListener.current!(toast({ kind, sessionId: 's-old', title: 'old', body: 'old', url: '/sessions/s-old' }))
+        expect(showSysSpy).toHaveBeenCalledTimes(1)
+
+        act(() => useAuthStore.getState().logout())
+        act(() => useAuthStore.getState().setAuthenticated(true))
+        await act(async () => { finishSystemNotification(false) })
+
+        expect(useApprovalNotificationStore.getState().items).toHaveLength(0)
+        expect(screen.queryByRole('button', { name: 'notification.replyReady' })).not.toBeInTheDocument()
     })
 
     it('reconnected 时 sessions 失效并入 16ms 批处理(messages 不再 invalidate,改 fetchLatest)', async () => {
@@ -271,19 +257,18 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
 describe('SSEProvider 换号重置(logout)', () => {
     beforeEach(() => {
         vi.clearAllMocks()
-        authState.authenticated = true
+        useAuthStore.getState().setAuthenticated(true)
     })
     afterEach(() => cleanup())
 
     it('authenticated 变 false(logout)时重置通知 store + 引导 flag', async () => {
         const resetSpy = vi.spyOn(useNotificationStore.getState(), 'reset')
-        const result = await renderProvider()
+        await renderProvider()
         // authenticated=true 时 logout effect 不触发重置
         expect(resetSpy).not.toHaveBeenCalled()
 
-        // 模拟 logout:authenticated 变 false,rerender 新 element 触发 SSEProvider re-render → [authenticated] effect 重跑
-        authState.authenticated = false
-        result.rerender(result.makeTree())
+        // 模拟登出并提交 React 的清理效果。
+        act(() => useAuthStore.getState().logout())
 
         expect(resetSpy).toHaveBeenCalled()
         expect(gateResetSpy).toHaveBeenCalled()
@@ -295,7 +280,7 @@ describe('SSEProvider 系统通知分层', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         sseListener.current = null
-        authState.authenticated = true
+        useAuthStore.getState().setAuthenticated(true)
         Object.defineProperty(document, 'hidden', { value: false, configurable: true })
     })
     afterEach(() => cleanup())
@@ -326,7 +311,7 @@ describe('SSEProvider 通知点击跳转(NAVIGATE)', () => {
         vi.clearAllMocks()
         navigateSpy.mockClear()
         sseListener.current = null
-        authState.authenticated = true
+        useAuthStore.getState().setAuthenticated(true)
         // jsdom 无 SW,stub 一个 EventTarget 模拟 navigator.serviceWorker
         swTarget = new EventTarget()
         Object.defineProperty(navigator, 'serviceWorker', { value: swTarget, configurable: true })
@@ -346,7 +331,7 @@ describe('SSEProvider 通知点击跳转(NAVIGATE)', () => {
     })
 
     it('未认证时不挂监听(NAVIGATE 无效)', async () => {
-        authState.authenticated = false
+        useAuthStore.getState().logout()
         await renderProvider()
         swTarget.dispatchEvent(new MessageEvent('message', { data: { type: 'NAVIGATE', url: '/sessions/abc' } }))
         expect(navigateSpy).not.toHaveBeenCalled()
@@ -356,7 +341,7 @@ describe('SSEProvider 通知点击跳转(NAVIGATE)', () => {
 describe('SSEProvider prompt_suggestion 拦截', () => {
     beforeEach(() => {
         usePromptSuggestionStore.setState({ bySession: new Map() })
-        authState.authenticated = true
+        useAuthStore.getState().setAuthenticated(true)
     })
     afterEach(() => cleanup())
 

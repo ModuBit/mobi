@@ -27,7 +27,7 @@
  */
 import { useEffect, useState } from 'react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import { Plus, X } from 'lucide-react'
@@ -228,6 +228,7 @@ export interface McpServerFormDialogProps {
 }
 
 export function McpServerFormDialog({ open, onClose, server, viewId }: McpServerFormDialogProps) {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const isEdit = !!server

@@ -16,7 +16,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { feedback, feedbackQueue } from '@/core/feedback/feedback'
+import { feedbackQueue } from '@/core/feedback/feedback'
 import { ToastStack } from '@/ui/shadcn/toast-stack/toast-stack'
 
 /** 登录与已登录路由共用的短反馈视口；不承载连接状态、会话通知或系统通知。 */
@@ -35,7 +35,7 @@ export function FeedbackViewport() {
                 info: t('notification.feedbackInfo'),
                 loading: t('common.loading'),
             }}
-            onDismiss={feedback.dismiss}
+            onDismiss={feedbackQueue.dismissItem}
             onAction={feedbackQueue.runAction}
         />
     )

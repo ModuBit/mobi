@@ -16,7 +16,7 @@
 
 import { useMemo } from 'react'
 import { theme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton } from '@/ui/base/interactive/IconButton'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
@@ -57,6 +57,7 @@ export interface QueuedMessagesBarProps {
  *（ChatContainer footer 标注），composer 区不再呈现终态列表。
  */
 export function QueuedMessagesBar(props: QueuedMessagesBarProps): React.ReactElement | null {
+    const feedback = usePageFeedback()
     const { sessionId, messages } = props
     const { t } = useTranslation()
     const { token } = theme.useToken()
@@ -133,10 +134,7 @@ export function QueuedMessagesBar(props: QueuedMessagesBarProps): React.ReactEle
                     <QueuedItem
                         key={msg.localId ?? msg.id}
                         text={previewOf(msg)}
-                        cancelPending={
-                            cancelMutation.isPending &&
-                            cancelMutation.variables?.localId === msg.localId
-                        }
+                        cancelPending={cancelMutation.pendingLocalId !== undefined && cancelMutation.pendingLocalId === msg.localId}
                         steerPending={
                             steerMutation.isPending &&
                             steerMutation.variables === msg.localId

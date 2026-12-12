@@ -28,7 +28,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Collapse, Empty, Flex, Spin } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton } from '@/ui/base/interactive/IconButton'
@@ -248,6 +248,7 @@ export const GitReviewView = memo(function GitReviewView({
     const running = deps.useSessionRunning(sessionId)
     const commits = deps.useReviewCommits(sessionId)
     const initGit = deps.useReviewInit(sessionId)
+    const feedback = usePageFeedback()
     const targetKey = serializeTargetKey(target)
     const resolvedTarget = resolveReviewTarget(target, overview.error || overview.isLoading ? undefined : overview.data)
     const resolvedTargetKey = resolvedTarget && serializeTargetKey(resolvedTarget)
@@ -303,17 +304,14 @@ export const GitReviewView = memo(function GitReviewView({
     /** diff 自动换行（默认开，保持既有行为；关闭后长行横向滚动） */
     const [wrap, setWrap] = useState(true)
 
-    // init 失败 toast（mutation 错误文案）；成功 toast 一次性（succeededAt 变化沿触发）
-    const succeededAtRef = useRef(0)
-    useEffect(() => {
-        if (initGit.error) feedback.error(initGit.error)
-    }, [initGit.error])
-    useEffect(() => {
-        if (initGit.succeededAt && initGit.succeededAt !== succeededAtRef.current) {
-            succeededAtRef.current = initGit.succeededAt
+    const handleInit = async () => {
+        try {
+            await initGit.init()
             feedback.success(t('review.initRepoSuccess'))
+        } catch (error) {
+            feedback.error(error instanceof Error ? error.message : String(error))
         }
-    }, [initGit.succeededAt, t])
+    }
 
     // 审查数据是易变工作区事实：tab 常挂不卸载，靠「running→idle 翻转」驱动 refetch——
     // 开着审查 tab 跑新轮次，turn 结束后上一轮档自动刷新（E2E 实证缺失此刷新的坑）
@@ -394,7 +392,7 @@ export const GitReviewView = memo(function GitReviewView({
         if (overview.data?.isGitRepository === false) {
             return (
                 <Flex data-testid="git-review-view" vertical style={{ height: '100%' }}>
-                    <NonGitEmptyState onInit={initGit.init} pending={initGit.isPending} />
+                    <NonGitEmptyState onInit={handleInit} pending={initGit.isPending} />
                 </Flex>
             )
         }

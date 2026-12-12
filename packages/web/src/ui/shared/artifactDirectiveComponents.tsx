@@ -29,7 +29,7 @@
 
 import { createContext, useCallback, useContext, useMemo, type FC, type ReactNode } from 'react'
 import { theme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Alert } from 'antd'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, File, FileText, Globe, Image as ImageIcon, Link2, Music, Video } from 'lucide-react'
@@ -106,6 +106,7 @@ function formatLimit(kind: ArtifactKind): string {
  * 降级原因卡复用同一交互——原因只是副标题标注，动作能力按可用性收敛。
  */
 const ArtifactCard: FC<{ path: string, reason?: ArtifactCardReason, sessionId?: string | null }> = ({ path, reason, sessionId }) => {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { token } = theme.useToken()
     const dispatch = useActionDispatcher()
@@ -122,9 +123,9 @@ const ArtifactCard: FC<{ path: string, reason?: ArtifactCardReason, sessionId?: 
         ? () => window.open(buildReadFileUrl(sessionId, path), '_blank', 'noopener')
         : undefined
     const copyLink = sessionId && reason !== 'missing'
-        ? () => {
-            void copyTextToClipboard(buildReadFileUrl(sessionId, path))
-            feedback.success(t('chat.copied'))
+        ? async () => {
+            if (await copyTextToClipboard(buildReadFileUrl(sessionId, path))) feedback.success(t('chat.copied'))
+            else feedback.error(t('chat.copyFailed'))
         }
         : undefined
 

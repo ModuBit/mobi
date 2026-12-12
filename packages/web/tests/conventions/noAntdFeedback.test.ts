@@ -34,6 +34,10 @@ describe('浏览器内旧反馈门禁', () => {
         'import { App as DesignApp } from "antd"; const { message: toast } = DesignApp.useApp()',
         'import * as ant from "antd"; const { App: DesignApp } = ant; const { useApp: hook } = DesignApp; const api = hook(); api["notification"]',
         'import { App } from "antd"; let toast; ({ message: toast } = App.useApp());',
+        'const { default: DesignApp } = await import("antd/es/app"); DesignApp.useApp().message;',
+        'import * as appModule from "antd/lib/app/index.js"; appModule.default.useApp()["notification"];',
+        'const { default: DesignApp } = require("antd/lib/app/index"); DesignApp.useApp().notification;',
+        'import DesignApp from "antd/es/app"; DesignApp.useApp().message;',
     ])('拦截 %s', code => {
         expect(verify(code)).toEqual(['mobi/no-antd-feedback'])
     })
@@ -43,6 +47,8 @@ describe('浏览器内旧反馈门禁', () => {
             import { App as DesignApp, Input } from 'antd';
             const api = DesignApp.useApp();
             const { modal } = api;
+            const { default: DeepApp } = await import('antd/es/app');
+            const deepModal = DeepApp.useApp().modal;
             function receive(api) { return api.notification; }
             navigator.serviceWorker.ready.then(worker => worker.showNotification('标题'));
             Notification.requestPermission();

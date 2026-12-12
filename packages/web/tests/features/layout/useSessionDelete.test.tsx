@@ -15,12 +15,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider } from 'antd'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { feedbackQueue } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 
 // jsdom 没有 ResizeObserver（antd / Dialog 依赖）
 beforeAll(() => {
@@ -119,12 +120,14 @@ async function renderAndOpenDialog(session: Session) {
 describe('useSessionDelete 弹窗锁范围', () => {
     beforeEach(() => {
         vi.clearAllMocks()
+        useAuthStore.getState().setAuthenticated(true)
         sessionsDelete.mockResolvedValue({ data: { transcriptDeleted: true } })
     })
 
     afterEach(() => {
         cleanup()
-        feedback.dismiss()
+        useAuthStore.getState().logout()
+        feedbackQueue.dismiss()
     })
 
     it('服务端删除落定后即解锁弹窗——缓存收敛停滞不持 UI 锁', async () => {
@@ -164,6 +167,23 @@ describe('useSessionDelete 弹窗锁范围', () => {
             const cancelBtn = screen.getByRole('button', { name: 'common.cancel' })
             expect(cancelBtn).not.toBeDisabled()
         }, { timeout: 2000 })
+    })
+
+    it('删除请求跨退登重登后，不显示旧会话保留提示', async () => {
+        let resolveDelete!: (result: { data: { transcriptDeleted: boolean; transcriptRetainedReason: string } }) => void
+        sessionsDelete.mockReturnValueOnce(new Promise(resolve => { resolveDelete = resolve }))
+        const dialog = await renderAndOpenDialog(makeSession('s-old'))
+        fireEvent.click(within(dialog).getByRole('button', { name: 'common.confirm' }))
+        expect(sessionsDelete).toHaveBeenCalledWith('s-old')
+
+        await act(async () => {
+            useAuthStore.getState().logout()
+            useAuthStore.getState().setAuthenticated(true)
+            resolveDelete({ data: { transcriptDeleted: false, transcriptRetainedReason: 'old transcript' } })
+        })
+
+        expect(evictSession).toHaveBeenCalled()
+        expect(feedbackQueue.getSnapshot()).toHaveLength(0)
     })
 
     /** 冻结的离场弹层会给自己之外的容器挂 aria-hidden，byRole 查不到 harness 按钮，走 DOM 直查 */

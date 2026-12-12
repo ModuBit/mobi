@@ -35,7 +35,6 @@ beforeAll(() => {
 })
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { feedback } from '@/core/feedback/feedback'
 
 const navigateSpy = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({
@@ -68,7 +67,8 @@ vi.mock('@/core/data/api/client', async (orig) => {
     }
 })
 
-const feedbackInfoSpy = vi.spyOn(feedback, 'info').mockImplementation(() => {})
+const feedbackInfoSpy = vi.hoisted(() => vi.fn())
+vi.mock('@/core/feedback/usePageFeedback', () => ({ usePageFeedback: () => ({ info: feedbackInfoSpy }) }))
 
 beforeEach(() => {
     navigateSpy.mockClear()

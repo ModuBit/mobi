@@ -18,6 +18,7 @@ import { useMutation } from '@tanstack/react-query'
 import { useMobiApi } from '@/core/data/api/client'
 import { removeOptimisticMessage, fetchLatestMessages } from '@/core/data/stores/messageWindowStore'
 import { requestComposerBackfill } from '@/core/data/stores/composerBackfillStore'
+import { captureAuthGeneration, isAuthGenerationCurrent, type AuthGeneration } from '@/core/data/stores/authGeneration'
 import type { ComposerSegments } from '@/domain/chat/composerSegments'
 
 /**
@@ -46,9 +47,10 @@ export interface CancelQueuedMessageVariables {
 export function useCancelQueuedMessage(sessionId: string) {
     const api = useMobiApi()
 
-    return useMutation({
-        mutationFn: (vars: CancelQueuedMessageVariables) => api.messages.cancel(sessionId, vars.localId),
-        onMutate: (vars: CancelQueuedMessageVariables) => {
+    const mutation = useMutation({
+        mutationFn: (vars: CancelQueuedMessageVariables & { feedbackGeneration: AuthGeneration }) =>
+            api.messages.cancel(sessionId, vars.localId),
+        onMutate: (vars) => {
             removeOptimisticMessage(sessionId, vars.localId)
         },
         onSuccess: (res, vars) => {
@@ -65,12 +67,13 @@ export function useCancelQueuedMessage(sessionId: string) {
             }
             // 已被 agent 处理（CLI 抢先提交）→ fetchLatest 恢复一致；
             // 编辑语义下再经信箱渲染提示（无回填载荷）
-            if (vars.backfill) {
+            if (vars.backfill && isAuthGenerationCurrent(vars.feedbackGeneration)) {
                 requestComposerBackfill(sessionId, {
                     localId: vars.localId,
                     segments: null,
                     originalText: null,
                     notice: 'alreadySubmitted',
+                    feedbackGeneration: vars.feedbackGeneration,
                 })
             }
             if (api) void fetchLatestMessages(api, sessionId)
@@ -79,4 +82,10 @@ export function useCancelQueuedMessage(sessionId: string) {
             if (api) void fetchLatestMessages(api, sessionId)
         },
     })
+
+    return {
+        // 在提交入口同步捕获代次，不依赖异步回调或观察者重渲染的时机。
+        mutate: (variables: CancelQueuedMessageVariables) => mutation.mutate({ ...variables, feedbackGeneration: captureAuthGeneration() }),
+        pendingLocalId: mutation.isPending ? mutation.variables.localId : undefined,
+    }
 }

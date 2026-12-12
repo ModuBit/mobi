@@ -15,8 +15,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, renderHook, fireEvent, cleanup, act } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { render, renderHook, fireEvent, cleanup, act, screen, waitFor, within } from '@testing-library/react'
+import '@testing-library/jest-dom/vitest'
 
 // ---- hooks / 数据源 mock ----
 // t(key) 直接返回 key,断言用 key 字符串
@@ -25,9 +25,13 @@ vi.mock('react-i18next', async (original) => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
 
+const navigate = vi.hoisted(() => vi.fn())
 vi.mock('@tanstack/react-router', () => ({
-    useNavigate: () => vi.fn(),
-    useLocation: () => ({ pathname: '/' }),
+    useNavigate: () => navigate,
+    useLocation: ({ select }: { select?: (location: { pathname: string }) => unknown } = {}) => {
+        const location = { pathname: '/sessions/current' }
+        return select ? select(location) : location
+    },
 }))
 
 vi.mock('@/core/data/stores/authStore', () => ({
@@ -69,22 +73,35 @@ vi.mock('@/features/layout/MobileWorkspaceList', () => ({
     MobileWorkspaceList: () => null,
 }))
 
-// BottomSheet 渲染重(Radix portal + history guard + motion),mock 成裸 div 透传 children
-vi.mock('@/ui/base/interactive/bottom-sheet/BottomSheet', () => ({
-    BottomSheet: ({ children, open }: { children: ReactNode; open: boolean }) =>
-        open ? <div data-testid="drawer">{children}</div> : null,
-}))
+// 只给导航焦点回归用真实 BottomSheet；原有用例单测菜单行为，不等 motion。
+const sheet = vi.hoisted(() => ({ real: false }))
+vi.mock('@/ui/base/interactive/bottom-sheet/BottomSheet', async (original) => {
+    const { BottomSheet } = await original<typeof import('@/ui/base/interactive/bottom-sheet/BottomSheet')>()
+    return {
+        BottomSheet: (props: Parameters<typeof BottomSheet>[0]) => sheet.real
+            ? <BottomSheet {...props} />
+            : props.open ? <div data-testid="drawer">{props.children}</div> : null,
+    }
+})
 
+import { Z_OVERLAY } from '@/core/config/theme/cssVars'
 import { useUiStore } from '@/core/data/stores/uiStore'
+import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
 import { MobileMenuDrawer } from '@/features/layout/mobileMenu'
+import { ReadyNotificationHeader, ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
 import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
 
 beforeEach(() => {
     viewport.mobile = true
+    sheet.real = false
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    navigate.mockClear()
+    useReadyNotificationStore.getState().clear()
     useUiStore.setState({ mobileMenuOpen: true, pendingMenuNavigation: null, menuSheetPresent: false })
 })
 afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
     useUiStore.setState({ mobileMenuOpen: false, pendingMenuNavigation: null, menuSheetPresent: false })
 })
 
@@ -119,6 +136,74 @@ describe('MobileMenuDrawer 断点切换', () => {
         expect(useUiStore.getState().pendingMenuNavigation).toBeNull()
         rerender(<MobileMenuDrawer />)
         expect(go).toHaveBeenCalledOnce()
+    })
+})
+
+describe('移动菜单中的完成提醒', () => {
+    async function renderMenu() {
+        sheet.real = true
+        render(
+            <ReadyNotificationHeader>
+                <header aria-label="会话页头"><ReadyNotificationHeaderSlot /></header>
+                <MobileMenuDrawer />
+            </ReadyNotificationHeader>,
+        )
+        return screen.findByRole('dialog', { name: 'nav.menu' })
+    }
+
+    const ready = (id: string, name: string) => act(() => useReadyNotificationStore.getState().push({
+        sessionId: id, sessionName: name, body: '', url: `/sessions/${id}`,
+    }))
+
+    it('唯一按钮进入真实对话框，等菜单卸载才提交导航', async () => {
+        const dialog = await renderMenu()
+        ready('s1', '第一项')
+        expect(screen.getAllByRole('button', { name: 'notification.replyReadyNamed' })).toHaveLength(1)
+        const pill = within(dialog).getByRole('button', { name: 'notification.replyReadyNamed' })
+        expect(within(screen.getByRole('banner', { name: '会话页头' })).queryByRole('button')).toBeNull()
+        pill.focus()
+        expect(pill).toHaveFocus()
+        let menuPresentAtNavigation: boolean | undefined
+        navigate.mockImplementationOnce(() => { menuPresentAtNavigation = dialog.isConnected })
+
+        fireEvent.click(pill)
+        expect(useUiStore.getState().mobileMenuOpen).toBe(false)
+        expect(navigate).not.toHaveBeenCalled()
+        await waitFor(() => expect(navigate).toHaveBeenCalledExactlyOnceWith({ to: '/sessions/s1' }))
+        expect(menuPresentAtNavigation).toBe(false)
+    })
+
+    it('聚合列表有可访问名称和键盘焦点；离场中重开不执行已选导航', async () => {
+        const dialog = await renderMenu()
+        const sheetLayer = Number(dialog.style.getPropertyValue('--sheet-z-top') || Infinity)
+        // 锚定菜单的触屏遮罩在基线下一档，主体也不能被底部菜单盖住。
+        expect(sheetLayer).toBeLessThan(Z_OVERLAY - 1)
+        ready('s1', '第一项')
+        ready('s2', '第二项')
+        const pill = within(dialog).getByRole('button', { name: 'notification.replyReadyCount' })
+        expect(pill).toHaveAttribute('aria-haspopup', 'menu')
+        expect(pill).toHaveAttribute('aria-expanded', 'false')
+        vi.spyOn(pill, 'getBoundingClientRect').mockReturnValue(new DOMRect(250, 100, 100, 44))
+        fireEvent.click(pill)
+
+        const menu = await screen.findByRole('menu', { name: 'notification.replyReadyCount' })
+        expect(pill).toHaveAttribute('aria-expanded', 'true')
+        expect(useUiStore.getState().mobileMenuOpen).toBe(true)
+        const target = within(menu).getByRole('menuitem', { name: '第二项' })
+        target.focus()
+        expect(target).toHaveFocus()
+        fireEvent.keyDown(target, { key: 'Enter' })
+        expect(useUiStore.getState().mobileMenuOpen).toBe(false)
+        expect(navigate).not.toHaveBeenCalled()
+        expect(screen.queryByRole('button', { name: 'notification.replyReadyCount' })).toBeNull()
+
+        act(() => useUiStore.getState().setMobileMenuOpen(true))
+        const reopened = await screen.findByRole('dialog', { name: 'nav.menu' })
+        expect(within(reopened).getByRole('button', { name: 'notification.replyReadyCount' })).toBeInTheDocument()
+        fireEvent.click(screen.getByTestId('bottom-sheet-overlay'))
+        await waitFor(() => expect(useUiStore.getState().menuSheetPresent).toBe(false))
+        expect(navigate).not.toHaveBeenCalled()
+        expect(within(screen.getByRole('banner', { name: '会话页头' })).getByRole('button', { name: 'notification.replyReadyCount' })).toBeInTheDocument()
     })
 })
 

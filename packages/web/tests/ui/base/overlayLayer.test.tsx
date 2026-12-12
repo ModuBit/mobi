@@ -39,6 +39,19 @@ describe('overlayLayer', () => {
         expect(a).toBeGreaterThan(1000)
     })
 
+    it('向全局反馈层投影当前最高弹层，离场期间保留其主体层号', () => {
+        const rootStyle = document.documentElement.style
+        const { result, rerender, unmount } = renderHook(({ open }: { open: boolean }) => useOpenOverlayLayer(open), {
+            initialProps: { open: false },
+        })
+        rerender({ open: true })
+        const foreground = result.current! + 1
+        expect(rootStyle.getPropertyValue('--mobi-z-overlay-top')).toBe(String(foreground))
+        rerender({ open: false })
+        expect(rootStyle.getPropertyValue('--mobi-z-overlay-top')).toBe(String(foreground))
+        unmount()
+    })
+
     it('antd 侧：打开时领号，关闭期间不参与层序；关掉再开仍守在 1000 之上', () => {
         const { result, rerender } = renderHook(({ open }: { open: boolean }) => useOpenOverlayLayer(open), {
             initialProps: { open: false },

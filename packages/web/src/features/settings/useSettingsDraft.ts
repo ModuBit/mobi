@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 
 /**
@@ -123,6 +123,7 @@ export function useSettingsDraft<Draft extends Record<string, unknown>, S>(
     const draftRef = useRef(draft)
     draftRef.current = draft
 
+    const feedback = usePageFeedback()
     const reportFailure = reportError ?? ((error: string, fallback: string) => { feedback.error(error || fallback) })
 
     const commit = async (key = '', patch?: Partial<Draft>): Promise<boolean> => {

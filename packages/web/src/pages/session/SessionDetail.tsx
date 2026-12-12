@@ -24,6 +24,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { classifyRequestFailure, extractApiError } from '@/core/data/api/client'
 import { useSession } from '@/core/data/hooks/queries/useSession'
 import { useSessionArchive, reportUnarchiveFailure } from '@/core/data/hooks/mutations/useSessionArchive'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
 import { ChatPane } from '@/pages/session/ChatPane'
 import { InspectorPane } from '@/pages/session/InspectorPane'
@@ -99,6 +100,7 @@ function SessionLoadFailed({ error, onRetry }: { error: unknown; onRetry: () => 
 }
 
 export function SessionDetail({ sessionId }: SessionDetailProps) {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { data: session, isLoading, error, refetch } = useSession(sessionId)
     // 归档会话深链接状态页的原地取消归档（hooks 须在条件 return 之前）
@@ -149,7 +151,7 @@ export function SessionDetail({ sessionId }: SessionDetailProps) {
                         loading={unarchive.isPending && unarchive.variables === session.id}
                         onClick={() => unarchive.mutate(session.id, {
                             // 失败必须有反馈（409 gate 逐项原因 / 其余通用错误），与归档页同口径
-                            onError: (error) => reportUnarchiveFailure(t, error),
+                            onError: (error) => reportUnarchiveFailure(t, error, feedback),
                         })}
                     >
                         {t('session.archived.unarchive')}

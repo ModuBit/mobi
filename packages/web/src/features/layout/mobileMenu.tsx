@@ -27,7 +27,9 @@ import { useThemeLocaleToggle } from '@/ui/base/theme/useThemeLocaleToggle'
 import { MobileMenuItem } from '@/ui/base/layout/mobileMenu.styles'
 import { MobileWorkspaceList } from './MobileWorkspaceList'
 import { useMenuNavigate } from './useMenuNavigate'
+import { ReadyNotificationMenuAction } from './ReadyNotificationHeader'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
+import { Z_NAVIGATION_SHEET } from '@/core/config/theme/cssVars'
 import { Menu, Sun, Moon, Languages, RefreshCw, RotateCw } from 'lucide-react'
 import { InstallButton } from '@/ui/shared/InstallButton'
 import { useForceUpdate } from './useForceUpdate'
@@ -141,6 +143,8 @@ export function MobileMenuDrawer() {
         <>
         <BottomSheet
             title={t('nav.menu')}
+            extra={<ReadyNotificationMenuAction />}
+            baseZIndex={Z_NAVIGATION_SHEET}
             open={mobileMenuOpen}
             onClose={handleClose}
             onExited={handleExited}

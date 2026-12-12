@@ -23,7 +23,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, cleanup, fireEvent, waitFor, screen } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { Session } from '@/core/data/api/types'
@@ -126,13 +126,14 @@ function makeWrapper() {
 
 describe('MobileWorkspaceList ActionSheet 归属操作', () => {
     beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
         assignMock.mockReset()
         deleteMock.mockReset()
     })
 
     afterEach(() => {
         cleanup()
-        feedback.dismiss()
+        useAuthStore.getState().logout()
     })
 
     it('游离会话：只显示「归入工作区」，无「换工作区/移至最近」', () => {

@@ -16,7 +16,7 @@
 
 import { useState, useCallback, useEffect } from 'react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
 import {
@@ -58,7 +58,7 @@ import { WorkspaceFormModal } from '@/ui/shared/WorkspaceFormModal'
 import { BottomSheet } from '@/ui/base/interactive/bottom-sheet/BottomSheet'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
 import { AssignWorkspaceModal } from '@/features/layout/AssignWorkspaceModal'
-import { notifyRetainedWorktree, notifyTranscriptRetained } from './retainedWorktreeNotice'
+import { notifySessionDeleted } from './retainedWorktreeNotice'
 import { SessionListFooter } from './SessionListFooter'
 import { useSectionExpanded } from './useSectionExpanded'
 import { usePagedSectionList } from './usePagedSectionList'
@@ -71,6 +71,7 @@ const { useToken } = antTheme
  * 置顶是纯展示维度分组（不改归属），入口在长按 ActionSheet
  */
 export function MobileWorkspaceList() {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const navigate = useNavigate()
@@ -110,7 +111,7 @@ export function MobileWorkspaceList() {
         } finally {
             setPinLoadingId(null)
         }
-    }, [pinMutation, t])
+    }, [pinMutation, t, feedback])
 
     const renameActions = useSessionActions(renameSessionId)
 
@@ -156,7 +157,7 @@ export function MobileWorkspaceList() {
         } finally {
             setActionLoading(null)
         }
-    }, [actionSessionId, assignMutation, t])
+    }, [actionSessionId, assignMutation, t, feedback])
 
     // 关闭会话操作菜单（执行中否决关闭：BottomSheet 收到否决即沉降回原位）
     const closeActionSheet = useCallback(() => {
@@ -229,11 +230,11 @@ export function MobileWorkspaceList() {
             await archive.mutateAsync(actionSessionId)
             setActionSessionId(null)
         } catch (error) {
-            reportArchiveFailure(t, error)
+            reportArchiveFailure(t, error, feedback)
         } finally {
             setActionLoading(null)
         }
-    }, [actionSessionId, archive, t])
+    }, [actionSessionId, archive, t, feedback])
 
     // 恢复
     const handleResume = useCallback(async () => {
@@ -263,23 +264,12 @@ export function MobileWorkspaceList() {
         setActionLoading('delete')
         try {
             const deleted = await api.sessions.delete(sessionId)
-            if (deleted.data.retainedWorktree) {
-                notifyRetainedWorktree({
-                    t,
-                    retained: deleted.data.retainedWorktree,
-                    onManage: () => navigateFromMenu(() => navigate({ to: '/settings/worktrees' }))
-                })
-            }
-            if (deleted.data.transcriptDeleted === false) {
-                // transcript 诚实告知（票 07）：与桌面端 SidebarWorkspaces 同形；与 worktree
-                // 保留独立告知（两者可同现，互斥链会吞一边）
-                notifyTranscriptRetained({
-                    t,
-                    reason: deleted.data.transcriptRetainedReason ?? '',
-                })
-            } else if (!deleted.data.retainedWorktree) {
-                feedback.success(t('common.success'))
-            }
+            notifySessionDeleted({
+                feedback,
+                t,
+                result: deleted.data,
+                onManage: () => navigateFromMenu(() => navigate({ to: '/settings/worktrees' })),
+            })
             // 结果落定即关 sheet + 离场；缓存清理转后台（evictSession 会等全部活跃查询
             // 重拉落定，axios 无超时无上界——不得持有 loading 锁，同桌面弹窗锁死实锤）
             setActionSessionId(null)
@@ -298,7 +288,7 @@ export function MobileWorkspaceList() {
         } finally {
             setActionLoading(null)
         }
-    }, [actionSessionId, api, queryClient, activeSessionId, navigate, navigateFromMenu, t])
+    }, [actionSessionId, api, queryClient, activeSessionId, navigate, navigateFromMenu, t, feedback])
 
     // ActionSheet 当前操作的 session
     const actionSession = actionSessionId ? findSession(actionSessionId) : null

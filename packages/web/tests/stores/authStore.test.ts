@@ -16,6 +16,7 @@
 
 import { describe, expect, it, beforeEach } from 'vitest'
 import { useAuthStore } from '@/core/data/stores/authStore'
+import { capturePageFeedback, feedbackQueue } from '@/core/feedback/feedback'
 
 describe('authStore（C-T3 删 token 后）', () => {
     beforeEach(() => {
@@ -41,5 +42,32 @@ describe('authStore（C-T3 删 token 后）', () => {
         useAuthStore.getState().setAuthenticated(true)
         useAuthStore.getState().logout()
         expect(useAuthStore.getState().authenticated).toBe(false)
+    })
+
+    it('旧发布者和旧视口不能更新或关闭新登录期的同 ID 提示', () => {
+        const auth = useAuthStore.getState()
+        auth.setAuthenticated(true)
+        const origin = capturePageFeedback()
+        origin.show({ id: 'same', type: 'loading', title: '旧操作' })
+        const oldItem = feedbackQueue.getSnapshot()[0]!
+
+        auth.logout()
+        auth.setAuthenticated(true)
+        capturePageFeedback().show({ id: 'same', type: 'success', title: '新操作' })
+        origin.show({ id: 'same', type: 'error', title: '旧操作失败' })
+        origin.dismiss('same')
+        feedbackQueue.dismissItem(oldItem)
+
+        expect(feedbackQueue.getSnapshot()).toMatchObject([{ id: 'same', title: '新操作' }])
+        auth.logout()
+    })
+
+    it('logout 在没有 React 应用壳时也同步清空页面反馈', () => {
+        const auth = useAuthStore.getState()
+        auth.setAuthenticated(true)
+        capturePageFeedback().success('旧页面反馈')
+        expect(feedbackQueue.getSnapshot()).toHaveLength(1)
+        auth.logout()
+        expect(feedbackQueue.getSnapshot()).toHaveLength(0)
     })
 })

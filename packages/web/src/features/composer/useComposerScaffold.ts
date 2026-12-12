@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import type { FileSuggestionItem } from './useSessionFileListing'
 import type { ChatInputHandle } from '@/ui/base/interactive/chat-input'
 import { useDirectoryCapabilities, type CapabilityTarget } from '@/core/data/hooks/queries/useDirectoryCapabilities'
@@ -64,6 +64,7 @@ export interface UseComposerScaffoldParams {
 }
 
 export function useComposerScaffold(params: UseComposerScaffoldParams) {
+    const feedback = usePageFeedback()
     const {
         capTarget, workingDir, text, wrapperRef, shellRef,
         onTextChange, onUserEdit, attachmentsDisabled, attachmentSessionId, capabilitiesOptions,

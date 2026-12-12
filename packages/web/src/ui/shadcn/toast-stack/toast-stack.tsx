@@ -21,6 +21,7 @@ import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react'
 import { motionTokens } from '@/ui/base/motion/motionTokens'
 import type { FeedbackItem, FeedbackType } from '@/core/feedback/feedback'
+import { readUsableViewport, subscribeViewportChange } from '@/ui/base/layout/usableViewport'
 import styles from './toast-stack.module.css'
 
 const PEEK = 14
@@ -28,6 +29,8 @@ const GAP = 12
 const STEP = 0.05
 const BORDER = 2
 const VISIBLE_COUNT = 3
+// 只够露一道边时不算展示；能容纳标题与内衬后，长卡片沿用原有滚动。
+const MIN_READABLE_HEIGHT = 48
 const ICONS = { success: CircleCheck, info: Info, warning: TriangleAlert, error: CircleX }
 const FADE = { duration: motionTokens.duration.fast, ease: motionTokens.ease.standard }
 const subscribeVisibility = (listener: () => void) => {
@@ -41,7 +44,7 @@ interface ToastStackProps {
     label: string
     closeLabel: string
     typeLabels: Record<FeedbackType, string>
-    onDismiss: (id: string) => void
+    onDismiss: (item: FeedbackItem) => void
     onAction: (item: FeedbackItem) => Promise<void>
 }
 
@@ -65,7 +68,6 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
     const titleId = useId()
     const nodeRef = useRef<HTMLLIElement>(null)
     const contentRef = useRef<HTMLDivElement>(null)
-    const actionRef = useRef<HTMLButtonElement>(null)
     const closeRef = useRef<HTMLButtonElement>(null)
     const budget = useRef({ item, remaining: item.durationMs })
     const [performing, setPerforming] = useState(false)
@@ -86,15 +88,16 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
         return () => { observer?.disconnect(); measure(item.sequence, null) }
     }, [item.sequence, measure])
 
+    // 展开时沿用交互暂停；收拢时只有真正露出内容的首条消耗预算。
     // 更新开始新预算，暂停/恢复只从同一版预算扣除经过的时间。
     useEffect(() => {
         if (budget.current.item !== item) budget.current = { item, remaining: item.durationMs }
         const clock = budget.current
-        if (!present || paused || performing || swiping || !Number.isFinite(item.durationMs) || item.durationMs <= 0) return
+        if (!present || !front || paused || performing || swiping || !Number.isFinite(item.durationMs) || item.durationMs <= 0) return
         const started = performance.now()
-        const timer = window.setTimeout(() => onDismiss(item.id), Math.max(0, clock.remaining))
+        const timer = window.setTimeout(() => onDismiss(item), Math.max(0, clock.remaining))
         return () => { window.clearTimeout(timer); clock.remaining -= performance.now() - started }
-    }, [item, onDismiss, paused, performing, present, swiping])
+    }, [item, onDismiss, front, paused, performing, present, swiping])
 
     useLayoutEffect(() => {
         const node = nodeRef.current
@@ -150,7 +153,7 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
         const start = pointer.current
         if (!start || start.id !== event.pointerId) return
         pointer.current = null
-        if (!cancelled && start.captured && event.clientX - start.x > 90) onDismiss(item.id)
+        if (!cancelled && start.captured && event.clientX - start.x > 90) onDismiss(item)
         else setSwipe(0)
     }
 
@@ -172,7 +175,7 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
             onKeyDown={event => {
                 if (event.key !== 'Escape') return
                 event.stopPropagation()
-                onDismiss(item.id)
+                onDismiss(item)
             }}
         >
             <motion.div
@@ -201,10 +204,10 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
                     </div>
                     {item.action && (
                         <div className={styles.actionSlot}>
-                            <button ref={actionRef} type="button" className={styles.action} aria-busy={performing} onClick={() => { void runAction() }}>{item.action.label}</button>
+                            <button type="button" className={styles.action} aria-busy={performing} onClick={() => { void runAction() }}>{item.action.label}</button>
                         </div>
                     )}
-                    <button ref={closeRef} type="button" className={styles.close} aria-label={closeLabel} onClick={() => onDismiss(item.id)}>
+                    <button ref={closeRef} type="button" className={styles.close} aria-label={closeLabel} onClick={() => onDismiss(item)}>
                         <X size={16} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                 </div>
@@ -221,10 +224,42 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
     const [focused, setFocused] = useState(false)
     const [tapped, setTapped] = useState(false)
     const [heights, setHeights] = useState<Record<number, number>>({})
+    const [hasRoom, setHasRoom] = useState(true)
     const region = useRef<HTMLElement>(null)
+    const list = useRef<HTMLOListElement>(null)
     const priorFocus = useRef<HTMLElement | null>(null)
     const visible = items.slice(0, VISIBLE_COUNT)
+    // 已测量的条目在真正卸载时才移除；离场期间仍观察，空栈不读布局。
+    const hasCards = visible.length > 0 || Object.keys(heights).length > 0
     const expanded = hovered || focused || tapped
+
+    const measureRoom = useRef(() => {
+        const node = region.current
+        if (!node || !list.current) return
+        const viewport = readUsableViewport()
+        const inset = `${Math.max(0, window.innerHeight - viewport.bottom)}px`
+        if (node.style.getPropertyValue('--toast-viewport-inset') !== inset) {
+            node.style.setProperty('--toast-viewport-inset', inset)
+        }
+        // CSS 决定审批占位与限高；只量剩下的盒子，不复刻审批或键盘布局公式。
+        const box = node.getBoundingClientRect()
+        if (box.width === 0) return
+        const top = box.top + list.current.offsetTop
+        const enough = top >= viewport.top && Math.min(box.bottom, viewport.bottom) - top >= MIN_READABLE_HEIGHT
+        if (!enough && node.contains(document.activeElement) && priorFocus.current?.isConnected) {
+            priorFocus.current.focus({ preventScroll: true })
+        }
+        setHasRoom(enough)
+    }).current
+
+    useLayoutEffect(() => {
+        const node = region.current
+        if (!hasCards || !node) return
+        const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measureRoom)
+        observer?.observe(node)
+        const unsubscribe = subscribeViewportChange(measureRoom)
+        return () => { observer?.disconnect(); unsubscribe() }
+    }, [hasCards, measureRoom])
 
     // 不用透明 DOM 面捕获指针。展开时监听实际列表框，以便跨过空隙仍保持打开，点击可穿透。
     useEffect(() => {
@@ -270,6 +305,9 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
         ? sizes.reduce((sum, height) => sum + height, 0) + Math.max(0, visible.length - 1) * GAP
         : (sizes[0] ?? 0) + PEEK * Math.max(0, sizes.length - 1)
 
+    // 新条目或换档时赶在绘制前重测；其余尺寸变化由 ResizeObserver 兜住。
+    useLayoutEffect(() => { if (hasCards) measureRoom() }, [hasCards, measureRoom, stackHeight])
+
     return (
         <section
             ref={region}
@@ -284,9 +322,14 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
             }}
             onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
         >
-            <ol className={styles.list} style={{ height: stackHeight }} onPointerOver={event => {
-                if (event.pointerType === 'mouse') setHovered(true)
-            }}>
+            <ol
+                ref={list}
+                className={styles.list}
+                style={{ height: stackHeight, visibility: hasRoom ? undefined : 'hidden' }}
+                inert={!hasRoom}
+                aria-hidden={!hasRoom}
+                onPointerOver={event => { if (event.pointerType === 'mouse') setHovered(true) }}
+            >
                 <AnimatePresence initial={false} onExitComplete={() => {
                     if (items.length === 0) { setTapped(false); setHovered(false); setFocused(false) }
                 }}>
@@ -301,7 +344,7 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
                             tuckedHeight={!expanded && index > 0 ? sizes[0] : undefined}
                             front={index === 0}
                             expanded={expanded}
-                            paused={expanded || hidden}
+                            paused={!hasRoom || expanded || hidden}
                             reduced={reduced}
                             onDismiss={onDismiss}
                             onAction={onAction}

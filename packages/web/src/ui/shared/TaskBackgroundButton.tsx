@@ -15,7 +15,7 @@
  */
 
 import { theme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { SendToBack, Zap } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { create } from 'zustand'
@@ -80,6 +80,7 @@ function HandoffButton({ sessionId, toolUseId, taskId, api: providedApi }: {
     taskId: string
     api?: MobiApi
 }) {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const defaultApi = useMobiApi()
     const api = providedApi ?? defaultApi

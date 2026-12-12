@@ -18,6 +18,7 @@ import { useEffect, useRef, useCallback, type ReactNode } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { SSEClient } from '@/core/data/realtime/sseClient'
 import { useAuthStore } from '@/core/data/stores/authStore'
+import { captureAuthGeneration, isAuthGenerationCurrent } from '@/core/data/stores/authGeneration'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { queryKeys } from '@/core/lib/queryKeys'
 import { useSseDisconnectNoticeStore } from '@/core/data/stores/sseDisconnectNoticeStore'
@@ -592,6 +593,7 @@ export function SSEProvider({ children }: { children: ReactNode }) {
                 }
 
                 if (action === 'system-notification') {
+                    const generation = captureAuthGeneration()
                     // 场景③ 后台:SW 系统通知（移动端不支持页面层 new Notification），
                     // 点击跳转由 sw.ts notificationclick 处理（读 data.url）；SW 不可用则降级为页面提醒。
                     // 聚合:固定 tag(按 kind+session)让同会话新通知替换旧的,通知中心只留一条而非堆积
@@ -610,7 +612,7 @@ export function SSEProvider({ children }: { children: ReactNode }) {
                             : undefined,
                         data: { url },
                     }).then((ok) => {
-                        if (ok) return
+                        if (ok || !isAuthGenerationCurrent(generation)) return
                         presentInPage()
                     })
                     markUnreadRef.current(sessionId, kind)

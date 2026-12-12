@@ -19,15 +19,16 @@
  * 不再提供「仍要退出」强制兜底（close 语义已作废），因此不存在第二个 API 调用。
  */
 
-import { afterEach, describe, it, expect, vi } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
 import type { TFunction } from 'i18next'
 import type { QueryClient } from '@tanstack/react-query'
 import { dormantSessionWithFeedback } from '@/core/data/sessionDormancy'
 import type { DormancyActionDeps } from '@/core/data/sessionDormancy'
+import { useAuthStore } from '@/core/data/stores/authStore'
+import { feedbackQueue } from '@/core/feedback/feedback'
 
-const feedbackSpy = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }))
-vi.mock('@/core/feedback/feedback', () => ({ feedback: feedbackSpy }))
-afterEach(() => vi.clearAllMocks())
+beforeEach(() => useAuthStore.getState().setAuthenticated(true))
+afterEach(() => useAuthStore.getState().logout())
 
 /** 模拟 axios 版的 409 blocker 错误（extractBlockers 只看 isAxiosError + response.data.blockers） */
 const blockedError = () => ({ isAxiosError: true, response: { status: 409, data: { blockers: ['running'] } } })
@@ -50,7 +51,7 @@ describe('dormantSessionWithFeedback', () => {
         await dormantSessionWithFeedback(deps, 'session-1', onDone)
 
         expect(dormant).toHaveBeenCalledTimes(1)
-        expect(feedbackSpy.warning).toHaveBeenCalledWith('session.dormancy.blocked')
+        expect(feedbackQueue.getSnapshot()).toContainEqual(expect.objectContaining({ type: 'warning', title: 'session.dormancy.blocked' }))
         expect(onDone).toHaveBeenCalledTimes(1)
     })
 
@@ -60,7 +61,24 @@ describe('dormantSessionWithFeedback', () => {
 
         await dormantSessionWithFeedback(deps, 'session-1', vi.fn())
 
-        expect(feedbackSpy.warning).toHaveBeenCalledWith('session.dormancy.failed')
+        expect(feedbackQueue.getSnapshot()).toContainEqual(expect.objectContaining({ type: 'warning', title: 'session.dormancy.failed' }))
+    })
+
+    it('旧休眠失败不能进入重登后的队列，新请求仍能提示', async () => {
+        let rejectDormancy!: (error: Error) => void
+        const dormant = vi.fn().mockReturnValueOnce(new Promise((_resolve, reject) => { rejectDormancy = reject }))
+            .mockResolvedValueOnce(undefined)
+        const deps = makeDeps(dormant)
+        const oldRequest = dormantSessionWithFeedback(deps, 'old-session', vi.fn())
+
+        useAuthStore.getState().logout()
+        useAuthStore.getState().setAuthenticated(true)
+        rejectDormancy(new Error('old operation failed'))
+        await oldRequest
+        expect(feedbackQueue.getSnapshot()).toHaveLength(0)
+
+        await dormantSessionWithFeedback(deps, 'new-session', vi.fn())
+        expect(feedbackQueue.getSnapshot()).toContainEqual(expect.objectContaining({ type: 'success', title: 'common.success' }))
     })
 
     it('成功时提示并失效会话视图', async () => {
@@ -69,7 +87,7 @@ describe('dormantSessionWithFeedback', () => {
 
         await dormantSessionWithFeedback(deps, 'session-1', vi.fn())
 
-        expect(feedbackSpy.success).toHaveBeenCalledWith('common.success')
+        expect(feedbackQueue.getSnapshot()).toContainEqual(expect.objectContaining({ type: 'success', title: 'common.success' }))
         expect(deps.queryClient.invalidateQueries).toHaveBeenCalled()
     })
 })

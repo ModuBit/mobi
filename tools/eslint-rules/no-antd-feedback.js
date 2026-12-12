@@ -3,7 +3,7 @@
 
 const feedbackNames = new Set(['message', 'notification'])
 const directModule = /^antd\/(?:es\/|lib\/)?(?:message|notification)(?:\/|\.js$|$)/
-const appModule = /^antd\/(?:es\/|lib\/)?app(?:\/index\.js|\/|\.js|$)$/
+const appModule = /^antd\/(?:es\/|lib\/)?app(?:\/index(?:\.js)?|\/|\.js|$)$/
 
 function key(node, computed) {
   if (!computed && node.type === 'Identifier') return node.name
@@ -12,24 +12,39 @@ function key(node, computed) {
 
 function moduleKind(name) {
   if (name === 'antd') return 'antd'
-  if (typeof name === 'string' && appModule.test(name)) return 'app'
+  if (typeof name === 'string' && appModule.test(name)) return 'appModule'
 }
 
 function propertyKind(base, name) {
   if (base === 'antd' && name === 'App') return 'app'
+  if (base === 'appModule' && name === 'default') return 'app'
   if (base === 'app' && name === 'useApp') return 'useApp'
   if ((base === 'antd' || base === 'appApi') && feedbackNames.has(name)) return 'banned'
 }
 
-function boundKind(pattern, identifier, base) {
-  if (pattern === identifier) return base
-  if (pattern.type === 'AssignmentPattern') return boundKind(pattern.left, identifier, base)
-  if (pattern.type === 'ObjectPattern') {
+// 别名解析与违规报告用同一套解构路径；报告仍指向取出旧 API 的属性，而不是局部名。
+function* walkBindings(pattern, base) {
+  if (!pattern || !base) return
+  if (pattern.type === 'AssignmentPattern') {
+    yield* walkBindings(pattern.left, base)
+  } else if (pattern.type === 'ObjectPattern') {
     for (const field of pattern.properties) {
-      if (field.type !== 'Property') continue
-      const kind = boundKind(field.value, identifier, propertyKind(base, key(field.key, field.computed)))
-      if (kind) return kind
+      if (field.type === 'RestElement') {
+        if (base === 'antd' || base === 'appApi') yield { violation: field }
+        continue
+      }
+      const kind = propertyKind(base, key(field.key, field.computed))
+      if (kind === 'banned') yield { violation: field }
+      yield* walkBindings(field.value, kind)
     }
+  } else if (pattern.type === 'Identifier') {
+    yield { binding: pattern, kind: base }
+  }
+}
+
+function boundKind(pattern, identifier, base) {
+  for (const { binding, kind } of walkBindings(pattern, base)) {
+    if (binding === identifier) return kind
   }
 }
 
@@ -56,6 +71,7 @@ module.exports = {
             if (def?.type === 'ImportBinding') {
               const kind = moduleKind(def.parent.source.value)
               if (def.node.type === 'ImportSpecifier') return propertyKind(kind, key(def.node.imported, false))
+              if (def.node.type === 'ImportDefaultSpecifier' && kind === 'appModule') return 'app'
               return kind
             }
             if (def?.type === 'Variable') return boundKind(def.node.id, def.name, resolve(def.node.init, seen))
@@ -81,17 +97,8 @@ module.exports = {
     }
 
     function checkBindings(pattern, base) {
-      if (!pattern || !base) return
-      if (pattern.type === 'AssignmentPattern') return checkBindings(pattern.left, base)
-      if (pattern.type !== 'ObjectPattern') return
-      for (const field of pattern.properties) {
-        if (field.type === 'RestElement') {
-          if (base === 'antd' || base === 'appApi') report(field)
-          continue
-        }
-        const kind = propertyKind(base, key(field.key, field.computed))
-        if (kind === 'banned') report(field)
-        else checkBindings(field.value, kind)
+      for (const { violation } of walkBindings(pattern, base)) {
+        if (violation) report(violation)
       }
     }
 

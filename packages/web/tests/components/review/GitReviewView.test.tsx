@@ -152,7 +152,7 @@ function makeDeps(overrides: {
             }
         },
         useReviewCommits: () => ({ data: overrides.commits ?? [], error: null, isLoading: false, loadMore: overrides.onLoadMore ?? (() => {}), hasNextPage: overrides.hasNextPage ?? false, isLoadingMore: false }),
-        useReviewInit: () => ({ init: initSpy, isPending: false, error: null, succeededAt: 0 }),
+        useReviewInit: () => ({ init: async () => { initSpy() }, isPending: false }),
         useSessionRunning: () => overrides.running,
     }
 }

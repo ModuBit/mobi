@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { capturePageFeedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import type { RetainedWorktree } from '@mobi/shared'
 import type { Translate } from '@/core/config/i18n/translate'
-import { notifyRetainedWorktree, notifyTranscriptRetained } from '@/features/layout/retainedWorktreeNotice'
+import { notifySessionDeleted } from '@/features/layout/retainedWorktreeNotice'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
@@ -38,20 +39,27 @@ const retained: RetainedWorktree = {
 function Harness({ onManage }: { onManage: () => void }) {
     return (
         <>
-            <button onClick={() => notifyTranscriptRetained({ t, reason: 'path-missing' })}>
+            <button onClick={() => notifySessionDeleted({
+                feedback: capturePageFeedback(), t, onManage,
+                result: { ok: true, transcriptDeleted: false, transcriptRetainedReason: 'path-missing' },
+            })}>
                 transcript
             </button>
-            <button onClick={() => notifyRetainedWorktree({ t, retained, onManage })}>
-                worktree
+            <button onClick={() => notifySessionDeleted({
+                feedback: capturePageFeedback(), t, onManage,
+                result: { ok: true, retainedWorktree: retained, transcriptDeleted: false, transcriptRetainedReason: 'path-missing' },
+            })}>
+                worktree-and-transcript
             </button>
             <FeedbackViewport />
         </>
     )
 }
 
+beforeEach(() => useAuthStore.getState().setAuthenticated(true))
 afterEach(() => {
     cleanup()
-    feedback.dismiss()
+    useAuthStore.getState().logout()
 })
 
 describe('会话删除后的保留提示', () => {
@@ -66,11 +74,13 @@ describe('会话删除后的保留提示', () => {
     it('重复的工作树提示不叠加；去管理只关闭工作树提示，不影响对话记录提示', async () => {
         const onManage = vi.fn()
         render(<Harness onManage={onManage} />)
-        fireEvent.click(screen.getByRole('button', { name: 'transcript' }))
-        fireEvent.click(screen.getByRole('button', { name: 'worktree' }))
-        fireEvent.click(screen.getByRole('button', { name: 'worktree' }))
+        const deleted = screen.getByRole('button', { name: 'worktree-and-transcript' })
+        fireEvent.click(deleted)
+        fireEvent.click(deleted)
 
-        expect(await screen.findAllByText('settings.worktrees.retainedTitle')).toHaveLength(1)
+        const transcript = await screen.findByRole('listitem', { name: 'session.delete.transcriptRetainedTitle' })
+        act(() => within(transcript).getByRole('button', { name: 'common.close' }).focus())
+        expect(screen.getAllByText('settings.worktrees.retainedTitle')).toHaveLength(1)
         expect(screen.getByText('settings.worktrees.retainedDesc feat-a 2')).toBeInTheDocument()
         fireEvent.click(screen.getByRole('button', { name: 'settings.worktrees.goManage' }))
 

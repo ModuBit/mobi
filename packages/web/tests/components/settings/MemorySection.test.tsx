@@ -17,8 +17,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
-import { ConfigProvider, App as AntdApp } from 'antd'
+import { ConfigProvider } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { useAuthStore } from '@/core/data/stores/authStore'
 
 // 稳定引用（模块级单例）：useMobiApi 每次渲染返回同一对象，避免 effect 无限循环（worker OOM 前车之鉴）
 const stableApi = {
@@ -111,9 +113,8 @@ function renderSection() {
     return render(
         <QueryClientProvider client={client}>
             <ConfigProvider>
-                <AntdApp>
-                    <MemorySection />
-                </AntdApp>
+                <MemorySection />
+                <FeedbackViewport />
             </ConfigProvider>
         </QueryClientProvider>,
     )
@@ -121,8 +122,12 @@ function renderSection() {
 
 beforeEach(() => {
     vi.clearAllMocks()
+    useAuthStore.getState().setAuthenticated(true)
 })
-afterEach(cleanup)
+afterEach(() => {
+    cleanup()
+    useAuthStore.getState().logout()
+})
 
 describe('纯函数：链接与出本机判定', () => {
     it('deriveMemoryUiUrl：Cloud → 官方 dashboard；self-host → 同主机 9999；非法 → null', () => {

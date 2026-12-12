@@ -17,7 +17,7 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { McpOAuthFlowStatus, McpServerInfo } from '@mobi/shared'
 import { MCP_AUTHORIZE_POLL_MS, MCP_AUTHORIZE_TIMEOUT_MS, useMcpAuthorizeSession } from '@/features/settings/mcp/useMcpAuthorizeSession'
@@ -56,10 +56,13 @@ function renderSession() {
     }), qc, invalidate }
 }
 
-beforeEach(() => vi.useFakeTimers())
+beforeEach(() => {
+    useAuthStore.getState().setAuthenticated(true)
+    vi.useFakeTimers()
+})
 afterEach(() => {
     cleanup()
-    feedback.dismiss()
+    useAuthStore.getState().logout()
     vi.useRealTimers()
     vi.resetAllMocks()
 })

@@ -16,7 +16,7 @@
 
 import { useState, useEffect } from 'react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { SyncOutlined } from '@ant-design/icons'
 import { Bell, Cloud, Volume2, Vibrate } from 'lucide-react'
@@ -24,7 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { css, keyframes } from '@emotion/react'
 import styled from '@emotion/styled'
 import { useNotificationSetup } from '@/core/data/hooks/useNotificationSetup'
-import { awaitServiceWorkerReady } from '@/core/pwa/swReady'
+import { showSystemNotification } from '@/core/notifications/showSystemNotification'
 import { hapticTap } from '@/core/notifications/haptics'
 import { previewAttentionSound } from '@/core/notifications/attentionFeedback'
 import { useUiStore } from '@/core/data/stores/uiStore'
@@ -96,6 +96,7 @@ const SubValue = styled.span<{ $token: Token; $on: boolean }>`
  * SW 订阅链路）零改动——只换布局形态。
  */
 export function NotificationSettings({ namespace }: NotificationSettingsProps) {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const vibrationTargetRef = useSettingTarget<HTMLButtonElement>(VIBRATION_TARGET)
@@ -120,22 +121,17 @@ export function NotificationSettings({ namespace }: NotificationSettingsProps) {
                 : t('notification.settings.subscribeFailed'),
             durationMs: 3000,
         })
-    }, [error, t])
+    }, [error, t, feedback])
 
-    /** 发送测试通知：通过 SW registration.showNotification（移动端 Android Chrome / iOS Safari 不支持页面层 new Notification，必须走 SW）。
-     *  带 data.url,点击通知可验证「打开应用 + 跳转会话列表」链路(sw.ts notificationclick → SSEProvider NAVIGATE)。 */
+    /** 保留点击测试通知后跳回会话列表的入口。 */
     const sendTest = async () => {
-        try {
-            // 复用超时保护:controller 孤儿时 ready 永不 resolve,超时归为 testFailed,与 enable() 对齐
-            const reg = await awaitServiceWorkerReady()
-            await reg.showNotification(t('notification.settings.title'), {
-                body: t('notification.settings.testBody'),
-                tag: 'test-notification',
-                data: { url: '/sessions' },
-            })
-        } catch {
-            feedback.error(t('notification.settings.testFailed'))
-        }
+        const sent = await showSystemNotification({
+            title: t('notification.settings.title'),
+            body: t('notification.settings.testBody'),
+            tag: 'test-notification',
+            data: { url: '/sessions' },
+        })
+        if (!sent) feedback.error(t('notification.settings.testFailed'))
     }
 
     const tone: Tone = permission === 'granted' ? 'success' : permission === 'denied' ? 'error' : 'default'

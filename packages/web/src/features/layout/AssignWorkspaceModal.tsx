@@ -16,7 +16,7 @@
 
 import { useState, useEffect } from 'react'
 import { Typography } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { AdaptiveDialog } from '@/ui/base/interactive/adaptiveDialog/AdaptiveDialog'
 import { RadioCards } from '@/ui/shadcn/radio-cards/radio-cards'
@@ -38,6 +38,7 @@ export interface AssignWorkspaceModalProps {
 
 /** 「归入工作区」弹窗（单机：原「同机器过滤」随 machine 概念移除退场，全量工作区可选） */
 export function AssignWorkspaceModal({ session, open, onClose }: AssignWorkspaceModalProps) {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { data: workspaces = [] } = useWorkspaces()
     const assignMutation = useAssignSessionWorkspace()

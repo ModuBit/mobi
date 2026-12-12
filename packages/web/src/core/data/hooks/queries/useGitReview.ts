@@ -186,12 +186,8 @@ export function useReviewContents(sessionId: string, target: DiffTarget | null, 
 }
 
 export interface ReviewInitResult {
-    init: () => void
+    init: () => Promise<void>
     isPending: boolean
-    /** 失败文案（业务错误或网络错误）；组件侧以短反馈呈现 */
-    error: string | null
-    /** 成功时刻（dataUpdatedAt，0=未成功过）：组件侧成功 toast 的信号源 */
-    succeededAt: number
 }
 
 /** 一键初始化 git 仓库（审查重写票06）：成功后失效总览缓存（五档即刻上线） */
@@ -211,12 +207,8 @@ export function useReviewInit(sessionId: string): ReviewInitResult {
         },
     })
     return {
-        init: () => void mutation.mutate(),
+        init: async () => { await mutation.mutateAsync() },
         isPending: mutation.isPending,
-        error: mutation.error ? String(mutation.error.message ?? mutation.error) : null,
-        // 成功时刻：提交时间无法从 mutation 直读，用提交成功后总览失效前的本地时点——
-        // 简化为「isSuccess 翻转时取当下」，组件按变化沿 toast 一次
-        succeededAt: mutation.isSuccess ? mutation.submittedAt : 0,
     }
 }
 

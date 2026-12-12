@@ -15,7 +15,7 @@
  */
 
 import { memo, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { parseActionUri, type ActionKey, type RegisteredAction } from '@mobi/shared'
@@ -69,6 +69,7 @@ const ACTION_EXECUTORS: {
  * 会话 ID，恢复成功方用新 id 重放动作（file/open 的 tab 状态按会话隔离）
  */
 export function useActionDispatcher() {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const navigate = useNavigate()
     const { sessionId } = useParams({ strict: false }) as { sessionId?: string }

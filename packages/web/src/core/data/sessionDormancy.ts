@@ -18,7 +18,7 @@ import axios from 'axios'
 import type { QueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import type { MobiApi } from '@/core/data/api/client'
-import { feedback } from '@/core/feedback/feedback'
+import { capturePageFeedback, type FeedbackSender } from '@/core/feedback/feedback'
 import { invalidateSessionViews } from '@/core/lib/invalidateViews'
 
 export interface DormancyActionDeps {
@@ -63,6 +63,7 @@ export interface BlockedErrorReport {
 export function reportBlockedError(
     t: TFunction,
     error: unknown,
+    feedback: FeedbackSender,
     opts: BlockedErrorReport = {},
 ): void {
     const blockers = extractBlockers(error)
@@ -97,12 +98,13 @@ export async function dormantSessionWithFeedback(
     onDone: () => void,
 ): Promise<void> {
     const { api, queryClient, t } = deps
+    const feedback = capturePageFeedback()
     try {
         await api.sessions.dormant(sessionId)
         feedback.success(t('common.success'))
         await invalidateSessionViews(queryClient, [sessionId])
     } catch (error) {
-        reportBlockedError(t, error)
+        reportBlockedError(t, error, feedback)
     } finally {
         onDone()
     }

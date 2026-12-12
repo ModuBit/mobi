@@ -64,14 +64,13 @@
 /* 本地扩展：页头/审批共享锚点；列表只在 ~半屏内展开，避让底端操作与软键盘。 */
 .viewport:not(.contained) {
     --toast-top: calc(var(--mobi-page-feedback-top, calc(max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)) + 12px)) + var(--mobi-approval-notices-height, 0px) + var(--mobi-approval-notices-gap, 0px));
-    --toast-room: min(42dvh, calc(100dvh - var(--toast-top) - max(var(--kb-inset, 0px), env(safe-area-inset-bottom, 0px)) - 96px));
+    --toast-room: min(42dvh, calc(100dvh - var(--toast-top) - max(var(--toast-viewport-inset, 0px), var(--kb-inset, 0px), env(safe-area-inset-bottom, 0px)) - 96px));
     top: calc(var(--toast-top) - 6px);
     bottom: auto;
     max-height: max(0px, calc(var(--toast-room) + 6px));
     padding-top: 6px;
     width: min(26rem, calc(100% - 8px));
-    /* 命令式反馈也服务表单：高于交互弹窗、低于需处理的审批。 */
-    z-index: calc(var(--mobi-z-overlay) + 990);
+    z-index: var(--mobi-z-toast);
     overflow: auto;
     scrollbar-width: none;
     overscroll-behavior: contain;

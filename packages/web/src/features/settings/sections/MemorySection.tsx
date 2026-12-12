@@ -16,7 +16,7 @@
 
 import { useMemo, useState } from 'react'
 import { Alert, Tag, theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -143,6 +143,7 @@ function buildMemoryPayload(
  * 「下个新会话生效」语义不变（落盘即完成，daemon spawn 现读）。
  */
 export function MemorySection() {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const { settings, loaded, offline, save, check } = useMemorySettings()

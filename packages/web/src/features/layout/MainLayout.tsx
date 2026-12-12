@@ -271,10 +271,10 @@ export function MainLayout() {
                             />
                         </Layout>
                     </PageFeedbackPlacement>
+                    {/* 菜单的页头动作在 sheet 内渲染；菜单仍走自己的 portal。 */}
+                    <MobileMenuDrawer />
                 </ReadyNotificationHeader>
             </div>
-            {/* 移动端底部弹出菜单 */}
-            <MobileMenuDrawer />
         </WcoContext.Provider>
     )
 }

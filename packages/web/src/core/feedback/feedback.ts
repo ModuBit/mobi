@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+import {
+    captureAuthGeneration, captureLoginGeneration, isAuthGenerationCurrent, subscribeAuthGeneration,
+} from '@/core/data/stores/authGeneration'
+
 export type FeedbackType = 'success' | 'info' | 'warning' | 'error' | 'loading'
 
 interface FeedbackOptions {
@@ -29,7 +33,6 @@ interface FeedbackOptions {
 export type FeedbackItem = Readonly<Omit<FeedbackOptions, 'id' | 'durationMs'> & {
     id: string
     sequence: number
-    revision: number
     durationMs: number
 }>
 
@@ -59,7 +62,6 @@ function show({ id, durationMs, ...content }: FeedbackOptions): string {
         ...content,
         id,
         sequence: previous?.sequence ?? sequence,
-        revision: previous ? previous.revision + 1 : 0,
         durationMs: durationMs ?? (content.type === 'loading' ? Infinity : DEFAULT_DURATION_MS),
     }
     commit(previous ? items.map(item => item === previous ? entry : item) : [entry, ...items].slice(0, QUEUE_LIMIT))
@@ -74,21 +76,52 @@ function dismiss(id?: string) {
     }
 }
 
-function report(type: FeedbackType, title: string, durationMs?: number) {
-    show({ type, title, durationMs })
+function createSender(isCurrent: () => boolean) {
+    const scopedShow = (options: FeedbackOptions) => isCurrent() ? show(options) : undefined
+    const report = (type: FeedbackType, title: string, durationMs?: number) => {
+        scopedShow({ type, title, durationMs })
+    }
+    return {
+        show: scopedShow,
+        dismiss: (id: string) => { if (isCurrent()) dismiss(id) },
+        success: (title: string, durationMs?: number) => report('success', title, durationMs),
+        info: (title: string, durationMs?: number) => report('info', title, durationMs),
+        warning: (title: string, durationMs?: number) => report('warning', title, durationMs),
+        error: (title: string, durationMs?: number) => report('error', title, durationMs),
+    }
 }
 
-export const feedback = {
-    show,
-    dismiss,
-    success: (title: string, durationMs?: number) => report('success', title, durationMs),
-    info: (title: string, durationMs?: number) => report('info', title, durationMs),
-    warning: (title: string, durationMs?: number) => report('warning', title, durationMs),
-    error: (title: string, durationMs?: number) => report('error', title, durationMs),
+export type FeedbackSender = ReturnType<typeof createSender>
+
+let pageSender = createSender(() => false)
+
+function bindPageSender() {
+    const generation = captureAuthGeneration()
+    pageSender = createSender(() => isAuthGenerationCurrent(generation))
+    // 不经组件 effect；退登当下撤销旧发布者，同时清除已显示及排队的内容。
+    if (generation === null) dismiss()
 }
 
-/** 只供视口消费；异步动作完成后只关闭未更新的原条目，不能误关同 ID 的新结果。 */
+bindPageSender()
+subscribeAuthGeneration(bindPageSender)
+
+/** 非 React 操作在发起时（await 之前）捕获，并将同一入口传给收尾 helper。 */
+export const capturePageFeedback = () => pageSender
+
+/** 登录页在提交前捕获；错误留在登录页，成功可随导航进入主界面。 */
+export function captureLoginFeedback() {
+    const generation = captureLoginGeneration()
+    return createSender(() => generation === captureLoginGeneration())
+}
+
+function dismissItem(item: FeedbackItem) {
+    if (items.includes(item)) dismiss(item.id)
+}
+
+/** 视口关闭及动作完成只作用于对应快照，不能误关同 ID 的新条目。 */
 export const feedbackQueue = {
+    dismiss,
+    dismissItem,
     subscribe(listener: () => void) {
         listeners.add(listener)
         return () => { listeners.delete(listener) }
@@ -98,6 +131,6 @@ export const feedbackQueue = {
     async runAction(item: FeedbackItem) {
         if (!item.action || !items.includes(item)) return
         await item.action.onClick()
-        if (items.includes(item)) dismiss(item.id)
+        dismissItem(item)
     },
 }

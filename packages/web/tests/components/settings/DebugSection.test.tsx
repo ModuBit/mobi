@@ -24,7 +24,7 @@ import { render, screen, cleanup, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { DebugSection } from '@/features/settings/blocks/DebugSection'
 import { unlockDebug, lockDebug } from '@/core/lib/debug'
 import { enableDiag, disableDiag, dumpDiag } from '@/core/lib/diag'
@@ -36,6 +36,7 @@ vi.mock('react-i18next', () => ({
 
 describe('DebugSection', () => {
     beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
         vi.clearAllMocks()
         localStorage.clear()
         lockDebug()
@@ -44,7 +45,7 @@ describe('DebugSection', () => {
 
     afterEach(() => {
         cleanup()
-        feedback.dismiss()
+        useAuthStore.getState().logout()
     })
 
     function renderUi() {

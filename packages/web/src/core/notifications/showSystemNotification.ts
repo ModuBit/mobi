@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { awaitServiceWorkerReady } from '@/core/pwa/swReady'
+
 /**
  * 通过 Service Worker 显示系统通知。
  *
@@ -46,7 +48,7 @@ export async function showSystemNotification(options: {
     data?: Record<string, unknown>
 }): Promise<boolean> {
     try {
-        const reg = await navigator.serviceWorker.ready
+        const reg = await awaitServiceWorkerReady()
         const opts: ShowNotificationOptions = {
             body: options.body,
             icon: options.icon,

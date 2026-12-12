@@ -19,7 +19,7 @@
  * 「mutation + toast + 确认弹窗」流程收进一个 hook——此前内联在 SkillsSection，
  * 测试只能 mock 整个模块世界；收口后 section 只剩布局与呈现，mock 边界收窄到本 hook。
  */
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import { extractHttpDetail, isSkillShadowed, type SkillInfo, type SkillRegistrySkill, type SkillUpdateCheckStatus } from '@mobi/shared'
 import { useSkillAvailable, useSkillUpdateCheck, useSkillDelete, useSkillFind, useSkillInstall, useSkillUpdate, useSkillVisibility } from '@/core/data/hooks/queries/useSkills'
@@ -27,6 +27,7 @@ import { useSkillAvailable, useSkillUpdateCheck, useSkillDelete, useSkillFind, u
 // CLI 失败透传走 shared 单源 extractHttpDetail（errorPresentation 家族）
 
 export function useSkillsActions() {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
 
     const visibility = useSkillVisibility()

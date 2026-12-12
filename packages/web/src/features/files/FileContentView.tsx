@@ -17,7 +17,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Spin, Empty } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { Copy, FileCode, Eye, RefreshCw, WrapText } from 'lucide-react'
@@ -51,6 +51,7 @@ interface FileContentViewProps {
 }
 
 export default function FileContentView({ sessionId, tabId, filePath }: FileContentViewProps) {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const queryClient = useQueryClient()
     const state = useFileRenderState(sessionId, filePath)

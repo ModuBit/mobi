@@ -44,6 +44,7 @@ vi.mock('@/core/data/stores/messageWindowStore', async (importOriginal) => {
 })
 
 import { useCancelQueuedMessage } from '@/core/data/hooks/mutations/useCancelQueuedMessage'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import {
     appendOptimisticMessage,
     getMessageWindowState,
@@ -86,6 +87,7 @@ describe('useCancelQueuedMessage', () => {
     let qc: QueryClient
 
     beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
         qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
         _resetForTest()
         resetBackfillStore()
@@ -93,7 +95,10 @@ describe('useCancelQueuedMessage', () => {
         mocks.fetchLatest.mockReset()
     })
 
-    afterEach(() => cleanup())
+    afterEach(() => {
+        cleanup()
+        useAuthStore.getState().logout()
+    })
 
     it('onMutate 乐观删除目标 localId 消息', async () => {
         mocks.cancel.mockResolvedValue({ data: { status: 'cancelled' } })
@@ -125,7 +130,7 @@ describe('useCancelQueuedMessage', () => {
         await act(async () => {
             result.current.mutate({ localId: 'local-1' })
         })
-        await waitFor(() => expect(result.current.isSuccess).toBe(true))
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
 
         expect(mocks.fetchLatest).toHaveBeenCalledTimes(1)
         expect(mocks.fetchLatest.mock.calls[0][1]).toBe(SESSION_ID)
@@ -143,7 +148,7 @@ describe('useCancelQueuedMessage', () => {
             result.current.mutate({ localId: 'local-1' })
         })
         // 确认 mutation 已完成（onSuccess 已执行）
-        await waitFor(() => expect(result.current.isSuccess).toBe(true))
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
 
         expect(mocks.fetchLatest).not.toHaveBeenCalled()
     })
@@ -159,9 +164,7 @@ describe('useCancelQueuedMessage', () => {
         await act(async () => {
             result.current.mutate({ localId: 'local-1' })
         })
-        await waitFor(() => expect(result.current.isError).toBe(true))
-
-        expect(mocks.fetchLatest).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(mocks.fetchLatest).toHaveBeenCalledTimes(1))
         expect(mocks.fetchLatest.mock.calls[0][1]).toBe(SESSION_ID)
     })
 
@@ -179,7 +182,7 @@ describe('useCancelQueuedMessage', () => {
         await act(async () => {
             result.current.mutate({ localId: 'local-1', backfill: { segments: textSegments, originalText: null } })
         })
-        await waitFor(() => expect(result.current.isSuccess).toBe(true))
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
 
         expect(consumeComposerBackfill(SESSION_ID)).toMatchObject({
             localId: 'local-1',
@@ -197,7 +200,7 @@ describe('useCancelQueuedMessage', () => {
         await act(async () => {
             result.current.mutate({ localId: 'local-1', backfill: { segments: null, originalText: '纯文本兜底' } })
         })
-        await waitFor(() => expect(result.current.isSuccess).toBe(true))
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
 
         expect(consumeComposerBackfill(SESSION_ID)).toMatchObject({
             localId: 'local-1',
@@ -216,12 +219,34 @@ describe('useCancelQueuedMessage', () => {
         await act(async () => {
             result.current.mutate({ localId: 'local-1', backfill: { segments: textSegments, originalText: null } })
         })
-        await waitFor(() => expect(result.current.isSuccess).toBe(true))
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
 
         const req = consumeComposerBackfill(SESSION_ID)
         expect(req).toMatchObject({ localId: 'local-1', notice: 'alreadySubmitted' })
         expect(req!.segments).toBeNull()
         expect(req!.originalText).toBeNull()
+    })
+
+    it('编辑取消跨退登重登：不把旧提示写回信箱，仍执行原有对账', async () => {
+        let resolveCancel!: (result: { data: { status: 'submitted' } }) => void
+        mocks.cancel.mockReturnValueOnce(new Promise(resolve => { resolveCancel = resolve }))
+        const { result } = renderHook(() => useCancelQueuedMessage(SESSION_ID), {
+            wrapper: makeWrapper(qc),
+        })
+        await act(async () => {
+            result.current.mutate({ localId: 'local-1', backfill: { segments: textSegments, originalText: null } })
+        })
+        expect(mocks.cancel).toHaveBeenCalled()
+
+        await act(async () => {
+            useAuthStore.getState().logout()
+            useAuthStore.getState().setAuthenticated(true)
+            resolveCancel({ data: { status: 'submitted' } })
+        })
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
+
+        expect(consumeComposerBackfill(SESSION_ID)).toBeNull()
+        expect(mocks.fetchLatest).toHaveBeenCalledTimes(1)
     })
 
     it('纯取消（无 backfill 载荷）不写回填信箱', async () => {
@@ -234,7 +259,7 @@ describe('useCancelQueuedMessage', () => {
         await act(async () => {
             result.current.mutate({ localId: 'local-1' })
         })
-        await waitFor(() => expect(result.current.isSuccess).toBe(true))
+        await waitFor(() => expect(qc.isMutating()).toBe(0))
 
         expect(consumeComposerBackfill(SESSION_ID)).toBeNull()
     })

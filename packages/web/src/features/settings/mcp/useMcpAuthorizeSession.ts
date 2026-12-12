@@ -15,7 +15,8 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import type { FeedbackSender } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import { MCP_OAUTH_FLOW_TTL_MS, type McpServerInfo } from '@mobi/shared'
@@ -37,7 +38,7 @@ type Stage =
     | { phase: 'waiting-c' | 'submitting-c'; flowId: string; url: string }
     | { phase: 'failed-start-c' | 'failed-submit-c'; error: unknown }
 
-type Attempt = Target & Stage & { controller: AbortController }
+type Attempt = Target & Stage & { controller: AbortController; feedback: FeedbackSender }
 
 export interface McpLoginSessionView {
     server: McpServerInfo
@@ -84,6 +85,7 @@ function openAuthorizationUrl(url: string): boolean {
 }
 
 export function useMcpAuthorizeSession(): McpAuthorizeSession {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const queryClient = useQueryClient()
     const authorizeMutation = useMcpAuthorize()
@@ -119,7 +121,7 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
 
     function newAttempt(target: Target, phase: 'starting-c' | 'starting-d'): Attempt {
         dismissLogin()
-        const next = { server: target.server, viewId: target.viewId, phase, controller: new AbortController() }
+        const next = { server: target.server, viewId: target.viewId, phase, controller: new AbortController(), feedback }
         update(next)
         return next
     }
@@ -171,12 +173,15 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
             })
             if (latest.current !== submitting) return
             update(null)
-            feedback.success(t('settings.mcp.login.toastDone'))
+            previous.feedback.success(t('settings.mcp.login.toastDone'))
         } catch (error) {
             if (latest.current !== submitting) return
             // 失败的回填可能已经消费；不再保留旧链接，也不允许再次提交旧码。
             void cancel(previous.flowId).catch(() => {})
-            update({ server: previous.server, viewId: previous.viewId, controller: previous.controller, phase: 'failed-submit-c', error })
+            update({
+                server: previous.server, viewId: previous.viewId, controller: previous.controller,
+                feedback: previous.feedback, phase: 'failed-submit-c', error,
+            })
         }
     }
 
@@ -190,7 +195,7 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
             observer.abort()
             update(null)
             void cancel(dFlow.flowId).catch(() => {})
-            feedback.warning(t('settings.mcp.authorizeTimeout', { name: dFlow.server.name }))
+            dFlow.feedback.warning(t('settings.mcp.authorizeTimeout', { name: dFlow.server.name }))
         }, Math.max(0, dFlow.deadline - Date.now()))
         async function poll(flow: NonNullable<typeof dFlow>) {
             try {
@@ -204,10 +209,10 @@ export function useMcpAuthorizeSession(): McpAuthorizeSession {
                         if (!workspaceId && flow.viewId !== 'global') {
                             void queryClient.invalidateQueries({ queryKey: queryKeys.mcpStatus('global') })
                         }
-                        feedback.success(t('settings.mcp.authorizeSuccess', { name: flow.server.name }))
+                        flow.feedback.success(t('settings.mcp.authorizeSuccess', { name: flow.server.name }))
                     } else {
                         const key = status === 'expired' ? 'authorizeTimeout' : status === 'cancelled' ? 'authorizeCancelled' : 'authorizeFailed'
-                        feedback.warning(t(`settings.mcp.${key}`, { name: flow.server.name }))
+                        flow.feedback.warning(t(`settings.mcp.${key}`, { name: flow.server.name }))
                     }
                     return
                 }

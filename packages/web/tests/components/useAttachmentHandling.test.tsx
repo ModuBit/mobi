@@ -20,8 +20,6 @@ import { useAttachmentHandling } from '@/features/composer/useAttachmentHandling
 import { validateFile } from '@/core/lib/fileAttachments'
 import type { DirectoryCapabilities } from '@/core/data/hooks/queries/useDirectoryCapabilities'
 
-vi.mock('@/core/feedback/feedback', () => ({ feedback: { warning: vi.fn() } }))
-
 // 绕过真实文件校验，直接让 processFiles 进入上传分支
 vi.mock('@/core/lib/fileAttachments', () => ({
     validateFile: vi.fn(() => undefined),

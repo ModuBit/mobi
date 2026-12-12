@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, within, waitFor, act } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { Markdown } from '@/ui/base/markdown/Markdown'
 import { TextBlock } from '@/features/chat/blocks/TextBlock'
@@ -29,6 +29,14 @@ import { ArtifactEnvProvider } from '@/ui/shared/artifactDirectiveComponents'
 import { injectArtifactScrollbarStyle } from '@/ui/base/sandbox/SandboxHtmlFrame'
 import { DirectiveStreamGate } from '@/ui/base/markdown/directiveStreamGate'
 import { useFileMeta } from '@/core/data/hooks/queries/useFileTree'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { useAuthStore } from '@/core/data/stores/authStore'
+import { copyTextToClipboard } from '@/core/utils/clipboard'
+
+vi.mock('@/core/utils/clipboard', async (orig) => ({
+    ...await orig<typeof import('@/core/utils/clipboard')>(),
+    copyTextToClipboard: vi.fn(),
+}))
 
 vi.mock('@/core/data/hooks/queries/useFileTree', () => ({
     useFileMeta: vi.fn(),
@@ -136,6 +144,35 @@ describe('产物声明渲染（:mobi-artifact 管线集成）', () => {
         fireEvent.click(screen.getByText(/浏览器打开|Open in browser/))
         expect(windowOpenSpy).toHaveBeenCalledWith(expect.stringContaining('/api/sessions/s-1/read-file'), '_blank', 'noopener')
         windowOpenSpy.mockRestore()
+    })
+
+    it('产物卡等剪贴板写入落定：失败显示失败，成功才提示已复制', async () => {
+        useAuthStore.getState().setAuthenticated(true)
+        const clipboard = vi.mocked(copyTextToClipboard)
+        const denied = Promise.withResolvers<boolean>()
+        clipboard.mockReturnValueOnce(denied.promise).mockResolvedValueOnce(true)
+        mockMeta.mockReturnValue({ isPending: false, isError: false, data: META_OK } as never)
+        try {
+            render(<FeedbackViewport />)
+            renderDirective(':mobi-artifact{path="/tmp/demo.png" mode="card"}')
+            async function selectCopyLink() {
+                fireEvent.pointerDown(await screen.findByTestId('artifact-card-menu-trigger'), { button: 0 })
+                fireEvent.click(await screen.findByRole('menuitem', { name: /复制链接|Copy link/ }))
+            }
+            await selectCopyLink()
+            expect(screen.queryByText(/^(已复制|Copied)$/)).not.toBeInTheDocument()
+            await act(async () => { denied.resolve(false) })
+            expect(await screen.findByText(/^(复制失败|Failed to copy)$/)).toBeInTheDocument()
+            expect(screen.queryByText(/^(已复制|Copied)$/)).not.toBeInTheDocument()
+
+            await selectCopyLink()
+            expect(await screen.findByText(/^(已复制|Copied)$/)).toBeInTheDocument()
+            expect(clipboard).toHaveBeenLastCalledWith(expect.stringContaining('/api/sessions/s-1/read-file'))
+        } finally {
+            cleanup()
+            useAuthStore.getState().logout()
+            clipboard.mockReset()
+        }
     })
 
     it('产物卡菜单可用性收敛：文件不存在 → 无下拉触发（复制/浏览器不可用）', async () => {

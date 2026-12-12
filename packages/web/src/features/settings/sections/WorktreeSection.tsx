@@ -23,7 +23,7 @@
 
 import { useState } from 'react'
 import { Alert, theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from '@tanstack/react-router'
 import { FolderTree, GitBranch, RefreshCw } from 'lucide-react'
@@ -100,6 +100,7 @@ const EmptyHint = styled.div<{ $token: Token }>`
 
 /** 设置页 Worktree 管理分区 */
 export function WorktreeSection() {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const navigate = useNavigate()

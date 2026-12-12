@@ -88,8 +88,8 @@ src/
 
 | 组件 | 归属 | 与上游 | 迁移于 | 说明 |
 |---|---|---|---|---|
-| alert | arc（uiarc） | tracked | 2026-12-12 | 页头下方的布局内状态提示；断连恢复静默收起。CSS 原样快照加独立覆盖块，支持本地化关闭与双档主题。 |
-| toast-stack | arc（uiarc） | adopted | 2026-12-12 | 应用根的短操作反馈，使用 `core/feedback/feedback` 发送，默认 3 秒，显式时长用毫秒。顶部向下展开；保留按 ID 更新、单动作与计时暂停。antd `message` / `notification` 已清零，ESLint 同时检查直接导入与 `App.useApp()` 入口；系统通知不受限。 |
+| alert | arc（uiarc） | tracked | 2026-12-12 | **用途例外：仅 `PageFeedbackPlacement` 的全局 SSE 连接状态行**，页头下布局内显示，恢复静默收起。设置、表单、弹窗等局部提示仍归 antd Alert，不以此迁移其它 Alert。CSS 原样快照加独立覆盖块，支持本地化关闭与双档主题。 |
+| toast-stack | arc（uiarc） | adopted | 2026-12-12 | 应用根的短操作反馈；React 用 `usePageFeedback`，非 React 在操作发起时调用 `capturePageFeedback`，登录表单用 `captureLoginFeedback`。默认 3 秒，显式时长用毫秒；只有可读首条计时。保留按 ID 更新与单动作。ESLint 禁止 antd `message` / `notification`，覆盖直接导入、深层 App 入口与 `App.useApp()`；系统通知不受限。 |
 | switch | arc（uiarc） | tracked | 2026-11-11 | Radix Switch 底座 + motion 拇指弹簧（按压伸展）；antd `Switch` 全站清零，**eslint `no-restricted-imports` 禁新增**。消费点：SettingRow `variant="switch"` 右槽、ProviderCard 启用开关（loading 形态以 `disabled`+`aria-busy` 替代）、ElicitationFormCard boolean 字段（`BooleanSwitch` 桥 antd Form 注入契约）。触觉委托按 `role=switch` 排除，反馈由 onChange 按新状态决定 |
 | checkbox | arc（uiarc） | tracked | 2026-11-11 | Radix Checkbox 底座 + motion 对勾/横杠 morph（同一 path 变形）；antd `Checkbox` 全站清零，**eslint `no-restricted-imports` 禁新增**。消费点：OptionRow multi 模式 mark（纯视觉 aria-hidden，点击穿透行 div；完成态选中色局部覆盖 `--control-on`/`--control-glyph`） |
 | radio-group | arc（uiarc） | tracked | 2026-11-11 | 已消费：WorktreeMergeModal 合并策略单选（legend 作字段标题 + 两条带描述选项）。antd `Radio` 已全站清零且 **eslint `no-restricted-imports` 禁新增**；单行布尔单选用自管 `ui/base/interactive/radio/Radio`（指示器复用 radio-cards 导出的 `RadioIndicator`） |

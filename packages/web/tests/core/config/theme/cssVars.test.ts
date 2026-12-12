@@ -92,6 +92,14 @@ describe('buildShadcnThemeCss（--background 系主题变量）', () => {
         expect(primaryFgDark).toBe(shadcnDarkToken.colorBgLayout)
     })
 
+    it('两档都按同一优先级放置通知：短反馈高于前景弹层，审批高于短反馈', () => {
+        for (const mode of ['light', 'dark'] as const) {
+            const css = buildShadcnThemeCss(mode)
+            expect(css).toMatch(/--mobi-z-toast: max\(\d+, calc\(var\(--mobi-z-overlay-top, 0\) \+ 1\)\);/)
+            expect(css).toContain('--mobi-z-approval: calc(var(--mobi-z-toast) + 1);')
+        }
+    })
+
     it('light 挂 :root、dark 挂 .dark 选择器，radius 带 px 单位', () => {
         const light = buildShadcnThemeCss('light')
         const dark = buildShadcnThemeCss('dark')

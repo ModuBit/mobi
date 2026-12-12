@@ -16,6 +16,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { showSystemNotification } from '@/core/notifications'
+import { SW_READY_TIMEOUT_MS } from '@/core/pwa/swReady'
 
 describe('showSystemNotification', () => {
     const nav = navigator as { serviceWorker?: unknown } & typeof navigator
@@ -26,6 +27,7 @@ describe('showSystemNotification', () => {
     })
 
     afterEach(() => {
+        vi.useRealTimers()
         Object.defineProperty(nav, 'serviceWorker', {
             value: originalSW,
             configurable: true,
@@ -78,6 +80,24 @@ describe('showSystemNotification', () => {
         mockServiceWorker(Promise.reject(new Error('no sw')))
         const ok = await showSystemNotification({ title: 'T' })
         expect(ok).toBe(false)
+    })
+
+    it('ready 一直未落定也会返回 false，超时后才就绪不补发第二份通知', async () => {
+        vi.useFakeTimers()
+        const showNotification = vi.fn()
+        const ready = Promise.withResolvers<{ showNotification: typeof showNotification }>()
+        mockServiceWorker(ready.promise)
+        const settled = vi.fn()
+        void showSystemNotification({ title: 'T' }).then(settled)
+
+        await vi.advanceTimersByTimeAsync(SW_READY_TIMEOUT_MS - 1)
+        expect(settled).not.toHaveBeenCalled()
+        await vi.advanceTimersByTimeAsync(1)
+        expect(settled).toHaveBeenCalledWith(false)
+
+        ready.resolve({ showNotification })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(showNotification).not.toHaveBeenCalled()
     })
 
     it('showNotification reject（权限被拒等）→ 返回 false', async () => {

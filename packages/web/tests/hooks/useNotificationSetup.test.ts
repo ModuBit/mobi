@@ -32,13 +32,12 @@ vi.mock('@/core/data/api/client', () => ({
     useMobiApi: () => ({ push: mockPush }),
 }))
 
-// mock authStore，避免真实 store 初始化
-vi.mock('@/core/data/stores/authStore', () => ({
-    useAuthStore: () => ({ token: 'test-token' }),
-}))
-
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { useNotificationSetup } from '@/core/data/hooks/useNotificationSetup'
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
+
+beforeEach(() => useAuthStore.getState().setAuthenticated(true))
+afterEach(() => useAuthStore.getState().logout())
 
 describe('useNotificationSetup', () => {
     beforeEach(() => {
@@ -55,6 +54,23 @@ describe('useNotificationSetup', () => {
         mockPush.getSubscriptionStatus.mockClear()
         renderHook(() => useNotificationSetup('', { readSubscription: false }))
         expect(mockPush.getSubscriptionStatus).not.toHaveBeenCalled()
+    })
+
+    it('旧订阅失败跨退登重登后，不写回共享错误反馈', async () => {
+        vi.stubGlobal('Notification', { permission: 'granted' })
+        let rejectVapid!: (error: Error) => void
+        mockPush.getVapidKey.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectVapid = reject }))
+        const { result } = renderHook(() => useNotificationSetup('ns1', { readSubscription: false }))
+        const pending = result.current.enable()
+
+        await act(async () => {
+            useAuthStore.getState().logout()
+            useAuthStore.getState().setAuthenticated(true)
+            rejectVapid(new Error('old subscription failed'))
+            await pending
+        })
+
+        expect(useNotificationStore.getState().error).toBeNull()
     })
 
     it('enable: permission=default → requestPermission → granted → 订阅并上报', async () => {

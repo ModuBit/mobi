@@ -19,7 +19,7 @@ import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/re
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // 稳定引用（模块级单例）：useMobiApi 每次渲染返回同一对象，避免 effect 无限循环（worker OOM 前车之鉴）
@@ -138,6 +138,7 @@ function mockLoadConfig(overrides?: { enabled?: boolean; searchProviderId?: 'tav
 
 describe('WebToolsSection', () => {
     beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
         // mockReset：清掉上一用例的 mockResolvedValue 队列与调用记录，各用例自设响应
         stableApi.webTools.get.mockReset()
         stableApi.webTools.set.mockReset()
@@ -149,7 +150,7 @@ describe('WebToolsSection', () => {
     })
     afterEach(() => {
         cleanup()
-        feedback.dismiss()
+        useAuthStore.getState().logout()
     })
 
     it('路由卡渲染：web_search / web_fetch 两行出现', async () => {

@@ -16,7 +16,7 @@
 
 import { useMemo, useState, useEffect, useCallback, useRef } from 'react'
 import { Alert, Form } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Radio } from '@/ui/base/interactive/radio/Radio'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -152,6 +152,7 @@ export interface WorkspaceFormModalProps {
  * - folders：≥1 项且恰一项 primary（validateWorkspaceFolders 把关，不通过禁用提交）
  */
 export function WorkspaceFormModal({ open, onClose, workspace, onCreated }: WorkspaceFormModalProps) {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const isEdit = !!workspace
 

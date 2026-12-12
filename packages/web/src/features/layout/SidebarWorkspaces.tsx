@@ -17,7 +17,7 @@
 import type React from 'react'
 import { useCallback, useState } from 'react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { ChevronRight, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from '@tanstack/react-router'
@@ -57,6 +57,7 @@ const { useToken } = antTheme
  * 置顶是纯展示维度分组（不改归属）：置顶 → 进「置顶」区并从「工作区」「最近」过滤掉，取消反向
  */
 export function SidebarWorkspaces() {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const navigate = useNavigate()
@@ -102,7 +103,7 @@ export function SidebarWorkspaces() {
         } catch {
             feedback.error(t('common.error'))
         }
-    }, [renameValue, renamingSessionId, renameActions, t, queryClient, cancelRename])
+    }, [renameValue, renamingSessionId, renameActions, t, queryClient, cancelRename, feedback])
 
     // 手动休眠（dormancy spec §D.11）：动作流收口在 sessionDormancy（gate 阻塞时展示
     // 逐项原因，无强制退出路径），这里只管 pending 态
@@ -119,10 +120,10 @@ export function SidebarWorkspaces() {
     const handleArchive = useCallback((session: Session) => {
         setArchivePendingId(session.id)
         archive.mutate(session.id, {
-            onError: (error) => reportArchiveFailure(t, error),
+            onError: (error) => reportArchiveFailure(t, error, feedback),
             onSettled: () => setArchivePendingId(null),
         })
-    }, [archive, t])
+    }, [archive, t, feedback])
 
     // 恢复会话（未活跃时），成功后跳转详情页
     const handleResume = useCallback(async (session: Session) => {
@@ -133,7 +134,7 @@ export function SidebarWorkspaces() {
         } catch {
             feedback.error(t('common.error'))
         }
-    }, [api, queryClient, t, navigate])
+    }, [api, queryClient, t, navigate, feedback])
 
     // 删除会话（动作流收口在 useSessionDelete，与归档页共用）
     const { confirmDelete: handleDelete, confirmNode: deleteConfirmNode } = useSessionDelete()
@@ -169,7 +170,7 @@ export function SidebarWorkspaces() {
         } finally {
             setDeletingWorkspace(null)
         }
-    }, [deletingWorkspace, deleteWorkspaceMutation, t])
+    }, [deletingWorkspace, deleteWorkspaceMutation, t, feedback])
     const deleteWorkspaceNode = (
         <AdaptiveDialog
             open={deletingWorkspace !== null}
@@ -210,7 +211,7 @@ export function SidebarWorkspaces() {
         } catch {
             feedback.error(t('common.error'))
         }
-    }, [assignMutation, t])
+    }, [assignMutation, t, feedback])
 
     // 换工作区 / 归入工作区（打开弹窗，选项按会话机器过滤）
     const handleOpenAssign = useCallback((session: Session) => {
@@ -229,7 +230,7 @@ export function SidebarWorkspaces() {
         } catch {
             feedback.error(t('common.error'))
         }
-    }, [pinMutation, t])
+    }, [pinMutation, t, feedback])
 
     // 正在变更置顶态的会话 id（仅该行禁用，其余行不受牵连）
     const pinPendingSessionId = pinMutation.isPending

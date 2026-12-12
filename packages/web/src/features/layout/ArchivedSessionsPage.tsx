@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Listy, Spin, theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { SearchField } from '@/ui/base/interactive/search-field/SearchField'
 import { Archive as ArchiveIcon, ArchiveRestore, Clock, Folder, MoreHorizontal, Trash2 } from 'lucide-react'
@@ -387,6 +387,7 @@ const WORKSPACE_NONE = ARCHIVED_WORKSPACE_NONE
  * 本组件只保留底部安全区避让；组装壳（设置分区路由）在 pages/SettingsArchivedSection。
  */
 export function ArchivedSessionsPage() {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const api = useMobiApi()
@@ -468,9 +469,9 @@ export function ArchivedSessionsPage() {
     // 取消归档：409（gate）原样透出逐项原因，其余通用错误
     const handleUnarchive = useCallback((session: Session) => {
         unarchive.mutate(session.id, {
-            onError: (error) => reportUnarchiveFailure(t, error),
+            onError: (error) => reportUnarchiveFailure(t, error, feedback),
         })
-    }, [unarchive, t])
+    }, [unarchive, t, feedback])
 
     // 批量操作范围 → daemon workspaceId 三态（页面级跟随当前过滤；组级即组归属）
     const scopeWorkspaceId = (scope: PendingBatchDelete['scope']): string | null | undefined => {
@@ -501,7 +502,7 @@ export function ArchivedSessionsPage() {
             description: describeActionError(error, t, 'common.error'),
             durationMs: 6000,
         })
-    }, [t])
+    }, [t, feedback])
 
     // 批量取消归档（组级）：可逆动作不设输入门槛，聚合报告
     const runBatchUnarchive = useCallback(async (workspaceId: string | null) => {
@@ -525,7 +526,7 @@ export function ArchivedSessionsPage() {
         } finally {
             setBatchRunning(false)
         }
-    }, [api, queryClient, reportBatchFailure, t, toBatchResults])
+    }, [api, queryClient, reportBatchFailure, t, toBatchResults, feedback])
 
     // 批量删除：Modal 确认通过后执行；daemon 批量端点单条失败不回滚，聚合报告逐条原因
     const runBatchDelete = async (scope: PendingBatchDelete['scope']) => {

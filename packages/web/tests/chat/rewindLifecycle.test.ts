@@ -15,6 +15,8 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'
+import { captureAuthGeneration, isAuthGenerationCurrent } from '@/core/data/stores/authGeneration'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import type { ChatBlock, UserTextBlock, AgentEventBlock } from '@/domain/chat'
 import { isRewindInProgress, isRewindCompletion, REWIND_COMMAND } from '@/domain/chat/presentation'
 import {
@@ -88,6 +90,27 @@ describe('rewindStore 状态机', () => {
         const completion = useRewindStore.getState().completionBySession.get(sid)
         expect(completion?.filesRestored).toBe(true)
         expect(completion?.nativeId).toBe('u1')
+    })
+
+    it('旧登录期的回退受理与修正终态不会借用重登后的反馈代际', () => {
+        const sid = 'sess-old'
+        const auth = useAuthStore.getState()
+        auth.setAuthenticated(true)
+        const feedbackGeneration = captureAuthGeneration()
+        const store = useRewindStore.getState()
+        try {
+            auth.logout()
+            auth.setAuthenticated(true)
+            // 回退 POST 已在旧登录期发出，受理和两段终态都在重登后到达。
+            store.beginRewind(sid, 'u1', feedbackGeneration)
+            expect(store.completeRewind(sid, true)).toBe(true)
+            expect(store.completeRewind(sid, false, 'refused')).toBe(true)
+            const completion = useRewindStore.getState().completionBySession.get(sid)
+            expect(completion).toMatchObject({ feedbackGeneration, error: 'refused' })
+            expect(isAuthGenerationCurrent(completion!.feedbackGeneration)).toBe(false)
+        } finally {
+            auth.logout()
+        }
     })
 
     it('markTruncated 无进行中态 → 忽略（页面重载后迟到的 truncated 不产生幽灵进度）', () => {

@@ -15,6 +15,7 @@
  */
 
 import { create } from 'zustand'
+import { syncAuthGeneration } from './authGeneration'
 
 interface AuthState {
     /**
@@ -36,3 +37,6 @@ export const useAuthStore = create<AuthState>()((set, _get) => ({
     logout: () => set({ authenticated: false }),
     getBaseUrl: () => window.location.origin,
 }))
+
+// 包括 cookie 启动恢复、401 与手动登出，统一从真实状态变更推进代际。
+useAuthStore.subscribe(({ authenticated }) => syncAuthGeneration(authenticated))

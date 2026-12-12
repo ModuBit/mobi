@@ -23,7 +23,7 @@
  */
 import { useState } from 'react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
 import type { McpServerInfo } from '@mobi/shared'
@@ -73,6 +73,7 @@ export interface McpServerDeleteDialogProps {
 }
 
 export function McpServerDeleteDialog({ open, onClose, server, viewId }: McpServerDeleteDialogProps) {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
     const removeMutation = useMcpRemove()

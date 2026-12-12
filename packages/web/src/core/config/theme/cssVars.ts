@@ -223,6 +223,12 @@ const UIARC_ALIAS_VARS: ReadonlyArray<readonly [string, string]> = [
  */
 export const Z_OVERLAY = 1080
 
+/** 导航是底层 sheet：菜单内的锚定菜单（含触屏压暗层）和对话框都能盖住它。 */
+export const Z_NAVIGATION_SHEET = Z_OVERLAY - 3
+
+/** 保留通知高于固定层的原有优先级；动态弹层爬过此档后随最高主体层号上移。 */
+const Z_TOAST_BASE = 2070
+
 /** 把「变量名 → 取值」表渲染成 CSS 行（缩进与分号的格式只此一处，新增一类变量不必再抄一遍） */
 function renderVars<T>(entries: ReadonlyArray<readonly [string, T]>, render: (value: T) => string): string[] {
     return entries.map(([cssVar, value]) => `  ${cssVar}: ${render(value)};`)
@@ -250,6 +256,8 @@ export function buildShadcnThemeCss(mode: Mode): string {
         ...renderVars(MOTION_VARS, (value) => value),
         ...renderVars(UIARC_ALIAS_VARS, (value) => value),
         `  --mobi-z-overlay: ${Z_OVERLAY};`,
+        `  --mobi-z-toast: max(${Z_TOAST_BASE}, calc(var(--mobi-z-overlay-top, 0) + 1));`,
+        '  --mobi-z-approval: calc(var(--mobi-z-toast) + 1);',
         '}',
     ].join('\n')
 }

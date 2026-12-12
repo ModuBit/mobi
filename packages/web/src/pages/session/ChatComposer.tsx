@@ -17,7 +17,7 @@
 import { useState, useCallback, useMemo, useRef, useEffect, useImperativeHandle, lazy, Suspense, type Ref } from 'react'
 import styled from '@emotion/styled'
 import { theme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { InboxOutlined } from '@ant-design/icons'
 import { ChatInput, type ChatInputHandle } from '@/ui/base/interactive/chat-input'
 import { useTranslation } from 'react-i18next'
@@ -234,6 +234,7 @@ const ComposerDock = styled.div`
  * （useChatInputBridge），支持多行输入、附件上传、@文件引用、/斜杠命令
  */
 export function ChatComposer(props: ChatComposerProps) {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { token } = theme.useToken()
     const api = useMobiApi()
@@ -651,7 +652,7 @@ export function ChatComposer(props: ChatComposerProps) {
         // PC 发送后保持输入焦点（textarea 语义等价：清空后光标仍在原位）；触屏刻意不恢复
         //（虚拟键盘不收起，现状语义平移）
         if (hasFinePointer) shellRef.current?.focus()
-    }, [canSend, onSend, mention.isOpen, slash.isOpen, attachments, quotes, t, resetAttachments, clearQuotes, sessionId, hasFinePointer])
+    }, [canSend, onSend, mention.isOpen, slash.isOpen, attachments, quotes, t, feedback, resetAttachments, clearQuotes, sessionId, hasFinePointer])
 
     const isBashMode = text.startsWith('! ')
 

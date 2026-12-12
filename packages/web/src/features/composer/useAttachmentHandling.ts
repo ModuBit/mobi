@@ -15,7 +15,7 @@
  */
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import type { DirectoryCapabilities } from '@/core/data/hooks/queries/useDirectoryCapabilities'
 import type { FileAttachment } from '@/core/lib/fileAttachments'
 import { createFileAttachment, validateFile, getAcceptExtensions } from '@/core/lib/fileAttachments'
@@ -75,6 +75,7 @@ export function useAttachmentHandling(
     capabilities: DirectoryCapabilities,
     controlsDisabled = false,
 ) {
+    const feedback = usePageFeedback()
     const isMobile = useIsMobile()
     const [attachments, setAttachments] = useState<FileAttachment[]>([])
     const abortControllersRef = useRef<Map<string, AbortController>>(new Map())
@@ -180,7 +181,7 @@ export function useAttachmentHandling(
             setAttachments(prev => [...prev, attachment])
             uploadAttachment(attachment.id, file)
         }
-    }, [uploadAttachment])
+    }, [uploadAttachment, feedback])
 
     /**
      * 打开系统选择器（+ 面板分项入口）。
@@ -244,7 +245,7 @@ export function useAttachmentHandling(
         const attachment: FileAttachment = { ...createFileAttachment(file), sketch }
         setAttachments(prev => [...prev.filter(a => a.id !== replaceId), attachment])
         void uploadAttachment(attachment.id, file)
-    }, [uploadAttachment])
+    }, [uploadAttachment, feedback])
 
     const handleRemoveAttachment = useCallback((id: string) => {
         const controller = abortControllersRef.current.get(id)
@@ -323,7 +324,7 @@ export function useAttachmentHandling(
         }
 
         processFiles(namedFiles)
-    }, [processFiles])
+    }, [processFiles, feedback])
 
     // 拖拽上传事件处理
     const handleDragEnter = useCallback((e: React.DragEvent) => {

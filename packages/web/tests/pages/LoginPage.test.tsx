@@ -21,6 +21,9 @@ import type { ReactNode } from 'react'
 import { ConfigProvider, App as AntdApp } from 'antd'
 import { HelmetProvider } from 'react-helmet-async'
 import { LoginPage } from '@/pages/LoginPage'
+import { useAuthStore } from '@/core/data/stores/authStore'
+import { FeedbackViewport } from '@/app/FeedbackViewport'
+import { feedbackQueue } from '@/core/feedback/feedback'
 
 // —— mock axios：LoginPage 使用默认导出，调用 axios.post / axios.isAxiosError ——
 vi.mock('axios', () => ({
@@ -35,12 +38,6 @@ import axios, { type AxiosResponse } from 'axios'
 const mockNavigate = vi.fn()
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => mockNavigate,
-}))
-
-// —— mock authStore：useAuthStore() 返回 { setAuthenticated } ——
-const setAuthenticated = vi.fn()
-vi.mock('@/core/data/stores/authStore', () => ({
-    useAuthStore: () => ({ setAuthenticated }),
 }))
 
 // —— mock useThemeLocaleToggle：返回 resolvedTheme / locale / toggleTheme / toggleLocale ——
@@ -72,7 +69,11 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 describe('LoginPage', () => {
     beforeEach(() => vi.clearAllMocks())
-    afterEach(() => cleanup())
+    afterEach(() => {
+        cleanup()
+        useAuthStore.getState().logout()
+        feedbackQueue.dismiss()
+    })
 
     it('提交 token 成功时置 authenticated 并跳转首页', async () => {
         vi.mocked(axios.post).mockResolvedValueOnce({
@@ -80,7 +81,7 @@ describe('LoginPage', () => {
             data: {},
         } as unknown as AxiosResponse)
 
-        render(<LoginPage />, { wrapper })
+        const { rerender } = render(<><LoginPage /><FeedbackViewport /></>, { wrapper })
 
         // placeholder 由 t('login.tokenPlaceholder') 直返
         const input = screen.getByPlaceholderText('login.tokenPlaceholder')
@@ -97,9 +98,33 @@ describe('LoginPage', () => {
                 expect.objectContaining({ withCredentials: true }),
             )
             // 登录态真源为 httpOnly cookie，前端仅置 authenticated 驱动路由
-            expect(setAuthenticated).toHaveBeenCalledWith(true)
+            expect(useAuthStore.getState().authenticated).toBe(true)
             expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
         })
+        rerender(<><span>主界面</span><FeedbackViewport /></>)
+        expect(screen.getByText('login.connectSuccess')).toBeInTheDocument()
+    }, 15000)
+
+    it('未认证时可看见登录失败；重试成功切到主界面时不提前清除失败提示', async () => {
+        vi.mocked(axios.post)
+            .mockRejectedValueOnce(new Error('bad token'))
+            .mockResolvedValueOnce({ status: 200 } as AxiosResponse)
+        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const { rerender } = render(<><LoginPage /><FeedbackViewport /></>, { wrapper })
+            fireEvent.change(screen.getByPlaceholderText('login.tokenPlaceholder'), { target: { value: 'my-token' } })
+            fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+            expect(await screen.findByText('login.authFailed')).toBeInTheDocument()
+            expect(useAuthStore.getState().authenticated).toBe(false)
+
+            fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
+            await waitFor(() => expect(useAuthStore.getState().authenticated).toBe(true))
+            rerender(<><span>主界面</span><FeedbackViewport /></>)
+            expect(screen.getByText('login.authFailed')).toBeInTheDocument()
+            expect(screen.getByText('login.connectSuccess')).toBeInTheDocument()
+        } finally {
+            consoleError.mockRestore()
+        }
     }, 15000)
 
     it('token 字段以 password 类型渲染（保留密码管理器语义）', () => {

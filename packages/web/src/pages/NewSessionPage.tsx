@@ -16,7 +16,7 @@
 
 import { useState, useCallback, useMemo, useRef, useEffect, type ReactNode } from 'react'
 import { Spin, Segmented, theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { ChatInput, type ChatInputHandle, type ChatInputUpdateContext } from '@/ui/base/interactive/chat-input'
@@ -176,6 +176,7 @@ const InputCard = styled.div`
  * 两行 Sender 布局：Row 1 = 环境选择 | Row 2 = 配置 + 操作
  */
 export function NewSessionPage() {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { token } = useToken()
     const navigate = useNavigate()
@@ -418,7 +419,7 @@ export function NewSessionPage() {
             state.count = 0
             state.timer = null
         }, 1500)
-    }, [t])
+    }, [t, feedback])
 
     // 键盘导航（ChatInput 转发原生 KeyboardEvent；返回 true = 已消费，拦下内置 Enter 提交判定）
     // 面板键位与 ChatComposer 共用单源：Tab/Enter 选择、Escape/Arrow 委托
@@ -511,7 +512,7 @@ export function NewSessionPage() {
     }, [
         selectedDirectory, isPending,
         agent, model, effort, fastMode, permissionMode, outputStyle, sessionType, worktreeName,
-        selectedWorkspaceId, spawnSession, navigate, api.messages,
+        selectedWorkspaceId, spawnSession, navigate, api.messages, feedback,
     ])
 
     // ============ 按钮状态 ============

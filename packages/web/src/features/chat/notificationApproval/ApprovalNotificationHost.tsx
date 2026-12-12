@@ -31,8 +31,7 @@ const Viewport = styled.div`
     /* 键盘已在场时优先保证答题空间；否则下方保留 Sender、提示间隙及至少一条短反馈。 */
     --approval-content-reserve: max(0px, calc(184px - var(--kb-inset, 0px)));
     position: fixed;
-    /* 与旧通知一样在菜单遮罩上方，才能点「打开会话」并把导航交给菜单离场。 */
-    z-index: calc(var(--mobi-z-overlay) + 1000);
+    z-index: var(--mobi-z-approval);
     inset-block-start: var(--approval-top);
     inset-inline-end: var(--approval-gutter-end);
     width: min(420px, calc(100% - var(--approval-gutter-start) - var(--approval-gutter-end)));

@@ -28,18 +28,17 @@ export class ServiceWorkerReadyTimeout extends Error {
 /**
  * 等 SW 就绪,超时则 reject ServiceWorkerReadyTimeout(避免 controller 孤儿时永久 pending)。
  *
- * 独立模块:供 useNotificationSetup(enable/订阅)与 NotificationSettings(sendTest)共用,
- * 也便于测试隔离(测试可单独 mock 本模块,不必 partial mock useNotificationSetup)。
+ * 通知设置、订阅与实际系统通知共用同一个就绪边界，避免任何一条链路无期限等待。
  *
  * @param timeoutMs 超时(测试可传小值;生产用 SW_READY_TIMEOUT_MS)
  */
 export function awaitServiceWorkerReady(
     timeoutMs: number = SW_READY_TIMEOUT_MS,
 ): Promise<ServiceWorkerRegistration> {
-    return Promise.race([
-        navigator.serviceWorker.ready,
-        new Promise<ServiceWorkerRegistration>((_, reject) =>
-            setTimeout(() => reject(new ServiceWorkerReadyTimeout()), timeoutMs),
-        ),
-    ])
+    const ready = navigator.serviceWorker.ready
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ServiceWorkerReadyTimeout()), timeoutMs)
+    })
+    return Promise.race([ready, timeout]).finally(() => clearTimeout(timer))
 }

@@ -20,7 +20,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider } from 'antd'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { RouterContextProvider } from '@tanstack/react-router'
 import { makeSessionRouter } from '../helpers/makeSessionRouter'
 import type { ReactNode } from 'react'
@@ -161,9 +161,10 @@ function setup(opts: { workspaces?: Workspace[]; workspaceSessionsMap?: Record<s
 }
 
 // vitest 未开 globals：渲染型测试必须显式 cleanup，否则 DOM 累积致 getBy* 多元素报错——工作区已知坑
+beforeEach(() => useAuthStore.getState().setAuthenticated(true))
 afterEach(() => {
     cleanup()
-    feedback.dismiss()
+    useAuthStore.getState().logout()
 })
 
 describe('SidebarWorkspaces 工作区实体化', () => {

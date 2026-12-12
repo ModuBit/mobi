@@ -25,7 +25,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ComponentType, ReactNode } from 'react'
 import { render, screen, cleanup, fireEvent } from '@testing-library/react'
-import { feedback } from '@/core/feedback/feedback'
 
 // ============ mock（hook/函数均返回稳定引用，避免 effect 死循环——工作区已知坑） ============
 
@@ -51,8 +50,8 @@ vi.mock('react-i18next', async (orig) => {
     }
 })
 
-// antd message 静态 API spy（不整包 mock，theme 等走真实实现）
-const feedbackInfoSpy = vi.spyOn(feedback, 'info').mockImplementation(() => {})
+const feedbackInfoSpy = vi.hoisted(() => vi.fn())
+vi.mock('@/core/feedback/usePageFeedback', () => ({ usePageFeedback: () => ({ info: feedbackInfoSpy }) }))
 
 beforeEach(() => {
     navigateSpy.mockClear()

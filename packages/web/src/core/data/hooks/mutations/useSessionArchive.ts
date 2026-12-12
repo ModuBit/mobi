@@ -21,6 +21,7 @@ import { toggleIdInPages } from '@/core/data/cache/pinnedOptimistic'
 import { removeFromGroupedLists, restoreToGroup, resolveGroupRestoreKey } from '@/core/data/cache/groupedSessionLists'
 import type { GroupPages, SessionLike } from '@/core/data/cache/groupedSessionLists'
 import { reportBlockedError } from '@/core/data/sessionDormancy'
+import type { FeedbackSender } from '@/core/feedback/feedback'
 
 /**
  * 归档 / 取消归档会话（票 05）。
@@ -77,8 +78,9 @@ export function useSessionArchive() {
 export function reportArchiveFailure(
     t: Parameters<typeof reportBlockedError>[0],
     error: unknown,
+    feedback: FeedbackSender,
 ): void {
-    reportBlockedError(t, error, {
+    reportBlockedError(t, error, feedback, {
         blockedKey: 'session.archive.blocked',
         fallbackKey: 'common.error',
         fallbackVariant: 'error',
@@ -88,8 +90,9 @@ export function reportArchiveFailure(
 export function reportUnarchiveFailure(
     t: Parameters<typeof reportBlockedError>[0],
     error: unknown,
+    feedback: FeedbackSender,
 ): void {
-    reportBlockedError(t, error, {
+    reportBlockedError(t, error, feedback, {
         blockedKey: 'archived.unarchiveBlocked',
         fallbackKey: 'common.error',
         fallbackVariant: 'error',

@@ -15,7 +15,8 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
+import type { FeedbackSender } from '@/core/feedback/feedback'
 import { useTranslation } from 'react-i18next'
 import { useMobiApi } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
@@ -31,16 +32,23 @@ export function useSwitchOutputStyle() {
     const api = useMobiApi()
     const queryClient = useQueryClient()
     const { t } = useTranslation()
+    const feedback = usePageFeedback()
 
-    return useMutation({
-        mutationFn: ({ sessionId, style }: { sessionId: string; style: string }) =>
+    const mutation = useMutation({
+        mutationFn: ({ sessionId, style }: { sessionId: string; style: string; origin: FeedbackSender }) =>
             api.sessions.switchOutputStyle(sessionId, style),
         onSuccess: (_data, { sessionId }) => {
             void queryClient.invalidateQueries({ queryKey: queryKeys.session(sessionId) })
             void queryClient.invalidateQueries({ queryKey: queryKeys.sessions })
         },
-        onError: () => {
-            feedback.error(t('composer.outputStyleSwitchFailed'))
+        onError: (_error, { origin }) => {
+            origin.error(t('composer.outputStyleSwitchFailed'))
         },
     })
+
+    return {
+        // 反馈作用域随变量保存，不因观察者重渲染而换成新登录期的回调。
+        mutate: (input: { sessionId: string; style: string }) => mutation.mutate({ ...input, origin: feedback }),
+        isPending: mutation.isPending,
+    }
 }

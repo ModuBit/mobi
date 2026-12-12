@@ -17,6 +17,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useMobiApi } from '@/core/data/api/client'
 import { useNotificationStore, type NotificationPermission } from '@/core/data/stores/notificationStore'
+import { captureAuthGeneration, isAuthGenerationCurrent } from '@/core/data/stores/authGeneration'
 import { awaitServiceWorkerReady, ServiceWorkerReadyTimeout } from '@/core/pwa/swReady'
 
 /**
@@ -91,6 +92,8 @@ export function useNotificationSetup(namespace: string, { readSubscription = tru
 
     const enable = useCallback(async (): Promise<NotificationPermission> => {
         if (typeof Notification === 'undefined') return 'denied'
+        // 订阅结果的页面错误供多个入口读取，晚到结果不能覆盖新登录期的错误。
+        const generation = captureAuthGeneration()
 
         // 1. 权限阶段
         let perm = Notification.permission
@@ -110,12 +113,14 @@ export function useNotificationSetup(namespace: string, { readSubscription = tru
             })
             await api.push.subscribe(subscription.toJSON())
             setSubscribed(true)
-            setError(null) // 成功：清旧 error
+            if (isAuthGenerationCurrent(generation)) setError(null) // 成功：清本代旧 error
         } catch (err) {
             console.error('[notification] push 订阅失败:', err)
             setSubscribed(false)
             // 超时 vs 订阅异常二分类，组件层映射不同文案
-            setError({ kind: err instanceof ServiceWorkerReadyTimeout ? 'timeout' : 'subscribe' })
+            if (isAuthGenerationCurrent(generation)) {
+                setError({ kind: err instanceof ServiceWorkerReadyTimeout ? 'timeout' : 'subscribe' })
+            }
         }
         return perm
     }, [api, setPermission, setSubscribed, setError])

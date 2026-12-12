@@ -76,7 +76,7 @@ vi.mock('@/ui/base/interactive/confirm-morph/ConfirmMorph', () => ({
         )
     },
 }))
-vi.mock('@/core/feedback/feedback', () => ({ feedback: mockFeedback }))
+vi.mock('@/core/feedback/usePageFeedback', () => ({ usePageFeedback: () => mockFeedback }))
 vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
     useWorkspaces: vi.fn(),
 }))

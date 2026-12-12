@@ -25,7 +25,6 @@ import { prefetchRouteChunks } from '@/app/routeChunks'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
 import { ensureKeyboardViewportWatchers } from '@/features/chat/useKeyboardViewport'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
-import { feedback } from '@/core/feedback/feedback'
 
 export function App() {
     const { authenticated, logout } = useAuthStore()
@@ -71,11 +70,6 @@ export function App() {
         })
         return cleanup // 组件卸载时清理
     }, [api, logout, navigate])
-
-    // 只在离开登录态时清理，初次连接失败以及成功过渡到主界面的提示仍可阅读。
-    useEffect(() => useAuthStore.subscribe((next, previous) => {
-        if (previous.authenticated && !next.authenticated) feedback.dismiss()
-    }), [])
 
     // 自动重定向到登录页（等启动认证检查完成后再判定，避免刷新瞬间闪登录页）
     useEffect(() => {

@@ -16,7 +16,7 @@
 
 import { useState } from 'react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { Input } from '@/ui/base/interactive/input/Input'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { useTranslation } from 'react-i18next'
@@ -107,6 +107,7 @@ const VerifyOutcome = styled.span<{ $token: Token; $ok: boolean }>`
  * 不在场即"保持旧值"，避免掩码串覆盖真实凭据。
  */
 export function CredentialEditor({ provider, onSave, onVerify }: CredentialEditorProps) {
+    const feedback = usePageFeedback()
     const { token } = useToken()
     const { t } = useTranslation()
 

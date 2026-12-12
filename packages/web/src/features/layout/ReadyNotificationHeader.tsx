@@ -21,6 +21,8 @@ import styled from '@emotion/styled'
 import { Check } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useReadyNotificationStore, type ReadyNotificationItem } from '@/core/data/stores/readyNotificationStore'
+import { useUiStore } from '@/core/data/stores/uiStore'
+import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { parseActiveSessionId } from '@/core/notifications'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { DropdownMenu, type DropdownMenuAnchor } from '@/ui/base/interactive/dropdown-menu/DropdownMenu'
@@ -28,6 +30,7 @@ import { useMenuNavigate } from './useMenuNavigate'
 
 const DISPLAY_MS = 6000
 const SlotContext = createContext<RefCallback<HTMLDivElement> | null>(null)
+const MenuActionContext = createContext<ReactNode>(null)
 
 const InlineSlot = styled.div`
     display: flex;
@@ -57,17 +60,17 @@ const PillButton = styled(Button)`
     }
 `
 
-export function ReadyNotificationHeader({ children }: { children: ReactNode }) {
-    const [slot, setSlot] = useState<HTMLDivElement | null>(null)
-    return (
-        <SlotContext.Provider value={setSlot}>
-            <ReadyPill slot={slot} />
-            {children}
-        </SlotContext.Provider>
-    )
+/** 必须作为导航 sheet 的 React 子节点渲染，点胶囊与其弹出的列表才算面板内交互。 */
+export function ReadyNotificationMenuAction() {
+    return useContext(MenuActionContext)
 }
 
-function ReadyPill({ slot }: { slot: HTMLDivElement | null }) {
+export function ReadyNotificationHeader({ children }: { children: ReactNode }) {
+    const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+    const [paused, setPaused] = useState(false)
+    const isMobile = useIsMobile()
+    const menuOpen = useUiStore(s => s.mobileMenuOpen)
+    const menuPresent = useUiStore(s => s.menuSheetPresent)
     const { t } = useTranslation()
     const sessionId = useLocation({ select: location => parseActiveSessionId(location.pathname) })
     const items = useReadyNotificationStore(s => s.items)
@@ -77,21 +80,38 @@ function ReadyPill({ slot }: { slot: HTMLDivElement | null }) {
     }, [sessionId, remove])
 
     const first = items[0]
+    // 计时随提醒批次，不随按钮在页头和导航菜单之间换位；不碰独立的未读角标。
+    useEffect(() => {
+        if (items.length === 0 || paused) return
+        const timer = window.setTimeout(() => useReadyNotificationStore.getState().clear(), DISPLAY_MS)
+        return () => window.clearTimeout(timer)
+    }, [items, paused])
+
     const label = !first ? '' : items.length > 1
         ? t('notification.replyReadyCount', { count: items.length })
         : first.sessionName
             ? t('notification.replyReadyNamed', { name: first.sessionName })
             : t('notification.replyReady')
-    const control = first && <PillControl first={first} items={items} label={label} />
+    const control = first ? <PillControl first={first} items={items} label={label} setPaused={setPaused} /> : null
+    // 已请求离场、遮罩还未卸载时两个位置都不出按钮；重开只恢复菜单内那一枚。
+    const showInPage = !isMobile || !(menuOpen || menuPresent)
     return (
-        <>
-            <span className="sr-only" role="status" aria-atomic="true">{label}</span>
-            {control && (slot ? createPortal(control, slot) : <FallbackRail>{control}</FallbackRail>)}
-        </>
+        <SlotContext.Provider value={setSlot}>
+            <MenuActionContext.Provider value={isMobile && menuOpen ? control : null}>
+                <span className="sr-only" role="status" aria-atomic="true">{label}</span>
+                {showInPage && control && (slot ? createPortal(control, slot) : <FallbackRail>{control}</FallbackRail>)}
+                {children}
+            </MenuActionContext.Provider>
+        </SlotContext.Provider>
     )
 }
 
-function PillControl({ first, items, label }: { first: ReadyNotificationItem; items: ReadyNotificationItem[]; label: string }) {
+function PillControl({ first, items, label, setPaused }: {
+    first: ReadyNotificationItem
+    items: ReadyNotificationItem[]
+    label: string
+    setPaused: (paused: boolean) => void
+}) {
     const navigate = useNavigate()
     const navigateAfterMenu = useMenuNavigate()
     const [hovered, setHovered] = useState(false)
@@ -100,13 +120,13 @@ function PillControl({ first, items, label }: { first: ReadyNotificationItem; it
     const [menuOpen, setMenuOpen] = useState(false)
     const multiple = items.length > 1
 
-    // 合计展示最新一批；浏览列表或键盘操作时不让提醒从手下消失。
-    // 计时只清本批胶囊，不碰独立的会话未读角标。
+    // 浏览列表或键盘操作时不让提醒从手下消失；离开这个落点时释放暂停。
+    const paused = hovered || focused || menuOpen
     useEffect(() => {
-        if (hovered || focused || menuOpen) return
-        const timer = window.setTimeout(() => useReadyNotificationStore.getState().clear(), DISPLAY_MS)
-        return () => window.clearTimeout(timer)
-    }, [items, hovered, focused, menuOpen])
+        if (!paused) return
+        setPaused(true)
+        return () => setPaused(false)
+    }, [paused, setPaused])
 
     const visit = (item: ReadyNotificationItem) => navigateAfterMenu(() => {
         useReadyNotificationStore.getState().remove(item.sessionId)

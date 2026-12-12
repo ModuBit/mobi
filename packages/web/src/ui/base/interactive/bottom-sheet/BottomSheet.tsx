@@ -230,6 +230,8 @@ export interface BottomSheetProps {
     title?: ReactNode
     /** 标题行右侧操作（如保存按钮） */
     extra?: ReactNode
+    /** 打开时使用的固定遮罩层号；省略时按打开顺序领号。 */
+    baseZIndex?: number
     /** 高度上限，默认 85dvh（内容更矮时按内容高） */
     maxHeight?: string
     /** 是否展示拖拽指示条，默认 true */
@@ -267,6 +269,7 @@ export function BottomSheet({
     onClose,
     title,
     extra,
+    baseZIndex,
     maxHeight = '85dvh',
     showDragHandle = true,
     showClose = false,
@@ -301,6 +304,7 @@ export function BottomSheet({
                         <Sheet
                             title={title}
                             extra={extra}
+                            baseZIndex={baseZIndex}
                             maxHeight={maxHeight}
                             showDragHandle={showDragHandle}
                             showClose={showClose}
@@ -331,6 +335,7 @@ type SheetProps = Omit<BottomSheetProps, 'open'> & {
 function Sheet({
     title,
     extra,
+    baseZIndex,
     maxHeight = '85dvh',
     showDragHandle = true,
     showClose = false,
@@ -348,10 +353,12 @@ function Sheet({
     // 「在场」由 AnimatePresence 驱动：open 翻 false → isPresent 翻 false → 本组件启动
     // 滑出，落定后调 safeToRemove 才真正卸载
     const [isPresent, safeToRemove] = usePresence()
-    // 层号一次领定（本实例生命周期内不变）：后挂载的子层号更大，压住父层
-    // 层号从共享分配器领（含 antd 原生浮层那一族）：后打开的压在先打开的上面，见 overlayLayer.ts
-    const [layerZ] = useState(() => nextOverlayLayer())
-    useLayoutEffect(() => retainOverlayLayer(), [])
+    // 层号随本次在场固定；只有动态领号的 sheet 才计入共享浮层租约。
+    const [{ layerZ, usesDynamicLayer }] = useState(() => ({
+        layerZ: baseZIndex ?? nextOverlayLayer(),
+        usesDynamicLayer: baseZIndex === undefined,
+    }))
+    useLayoutEffect(() => usesDynamicLayer ? retainOverlayLayer() : undefined, [usesDynamicLayer])
     // 背景滚动锁（自建，见 bodyScrollLock.ts）：挂载期间持有，覆盖进场/离场全程；
     // 嵌套 sheet 靠引用计数，最后一个卸载才恢复
     useEffect(() => lockBodyScroll(), [])

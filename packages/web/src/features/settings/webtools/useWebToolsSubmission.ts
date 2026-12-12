@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { useTranslation } from 'react-i18next'
 import {
     WEB_TOOL_PROVIDER_IDS,
@@ -70,6 +70,7 @@ interface SubmissionIntent {
  * 调用方（RouteCard / ProviderCard / CredentialEditor）只表达意图，协议不可说错。
  */
 export function useWebToolsSubmission(): WebToolsSubmissionApi {
+    const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { config, offline, loadError, loaded, saving, save } = useWebToolsConfig()
 

@@ -16,6 +16,7 @@
 
 import { create } from 'zustand'
 import type { ComposerSegments } from '@/domain/chat/composerSegments'
+import type { AuthGeneration } from './authGeneration'
 
 /**
  * Composer 回填请求 store（per-session keyed，多生产方、ChatContainer 单消费方）。
@@ -48,6 +49,8 @@ export interface ComposerBackfillRequest {
     /** 回填之外的一次性用户反馈（消费方渲染 toast）：alreadySubmitted = 消息已被
      *  agent 处理、取消被拒（编辑语义下不回填，仅提示） */
     notice?: 'alreadySubmitted'
+    /** 只在渲染短反馈时消费，不影响回填数据。 */
+    feedbackGeneration?: AuthGeneration
 }
 
 type ComposerBackfillInput = Omit<ComposerBackfillRequest, 'createdAt'>

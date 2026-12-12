@@ -17,7 +17,8 @@
 import { useRef, useEffect, useMemo, useState, useCallback } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { theme as antTheme } from 'antd'
-import { feedback } from '@/core/feedback/feedback'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
+import { captureAuthGeneration, isAuthGenerationCurrent, type AuthGeneration } from '@/core/data/stores/authGeneration'
 import { DownOutlined, LoadingOutlined, StopOutlined } from '@ant-design/icons'
 import { IconButton } from '@/ui/base/interactive/IconButton'
 
@@ -299,6 +300,7 @@ interface ChatContainerProps {
  * 踩坑记录见 memory（virtuoso-* 系列）。
  */
 export function ChatContainer({ sessionId, extraComposerButtons, extraComposerItems }: ChatContainerProps) {
+    const feedback = usePageFeedback()
     const {
         data: messages = [],
         hasFetchedLatest,
@@ -516,7 +518,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         if (completed.length > 0) {
             setBgCompletedTasks(prev => [...prev, ...completed].slice(-50))
         }
-    }, [bgTasks, t])
+    }, [bgTasks, t, feedback])
 
     // 有更多历史页时，过滤掉「孤儿」running tool-call block（结果被分页切走、永久卡 running），
     // 但保留尾部的「活跃」running 工具块（当前正在执行的工具）——否则长任务（如 Write）
@@ -651,7 +653,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         if (!req) return
         // 排队消息编辑但消息已被 agent 处理：不回填，仅提示（本组件长命，toast 在此渲染）
         if (req.notice === 'alreadySubmitted') {
-            feedback.info(t('chat.queued.alreadySubmitted'))
+            if (isAuthGenerationCurrent(req.feedbackGeneration ?? null)) feedback.info(t('chat.queued.alreadySubmitted'))
             return
         }
         // 结构化还原成功按分段回填（附件双桶 + 引用一并恢复）；失败兜底 originalText 纯文本
@@ -660,14 +662,14 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         } else if (req.originalText) {
             setDraftRequest({ segments: { ...emptySegments(), text: req.originalText }, nonce: ++draftNonceRef.current })
         }
-    }, [backfillRequest, sessionId, t])
+    }, [backfillRequest, sessionId, t, feedback])
 
     // rewind 卡死兜底（对齐 clearStuck 模式，spec §4.5）：
     // - truncated 已到、completed 30s 未到（CLI 崩溃于文件恢复阶段，失败模式 #9）→ 超时视为完成（filesRestored 按 false）
     // - 截断前阶段（accepted 后无任何回报）设 90s 硬上限，防 CLI 崩溃于截断前致 sender 永久禁用（spec 外补充兜底）
     // 超时不直接解锁：先对账 refetch 服务端真相（SSE 事件丢失时窗口可能仍显示已删行，M4），
     // 对账期间 progress 保留 → sender 维持禁用（消息不落进未定义时序，#3）；8s 护栏防 refetch 卡死把用户锁死
-    const handleRewindTimeout = useCallback(async () => {
+    const handleRewindTimeout = useCallback(async (feedbackGeneration: AuthGeneration) => {
         await Promise.race([
             reconcileLatestMessages(api, sessionId),
             new Promise<void>(resolve => { setTimeout(resolve, 8_000) }),
@@ -675,12 +677,12 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         // 对账窗口内 SSE 终态可能已先到（completeRewind 守卫吞掉本次）——告警只在
         // 超时兜底真正生效时弹，避免「回退成功却提示超时」的自相矛盾
         const applied = useRewindStore.getState().completeRewind(sessionId, false, 'timeout')
-        if (applied) feedback.warning(t('chat.rewind.timedOut'))
-    }, [api, sessionId, t])
+        if (applied && isAuthGenerationCurrent(feedbackGeneration)) feedback.warning(t('chat.rewind.timedOut'))
+    }, [api, sessionId, t, feedback])
     useEffect(() => {
         if (!rewindProgress) return
         const timeoutMs = rewindProgress.truncatedAt != null ? 30_000 : 90_000
-        const timer = setTimeout(() => { void handleRewindTimeout() }, timeoutMs)
+        const timer = setTimeout(() => { void handleRewindTimeout(rewindProgress.feedbackGeneration) }, timeoutMs)
         return () => clearTimeout(timer)
     }, [rewindProgress, handleRewindTimeout])
 
@@ -702,13 +704,14 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
             // filesFailed 文案（2026-09-29 实踩：拒绝 toast 与失败分隔线矛盾并存）；files 类
             // （截断已生效、仅文件恢复失败）才是合法降态提示
             console.warn('[rewind] completed with error:', rewindCompletion.error)
+            if (!isAuthGenerationCurrent(rewindCompletion.feedbackGeneration)) return
             if (rewindFailureKind(rewindCompletion.error) === 'rejected') {
                 feedback.error(t('chat.rewind.rejectedByCC'))
             } else {
                 feedback.warning(t(rewindFilesFailedKey(rewindCompletion.error)))
             }
         }
-    }, [rewindCompletion, t])
+    }, [rewindCompletion, t, feedback])
 
     // rewind 入口：dry-run 预检 → canRewind 才弹确认（否则 toast，spec §5.3）
     const openRewindDialog = useCallback(async (nativeId: string, source: 'modal' | 'drawer' = 'modal', messageId?: string) => {
@@ -727,7 +730,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
             feedback.error(t('chat.rewind.unavailable'))
             setRewindDraft(null)
         }
-    }, [api, sessionId, t, messages])
+    }, [api, sessionId, t, messages, feedback])
 
     // rewind 确认执行：受理成功进入生命周期（起点行插入 → sender 禁用），结果等 SSE 两段回报
     const confirmRewind = useCallback(async (restoreFiles: boolean) => {
@@ -738,9 +741,10 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         const merged = mergeSegmentRows(messages, rewindDraft.nativeId)
         pendingBackfillRef.current = merged && !isSegmentEmpty(merged) ? merged : null
         setRewindExecuting(true)
+        const feedbackGeneration = captureAuthGeneration()
         try {
             await api.sessions.rewind(sessionId, rewindDraft.nativeId, restoreFiles)
-            useRewindStore.getState().beginRewind(sessionId, rewindDraft.nativeId)
+            useRewindStore.getState().beginRewind(sessionId, rewindDraft.nativeId, feedbackGeneration)
         } catch (err) {
             // 干净失败（闸门拒绝 / 网络错误）：列表与 sender 不动，toast 原因。
             // 与 filesFailed（截断已发生、文件恢复失败的部分降态）区分——本分支 rewind 根本未执行
@@ -754,7 +758,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                     : t('chat.rewind.rejected', { reason }),
             )
         }
-    }, [rewindDraft, api, sessionId, messages, t])
+    }, [rewindDraft, api, sessionId, messages, t, feedback])
 
     // PC 入口：messageId 标识锚定消息（footer Popover 定位），nativeId 为 rewind 锚点
     const handleOpenRewind = useCallback((messageId: string, nativeId: string) => {
@@ -798,7 +802,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
             console.warn('[fork] forkSession rejected:', code)
             feedback.error(t(forkRejectReasonKey(code)))
         }
-    }, [forkDraft, forkSession, t])
+    }, [forkDraft, forkSession, t, feedback])
 
     // ──────────────────────────────────────────────────────────────
     // 移动端消息操作菜单（原长按入口，spec 移动端手势仲裁后迁到气泡 footer「⋯」）：
@@ -1664,9 +1668,10 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                 break
             case 'reauth':
                 // 鉴权失败来自模型供应商，重新登录要在终端 CLI 里做（web 的 /login 是另一套登录）
-                void copyTextToClipboard(REAUTH_COMMAND)
-                    .then(() => feedback.success(t('chat.error.reauthCopied')))
-                    .catch(() => {})
+                void copyTextToClipboard(REAUTH_COMMAND).then((copied) => {
+                    if (copied) feedback.success(t('chat.error.reauthCopied'))
+                    else feedback.error(t('chat.copyFailed'))
+                })
                 break
             // copyDetails 由卡片的「详情」折叠区承载，不派发动作
         }
