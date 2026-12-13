@@ -145,7 +145,7 @@ function PillControl({ first, items, label, setPaused }: {
                 variant="secondary"
                 size="sm"
                 labelOverflow="truncate"
-                style={{ borderRadius: 999 }}
+                style={{ borderRadius: 'var(--radius-pill)' }}
                 aria-label={label}
                 aria-haspopup={multiple ? 'menu' : undefined}
                 aria-expanded={multiple ? menuOpen : undefined}
