@@ -27,6 +27,7 @@ import type {
     ForkFromMetadata,
     ForkedFromMetadata,
     NativeMessageMetadata,
+    PermissionMode,
     Session,
     SessionSummary,
     SyncEvent,
@@ -34,6 +35,7 @@ import type {
     PluginListInstance,
     PluginListResponse,
 } from '@mobi/shared'
+import type { SessionCreationFields } from '@mobi/shared/hostProtocol'
 
 // ============ 从 @mobi/shared 重新导出 ============
 
@@ -141,6 +143,21 @@ export type DaemonStatus = {
 // ============ 认证类型 ============
 
 // ============ 启动/操作类型 ============
+
+export interface SpawnRequest extends SessionCreationFields {
+    directory: string
+    agent?: string
+    model?: string
+    permissionMode?: PermissionMode
+    sessionType?: string
+    worktreeName?: string
+    effort?: string
+    /** 快速模式预设（缺省交给 SDK 默认） */
+    fastMode?: boolean
+    outputStyle?: string
+    /** 归属工作区（缺省为游离会话） */
+    workspaceId?: string
+}
 
 export type SpawnResponse =
     | { type: 'success'; sessionId: string }

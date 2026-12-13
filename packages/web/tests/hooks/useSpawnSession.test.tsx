@@ -81,6 +81,20 @@ describe('useSpawnSession', () => {
         expect(res?.sessionId).toBe('s-1')
     })
 
+    it('同一请求透传创建标识与首条消息', async () => {
+        mocks.spawn.mockResolvedValueOnce({ data: { type: 'success', sessionId: 's-1' } })
+        const { result } = renderHook(() => useSpawnSession(), { wrapper: makeWrapper(qc) })
+        const creationId = 'f50070c8-e762-438d-9762-8c2df8213584'
+        const firstMessage = {
+            localId: 'local-first',
+            content: [{ type: 'text' as const, text: 'Hello' }],
+        }
+
+        await act(async () => { await result.current.spawnSession({ ...INPUT, creationId, firstMessage }) })
+
+        expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...INPUT, creationId, firstMessage }))
+    })
+
     it('hub 返回 error（HTTP 200 + body.type=error）时透传 message，而非吞成 success', async () => {
         // hub spawnSession 失败时 return c.json({ type:'error', message }) —— HTTP 仍 200
         // axios 对 200 不抛错，故 useSpawnSession 必须读取 body.type 判定

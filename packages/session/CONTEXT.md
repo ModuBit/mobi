@@ -1,20 +1,34 @@
 # Session（会话宿主）
 
-会话宿主侧的领域语言：与 Claude Code 会话进程共处一个进程的一切——会话控制方向、锚点、轮次变更。
+会话宿主侧的领域语言：会话控制方向、锚点、轮次变更。
 
-会话宿主 = 会话子进程内运行的 mobi 代码（`packages/session/`）。它由 daemon 经宿主通道 spawn 并回连；会话恒为 remote（Web 驱动），local 模式已退场（ADR 0013）。
+会话宿主 = 会话子进程内运行的 mobi 代码（`packages/session/`）。daemon 启动宿主，宿主经宿主通道回连 daemon。Claude Agent SDK 运行在宿主内；Claude Code 运行在 SDK 启动的独立子进程中。会话恒为 remote（Web 驱动），local 模式已退场（ADR 0013）。
 
 ## Language
 
 ### 会话控制方向
 
 **remote 模式**:
-远程控制——会话经 daemon 由 Web 端驱动，Claude 以 SDK Query 形态跑在 mobi 进程内（headless，无终端 UI）。**当前唯一模式**。
+远程控制——会话经 daemon 由 Web 端驱动；会话宿主通过 SDK Query 与无终端界面的 Claude Code 子进程交互。**当前唯一模式**。
 _Avoid_: headless 模式（旧口头称呼）
 
 **TUI 接续（mobi fork）**:
 把 Web 会话的上下文复制成一个独立的本地 Claude TUI 会话（`claude --resume <nativeId> --fork-session`）；两条分支此后互不影响，终端分支不写 mobi 数据库、不出现在 Web。见 ADR 0013。
 _Avoid_: 接管（那不是 fork，会与原会话共享 transcript）
+
+### 预热池（设计术语，尚未上线）
+
+**待命宿主**:
+为新建会话提前启动、尚未完成**移交**的会话宿主。即使已经**认领**，移交前也仍归预热池回收。
+_Avoid_: 空会话（已创建但尚无消息的会话不是待命宿主）
+
+**认领**:
+将待命的 Claude Code 子进程绑定到这次新建会话所选的工作区和配置。认领成功不代表会话已**移交**。
+_Avoid_: 创建成功、脱池
+
+**移交**:
+**认领**成功后，正式接管会话的决定已持久化。**待命宿主**自此脱离预热池，daemon 退出不再触发它的回收；Claude Code 子进程仍随会话宿主回收。
+_Avoid_: 把收到网页响应或会话行出现当成移交完成
 
 ### 锚点
 

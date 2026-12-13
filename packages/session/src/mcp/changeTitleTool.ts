@@ -102,7 +102,7 @@ export type ChangeTitleTool = ReturnType<typeof createChangeTitleTool>
  * daemon summary 通道 = ApiSessionClient、agent 改名能力 = syncAgentRename。
  */
 export function createChangeTitleToolForSession(
-    client: ApiSessionClient,
+    client: Pick<ApiSessionClient, 'sendClaudeSessionMessage'>,
     getAgentLocator: () => AgentSessionLocator | null,
 ) {
     return createChangeTitleTool({

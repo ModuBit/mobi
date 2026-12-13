@@ -24,9 +24,11 @@
  */
 
 import fs from 'fs/promises';
+import { mkdirSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 
 import { ExecutorState, Metadata } from '@mobi/node-core/api/types';
-import { SpawnSessionResult } from '@mobi/shared/hostProtocol';
+import type { SessionPrewarmCommand, SpawnSessionResult } from '@mobi/shared/hostProtocol';
 import { encodeOtelHeaders } from '@mobi/shared';
 import type { SpawnRequest } from './executorHost';
 import { logger } from '@mobi/node-core/logger';
@@ -36,7 +38,7 @@ import { getConfiguration } from '../configuration';
 import { readSettings } from '../config/settings';
 import { resolveSessionMemory, syncMemoryManagedConfig, resolveMemoryRule, neutralizedMemoryEnv } from '../config/memorySettings';
 import { resolveGitProjectName } from '../config/gitProject';
-import { DEFAULT_LISTEN_PORT, resolveHostPort } from '@mobi/node-core/hostChannel';
+import { DEFAULT_LISTEN_PORT, hostChannelUrl, resolveHostPort } from '@mobi/node-core/hostChannel';
 import type { FileHandle } from 'node:fs/promises';
 import { isProcessAlive, killProcess, killProcessByChildProcess } from '@mobi/node-core/utils/process';
 import { startExecutorControlServer } from './controlServer';
@@ -47,6 +49,17 @@ import { SessionGovernor } from './sessionGovernor';
 import { spawnSession as runSpawnSession, type SpawnOutcome } from './spawnSession';
 import type { SessionTrackingSignal } from './sessionTracking';
 import { ShutdownLatch } from './shutdownLatch';
+import { SessionPrewarmPool } from './sessionPrewarmPool';
+import { spawnSessionPrewarm } from './spawnSessionPrewarm';
+import { DEFAULT_NAMESPACE } from '../utils/accessToken';
+import { daemonLogger } from '../logger';
+
+export interface SessionPrewarmClaim {
+    isEligible(): boolean
+    claim(command: SessionPrewarmCommand): Promise<string | null>
+    handoff(sessionId: string): void
+    release(): void
+}
 
 /** 关停来源（三类，server 侧 executorState.shutdownSource 透传） */
 export type ExecutorShutdownSource = 'mobi-cli' | 'os-signal' | 'exception';
@@ -61,6 +74,9 @@ export interface ExecutorBridge {
     stopSession: (sessionId: string) => boolean
     /** 追踪补登/刷新（Q8）：决策单源见 sessionTracking.applySessionTrackingSignal */
     registerSessionTracking: (signal: SessionTrackingSignal) => void
+    takeSessionPrewarm?: (options: SpawnRequest) => Promise<SessionPrewarmClaim | null>
+    /** 后续用户级 Plugin／MCP 写操作成功后调用；同步撤销旧批次资格。 */
+    clearSessionPrewarm?: () => void
 }
 
 /** executor 句柄：stop 只做组件级清理，不碰进程（不 process.exit、不挂信号） */
@@ -225,15 +241,77 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
   // 预算闸（票 2.1）：active 数经追踪表现读（进程退出/自检自愈，Governor 不缓存）；
   // cap 覆盖启动时读 settings（sessionGovernor.maxActive），getter 现读 = 未来
   // settings 通用 watcher 接上即热调。直跑形态（配置未初始化）回退公式默认值
-  let governorCapOverride: number | undefined;
-  try {
-    const config = getConfiguration();
-    governorCapOverride = (await readSettings(config.settingsFile))?.sessionGovernor?.maxActive;
-  } catch { /* 直跑形态无 daemon 配置：cap 用公式默认值 */ }
+  const config = (() => { try { return getConfiguration() } catch { return null } })();
+  const settings = config ? await readSettings(config.settingsFile) : null;
+  const governorCapOverride = settings?.sessionGovernor?.maxActive;
   const sessionGovernor = new SessionGovernor({
     getActiveCount: () => trackingTable.all().length,
     getCapOverride: () => governorCapOverride,
   });
+  const configuredCapacity = settings?.sessionPrewarm?.capacity;
+  const capacity = typeof configuredCapacity === 'number' && Number.isSafeInteger(configuredCapacity) && configuredCapacity >= 0
+    ? Math.min(configuredCapacity, 16) : 1;
+  const prewarmPool = new SessionPrewarmPool({
+    capacity: config ? capacity : 0,
+    start: () => {
+      if (!config || sessionGovernor.memoryLevel === 'critical') return null;
+      // 待命占用活进程预算，但不逐出正式会话；移交时由追踪表接管额度。
+      const slot = sessionGovernor.acquireSlot('warm');
+      if (!slot.granted) return null;
+      try {
+        const cwd = join(config.dataDir, 'session-prewarm');
+        mkdirSync(cwd, { recursive: true, mode: 0o700 });
+        const handle = spawnSessionPrewarm(cwd, {
+          ...process.env,
+          ...neutralizedMemoryEnv(),
+          CLAUDE_CODE_ENTRYPOINT: 'claude-desktop-3p',
+          MOBI_API_URL: hostChannelUrl(config.hostPort),
+          MOBI_HOME: config.dataDir,
+          MOBI_INVOKED_CWD: undefined,
+          CLI_API_TOKEN: config.cliApiToken,
+        });
+        void handle.exited.then(slot.release);
+        void handle.ready.catch(() => daemonLogger.warn('[PREWARM] Standby host did not become ready'));
+        return {
+          ...handle,
+          resource: { ...handle.resource, releaseSlot: slot.release },
+        };
+      } catch {
+        slot.release();
+        daemonLogger.warn('[PREWARM] Unable to start standby host');
+        return null;
+      }
+    },
+  });
+  const takeSessionPrewarm = async (options: SpawnRequest): Promise<SessionPrewarmClaim | null> => {
+    if (!config || !prewarmPool.hasReady() || options.creation?.namespace !== DEFAULT_NAMESPACE
+        || options.sessionType === 'worktree' || options.token || !isAbsolute(options.directory)) return null;
+    // 这些模式需要 cold 注入启动期环境。不是逐项匹配，也不会因此淘汰待命批次。
+    const current = await readSettings(config.settingsFile);
+    if (!current || current.telemetry?.enabled || resolveSessionMemory(current.memory, options.directory, '').active) return null;
+    const dir = await fs.stat(options.directory).catch(() => null);
+    if (!dir?.isDirectory()) return null;
+    const lease = prewarmPool.take();
+    if (!lease) return null;
+    return {
+      isEligible: lease.isEligible,
+      release: lease.release,
+      claim: lease.resource.claim,
+      handoff: (sessionId) => {
+        if (!lease.commit()) return;
+        const { child, releaseSlot } = lease.resource;
+        const pid = child.pid;
+        if (pid) {
+          trackingTable.registerDaemon({ startedBy: 'daemon', pid, childProcess: child,
+            registeredAt: Date.now(), MobiSessionId: sessionId });
+          child.once('exit', () => trackingTable.remove(pid));
+          daemonLogger.info(`[PREWARM] Session handed off (session=${sessionId}, pid=${pid})`);
+        }
+        releaseSlot();
+        reportSpawnOutcomeToHub?.({ type: 'success' });
+      },
+    };
+  };
 
   // Handle webhook from MOBI session reporting itself
   const onMobiSessionWebhook = (sessionId: string, sessionMetadata: Metadata) => {
@@ -371,6 +449,7 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
   async function doCleanup(source: ExecutorShutdownSource, errorMessage?: string) {
     logger.debug(`[EXECUTOR] Starting proper cleanup (source: ${source}, errorMessage: ${errorMessage})...`);
 
+    prewarmPool.stop();
     // Clear prune interval
     clearInterval(pruneStaleSessionsInterval);
     logger.debug('[EXECUTOR] Prune interval cleared');
@@ -395,6 +474,8 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
   const bridge: ExecutorBridge = {
     spawnSession,
     stopSession,
+    takeSessionPrewarm,
+    clearSessionPrewarm: () => prewarmPool.clear(),
     registerSessionTracking: (signal) => {
       trackingTable.applySignal(signal);
     },
@@ -409,6 +490,7 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
     exited: shutdownLatch.exited,
   };
 
+  prewarmPool.start();
   logger.debug('[EXECUTOR] Executor started successfully, waiting for shutdown request');
 
   return handle;

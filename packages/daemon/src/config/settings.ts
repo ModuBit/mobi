@@ -56,6 +56,8 @@ export interface Settings {
     sessionGovernor?: {
         maxActive?: number
     }
+    /** 新建会话待命进程对，默认 1；0 禁用。 */
+    sessionPrewarm?: { capacity?: number }
 }
 
 /** daemon 配置文件（本文件字段的唯一持久化位置） */

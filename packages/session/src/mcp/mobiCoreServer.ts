@@ -26,13 +26,15 @@
  */
 
 import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
-import { ApiSessionClient } from '../api/apiSession'
+import type { ApiSessionClient } from '../api/apiSession'
 import { MOBI_CORE_SERVER_NAME } from '@mobi/shared'
 import type { AgentSessionLocator } from '../agent/agentCapabilities'
 import { CHANGE_TITLE_TOOL_NAME, createChangeTitleToolForSession } from './changeTitleTool'
 import { webSearchTool, webFetchTool } from '../webtools/server'
 import { OPENUI_COMPONENTS_TOOL_NAME, openuiComponentsTool } from './openuiComponentsTool'
 import { toSdkTool } from './sdkTool'
+
+type CoreClient = Pick<ApiSessionClient, 'sendClaudeSessionMessage'>
 
 /**
  * mobi-core 工具族：**一行 = 一个名字 + 怎么造**（与 mobi-apps 同形，见那边的说明）。
@@ -47,21 +49,21 @@ import { toSdkTool } from './sdkTool'
 const MOBI_CORE_TOOLS = [
     {
         name: CHANGE_TITLE_TOOL_NAME,
-        build: (client: ApiSessionClient, getAgentLocator: () => AgentSessionLocator | null) =>
+        build: (client: CoreClient, getAgentLocator: () => AgentSessionLocator | null) =>
             toSdkTool(createChangeTitleToolForSession(client, getAgentLocator)),
     },
     {
         name: webSearchTool.name,
-        build: (_client: ApiSessionClient, _getAgentLocator: () => AgentSessionLocator | null) => webSearchTool,
+        build: (_client: CoreClient, _getAgentLocator: () => AgentSessionLocator | null) => webSearchTool,
     },
     {
         name: webFetchTool.name,
-        build: (_client: ApiSessionClient, _getAgentLocator: () => AgentSessionLocator | null) => webFetchTool,
+        build: (_client: CoreClient, _getAgentLocator: () => AgentSessionLocator | null) => webFetchTool,
     },
     {
         // openui 组件签名按需检索（prompt 分层配套，见 openuiComponentsTool.ts 说明）
         name: OPENUI_COMPONENTS_TOOL_NAME,
-        build: (_client: ApiSessionClient, _getAgentLocator: () => AgentSessionLocator | null) =>
+        build: (_client: CoreClient, _getAgentLocator: () => AgentSessionLocator | null) =>
             toSdkTool(openuiComponentsTool),
     },
 ]
@@ -70,7 +72,7 @@ const MOBI_CORE_TOOLS = [
 export const MOBI_CORE_TOOL_NAMES: readonly string[] = MOBI_CORE_TOOLS.map((row) => row.name)
 
 export function createMobiCoreServer(
-    client: ApiSessionClient,
+    client: CoreClient,
     /** 取当前 agent 会话定位（flavor + sessionId + path），用于 change_title 回写 agent 侧标题 */
     getAgentLocator: () => AgentSessionLocator | null,
 ) {

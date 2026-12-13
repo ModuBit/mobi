@@ -130,6 +130,17 @@ export class Store {
         }
     }
 
+    /** 现有会话表和消息表共享同一连接；提交前不发布缓存、SSE 或宿主通知。 */
+    commitSessionCreation<T>(write: () => T): T {
+        return this.db.transaction(write).immediate()
+    }
+
+    /** 不引入新列；使用 tag 索引按固定前缀查找首次创建提交。 */
+    findCommittedSessionCreation(namespace: string, tagPrefix: string): { id: string; tag: string } | null {
+        return (this.db.query(`SELECT id, tag FROM sessions WHERE namespace = ? AND tag GLOB ? LIMIT 1`)
+            .get(namespace, `${tagPrefix}*`) as { id: string; tag: string } | null) ?? null
+    }
+
     close(): void {
         this.db.close()
     }

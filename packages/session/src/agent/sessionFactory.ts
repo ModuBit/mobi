@@ -22,7 +22,8 @@ import { access } from 'node:fs/promises'
 import { ApiClient } from '@mobi/node-core/api/api'
 import { ApiSessionClient } from '../api/apiSession'
 import type { AgentState, Metadata, Workspace, Session } from '@mobi/node-core/api/types'
-import type { EffortLevel } from '@mobi/shared'
+import type { EffortLevel, RuntimeState, SessionConfigFieldKey } from '@mobi/shared'
+import { SESSION_CREATION_TAG_ENV } from '@mobi/shared/hostProtocol'
 import { notifyRunnerSessionStarted } from './sessionWebhook'
 import { configuration } from '@mobi/node-core/configuration'
 import { logger } from '@mobi/node-core/logger'
@@ -32,6 +33,8 @@ import packageJson from '../../package.json'
 
 export type SessionStartedBy = 'daemon' | 'terminal'
 
+export type SessionRegistration = ReturnType<ApiClient['getOrCreateSession']>
+
 export type SessionBootstrapOptions = {
     flavor: string
     startedBy?: SessionStartedBy
@@ -40,9 +43,14 @@ export type SessionBootstrapOptions = {
     agentState?: AgentState | null
     model?: string
     effort?: EffortLevel
+    /** 新会话首次对 Web 可见时的配置；复用会话时存储层保留已有运行态。 */
+    initialConfig?: Pick<RuntimeState, SessionConfigFieldKey>
     claudeArgs?: string[]   // 用于解析 --resume，从而复用已有 daemon session
     /** 归属工作区（Web spawn 透传；缺省 = 游离） */
     workspaceId?: string
+    /** 移交未拿到回执时，宿主可按持久化归属确认后重取同一注册结果。 */
+    registerSession?: (register: () => SessionRegistration) => SessionRegistration
+    onSessionRegistered?: (sessionId: string) => void
 }
 
 export type SessionBootstrapResult = {
@@ -185,14 +193,17 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
     const startedBy = options.startedBy ?? 'terminal'
     const agentState = options.agentState === undefined ? {} : options.agentState
 
+    const creationTag = startedBy === 'daemon' ? options.tag ?? process.env[SESSION_CREATION_TAG_ENV] : undefined
+    delete process.env[SESSION_CREATION_TAG_ENV]
+
     // 与 daemon 通信的 API 客户端
     const api = await ApiClient.create()
 
-    let sessionTag = options.tag ?? randomUUID()
+    let sessionTag = creationTag ?? options.tag ?? randomUUID()
 
     // 若有 --resume <nativeSessionId>，尝试找到已有 daemon session 并复用其 tag
     const resumeClaudeSessionId = extractResumeSessionId(options.claudeArgs)
-    if (resumeClaudeSessionId) {
+    if (!creationTag && resumeClaudeSessionId) {
         logger.debug(`[START] --resume 检测到 nativeSessionId: ${resumeClaudeSessionId}，尝试复用 daemon session`)
         try {
             const existingSession = await api.getSessionByClaudeSessionId(resumeClaudeSessionId)
@@ -224,15 +235,20 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
     })
 
     // 创建或复用 session
-    const sessionInfo = await api.getOrCreateSession({
+    const register = () => api.getOrCreateSession({
         tag: sessionTag,
         metadata,
         state: agentState,
         // local 模式已退场（tui-fork 票 06）：新会话恒为 daemon/Web 驱动的 remote
         mode: 'remote',
-        runtimeState: options.effort ? { effort: options.effort } : undefined,
+        // 网页带创建编号的新会话要在同一个事务内保存配置。其他入口沿用原启动语义。
+        runtimeState: creationTag ? options.initialConfig : options.effort ? { effort: options.effort } : undefined,
         workspaceId: options.workspaceId
     })
+
+    const sessionInfo = await (options.registerSession ? options.registerSession(register) : register())
+    // 唯一移交点：注册成功已提交。工作区冻结和启动 webhook 均不是移交证明。
+    options.onSessionRegistered?.(sessionInfo.id)
 
     const apiSession = ApiSessionClient.create(api.token, sessionInfo)
 

@@ -20,6 +20,18 @@
 import { loadProfile } from '@mobi/shared/profile'
 import { installExitLogger, installExitHandlers, resolveMobiLogsDir } from '@mobi/shared/exitLogger'
 import { ensureLoopbackBypassesProxy } from '@mobi/node-core/utils/proxyEnv'
+import { SESSION_PREWARM_COMMAND, type SessionPrewarmEvent } from '@mobi/shared/hostProtocol'
+
+// 源码入口和编译入口均须早于 profile/日志初始化截住 stdout；只给待命协议原始写端。
+const prewarmMode = process.argv.slice(2).includes(SESSION_PREWARM_COMMAND)
+const writePrewarmEvent = prewarmMode ? process.stdout.write.bind(process.stdout) : undefined
+if (prewarmMode) {
+    const { installStdioEpipeGuard } = await import('@mobi/node-core/utils/stdioEpipeGuard')
+    installStdioEpipeGuard()
+    process.stdout.write = process.stderr.write.bind(process.stderr)
+    // Bun 的全局 console 可绕开 node:stream 的 write，诊断级别也显式转 stderr。
+    console.log = console.info = console.debug = console.error.bind(console)
+}
 
 // 内部拨测守护不读取 profile、不安装会话或服务退出钩子，stdout 留给 SDK 协议。
 if (process.argv[2] === '--internal-mcp-probe-keeper') {
@@ -40,6 +52,43 @@ process.argv = [process.argv[0], process.argv[1], ...argvSlice]
 // 均由 CLI spawn，env 随之继承
 ensureLoopbackBypassesProxy()
 
+// 注册编译期内嵌 Claude loader；须在 profile 注入之后，且待命必须等它就绪才可 spawn。
+async function registerClaudeBinaryLoader() {
+    const { registerEmbeddedClaudeBinaryLoader } = await import('@mobi/node-core/claudeSdk/claudeExecutable')
+    const { loadEmbeddedClaudeBinary } = await import('@/runtime/embeddedClaudeBinary.bun')
+    registerEmbeddedClaudeBinaryLoader(loadEmbeddedClaudeBinary)
+}
+
+if (argvSlice[0] === SESSION_PREWARM_COMMAND && writePrewarmEvent) {
+    const { createInterface } = await import('node:readline')
+    const input = createInterface({ input: process.stdin, terminal: false, crlfDelay: Infinity })
+    const firstLine = Promise.withResolvers<string | null>()
+    const disconnected = Promise.withResolvers<void>()
+    input.once('line', firstLine.resolve)
+    input.once('close', () => { firstLine.resolve(null); disconnected.resolve() })
+    process.stdin.on('error', () => input.close())
+    try {
+        const { migrateLegacyCliSettings } = await import('@mobi/node-core/persistence')
+        const { ensureRuntimeAssets } = await import('@/runtime/assets')
+        await migrateLegacyCliSettings()
+        await registerClaudeBinaryLoader()
+        await ensureRuntimeAssets()
+        const { runSessionPrewarm } = await import('@mobi/session/claude/sessionPrewarm')
+        await runSessionPrewarm({
+            firstLine: firstLine.promise,
+            disconnected: disconnected.promise,
+            // 现有 stdio 守卫吞掉 daemon 离开后可能发生的 EPIPE，不影响已移交的会话。
+            publish: (event: SessionPrewarmEvent) => { writePrewarmEvent(`${JSON.stringify(event)}\n`) },
+            releaseInput: () => input.close(),
+        })
+        process.exit(0)
+    } catch {
+        // 私有待命入口不打印完整启动异常，避免从依赖错误正文泄露配置或凭据。
+        console.error('[PREWARM] Host startup failed')
+        process.exit(1)
+    }
+}
+
 // 退出日志：CLI 主进程挂载 crash/信号/exit 捕获。
 // exitOnSignal:true —— cli 无自定义退出 handler，必须由 exitLogger 在信号后 exit，
 // 否则 Ctrl+C/SIGTERM 仅记录不退出，进程卡死。
@@ -55,11 +104,5 @@ import('./commands/runCli').then(({ runCli }) => {
     process.exit(1)
 })
 
-// 注册编译期内嵌 claude 二进制 loader（ticket-12）：embeddedClaudeBinary.bun 绑定 cli
-// 的编译期资产（bun:bundle feature + tools/archives 相对路径），归 cli 包；node-core 的
-// claudeExecutable 经此注入取用。须在 profile 加载之后（configuration 单例会读注入的 env）
-void (async () => {
-    const { registerEmbeddedClaudeBinaryLoader } = await import('@mobi/node-core/claudeSdk/claudeExecutable')
-    const { loadEmbeddedClaudeBinary } = await import('@/runtime/embeddedClaudeBinary.bun')
-    registerEmbeddedClaudeBinaryLoader(loadEmbeddedClaudeBinary)
-})()
+// 普通命令维持注册与加载并行。
+void registerClaudeBinaryLoader()

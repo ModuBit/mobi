@@ -31,7 +31,7 @@
  */
 
 import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
-import { ApiSessionClient } from '../api/apiSession'
+import type { ApiSessionClient } from '../api/apiSession'
 import { MOBI_APPS_SERVER_NAME } from '@mobi/shared'
 import { toSdkTool } from './sdkTool'
 import { OPEN_IN_MOBI_TOOL_NAME, createOpenInMobiTool } from './openInMobiTool'
@@ -39,6 +39,10 @@ import { LIST_SESSIONS_TOOL_NAME, createListSessionsTool } from './listSessionsT
 import { LIST_MODELS_TOOL_NAME, createListModelsTool } from './listModelsTool'
 import { CREATE_SESSION_TOOL_NAME, createCreateSessionTool } from './createSessionTool'
 import { SEND_MESSAGE_TOOL_NAME, createSendMessageTool } from './sendMessageTool'
+
+type AppsClient = Pick<ApiSessionClient,
+    'sendUiCommand' | 'listSessionsForAgent' | 'listModelsForAgent' | 'createSessionForAgent' | 'sendMessageToSessionsForAgent'
+>
 
 /**
  * mobi-apps 工具族：**一行 = 一个工具的名字 + 怎么用会话客户端把它造出来**。
@@ -54,31 +58,31 @@ import { SEND_MESSAGE_TOOL_NAME, createSendMessageTool } from './sendMessageTool
 const MOBI_APPS_TOOLS = [
     {
         name: OPEN_IN_MOBI_TOOL_NAME,
-        build: (client: ApiSessionClient) => createOpenInMobiTool({
+        build: (client: AppsClient) => createOpenInMobiTool({
             sendUiCommand: (action) => client.sendUiCommand(action),
         }),
     },
     {
         name: LIST_SESSIONS_TOOL_NAME,
-        build: (client: ApiSessionClient) => createListSessionsTool({
+        build: (client: AppsClient) => createListSessionsTool({
             listSessions: (query) => client.listSessionsForAgent(query),
         }),
     },
     {
         name: LIST_MODELS_TOOL_NAME,
-        build: (client: ApiSessionClient) => createListModelsTool({
+        build: (client: AppsClient) => createListModelsTool({
             listModels: () => client.listModelsForAgent(),
         }),
     },
     {
         name: CREATE_SESSION_TOOL_NAME,
-        build: (client: ApiSessionClient) => createCreateSessionTool({
+        build: (client: AppsClient) => createCreateSessionTool({
             createSession: (input) => client.createSessionForAgent(input),
         }),
     },
     {
         name: SEND_MESSAGE_TOOL_NAME,
-        build: (client: ApiSessionClient) => createSendMessageTool({
+        build: (client: AppsClient) => createSendMessageTool({
             sendMessage: (input) => client.sendMessageToSessionsForAgent(input),
         }),
     },
@@ -88,11 +92,11 @@ const MOBI_APPS_TOOLS = [
 export const MOBI_APPS_TOOL_NAMES: readonly string[] = MOBI_APPS_TOOLS.map((row) => row.name)
 
 /** 把本 server 的工具族造出来（transport 无关的工具体，SDK 形状适配在 createMobiAppsServer） */
-export function buildMobiAppsTools(client: ApiSessionClient) {
+export function buildMobiAppsTools(client: AppsClient) {
     return MOBI_APPS_TOOLS.map((row) => row.build(client))
 }
 
-export function createMobiAppsServer(client: ApiSessionClient) {
+export function createMobiAppsServer(client: AppsClient) {
     // 本 server 只挂进程内 SDK 壳（local transport 已随 tui-fork 票 06 退场）
     return createSdkMcpServer({
         name: MOBI_APPS_SERVER_NAME,

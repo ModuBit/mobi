@@ -28,6 +28,8 @@ import { SessionTrackingTable } from '@/executor/sessionTrackingTable'
 import type { SpawnSessionDeps, SpawnedCliProcess } from '@/executor/spawnSession'
 import type { SpawnSessionOptions } from '@mobi/shared/hostProtocol'
 
+vi.mock('@/configuration', () => ({ configuration: { cliApiToken: 'test-daemon-token' } }))
+
 /** 可控假进程：pid 可塑、exit/error 可手动触发（on 必须单实现分发——
  *  class 里两个同名 on 声明会后者覆盖前者，exit 监听会静默丢失） */
 class FakeProcess implements SpawnedCliProcess {
@@ -192,6 +194,24 @@ describe('spawnSession worktree 清理时机', () => {
         const result = await pending
 
         expect(result.type).toBe('error')
+        expect(deps.disposeWorktree).not.toHaveBeenCalled()
+    })
+
+    it('会话事务已提交，宿主来不及 webhook 就退出也不删除 worktree', async () => {
+        const child = new FakeProcess()
+        child.pid = 45
+        const { deps, table } = worktreeDeps((_args, { env }) => {
+            expect(env.MOBI_SESSION_CREATION_TAG).toBe('creation-test-tag')
+            expect(env.CLI_API_TOKEN).toBe('test-daemon-token:default')
+            return child
+        })
+        let committed = false
+        const pending = spawnSession({ directory: '/repo', sessionType: 'worktree',
+            creation: { tag: 'creation-test-tag', namespace: 'default', isCommitted: () => committed } }, deps)
+        await vi.waitFor(() => expect(table.get(45)).toBeDefined())
+        committed = true
+        child.emitExit(1)
+        expect((await pending).type).toBe('error')
         expect(deps.disposeWorktree).not.toHaveBeenCalled()
     })
 

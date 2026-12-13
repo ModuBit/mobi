@@ -49,6 +49,8 @@ export type { RpcFileMeta, RpcReadFileMetaResponse, RpcReadFileRangeResponse }
 export type SpawnRequest = SharedSpawnSessionOptions & {
     /** 预算闸来源分级（永不拒绝裁决）：user 缺省 / warm 内层防御位 */
     acquireReason?: GovernorAcquireReason
+    /** Web 创建仅传本次报到标识；首消息留在 daemon，直到提交。 */
+    creation?: { tag: string; namespace: string; isCommitted?: () => boolean }
 }
 
 /** LocalExecutor.spawnSession 的 options（directory 是独立位置参数，请求体里不再重复） */

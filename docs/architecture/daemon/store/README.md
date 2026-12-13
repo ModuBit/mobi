@@ -40,6 +40,10 @@ graph TB
 | **MessageStore** | 消息追加、按位置分页查询（byPosition）、sidechain 查询、排队消息 push/cancel/ack；首发命名按 seq 检查是否已有用户消息（包含软删行） |
 | **PushStore** | Web Push 订阅管理（按命名空间） |
 
+## 网页新建事务
+
+`Store.commitSessionCreation()` 用一个 `BEGIN IMMEDIATE` 事务串行化创建查重、会话写入和可选首消息追加。创建标识、请求摘要和启动尝试标识复用 `sessions.tag`，消息标识复用 `messages.local_id`；预热进程状态不落库，也不引入新的表、字段或迁移。
+
 ## 数据库配置
 
 ```typescript

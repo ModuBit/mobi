@@ -15,7 +15,8 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { query, startup } from '@anthropic-ai/claude-agent-sdk'
+import { query, startup, type Query, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
+import { PushableAsyncIterable } from '@mobi/node-core/utils/PushableAsyncIterable'
 import {
     claudeRemote,
     type RemoteRoundParams,
@@ -160,6 +161,29 @@ describe('attach 编舞：预热成功 → 提前激活（spec 2026-08-28 ①）
             undefined,
         )
         // 提前激活复用预热进程，不冷启动
+        expect(mockedQuery).not.toHaveBeenCalled()
+    })
+})
+
+describe('待命移交 → 同一 Query', () => {
+    it('沿用已认领 Query 与消息流，且仍从现有队列一直等到首条消息', async () => {
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const messages = new PushableAsyncIterable<SDKUserMessage>()
+        const claimedQuery = emptyQuery() as unknown as Query
+        const nativeSessionId = '18580cf5-fe58-4c60-8620-334063764a25'
+        const bindCallbacks = vi.fn()
+        const p = claudeRemote({ ...makeRound(), claimed: { query: claimedQuery, messages, nativeSessionId, bindCallbacks } }, source, events)
+
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        expect(events.onQueryReady).toHaveBeenCalledExactlyOnceWith(claimedQuery, { isResume: false })
+        expect(events.onSessionFound).toHaveBeenCalledExactlyOnceWith(nativeSessionId)
+        expect(events.onMessagesBound).not.toHaveBeenCalled()
+        resolveNext({ message: 'claimed hello', mode: MODE, localIds: ['l1'] })
+        await p
+        expect((await messages[Symbol.asyncIterator]().next()).value?.message.content).toBe('claimed hello')
+        expect(events.onMessagesBound).toHaveBeenCalledTimes(1)
+        expect(mockedStartup).not.toHaveBeenCalled()
         expect(mockedQuery).not.toHaveBeenCalled()
     })
 })

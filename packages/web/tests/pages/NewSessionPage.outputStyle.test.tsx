@@ -29,12 +29,11 @@
  * Select 交互说明：底座是 morph-select（CompactHoverSelect 壳）——触发器是
  * role=combobox 的 button（click 展开），选项 role=option 同文档渲染；
  * identity i18n mock 下「跟随 CC 设置」项 label 即 i18n key 原文。
- * 提交走空输入 create 分支（点击 Sender 发送按钮）——jsdom 下带内容的受控
- * 回车提交存在重渲染不触发的问题，不作为本规格的断言路径。
+ * 选择器规格走空输入创建；创建意图规格用真实编辑器粘贴内容后点击提交圆钮。
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, fireEvent, waitFor, cleanup, screen } from '@testing-library/react'
+import { act, render, fireEvent, waitFor, cleanup, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { ConfigProvider, App as AntdApp } from 'antd'
 import '@testing-library/jest-dom/vitest'
@@ -119,9 +118,10 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-// —— mock api client：页面渲染与空输入提交均不触达真实请求 ——
+// 旧两步路径的独立消息请求也要纳入断言。
+const { sendSpy } = vi.hoisted(() => ({ sendSpy: vi.fn(async () => ({})) }))
 vi.mock('@/core/data/api/client', () => ({
-    useMobiApi: () => ({ messages: { send: async () => ({}) } }),
+    useMobiApi: () => ({ messages: { send: sendSpy } }),
 }))
 
 // —— mock 指针媒体查询：桌面形态（Sender submitType=enter，子项不折叠）——
@@ -138,6 +138,8 @@ vi.mock('@/ui/shared/WorkspaceFormModal', () => ({ WorkspaceFormModal: () => nul
 
 beforeEach(() => {
     spawnSpy.mockReset()
+    sendSpy.mockClear()
+    mockNavigate.mockClear()
     spawnSpy.mockResolvedValue({ type: 'success', sessionId: 'sess-1' })
     // 预置「最近使用工作区」：进入页面即自动回选，gate 直接通过
     localStorage.setItem('mobi:newSession:lastUsedWorkspace', 'p1')
@@ -174,14 +176,14 @@ async function selectOutputStyle(label: string) {
     fireEvent.click(option)
 }
 
-/** 空输入提交：点击输入卡发送圆钮（页面状态机的 create 分支，hasContent=false 时
- *  按钮直接触发 handleSubmit——不依赖 jsdom 下受控回车/输入重渲染的行为差异）。
- *  ChatInput 换底座后为 uiarc Button（aria-label 走 composer.send / newSession.create） */
-async function submit() {
-    const sendBtn = screen.getByRole('button', { name: /^(发送|composer\.send|创建会话|newSession\.create)$/ })
-    fireEvent.click(sendBtn)
+function submitButton() {
+    return screen.getByRole('button', { name: /^(发送|composer\.send|创建会话|newSession\.create)$/ })
+}
+
+async function submit(expectedCount = 1) {
+    fireEvent.click(submitButton())
     await waitFor(() => {
-        expect(spawnSpy).toHaveBeenCalledTimes(1)
+        expect(spawnSpy).toHaveBeenCalledTimes(expectedCount)
     })
 }
 
@@ -250,5 +252,90 @@ describe('NewSessionPage output style 选择器', () => {
         // 字段值 undefined（对象键存在但 JSON 序列化后不携带——CC settings 默认 style 保持权威）
         const input = spawnSpy.mock.calls[0][0] as Record<string, unknown>
         expect(input.outputStyle).toBeUndefined()
+        expect(input.creationId).toMatch(UUID_V4)
+        expect(input.firstMessage).toBeUndefined()
+        expect(sendSpy).not.toHaveBeenCalled()
+    })
+})
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const findEditor = () => screen.findByRole('textbox', { name: 'composer.inputLabel' })
+
+function pasteInto(editor: HTMLElement, text: string, html = '') {
+    fireEvent.paste(editor, {
+        clipboardData: {
+            types: html ? ['text/plain', 'text/html'] : ['text/plain'],
+            items: [],
+            getData: (type: string) => type === 'text/plain' ? text : type === 'text/html' ? html : '',
+        },
+    })
+}
+
+describe('NewSessionPage 创建意图', () => {
+    it('双击只提交一次；失败保留富文本，重试原请求成功后跳转，不另发消息', async () => {
+        let respondWithFailure!: () => void
+        spawnSpy.mockImplementationOnce(() => new Promise(resolve => {
+            respondWithFailure = () => resolve({ type: 'error', message: 'Connection lost' })
+        }))
+        renderPage()
+        pasteInto(await findEditor(), 'first message', '<p><strong>first message</strong></p>')
+        expect(screen.getByText('first message', { selector: 'strong' })).toBeInTheDocument()
+
+        const sendButton = submitButton()
+        act(() => {
+            sendButton.click()
+            sendButton.click()
+        })
+        expect(spawnSpy).toHaveBeenCalledTimes(1)
+        const firstInput = spawnSpy.mock.calls[0][0]
+
+        await act(async () => { respondWithFailure() })
+        expect(mockNavigate).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/sessions/$sessionId' }))
+        await screen.findByText('first message', { selector: 'strong' })
+
+        expect(firstInput).toMatchObject({
+            directory: '/home/u/demo',
+            workspaceId: 'p1',
+            creationId: expect.stringMatching(UUID_V4),
+            firstMessage: {
+                localId: expect.stringMatching(/\S/),
+                content: [{ type: 'text', text: '**first message**' }],
+            },
+        })
+        await submit(2)
+        expect(spawnSpy).toHaveBeenLastCalledWith(firstInput)
+        await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({
+            to: '/sessions/$sessionId', params: { sessionId: 'sess-1' },
+        }))
+        expect(sendSpy).not.toHaveBeenCalled()
+    })
+
+    it.each(['正文', '配置'])('失败后修改%s再提交，生成新的创建及消息标识', async (changed) => {
+        spawnSpy.mockResolvedValueOnce({ type: 'error', message: 'Connection lost' })
+        renderPage()
+        pasteInto(await findEditor(), 'First message')
+        await submit()
+        const editor = await findEditor()
+        await waitFor(() => expect(editor).toHaveTextContent('First message'))
+
+        if (changed === '正文') {
+            pasteInto(editor, ' revised')
+            expect(editor).toHaveTextContent('First message revised')
+        } else {
+            await selectOutputStyle('Explanatory')
+        }
+
+        await submit(2)
+        const [first, second] = spawnSpy.mock.calls.map(([input]) => input)
+        expect(second).toMatchObject({
+            creationId: expect.stringMatching(UUID_V4),
+            firstMessage: {
+                localId: expect.stringMatching(/\S/),
+                content: [{ type: 'text', text: changed === '正文' ? 'First message revised' : 'First message' }],
+            },
+        })
+        expect(second.outputStyle).toBe(changed === '配置' ? 'Explanatory' : undefined)
+        expect(second.creationId).not.toBe(first.creationId)
+        expect(second.firstMessage.localId).not.toBe(first.firstMessage.localId)
     })
 })

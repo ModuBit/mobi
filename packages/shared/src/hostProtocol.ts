@@ -24,7 +24,9 @@
  */
 
 import { z } from 'zod'
-import type { EffortLevel, PermissionMode } from './modes'
+import { EFFORT_SESSION_LEVELS, type EffortLevel, type PermissionMode } from './modes'
+import { PermissionModeSchema } from './schemas'
+import { UserContentBlockSchema } from './userContentSchema'
 
 // —— executor 状态上报协议 ——
 
@@ -48,6 +50,40 @@ export type HostMetadata = z.infer<typeof HostMetadataSchema>
 export { ExecutorStateSchema, type ExecutorState } from './schemas'
 
 // —— spawn 契约（daemon executor ↔ 会话子进程）——
+
+/** 启动时只交给正式冷启动宿主；宿主取走后不得让 SDK 或工具继承。 */
+export const SESSION_CREATION_TAG_ENV = 'MOBI_SESSION_CREATION_TAG'
+
+/** Web 新建时的可选扩展，旧调用仍可只发送 spawn 参数。 */
+export const SessionCreationFieldsSchema = z.object({
+    creationId: z.uuid().transform(id => id.toLowerCase()).optional(),
+    firstMessage: z.object({ localId: z.string().min(1).max(128), content: z.array(UserContentBlockSchema).min(1) }).optional(),
+})
+export type SessionCreationFields = z.infer<typeof SessionCreationFieldsSchema>
+
+/** 仅 daemon 与同机待命宿主使用：stdin / stdout 各自以 JSONL 传输。 */
+export const SESSION_PREWARM_COMMAND = '--internal-session-prewarm'
+export const SessionPrewarmCommandSchema = z.object({
+    type: z.literal('claim'),
+    id: z.string().min(1),
+    cwd: z.string().min(1),
+    workspaceId: z.string().optional(),
+    additionalDirectories: z.array(z.string()),
+    model: z.string().optional(),
+    permissionMode: PermissionModeSchema.optional(),
+    effort: z.enum(EFFORT_SESSION_LEVELS).optional(),
+    fastMode: z.boolean().optional(),
+    outputStyle: z.string().optional(),
+})
+export type SessionPrewarmCommand = z.infer<typeof SessionPrewarmCommandSchema>
+
+export const SessionPrewarmEventSchema = z.union([
+    z.object({ type: z.literal('ready') }),
+    z.object({ type: z.literal('claim_result'), id: z.string(), ok: z.literal(true) }),
+    z.object({ type: z.literal('claim_result'), id: z.string(), ok: z.literal(false), reason: z.string().regex(/^[a-z][a-z0-9_]{0,79}$/) }),
+    z.object({ type: z.literal('committed'), id: z.string(), sessionId: z.string().min(1) }),
+])
+export type SessionPrewarmEvent = z.infer<typeof SessionPrewarmEventSchema>
 
 export interface SpawnSessionOptions {
     directory: string

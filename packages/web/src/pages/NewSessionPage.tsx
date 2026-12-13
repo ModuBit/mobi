@@ -46,7 +46,6 @@ import { ResponsiveActionBar, type ActionItem } from '@/features/composer/Respon
 import { ToolStrip, type ToolStripItem } from '@/features/composer/ToolStrip'
 import { ModelSettingsSelect } from '@/features/composer/ModelSettingsSelect'
 import { EnvironmentBar, extractWorkspaceName } from '@/features/composer/EnvironmentBar'
-import { useMobiApi } from '@/core/data/api/client'
 import type { Workspace } from '@/core/data/api/types'
 import { type AgentType, type SessionType, AGENT_OPTIONS } from '@/domain/session/types'
 import { reconcileStoredModel } from '@/domain/session/modelSelectOptions'
@@ -72,9 +71,11 @@ import { MobileMenuButton } from '@/features/layout/mobileMenu'
 import { useHasFinePointer } from '@/core/data/hooks/useMediaQuery'
 import { normalizeDirectoryPath } from '@/core/utils/path'
 import { resolveComposerSubmit } from '@/features/composer/resolveComposerSubmit'
-import { saveDraftText, consumeDraftText } from '@/core/lib/draftText'
+import { consumeDraftText } from '@/core/lib/draftText'
+import { makeClientSideId } from '@/core/lib/messages'
+import { uuid } from '@/core/lib/uuid'
 
-import { toMessagePayload } from '@/domain/chat/composerSegments'
+import { serializeSegments } from '@/domain/chat/composerSegments'
 import { describeActionError } from '@/domain/chat/actionError'
 import { buildPermissionModeHoverOptions } from '@/features/composer/permissionModeOption'
 // 紧凑 Select 与 dropdown 全局样式均收口在共享模块（与 ChatComposer 同源，不再本地复制）
@@ -172,7 +173,7 @@ const InputCard = styled.div`
  * 新建会话页面
  *
  * 状态机：gate（未选目录） → create（空输入） → send（有内容）
- * 两步创建：spawnSession → sendMessage → navigate
+ * 创建请求携带配置与可选首条消息，成功后再跳转。
  * 两行 Sender 布局：Row 1 = 环境选择 | Row 2 = 配置 + 操作
  */
 export function NewSessionPage() {
@@ -181,7 +182,6 @@ export function NewSessionPage() {
     const { token } = useToken()
     const navigate = useNavigate()
     const { workspaceId: initialWorkspaceId } = useSearch({ strict: false }) as { workspaceId?: string }
-    const api = useMobiApi()
     const hasFinePointer = useHasFinePointer()
 
     // 偏好配置（初始化从 localStorage 加载）
@@ -354,13 +354,17 @@ export function NewSessionPage() {
             shellRef.current?.setMarkdown(crossPageDraft)
             return
         }
+        // setText 会同步触发 onUpdate，覆盖 ref；先取快照才能恢复原有富文本。
+        const editorState = composerStateRef.current
         if (inputTextRef.current) shellRef.current?.setText(inputTextRef.current)
-        if (composerStateRef.current) shellRef.current?.setEditorStateJSON(composerStateRef.current)
+        if (editorState) shellRef.current?.setEditorStateJSON(editorState)
     }, [])
     const attachmentsRef = useRef(attachments)
     attachmentsRef.current = attachments
     // 同步防重入标志（ref 即时生效，弥补 isPending setState 的异步窗口）(#13)
     const submittingRef = useRef(false)
+    // 仅在本页内记住最近一次显式提交，不把首条消息持久化为跨页草稿。
+    const creationIntentRef = useRef<{ key: string; creationId: string; localId?: string } | null>(null)
 
     // Gate：是否已选好环境（单机：目录即全部——机器维度已随 machine 概念移除）
     const gatePassed = !!selectedDirectory
@@ -438,11 +442,13 @@ export function NewSessionPage() {
 
         // 守卫与分段组装与 ChatComposer 共用单源。上传中附件没有 path，会被静默丢弃；
         // empty 不是拦截——空内容仍要创建会话（按钮语义「创建会话」）
-        // 正文用 getWireText（Markdown 序列化）：与会话页发送出口一致；未就绪回退文本镜像
+        // 正文用 getWireText（Markdown 序列化）：重挂恢复期间不能用纯文本镜像重试，
+        // 否则未修改的富文本会被误判为新消息。
         const shell = shellRef.current
         const ready = shell?.isReady() === true
+        if (!ready && composerStateRef.current) return
         const resolution = resolveComposerSubmit({
-            text: ready ? shell!.getWireText() : inputTextRef.current,
+            text: ready ? shell.getWireText() : inputTextRef.current,
             attachments: attachmentsRef.current,
         })
         if (!resolution.ok && resolution.blocked === 'uploading') {
@@ -459,7 +465,7 @@ export function NewSessionPage() {
         savePreferredPermissionMode(permissionMode)
 
         try {
-            const input: SpawnInput = {
+            const config: Omit<SpawnInput, 'creationId' | 'firstMessage'> = {
                 directory: selectedDirectory || '/',
                 agent,
                 model: model === DEFAULT_MODEL ? undefined : model,
@@ -475,34 +481,27 @@ export function NewSessionPage() {
                 workspaceId: selectedWorkspaceId ?? undefined,
             }
 
-            const result = await spawnSession(input)
+            const content = resolution.ok ? serializeSegments(resolution.segments) : undefined
+            // 按实际请求比较，而不是按表单引用：恢复后的编辑器与附件可以是新对象。
+            const key = JSON.stringify({ ...config, content })
+            let intent = creationIntentRef.current
+            if (intent?.key !== key) {
+                intent = { key, creationId: uuid(), localId: content ? makeClientSideId('local') : undefined }
+                creationIntentRef.current = intent
+            }
+
+            const result = await spawnSession({
+                ...config,
+                creationId: intent.creationId,
+                ...(content && intent.localId ? { firstMessage: { localId: intent.localId, content } } : {}),
+            })
 
             if (result.type !== 'success' || !result.sessionId) {
                 feedback.error(result.type === 'error' ? (result.message || '创建会话失败') : '创建会话失败')
                 return
             }
 
-            const sessionId = result.sessionId
-
-            // 有内容时发送消息：分段直传 blocks（与 ChatComposer 同源 toMessagePayload）
-            if (resolution.ok) {
-                const { segments } = resolution
-                try {
-                    // 客户端 localId 供 SSE 早到消息去重（与 useSendMessage 一致）(#14)
-                    const { blocks, localId } = toMessagePayload(segments)
-                    await api.messages.send(sessionId, blocks, localId)
-                } catch {
-                    // 发送失败：把内容暂存，详情页 sender 预填供用户重试 (#2)。
-                    // 跨页草稿通道（draftText）是纯文本：附件以 @path 行保留，提示用户文件已上传
-                    // 可引用（附件本身已落服务器，重发时无需重传）
-                    saveDraftText([
-                        segments.text.trim(),
-                        ...[...segments.files, ...segments.images].map(r => `@${r.path}`),
-                    ].filter(Boolean).join('\n'))
-                }
-            }
-
-            navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+            navigate({ to: '/sessions/$sessionId', params: { sessionId: result.sessionId } })
         } catch (e) {
             feedback.error(describeActionError(e, t, 'newSession.createFailed'))
         } finally {
@@ -512,7 +511,7 @@ export function NewSessionPage() {
     }, [
         selectedDirectory, isPending,
         agent, model, effort, fastMode, permissionMode, outputStyle, sessionType, worktreeName,
-        selectedWorkspaceId, spawnSession, navigate, api.messages, feedback,
+        selectedWorkspaceId, spawnSession, navigate, t, feedback,
     ])
 
     // ============ 按钮状态 ============

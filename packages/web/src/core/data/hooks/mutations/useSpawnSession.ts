@@ -18,24 +18,14 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useMobiApi, extractApiError, isNetworkError } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
-import type { SpawnResponse } from '@/core/data/api/types'
-import type { EffortLevel, PermissionMode } from '@mobi/shared'
+import type { SpawnRequest, SpawnResponse } from '@/core/data/api/types'
+import type { EffortLevel } from '@mobi/shared'
 import type { AgentType, SessionType } from '@/domain/session/types'
 
-export interface SpawnInput {
-    directory: string
+export interface SpawnInput extends SpawnRequest {
     agent?: AgentType
-    model?: string
     effort?: EffortLevel
-    /** 快速模式预设（creation 时间点开启；undefined = 不指定，交给 SDK 默认） */
-    fastMode?: boolean
-    /** CC output style（照 effort 全链路透传到 CLI Session 构造） */
-    outputStyle?: string
-    permissionMode?: PermissionMode
     sessionType?: SessionType
-    worktreeName?: string
-    /** 归属工作区（缺省 = 游离会话，进「最近」）；daemon 侧校验工作区存在且属本机 */
-    workspaceId?: string
 }
 
 export type { SpawnResponse }
@@ -52,18 +42,7 @@ export function useSpawnSession(): {
     const mutation = useMutation({
         mutationFn: async (input: SpawnInput): Promise<SpawnResponse> => {
             try {
-                const res = await api.sessions.spawn({
-                    directory: input.directory,
-                    agent: input.agent,
-                    model: input.model,
-                    permissionMode: input.permissionMode,
-                    sessionType: input.sessionType,
-                    worktreeName: input.worktreeName,
-                    effort: input.effort,
-                    fastMode: input.fastMode,
-                    outputStyle: input.outputStyle,
-                    workspaceId: input.workspaceId,
-                })
+                const res = await api.sessions.spawn(input)
 
                 // daemon spawnSession 失败时返回 { type:'error', message } 且 HTTP 仍 200，
                 // axios 对 200 不抛错——必须读取 body.type 判定，否则真实失败原因被吞，

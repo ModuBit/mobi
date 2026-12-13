@@ -27,9 +27,11 @@ import type { EffortLevel } from "@mobi/shared/types"
 import { PermissionMode, QueryControlRef, type EnhancedMode } from "./types"
 import type { McpServerConfig, Settings } from "@anthropic-ai/claude-agent-sdk"
 import type { ForkActivationPlan } from "./utils/forkActivation"
+import type { ClaimedRemoteQuery } from './claudeRemote'
 
 interface LoopOptions {
     path: string
+    claimed?: ClaimedRemoteQuery
     model?: SessionModel
     permissionMode?: PermissionMode
     effort?: EffortLevel
@@ -96,5 +98,6 @@ export async function loop(opts: LoopOptions) {
         opts.flushConfig,
         opts.onDormancyFacts,
         opts.onLiveCapabilitySource,
+        opts.claimed,
     )
 }

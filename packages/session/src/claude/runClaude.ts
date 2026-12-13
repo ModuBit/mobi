@@ -30,7 +30,10 @@ import { claudeCapabilities, claudeLocator, CLAUDE_FLAVOR } from './agentCapabil
 import { buildSessionMcpServers, MOBI_PREAUTHORIZED_TOOLS, INLINE_HOOK_SETTINGS } from '../mcp/sessionTransports';
 import { registerKillSessionHandler } from './registerKillSessionHandler';
 import type { Session } from './session';
-import { bootstrapSession } from '../agent/sessionFactory';
+import { bootstrapSession, type SessionBootstrapOptions } from '../agent/sessionFactory';
+import type { ApiSessionClient } from '../api/apiSession';
+import type { AgentSessionLocator } from '../agent/agentCapabilities';
+import type { ClaimedRemoteQuery } from './claudeRemote';
 import { createSessionLifecycle } from '../agent/sessionLifecycle';
 import { SESSION_CONFIG_FIELDS, DEFAULT_MODEL, type EffortLevel, isPermissionModeAllowedForFlavor, normalizeUserContent, buildModelChangeLine, type SessionPauseTrigger, type UserContentBlock } from '@mobi/shared';
 import { PermissionModeSchema } from '@mobi/shared/schemas';
@@ -92,8 +95,40 @@ export function resolveUserMessageContent(content: unknown, localId?: string): R
     };
 }
 
-export async function runClaude(options: StartOptions = {}): Promise<void> {
-    const workingDirectory = getInvokedCwd();
+export interface ClaudeSessionHandoff extends Pick<SessionBootstrapOptions, 'tag' | 'registerSession' | 'onSessionRegistered'> {
+    workingDirectory: string
+    claimed: ClaimedRemoteQuery
+    bridgeListener: BridgeListener | null
+    bindMcpSession: (client: ApiSessionClient, getLocator: () => AgentSessionLocator | null) => void
+}
+
+export function resolveClaudeStartupConfig(options: StartOptions) {
+    return {
+        // 会话态模型留在 mobi 空间，进 SDK 前才翻译成 CC 别名。
+        model: options.model?.trim() || null,
+        permissionMode: options.permissionMode ?? 'default',
+        effort: options.effort ?? 'medium',
+        // 未指定就不写：快速模式与输出风格仍可跟随原生设置。
+        fastMode: options.fastMode,
+        outputStyle: options.outputStyle,
+    } as const
+}
+
+/** bridge socket 地址要在 SDK spawn 前进入子进程环境；订阅者在有正式身份后才注册。 */
+export async function startClaudeSessionBridge(): Promise<BridgeListener | null> {
+    try {
+        const bridge = await startBridgeListener()
+        process.env[MOBI_BRIDGE_SOCK_ENV] = bridge.socketPath
+        logger.debug(`[START] Bridge listener ready at ${bridge.socketPath}`)
+        return bridge
+    } catch (error) {
+        logger.warn('[START] Bridge listener failed to start, mod signals unavailable', error)
+        return null
+    }
+}
+
+export async function runClaude(options: StartOptions = {}, handoff?: ClaudeSessionHandoff): Promise<void> {
+    const workingDirectory = handoff?.workingDirectory ?? getInvokedCwd();
     const startedBy = options.startedBy ?? 'terminal';
 
     // Log environment info at startup
@@ -101,9 +136,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     logger.debug(`[START] Options: startedBy=${startedBy}`);
 
     const initialState: AgentState = {};
-    // 会话态模型留在 mobi 空间（'auto' 哨兵与 web 选项同空间）：Session/keep-alive
-    // runtime/applied ack/model_change 行都按 mobi 值读写，进 SDK 前才翻译成 CC 别名
-    const initialModel = options.model?.trim() || null;
+    const initialConfig = resolveClaudeStartupConfig(options);
     // -c 规范化为显式 --resume（bootstrapSession 的 tag 复用依赖显式 --resume 形态；
     // 详见 normalizeContinueArg 的 docstring）
     options.claudeArgs = await normalizeContinueArg(options.claudeArgs, workingDirectory);
@@ -112,10 +145,14 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         startedBy,
         workingDirectory,
         agentState: initialState,
-        model: initialModel ?? undefined,
+        initialConfig,
+        model: initialConfig.model ?? undefined,
         effort: options.effort,
         claudeArgs: options.claudeArgs,   // 用于 --resume 时复用 daemon session
-        workspaceId: options.workspaceId
+        workspaceId: options.workspaceId,
+        tag: handoff?.tag,
+        registerSession: handoff?.registerSession,
+        onSessionRegistered: handoff?.onSessionRegistered,
     });
     logger.debug(`Session created: ${sessionInfo.id}`);
 
@@ -136,7 +173,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     // SDK 进程内装配：mcpServers 走 createSdkMcpServer、SessionStart hook 走
     // SDK 进程内回调、settings 内联对象，零端口零临时文件。
     // 用于在信号退出时清理子进程（防止 Claude Code / SDK Query 残留）
-    const processCleanupRef = { current: null as (() => void) | null };
+    const processCleanupRef = { current: handoff ? () => handoff.claimed.query.close() : null as (() => void) | null };
 
     // Print log file path
     const logPath = logger.logFilePath;
@@ -147,7 +184,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     // per-session UDS HTTP 通道，mod（transcript tap）经 spawn env 获知 socket 地址把
     // 事件信号推过来。必须在任何 claude 子进程 spawn 前启动（env 要先就位）；
     // 失败不阻塞会话——goal 观测链路故障绝不影响落盘与正常对话（spec 可靠性边界）
-    let bridgeListener: BridgeListener | null = null;
+    const bridgeListener = handoff ? handoff.bridgeListener : await startClaudeSessionBridge();
     let stopGoalTap: (() => void) | null = null;
     let stopForkedSkillTap: (() => void) | null = null;
     let stopWakeupTap: (() => void) | null = null;
@@ -158,11 +195,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         const resolved = resolveTranscriptPath(sessionId, workingDirectory);
         return resolved.ok ? resolved.path : null;
     };
-    try {
-        bridgeListener = await startBridgeListener();
-        // session 进程级 env：claude 子进程由 SDK spawn（sdkOptions.env 展开 process.env），
-        // bridge socket 地址由此继承
-        process.env[MOBI_BRIDGE_SOCK_ENV] = bridgeListener.socketPath;
+    if (bridgeListener) {
         // goal 订阅者：信号 → transcript 尾部读原始行 → 与 query 消息同一管道透传
         stopGoalTap = registerGoalTapSubscriber(bridgeListener, {
             resolveTranscriptPath: resolveCurrentTranscriptPath,
@@ -181,11 +214,8 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
             resolveTranscriptPath: resolveCurrentTranscriptPath,
             onWakeup: (source) => apiSession.reportWakeup(source),
         });
-        logger.debug(`[START] Bridge listener ready at ${bridgeListener.socketPath}`);
-    } catch (e) {
-        logger.warn('[START] Bridge listener failed to start, mod signals unavailable', e);
-        bridgeListener = null;
     }
+    handoff?.bindMcpSession(apiSession, () => claudeLocator(currentSessionRef.current));
 
     const lifecycle = createSessionLifecycle({
         apiSession,
@@ -294,11 +324,10 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     });
 
     // Forward messages to the queue
-    let currentEffort: EffortLevel = options.effort ?? 'medium';
-    // undefined = 「从未指定」：不参与 keep-alive 上报与 diff，避免把 SDK 默认误报成显式关闭
-    let currentFastMode: boolean | undefined = options.fastMode;
-    let currentPermissionMode: PermissionMode = options.permissionMode ?? 'default';
-    let currentModel: SessionModel = initialModel;
+    let currentEffort = initialConfig.effort;
+    let currentFastMode = initialConfig.fastMode;
+    let currentPermissionMode = initialConfig.permissionMode;
+    let currentModel = initialConfig.model;
     // 消息级 meta 覆盖五字段的会话级记忆（深化候选④票③：五段同构解析归 MESSAGE_META_FIELDS 表，
     // 与会话级 LIVE_CONFIG_APPLIERS 并列成「会话级/消息级」两张配置表）
     const sessionMetaOverrides: SessionMetaOverrides = {
@@ -647,6 +676,7 @@ const MESSAGE_META_FIELDS: ReadonlyArray<{
 
         await loop({
             path: workingDirectory,
+            claimed: handoff?.claimed,
             model: currentModel,
             permissionMode: options.permissionMode,
             effort: currentEffort,
@@ -671,7 +701,7 @@ const MESSAGE_META_FIELDS: ReadonlyArray<{
             // 活 Query 能力源回传：refreshMetadata 优先问 Query，活跃会话不再新起探针进程
             onLiveCapabilitySource: (getter) => apiSession.installLiveCapabilitySource(getter),
             mcpServers: buildSessionMcpServers({
-                client: apiSession,
+                getClient: () => apiSession,
                 getAgentLocator: () => claudeLocator(currentSessionRef.current),
             }),
             apiSession,

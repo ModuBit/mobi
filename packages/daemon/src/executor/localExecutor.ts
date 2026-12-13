@@ -77,6 +77,15 @@ export class LocalExecutor {
         }
     }
 
+    takeSessionPrewarm(directory: string, options: SpawnSessionOptions) {
+        return this.executorBridge()?.takeSessionPrewarm?.({ ...options, directory }) ?? Promise.resolve(null)
+    }
+
+    /** 同步作废池中尚未移交的旧批次，不等待补位。 */
+    clearSessionPrewarm(): void {
+        this.executorBridge()?.clearSessionPrewarm?.()
+    }
+
     // ── 文件读组（ticket-17 组1：本地直调，不经 socket loopback）──
 
     async checkPathsExist(paths: string[]) {

@@ -24,7 +24,8 @@
  * SpawnSessionDeps 注入（accept dependencies, don't create them）。
  */
 
-import { SpawnSessionResult } from '@mobi/shared/hostProtocol';
+import { SESSION_CREATION_TAG_ENV, type SpawnSessionResult } from '@mobi/shared/hostProtocol';
+import { configuration } from '../configuration';
 // 预算闸字段（acquireReason）只存在于 daemon 内部签名，不属跨进程协议（候选③）
 import type { SpawnRequest } from './executorHost';
 import type { GovernorAcquireReason } from './sessionGovernor';
@@ -271,6 +272,13 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
             if (!worktreeInfo) {
                 return;
             }
+            // 已提交会话拥有该工作树，不能因单独的 webhook 丢失而清理。读取失败时也不猜测归属。
+            try {
+                if (options.creation?.isCommitted?.()) return;
+            } catch {
+                logger.warn('[EXECUTOR] Cannot confirm worktree ownership; keeping it');
+                return;
+            }
             const pid = MobiProcess?.pid;
             if (pid && deps.isProcessAlive(pid)) {
                 logger.debug(`[EXECUTOR] Skipping worktree cleanup after ${reason}; child still running`, {
@@ -365,6 +373,8 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
                     ...memoryEnv,
                     // 遥测 env 同理覆盖继承值（用户 shell 自有的 OTEL_* 不得串入 mobi 会话）
                     ...telemetryEnv,
+                    [SESSION_CREATION_TAG_ENV]: options.creation?.tag,
+                    ...(options.creation && { CLI_API_TOKEN: `${configuration.cliApiToken}:${options.creation.namespace}` }),
                 }
             });
 

@@ -16,8 +16,14 @@
 
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { homedir } from 'node:os'
-import { setupTestApp, getAuthToken } from '../helpers/setupTestApp'
-import type { SyncEngine } from '../../../src/sync/syncEngine'
+import { setupTestApp, getAuthToken, testCliApiToken, testWebApiToken } from '../helpers/setupTestApp'
+import { SyncEngine } from '../../../src/sync/syncEngine'
+import { LocalExecutor } from '../../../src/executor/localExecutor'
+import type { ExecutorBridge } from '../../../src/executor/lifecycle'
+import { Store } from '../../../src/store'
+import type { RpcRegistry } from '../../../src/socket/rpcRegistry'
+import type { SSEManager } from '../../../src/sse/sseManager'
+import type { Server } from 'socket.io'
 
 /**
  * POST /api/sessions/spawn（ticket 201：原 POST /api/machines/:id/spawn 去机器维度迁入
@@ -33,6 +39,10 @@ const workspaces = new Map<string, { id: string; namespace: string }>()
 
 const mockSyncEngine = {
     getWorkspace: (id: string) => workspaces.get(id),
+    createWebSession: async (...args: unknown[]) => {
+        spawnCalls.push(args)
+        return { type: 'success', sessionId: 'atomic-session' }
+    },
     spawnSession: async (...args: unknown[]) => {
         spawnCalls.push(args)
         return { type: 'success', sessionId: 'new-session-1' }
@@ -106,6 +116,18 @@ describe('Sessions API spawn', () => {
         expect((args[1] as { workspaceId?: string }).workspaceId).toBe('workspace-7')
     })
 
+    test('稳定创建意图和首消息走同一次创建', async () => {
+        const token = await getAuthToken(app)
+        const input = { directory: `${homedir()}/workspaces`, creationId: '43c9fb54-c363-4602-99be-703faf2238a1',
+            firstMessage: { localId: 'msg', content: [{ type: 'text', text: 'hello' }] } }
+        const res = await app.request('/api/sessions/spawn', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify(input),
+        })
+        expect(await res.json()).toEqual({ type: 'success', sessionId: 'atomic-session' })
+        expect(spawnCalls.at(-1)).toEqual(['default', input])
+    })
+
     test('POST /api/sessions/spawn workspaceId 不存在 → 404（存在性校验在前）', async () => {
         const token = await getAuthToken(app)
 
@@ -121,4 +143,65 @@ describe('Sessions API spawn', () => {
         expect(res.status).toBe(404)
         expect(await res.json()).toMatchObject({ error: 'Workspace not found' })
     })
+})
+
+test('同一创建请求并发重试只启一个宿主，只接受正确命名空间的报到', async () => {
+    const store = new Store(':memory:')
+    const namespace = 'creation-test'
+    let attempts = 0
+    let hostApp: Awaited<ReturnType<typeof setupTestApp>>['hostApp']
+    const register = (tag: string, token: string) => hostApp.request('/cli/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ tag, metadata: { path: homedir(), host: 'test' }, mode: 'remote', runtimeState: { model: 'sonnet' } }),
+    })
+    const bridge: ExecutorBridge = {
+        spawnSession: async (options) => {
+            attempts++
+            expect(options.creation?.namespace).toBe(namespace)
+            const tag = options.creation!.tag
+            expect((await register(tag, testCliApiToken)).status).toBe(409)
+            expect(store.sessions.getSessionsByNamespace(namespace)).toEqual([])
+            const res = await register(tag, `${testCliApiToken}:${namespace}`)
+            expect(res.status).toBe(200)
+            // 正式会话已经提交，模拟宿主报到后的 webhook 丢失。
+            return { type: 'error', errorMessage: 'missing webhook' }
+        },
+        stopSession: () => true,
+        registerSessionTracking: () => {},
+    }
+    const io = { of: () => ({ sockets: new Map() }), emit: () => {} } as unknown as Server
+    const rpcRegistry = { getSocketIdForMethod: () => null } as unknown as RpcRegistry
+    const sse = { broadcast: () => {} } as unknown as SSEManager
+    const engine = new SyncEngine(store, io, rpcRegistry, sse, undefined, new LocalExecutor(() => bridge))
+    const setup = await setupTestApp(engine, { store })
+    hostApp = setup.hostApp
+    try {
+        const auth = await setup.app.request('/api/auth', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accessToken: `${testWebApiToken}:${namespace}` }),
+        })
+        const { token } = await auth.json() as { token: string }
+        const submit = (text: string) => setup.app.request('/api/sessions/spawn', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ directory: homedir(), creationId: 'c6157774-f30d-43de-81ba-ff921335edeb',
+                firstMessage: { localId: 'first', content: [{ type: 'text', text }] } }),
+        })
+        const [first, second] = await Promise.all([submit('hello'), submit('hello')])
+        const session = store.sessions.getSessionsByNamespace(namespace)[0]!
+        const expected = { type: 'success', sessionId: session.id }
+        expect(await first.json()).toEqual(expected)
+        expect(await second.json()).toEqual(expected)
+        expect(await (await submit('hello')).json()).toEqual(expected)
+        expect((await submit('changed')).status).toBe(409)
+        expect(attempts).toBe(1)
+        expect(store.sessions.getSessionsByNamespace('default')).toEqual([])
+        expect(store.sessions.getSessionsByNamespace(namespace)).toHaveLength(1)
+        expect(store.messages.getUnsubmittedLocalMessages(session.id)).toHaveLength(1)
+        expect((await register(session.tag!, `${testCliApiToken}:${namespace}`)).status).toBe(200)
+        expect(store.messages.getUnsubmittedLocalMessages(session.id)).toHaveLength(1)
+    } finally {
+        engine.stop()
+        setup.cleanup()
+    }
 })

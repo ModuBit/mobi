@@ -22,6 +22,7 @@ import { constantTimeEquals } from '../../utils/crypto'
 import { parseAccessToken } from '../../utils/accessToken'
 import { rotateWebApiToken } from '../../config/webApiToken'
 import { checkWorkspaceAssignable, type Session, type SyncEngine } from '../../sync/syncEngine'
+import { isWebCreationTag } from '../../sync/webSessionCreation'
 
 const bearerSchema = z.string().regex(/^Bearer\s+(.+)$/i)
 
@@ -131,10 +132,12 @@ export function createCliRoutes(getSyncEngine: () => SyncEngine | null): Hono<Cl
                 return c.json({ error: 'Workspace not found' }, 404)
             }
         }
-        const session = engine.getOrCreateSession(
-            parsed.data.tag, parsed.data.metadata, parsed.data.agentState ?? null,
-            namespace, parsed.data.mode, parsed.data.runtimeState, parsed.data.workspaceId
-        )
+        const { tag, metadata, mode, runtimeState, workspaceId } = parsed.data
+        const agentState = parsed.data.agentState ?? null
+        const session = isWebCreationTag(tag)
+            ? engine.registerWebSession(namespace, tag, { metadata, agentState, mode, runtimeState, workspaceId })
+            : engine.getOrCreateSession(tag, metadata, agentState, namespace, mode, runtimeState, workspaceId)
+        if (!session) return c.json({ error: 'Session creation is no longer pending' }, 409)
         // 响应带 workspace：CLI 创建会话时校验归属并冻结 folders（不存在 → null = 游离）
         const workspace = session.workspaceId
             ? engine.getWorkspace(session.workspaceId) ?? null

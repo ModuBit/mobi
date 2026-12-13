@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, StopBackgroundTaskRequestSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
+import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, normalizeUserContent, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, StopBackgroundTaskRequestSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
 import { validateHomeDirPath } from '@mobi/shared/pathSecurity'
+import { SessionCreationFieldsSchema } from '@mobi/shared/hostProtocol'
 import { buildHostMetadata } from '@mobi/node-core/hostMetadata'
 import { MAX_UPLOAD_BYTES } from '@mobi/shared/upload'
 import { streamUpload, concatBytes } from '../utils/uploadStream'
@@ -226,8 +227,9 @@ export function createSessionsRoutes(
         permissionMode: PermissionModeSchema.optional(),
         sessionType: z.enum(['simple', 'worktree']).optional(),
         worktreeName: z.string().optional(),
-        workspaceId: z.string().optional()
-    })
+        workspaceId: z.string().optional(),
+        ...SessionCreationFieldsSchema.shape,
+    }).refine(input => !input.firstMessage || input.creationId !== undefined)
 
     app.post('/sessions/spawn', async (c) => {
         const engine = getSyncEngine()
@@ -257,6 +259,14 @@ export function createSessionsRoutes(
         const validation = validateHomeDirPath(parsed.data.directory, homeDir)
         if (!validation.valid) {
             return c.json({ error: validation.error }, 403)
+        }
+
+        if (parsed.data.creationId) {
+            if (parsed.data.firstMessage && !normalizeUserContent(parsed.data.firstMessage.content)) {
+                return c.json({ error: 'Message requires text or attachments' }, 400)
+            }
+            const result = await engine.createWebSession(c.get('namespace'), { ...parsed.data, creationId: parsed.data.creationId })
+            return result.type === 'conflict' ? c.json(result, 409) : c.json(result)
         }
 
         const result = await engine.spawnSession(

@@ -67,6 +67,14 @@ graph TB
     SE --> Store
 ```
 
+## 新建 Claude 会话的预热池
+
+执行器的 `SessionPrewarmPool` 管启动、就绪、领取和回收；`spawnSessionPrewarm` 用本机 stdin/stdout 控制每个待命宿主。daemon 启动后在资源预算内后台补位，不需要页面在线。没有就绪或适用的实例就走原启动流程；已尝试且失败的实例不归还。
+
+会话宿主认领成功后调用原 `POST /cli/sessions`。`WebSessionCreation` 用现有字段把创建标识、会话和可选首条消息写入一个 SQLite 事务。提交后原进程脱池，首消息由既有会话通道补投；丢创建响应不重建、不重发。认领成功不是提交，daemon 对认领与正式回执的等待上限为 15 秒。
+
+`clearSessionPrewarm()` 是预留的内部入口：同步作废整批未移交实例，然后后台退出、补位，正式会话不受影响。它未接管理页面，也不监控配置文件。正常关停或 daemon 崩溃时，池内宿主可据控制流结束回收；已提交的会话以 SQLite 为准保留，不以成功通知为准。
+
 ## 数据通道
 
 ### 上行流（会话子进程 → daemon → Web）

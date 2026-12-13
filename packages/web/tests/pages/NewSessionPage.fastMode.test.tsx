@@ -111,15 +111,11 @@ vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => mockNavigate,
     useSearch: () => ({}),
 }))
+// t 身份保持稳定，避免它让提交闭包重建后掩盖漏写的配置依赖。
+const t = (key: string) => key
 vi.mock('react-i18next', () => ({
     initReactI18next: { type: '3rdParty', init: () => {} },
-    useTranslation: () => ({ t: (key: string) => key }),
-}))
-/** 模块级稳定引用：mock 每次渲染返回新对象会让提交回调的依赖身份变化，
- *  反而把「依赖漏项」的 bug 掩盖掉（本规格要验的正是闭包新鲜度） */
-const { stableApi } = vi.hoisted(() => ({ stableApi: { messages: { send: async () => ({}) } } }))
-vi.mock('@/core/data/api/client', () => ({
-    useMobiApi: () => stableApi,
+    useTranslation: () => ({ t }),
 }))
 vi.mock('@/core/data/hooks/useMediaQuery', () => ({
     useHasFinePointer: () => true,

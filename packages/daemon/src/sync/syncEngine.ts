@@ -20,6 +20,7 @@ import { DEFAULT_STOP_KIND, isCancelQueued, reconcileModelChange, type SessionKi
 import type { RetainedWorktree } from '@mobi/shared'
 import type { Server } from 'socket.io'
 import { homedir } from 'node:os'
+import { resolve } from 'node:path'
 import type { Store } from '../store'
 import type { ForkCreationFailureReason } from '../store/sessionFork'
 import type { WorkspaceSessionsResult } from '../store/sessions'
@@ -41,6 +42,7 @@ import { SdkMetadataRefresher } from './sdkMetadataRefresher'
 import { WorkspaceCache } from './workspaceCache'
 import { RpcGateway, type ApprovePermissionParams } from './rpcGateway'
 import { SessionCache } from './sessionCache'
+import { WebSessionCreation, type WebCreationInput } from './webSessionCreation'
 import { OutdatedSessionConfigError } from './outdatedSessionConfigError'
 import { SessionReviver, type ReviveOptions, type ReviveResult } from './sessionReviver'
 import { SessionRegistry } from './sessionRegistry'
@@ -102,6 +104,7 @@ const STARTUP_STATUS_GRACE_MS = 15_000
 export class SyncEngine {
     private readonly eventPublisher: EventPublisher
     private readonly sessionCache: SessionCache
+    private readonly webSessionCreation: WebSessionCreation<Session>
     /** 会话治理登记簿（票 1.2）：心跳搭车快照的内存登记，Governor（迭代二）的数据面 */
     readonly sessionRegistry = new SessionRegistry()
     /** Agent 会话操作（B 类工具族）的业务规则入口；socket handler 经此取用，不重新实现一遍规则 */
@@ -159,6 +162,11 @@ export class SyncEngine {
         worktreeLifecycle?: SessionWorktreeDisposal
     ) {        this.eventPublisher = new EventPublisher(sseManager, (event) => this.resolveNamespace(event))
         this.sessionCache = new SessionCache(store, this.eventPublisher)
+        this.webSessionCreation = new WebSessionCreation(store, (id) => {
+            const session = this.sessionCache.refreshSession(id)
+            if (!session) throw new Error('Failed to load committed session')
+            return session
+        })
         this.worktreeLifecycle = worktreeLifecycle ?? createWorktreeLifecycleService({ store, getSyncEngine: () => this })
         this.agentSessions = new AgentSessionService({
             getSessionsByNamespace: (namespace) => this.sessionCache.getSessionsByNamespace(namespace),
@@ -1089,6 +1097,59 @@ export class SyncEngine {
 
     isExecutorReady(): boolean {
         return this.executorReady
+    }
+
+    registerWebSession(
+        namespace: string,
+        tag: string,
+        registration: { metadata: unknown; agentState: unknown; runtimeState?: unknown; workspaceId?: string; mode?: 'local' | 'remote' },
+    ): Session | null {
+        if (this.webSessionCreation.isCommitted(namespace, tag)) {
+            // 恢复既有会话时按原路径合并宿主元数据，不重写首消息。
+            return this.getOrCreateSession(tag, registration.metadata, registration.agentState, namespace,
+                registration.mode, registration.runtimeState, registration.workspaceId)
+        }
+        const session = this.webSessionCreation.accept(namespace, tag, registration)
+        if (session && session.mode === undefined) session.mode = registration.mode
+        return session
+    }
+
+    createWebSession(namespace: string, request: WebCreationInput) {
+        return this.webSessionCreation.run(namespace, request, async (tag, control) => {
+            const { creationId: _creationId, firstMessage: _firstMessage, directory, ...options } = request
+            const creation = { tag, namespace }
+            const workspace = options.workspaceId ? this.getWorkspace(options.workspaceId) : undefined
+            const primary = workspace?.folders.find(folder => folder.primary)
+            // 非工作区主目录的请求保留现有 cold 目录校验与额外目录规则。
+            const usesPrimaryDirectory = !options.workspaceId || (primary && resolve(primary.path) === resolve(directory))
+            const standby = usesPrimaryDirectory && await this.executor.takeSessionPrewarm(directory, { ...options, creation })
+            if (standby) {
+                let committed: string | undefined
+                control.guard(standby.isEligible, (id) => {
+                    committed = id
+                    standby.handoff(id)
+                })
+                const cwd = resolve(directory)
+                const additionalDirectories = workspace?.folders.map(folder => folder.path).filter(path => resolve(path) !== cwd) ?? []
+                try {
+                    await standby.claim({
+                        type: 'claim', id: tag, cwd: directory, additionalDirectories,
+                        workspaceId: options.workspaceId, model: options.model, permissionMode: options.permissionMode,
+                        effort: options.effort, fastMode: options.fastMode, outputStyle: options.outputStyle,
+                    })
+                } finally {
+                    // 归属只看事务。已提交但通知丢失也不能再启实例或送同一首消息。
+                    if (!committed) standby.release()
+                }
+                if (committed) return { type: 'success', sessionId: committed }
+                creation.tag = control.nextAttempt()
+            }
+            const coldTag = creation.tag
+            return this.spawnSession(directory, {
+                ...options,
+                creation: { tag: coldTag, namespace, isCommitted: () => this.webSessionCreation.isCommitted(namespace, coldTag) },
+            })
+        })
     }
 
     async spawnSession(

@@ -17,7 +17,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Session } from "./session";
-import { claudeRemote, commandLifecycleToFact, isReplayUserMessage, sdkStartupFailureReason, type TurnTrackingState, type RemoteRoundParams, type MessageSource, type RemoteSessionEvents } from "./claudeRemote";
+import { claudeRemote, commandLifecycleToFact, isReplayUserMessage, sdkStartupFailureReason, type TurnTrackingState, type RemoteRoundParams, type MessageSource, type RemoteSessionEvents, type ClaimedRemoteQuery } from "./claudeRemote";
 import { classifyInboundTurn } from './utils/inboundCrossSession';
 import { createAgentMessagePushHandler } from './utils/agentMessagePushHandler';
 import { registerBackgroundTaskHandler } from './utils/backgroundTaskRpc';
@@ -195,6 +195,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
         queryControlRef?: QueryControlRef,
         getSessionConfig: () => EnhancedMode = () => ({ permissionMode: 'default' }),
         flushConfig: () => void = () => {},
+        private claimed?: ClaimedRemoteQuery,
     ) {
         super();
         this.session = session;
@@ -1195,7 +1196,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                         onTurnOutput: () => this.observeTurnOutput(),
                     };
 
-                    await claudeRemote(round, source, events);
+                    // 已认领的 Query 只移交首轮；后续 /clear、rewind 等继续走原启动语义。
+                    const claimed = this.claimed;
+                    this.claimed = undefined;
+                    await claudeRemote({ ...round, claimed }, source, events);
 
                     session.consumeOneTimeFlags();
 
@@ -1331,6 +1335,7 @@ export async function claudeRemoteLauncher(
     onDormancyFacts?: (provider: () => LauncherDormancyFacts) => void,
     /** 活 Query 能力源回传：供 apiSession 的 refreshMetadata 直接问 Query（零新增进程） */
     onLiveCapabilitySource?: (getter: LiveCapabilityGetter) => void,
+    claimed?: ClaimedRemoteQuery,
 ): Promise<void> {
     const launcher = new ClaudeRemoteLauncher(
         session,
@@ -1338,6 +1343,7 @@ export async function claudeRemoteLauncher(
         queryControlRef,
         getSessionConfig ?? (() => ({ permissionMode: 'default' as const })),
         flushConfig ?? (() => {}),
+        claimed,
     );
     onDormancyFacts?.(() => launcher.getDormancyFacts());
     onLiveCapabilitySource?.(() => launcher.getLiveCapabilitySource());

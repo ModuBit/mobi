@@ -37,13 +37,23 @@ import { MOBI_APPS_TOOL_NAMES, createMobiAppsServer } from './mobiAppsServer'
 import { MOBI_CORE_TOOL_NAMES, createMobiCoreServer } from './mobiCoreServer'
 
 export function buildSessionMcpServers(opts: {
-    client: ApiSessionClient
+    /** 待命时只注册工具定义；执行时才需要正式会话客户端。 */
+    getClient: () => ApiSessionClient
     /** 取当前 agent 会话定位（flavor + sessionId + path），用于 change_title 回写 agent 侧标题 */
     getAgentLocator: () => AgentSessionLocator | null
 }): Record<string, McpServerConfig> {
+    const { getClient, getAgentLocator } = opts
     return {
-        'mobi-apps': createMobiAppsServer(opts.client),
-        'mobi-core': createMobiCoreServer(opts.client, opts.getAgentLocator),
+        'mobi-apps': createMobiAppsServer({
+            sendUiCommand: (...args) => getClient().sendUiCommand(...args),
+            listSessionsForAgent: (...args) => getClient().listSessionsForAgent(...args),
+            listModelsForAgent: (...args) => getClient().listModelsForAgent(...args),
+            createSessionForAgent: (...args) => getClient().createSessionForAgent(...args),
+            sendMessageToSessionsForAgent: (...args) => getClient().sendMessageToSessionsForAgent(...args),
+        }),
+        'mobi-core': createMobiCoreServer({
+            sendClaudeSessionMessage: (...args) => getClient().sendClaudeSessionMessage(...args),
+        }, getAgentLocator),
     }
 }
 

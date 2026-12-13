@@ -956,6 +956,8 @@ export interface RemoteRewindPlan {
  * 每轮随 restart 语义变化（rewind / fork 字段只在该轮存在）。
  */
 export interface RemoteRoundParams {
+    /** 只供正式移交后的首轮消费；消息流即 SDK claim 持有的原流。 */
+    claimed?: ClaimedRemoteQuery
     sessionId: string | null
     path: string
     /** rewind 截断轮计划（携带时本轮为截断轮，不提前激活） */
@@ -1083,6 +1085,95 @@ export interface RemoteSessionEvents {
  * 取代原 43 字段扁平 opts 的回调交换机形态。launcher 是唯一调用方；票②拆 launcher 侧装配，
  * 票③收口转换链（converter/snapshot）归属。
  */
+export interface ClaimedRemoteQuery {
+    query: Query
+    messages: PushableAsyncIterable<SDKUserMessage>
+    nativeSessionId: string
+    bindCallbacks: (callbacks: RemoteSdkCallbacks) => void
+}
+
+type SdkHook = import('@anthropic-ai/claude-agent-sdk').HookCallback
+export interface RemoteSdkCallbacks {
+    canUseTool: NonNullable<Options['canUseTool']>
+    onElicitation: NonNullable<Options['onElicitation']>
+    userPromptSubmit: SdkHook
+    sessionStart: SdkHook
+    foregroundShellDuration: SdkHook
+}
+
+/** 冷启动和待命共用的 SDK 固定装配；仅 cwd 与会话选择项在 claim 时后置。 */
+export async function buildRemoteSdkOptions(
+    params: Pick<RemoteRoundParams, 'mcpServers' | 'hookSettings' | 'allowedTools' | 'claudeEnvVars'>,
+    baseConfig: Partial<EnhancedMode>,
+    callbacks: RemoteSdkCallbacks,
+): Promise<Options> {
+    if (params.claudeEnvVars) Object.assign(process.env, params.claudeEnvVars)
+    process.env.DISABLE_AUTOUPDATER = '1'
+    stripBunDebuggerEnv(process.env)
+    const claudeExecutable = await getClaudeExecutablePath()
+    return {
+        // SDK 每条 partial 自带 uuid，daemon 自然去重；同时保留提示、进展、后台任务细粒度停止。
+        includePartialMessages: true,
+        agentProgressSummaries: true,
+        promptSuggestions: true,
+        perTaskStopAffordance: true,
+        forwardSubagentText: true,
+        mcpServers: params.mcpServers,
+        plugins: buildBundledPluginOptions(),
+        // 运行中可切换 YOLO；此 flag 只声明可用性，不改变当前权限模式。
+        allowDangerouslySkipPermissions: true,
+        permissionMode: baseConfig.permissionMode,
+        model: baseConfig.model,
+        effort: baseConfig.effort,
+        fallbackModel: baseConfig.fallbackModel,
+        settingSources: ['user', 'project', 'local'],
+        // 原生默认提示词保留，追加 Mobi 与用户提示；首录快照稳定恢复后的 prompt-cache 前缀。
+        systemPrompt: {
+            type: 'preset',
+            preset: 'claude_code',
+            append: buildAppendSystemPrompt(baseConfig),
+            snapshot: true,
+        },
+        enableFileCheckpointing: true,
+        // 用户消息回显提供 nativeAckAt，供 rewind 锚点使用。
+        extraArgs: { 'replay-user-messages': null },
+        allowedTools: baseConfig.allowedTools ? baseConfig.allowedTools.concat(params.allowedTools) : params.allowedTools,
+        disallowedTools: baseConfig.disallowedTools,
+        toolAliases: {
+            WebSearch: `mcp__${MOBI_CORE_SERVER_NAME}__web_search`,
+            WebFetch: `mcp__${MOBI_CORE_SERVER_NAME}__web_fetch`,
+        },
+        canUseTool: callbacks.canUseTool,
+        onElicitation: callbacks.onElicitation,
+        stderr: (data: string) => {
+            const maxLength = 4096
+            logger.debug('[claude stderr]', data.length > maxLength ? `${data.slice(0, maxLength)}…[truncated]` : data)
+        },
+        pathToClaudeCodeExecutable: claudeExecutable,
+        settings: params.hookSettings,
+        env: { ...process.env, ...buildClaudeFeatureEnv() } as Record<string, string>,
+        toolConfig: { askUserQuestion: { previewFormat: 'markdown' } },
+        hooks: {
+            UserPromptSubmit: [{ hooks: [callbacks.userPromptSubmit] }],
+            SessionStart: [{ hooks: [callbacks.sessionStart] }],
+            PostToolUse: [{ matcher: 'Bash|PowerShell', hooks: [callbacks.foregroundShellDuration] }],
+            PostToolUseFailure: [{ matcher: 'Bash|PowerShell', hooks: [callbacks.foregroundShellDuration] }],
+            // 只记录 Claude Code 的归因：source=user 不一定表示用户点击，SDK 亦可触发。
+            Interrupt: [{ hooks: [async (input) => {
+                if (input.hook_event_name === 'Interrupt') {
+                    const { source, reason, via } = input
+                    logger.info(`[interrupt] claude-code.observed source=${source} reason=${reason}${via ? ` via=${via}` : ''}`)
+                }
+                return {}
+            }] }],
+        },
+    }
+}
+
+export function sdkAdditionalDirectories(cwd: string, additionalDirectories: string[] = []): string[] {
+    return [join(cwd, '.mobi'), ...additionalDirectories]
+}
+
 export async function claudeRemote(
     params: RemoteRoundParams,
     source: MessageSource,
@@ -1104,17 +1195,6 @@ export async function claudeRemote(
     const target = resolveStartupTarget(params)
     let historyUnavailable = target.historyUnavailable
 
-    // Set environment variables for Claude Code SDK
-    if (params.claudeEnvVars) {
-        Object.entries(params.claudeEnvVars).forEach(([key, value]) => {
-            process.env[key] = value;
-        });
-    }
-    process.env.DISABLE_AUTOUPDATER = '1';
-
-    // 清理 IDE 调试器环境变量，避免 SDK spawn 的 claude 子进程继承后冲突
-    stripBunDebuggerEnv(process.env as Record<string, string | undefined>);
-
     // 预生成并立即绑定 native ID；冷启动与预热须使用同一 ID。
     const allocateSessionId = () => {
         const id = randomUUID()
@@ -1122,7 +1202,8 @@ export async function claudeRemote(
         events.onSessionFound(id)
         return id
     }
-    const pregeneratedSessionId = target.resume ? undefined : allocateSessionId()
+    const pregeneratedSessionId = params.claimed?.nativeSessionId ?? (target.resume ? undefined : allocateSessionId())
+    if (params.claimed) events.onSessionFound(params.claimed.nativeSessionId)
 
     // !bash 输出注入 sink：把「命令+输出」作为隐藏 user 消息 push 进 SDK input stream。
     // 在 messages + query 就绪后（下方 wiring）才接通；接通前为 null，
@@ -1210,201 +1291,56 @@ export async function claudeRemote(
     let warmRef: WarmQuery | null = null
 
     const baseConfig = params.getSessionConfig()
-    // 先解析 claude 可执行路径（dev 模式返回 undefined，由 SDK 自动 require.resolve）
-    const claudeExecutable = await getClaudeExecutablePath()
-    // 后台工具的这个回调只量到交接；最终耗时来自后续 task_notification。
-    const observeForegroundShellDuration: import('@anthropic-ai/claude-agent-sdk').HookCallback = async (input) => {
-        if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {}
-        if (!isTimedShellTool(input.tool_name) || !input.tool_use_id) return {}
-        if (input.hook_event_name === 'PostToolUse' && isObject(input.tool_response) && input.tool_response.backgroundTaskId) return {}
-        const durationMs = input.duration_ms
-        if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) {
-            events.onForegroundShellDuration?.({ toolUseId: input.tool_use_id, durationMs })
-        }
-        return {}
-    }
     // SDK 输入、输出与旁路观测共享同一轮的取消边界。
     const loopAbort = new AbortController()
-    let sdkOptions: Options = {
-        cwd: params.path,
-        // 开启后 SDK 会把同一 Anthropic message 的多个 content block 作为独立的
-        // SDKAssistantMessage emit（共享 message.id、各自独立 uuid——SDK 文档明确行为）。
-        // mobi 直接透传每条消息、用各自 uuid 作 localId，daemon 去重天然正确；前端
-        // resolveMessageCache 按 parentUuid 清理 snapshot，不依赖 full.id == snapshot.id。
-        includePartialMessages: true,
-        agentProgressSummaries: true,
-        // 开启后 SDK 每轮 result 后 emit 一条 prompt_suggestion（预测的下一轮用户 prompt）。
-        // mobi 分类器已把 prompt_suggestion 归为 ephemeral（落 DB + SSE 实时推 + 历史过滤），
-        // sdkToLogConverter default 分支透传——只需开此 option，后续链路即通。
-        promptSuggestions: true,
-        // 停止只中断当前 turn，后台任务由『全部停止』档显式终止（spec D2）
-        perTaskStopAffordance: true,
-        // 子代理 text/thinking 全文转发（批次 B，spec D4）：以带 parent_tool_use_id 的整条消息
-        // 到达（非流式增量），走既有落库/广播/归组链路进 Agent drawer。SSE 压力评估见 spec §3 D4
-        forwardSubagentText: true,
-        resume: target.resume ?? undefined,
-        // rewind 截断：resume 时只加载到该 uuid（锚点前最近一条 assistant message）为止。
-        // 与 resume 配合由 startup 预热在 boot 时生效，不走空 prompt——空 prompt 会被
-        // 模型当成「空消息」触发一轮无意义回复。rewind 轮取 params.rewind.resumeAt；
-        // fork 激活轮取分叉锚点（fork 直接用 agent 回复 uuid，无需向前换算，spec §6），
-        // 两者互斥（fork 不占 rewind 的重启单槽，走正常消息触发路径）
-        resumeSessionAt: forkFields?.resumeSessionAt ?? params.rewind?.resumeAt,
-        // fork 激活（fork-session spec §5.2）：resume+forkSession+resumeSessionAt 三字段
-        // 独立可选、组合成立（spec §3 PoC 实证）。仅 fork 激活轮有值
-        forkSession: forkFields?.forkSession,
-        // output style 不走 sdkOptions：Options 无顶层字段、settings 槽位已被
-        // hookSettings 占用——query attach 后经 applyStartupOutputStyle 注入
-        // 配对护栏（spec E1）：声明截断要丢弃的 turn 的 prompt UUID（= rewind 目标 user msg nativeId）。
-        // SDK fork 时校验截断区间只含该 turn；含其他则 refusal。refusal 检测/recovery 在 T4。
-        resumeDropsTurn: params.rewind?.dropsTurn,
-        // 新会话轮：预生成的 nativeSessionId；fork 激活轮：预生成 id 来自 forkFrom 簿记
-        // （forkNativeId，spec §5.2——SDK sessionId option 语义保证 CC 采用）；
-        // resume 轮：undefined
-        sessionId: forkFields?.sessionId ?? pregeneratedSessionId,
-        mcpServers: params.mcpServers,
-        // 内置插件挂载（inline-artifacts ticket 05）：visualize 等随二进制分发的 local plugin。
-        // 编译态路径指向 runtime 解包目录（ensureRuntimeAssets 启动时已保证就绪），开发态指向
-        // 仓库源目录。SDK 自动把 plugins 转成 claude 进程的 --plugin-dir，无需手工拼 flag
-        plugins: buildBundledPluginOptions(),
-        // CC 2.1.283 起 bypassPermissions 必须搭配 allowDangerouslySkipPermissions: true
-        // （sdk.d.ts: "Must be set to true when using permissionMode: 'bypassPermissions'"——
-        // 确保 bypass 是调用方的显式意图）。缺失时 CC 置 isBypassPermissionsModeAvailable=false：
-        // ① 运行中 permission_mode 重放（compact/restart 后重新协商）被 CC 守卫静默拒绝，
-        //    会话掉回 default——表现为 YOLO 会话不停弹权限审批（非 allow 规则 + 非只读的命令）；
-        // ② 运行中切到 YOLO 同样被静默丢弃。
-        // 无条件携带：mobi 产品层本就允许选 YOLO 和运行中切换，「意图声明」在产品侧成立；
-        // flag 本身无副作用，bypass 是否激活仍完全由 permissionMode 决定。
-        allowDangerouslySkipPermissions: true,
-        permissionMode: baseConfig.permissionMode,
-        model: baseConfig.model,
-        // effort 依赖 thinking 默认值 { type: 'adaptive' } 才能生效，SDK 默认即为 adaptive
-        effort: baseConfig.effort,
-        fallbackModel: baseConfig.fallbackModel,
-        // 设置文件层级显式全加载（sdk-options-hygiene spec A2）：user（~/.claude）+
-        // project（仓库 .claude，含 CLAUDE.md 加载前提）+ local（settings.local）。
-        // 与 SDK/CLI 缺省行为一致——显式声明是把它从「默认值巧合」变成明示契约：
-        // mobi 是 personal agent，用户开自己的仓库，与终端 Claude Code 行为一致
-        // 优先于防第三方仓库注入（那要靠将来的 workspace 信任开关，另行立项）。
-        // 对照：Claude Desktop 恒 ['user']（它程序化注入 settings，不让仓库配置进来）。
-        settingSources: ['user', 'project', 'local'],
-        // systemPrompt 统一走 preset + append：customSystemPrompt 与 appendSystemPrompt
-        // 都作为追加内容拼在 claude_code 默认 prompt 之后（详见 buildAppendSystemPrompt），
-        // 不再用纯字符串整体替换——那会丢掉 claude_code 默认 prompt。
-        // snapshot: true（SDK 0.3.259，官方推荐值）：首录 prompt 记进 session transcript，
-        // resume 原样复用——mobi 每轮重新 launch query，不开 snapshot 时每次都重新渲染
-        // prompt（CC 升级/CLAUDE.md/settings 变化致漂移），开启后 API prompt-cache 前缀稳定。
-        // 会话期 append 无修改通道（仅来自启动参数 message.meta），锁死首录无副作用；
-        // output style 切换走 /clear 语义新 session，按新 session 重新记录，天然无冲突
-        systemPrompt: {
-            type: 'preset' as const,
-            preset: 'claude_code' as const,
-            append: buildAppendSystemPrompt(baseConfig),
-            snapshot: true,
-        },
-        // rewind 文件回滚依赖 file checkpoint（Query.rewindFiles 的前置条件，
-        // SDK 类型注明 "Requires file checkpointing to be enabled"）
-        enableFileCheckpointing: true,
-        // isReplay 回显：CC 把 stdin 用户消息回显（带预设 uuid），CLI 拦截后作接收确认
-        // （nativeAckAt 数据源，rewind 锚点可靠性）。必须与 launcher onMessage 拦截同一 PR 上线，
-        // 否则回显会重复落库。
-        extraArgs: { 'replay-user-messages': null },
-        allowedTools: baseConfig.allowedTools ? baseConfig.allowedTools.concat(params.allowedTools) : params.allowedTools,
-        disallowedTools: baseConfig.disallowedTools,
-        // web 工具替换（常驻注入）：模型 emit WebSearch/WebFetch → 执行层重定向到
-        // mobi-core in-process 工具（web_search/web_fetch 执行载体）。
-        // 无可用 provider 时 handler 返回明确错误（国内环境内置本就不可用，无回退损失）。
-        toolAliases: {
-            WebSearch: `mcp__${MOBI_CORE_SERVER_NAME}__web_search`,
-            WebFetch: `mcp__${MOBI_CORE_SERVER_NAME}__web_fetch`,
-        },
-        canUseTool: async (toolName, input, options) => {
-            const result = await params.canCallTool(toolName, input, options);
-            return result;
-        },
-        // MCP elicitation 受理（批次 C，spec D1/D2）：form 走审批链路，url decline 兜底。
-        // opts 类型声明 onElicitation 非可选（唯一 caller launcher 恒绑定），无需守卫
+    const callbacks: RemoteSdkCallbacks = {
+        canUseTool: params.canCallTool,
         onElicitation: params.onElicitation,
-        // U-20：实时捕获 claude 进程 stderr 落 debug 日志。退出错误已由 SDK formatStderrTail
-        // 自动追加到错误 message（launcher catch 透传）；此处覆盖「hang 不退出」的诊断场景——
-        // stderr 实时可见进程卡在哪（spec 批次 G）。chunk 截断防病态输出挤占 ringBuffer 配额
-        stderr: (data: string) => {
-            const MAX_STDERR_CHUNK = 4096;
-            const truncated = data.length > MAX_STDERR_CHUNK
-                ? `${data.slice(0, MAX_STDERR_CHUNK)}…[truncated]`
-                : data;
-            logger.debug('[claude stderr]', truncated);
+        // 后台工具的这个回调只量到交接；最终耗时来自后续 task_notification。
+        foregroundShellDuration: async (input) => {
+            if (input.hook_event_name !== 'PostToolUse' && input.hook_event_name !== 'PostToolUseFailure') return {}
+            if (!isTimedShellTool(input.tool_name) || !input.tool_use_id) return {}
+            if (input.hook_event_name === 'PostToolUse' && isObject(input.tool_response) && input.tool_response.backgroundTaskId) return {}
+            const durationMs = input.duration_ms
+            if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs >= 0) {
+                events.onForegroundShellDuration?.({ toolUseId: input.tool_use_id, durationMs })
+            }
+            return {}
         },
-        pathToClaudeCodeExecutable: claudeExecutable,
-        settings: params.hookSettings,
-        // env 会整体替换子进程环境（不与 process.env 合并），故必须自行展开，
-        // 否则 PATH / HOME / ANTHROPIC_API_KEY 等继承变量会丢失
-        env: { ...process.env, ...buildClaudeFeatureEnv() } as Record<string, string>,
-        // .mobi 目录（附件访问）+ 工作区冻结的额外工作目录（创建时来自工作区 folders，resume 时回放）
-        additionalDirectories: [join(params.path, '.mobi'), ...(params.additionalDirectories ?? [])],
-        toolConfig: {
-            askUserQuestion: { previewFormat: 'markdown' }
+        userPromptSubmit: async (input) => {
+            if (input.hook_event_name === 'UserPromptSubmit') {
+                // 原生跨会话消息也开启 turn；统一保持消息泵的空闲门控。
+                markInputPushed()
+                events.onInboundPrompt?.({ prompt: input.prompt, source: input.source })
+                if (events.onCrossSessionDelivery) {
+                    // 必须先让 hook 返回，Claude Code 才能继续写原生记录。
+                    void observeCrossSessionDelivery(input, loopAbort.signal).then((receipt) => {
+                        if (receipt && !loopAbort.signal.aborted) events.onCrossSessionDelivery?.(receipt)
+                    }).catch((error) => logger.debug('[CROSS_SESSION_DELIVERY] 上报通知失败', error))
+                }
+            }
+            return { continue: true }
         },
-        // 入站跨会话消息观测（spec 2026-08-28 ②）：SDK 进程内 hook 回调，
-        // 事件直达 wrapper——无需 shell 命令/端口/token。只观测不干预，恒放行。
-        hooks: {
-            UserPromptSubmit: [{
-                hooks: [async (input) => {
-                    if (input.hook_event_name === 'UserPromptSubmit') {
-                        // 任何 prompt 提交都代表 turn 开始（hook 对所有 prompt 触发，含跨会话
-                        // peer 消息触发的 turn）。提前激活后 init 不驱动 running，peer turn
-                        // 不经 markInputPushed 则 running 恒 false——用户消息会 mid-turn 穿过
-                        // idle 门控造成 turn 串扰，result 还会把用户 turn 误显示为空闲。
-                        // 自己的 push 先行调用过，此处幂等无妨。
-                        markInputPushed();
-                        events.onInboundPrompt?.({ prompt: input.prompt, source: input.source })
-                        if (events.onCrossSessionDelivery) {
-                            // 必须先让 hook 返回，Claude Code 才能继续写原生记录。
-                            void observeCrossSessionDelivery(input, loopAbort.signal).then((receipt) => {
-                                if (receipt && !loopAbort.signal.aborted) events.onCrossSessionDelivery?.(receipt)
-                            }).catch((error) => logger.debug('[CROSS_SESSION_DELIVERY] 上报通知失败', error))
-                        }
-                    }
-                    return { continue: true }
-                }],
-            }],
-            // remote 模式 SessionStart 进程内回调（ADR 0001，替代 local 的 HTTP Hook Server）：
-            // sessionId 绑定走同一 onSessionFound 通道（守卫收口于 claudeRemoteLauncher 的
-            // applySessionIdBinding），与 systemInit 源共用幂等语义。只观测不干预，恒放行。
-            SessionStart: [{
-                hooks: [async (input) => {
-                    if (input.hook_event_name === 'SessionStart' && input.session_id) {
-                        events.onSessionFound(input.session_id)
-                    }
-                    // 恢复场景缓存信号观测（upstream-suggestions ①）：SDK 0.3.268 hook input 携带
-                    // prompt_cache_likely_expired 等，组装载荷交 launcher 上报 daemon（null 不报）。
-                    // 探针日志供 cache-miss-after-resume 调查 grep（上游 TTL 判定的权威观测点）
-                    if (input.hook_event_name === 'SessionStart') {
-                        const cacheStatus = buildCacheStatusFromSessionStart(input)
-                        logger.info(`[cache-probe] source=${input.source} likelyExpired=${input.prompt_cache_likely_expired} contextTokens=${input.context_tokens} secondsSinceLastResponse=${input.seconds_since_last_response} reported=${cacheStatus !== null}`)
-                        events.onCacheStatus?.(cacheStatus)
-                    }
-                    return { continue: true }
-                }],
-            }],
-            PostToolUse: [{
-                matcher: 'Bash|PowerShell',
-                hooks: [observeForegroundShellDuration],
-            }],
-            PostToolUseFailure: [{
-                matcher: 'Bash|PowerShell',
-                hooks: [observeForegroundShellDuration],
-            }],
-            // 只记录 Claude Code 的归因：source=user 也可能是 SDK 发起，不代表用户点击。
-            Interrupt: [{
-                hooks: [async (input) => {
-                    if (input.hook_event_name === 'Interrupt') {
-                        const { source, reason, via } = input;
-                        logger.info(`[interrupt] claude-code.observed source=${source} reason=${reason}${via ? ` via=${via}` : ''}`);
-                    }
-                    return {};
-                }],
-            }],
+        sessionStart: async (input) => {
+            if (input.hook_event_name === 'SessionStart') {
+                if (input.session_id) events.onSessionFound(input.session_id)
+                const cacheStatus = buildCacheStatusFromSessionStart(input)
+                logger.info(`[cache-probe] source=${input.source} likelyExpired=${input.prompt_cache_likely_expired} contextTokens=${input.context_tokens} secondsSinceLastResponse=${input.seconds_since_last_response} reported=${cacheStatus !== null}`)
+                events.onCacheStatus?.(cacheStatus)
+            }
+            return { continue: true }
         },
+    }
+    let sdkOptions: Options = params.claimed ? {} : {
+        ...await buildRemoteSdkOptions(params, baseConfig, callbacks),
+        cwd: params.path,
+        resume: target.resume ?? undefined,
+        // rewind 截断 / fork 锚点均在启动时生效，不能用空 prompt 触发无意义模型调用。
+        resumeSessionAt: forkFields?.resumeSessionAt ?? params.rewind?.resumeAt,
+        forkSession: forkFields?.forkSession,
+        resumeDropsTurn: params.rewind?.dropsTurn,
+        sessionId: forkFields?.sessionId ?? pregeneratedSessionId,
+        additionalDirectories: sdkAdditionalDirectories(params.path, params.additionalDirectories),
     }
 
     // running 跟踪 + idle gate（先于 messages/bashInjectSink 声明，消除 TDZ 阅读歧义）：
@@ -1443,7 +1379,7 @@ export async function claudeRemote(
 
     // 创建 messages 并接通 !bash 注入 sink：提前激活时随 attach 一同接通。query 尚未启动，
     // PushableAsyncIterable 会缓冲，query 消费时即触发模型响应。
-    const messages = new PushableAsyncIterable<SDKUserMessage>();
+    const messages = params.claimed?.messages ?? new PushableAsyncIterable<SDKUserMessage>();
     // 返回 push 是否被接纳：messages 已关闭（query 退出）时 push 会抛错，捕获返回 false，
     // 供 executeBashCommand 判断「注入不会触发模型轮次」并据此复位 running。
     bashInjectSink = (text: string, localIds: string[] = []): boolean => {
@@ -1538,11 +1474,14 @@ export async function claudeRemote(
     const attachAndStart = async (q: Query): Promise<void> => {
         response = q
         warmConsumed = true
-        await applyStartupOutputStyle(q, params.outputStyle)
-        await applyStartupFastMode(q, params.fastMode)
+        if (!params.claimed) {
+            await applyStartupOutputStyle(q, params.outputStyle)
+            await applyStartupFastMode(q, params.fastMode)
+        }
         if (historyUnavailable) events.onResumeHistoryUnavailable?.()
         events.onQueryReady?.(q, { isResume: sdkOptions.resume != null })
         startOutputLoop(q)
+        params.claimed?.bindCallbacks(callbacks)
     }
 
     /** collect 首条消息并守卫：空流退出（null）；已 collect 但轮次已中止则交回暂存
@@ -1590,6 +1529,11 @@ export async function claudeRemote(
             if (!msg) {
                 return
             }
+            initial = msg
+        } else if (params.claimed) {
+            await attachAndStart(params.claimed.query)
+            const msg = await collectInitial()
+            if (!msg) return
             initial = msg
         } else {
             try {

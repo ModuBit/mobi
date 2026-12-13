@@ -14,6 +14,10 @@ Configuration 管理 daemon 的所有运行时配置，遵循统一的优先级�
 
 > 2026-09-05 起配置按部署归属拆分：daemon 配置在 `settings.daemon.json`，cli 配置在 `settings.cli.json`（归 cli 包所有，见 `docs/configuration.md`）。daemon 与 cli 支持不同机器部署。501 起文件名读旧写新（旧 `settings.hub.json` 首启自动 rename）。
 
+## 新建会话预热容量
+
+在 `settings.daemon.json` 写入 `"sessionPrewarm": { "capacity": 2 }` 并重启 daemon。容量是待命的 Mobi 宿主与 Claude Code 进程对数量，默认 `1`，`0` 禁用，最大 `16`。启动中、领取后尚未移交和仍在退出的实例都占名额；补位还受运行资源预算限制，不逐出正式会话。没有可用待命实例时，新建会话不等补位。
+
 ## 配置文件拆分迁移
 
 **文件**: [`packages/daemon/src/config/migrateSettings.ts`](/packages/daemon/src/config/migrateSettings.ts)

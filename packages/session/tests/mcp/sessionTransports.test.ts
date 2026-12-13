@@ -24,7 +24,7 @@ const fakeClient = { sendClaudeSessionMessage: vi.fn() } as unknown as ApiSessio
 describe('buildSessionMcpServers', () => {
     it('挂载 mobi-apps + mobi-core 两个 SDK 进程内 server（按职责拆分）', () => {
         const servers = buildSessionMcpServers({
-            client: fakeClient,
+            getClient: () => fakeClient,
             getAgentLocator: () => null,
         })
 
@@ -37,9 +37,16 @@ describe('buildSessionMcpServers', () => {
         expect(Object.keys(servers).sort()).toEqual(['mobi-apps', 'mobi-core'])
     })
 
+    it('会话尚未注册时仍能建立两个 MCP server，不能提前读取会话客户端', () => {
+        const getClient = vi.fn(() => { throw Error('会话尚未移交') })
+        const servers = buildSessionMcpServers({ getClient, getAgentLocator: () => null })
+        expect(Object.keys(servers).sort()).toEqual(['mobi-apps', 'mobi-core'])
+        expect(getClient).not.toHaveBeenCalled()
+    })
+
     it('不再产生 HTTP transport（local 模式已退场，tui-fork 票 06）', () => {
         const servers = buildSessionMcpServers({
-            client: fakeClient,
+            getClient: () => fakeClient,
             getAgentLocator: () => null,
         })
 

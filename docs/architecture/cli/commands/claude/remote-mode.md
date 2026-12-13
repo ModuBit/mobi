@@ -177,6 +177,12 @@ handler 不再直接维护 pending / in-flight 字段，也不自行编排清队
 
 `claudeRemote` 是与 Claude Code SDK 交互的核心函数，通过 `query()` 驱动 Claude。内部维护**双循环**：`sdkOutputLoop`（消费 SDK 输出）和 `userInputLoop`（拉取用户输入，带 gated pump 门控）。
 
+### daemon 待命进程接手
+
+`sessionPrewarm.ts` 使用 SDK `prewarm()` 启动 Claude，等 daemon 发来创建编号和实际目录后，以空的消息流调用 `spare.claim()`。`claim()` 同步返回 Query；等待 `spare.claimed` 成功并核对目录、原生会话编号后，才请求 daemon 保存。保存后复用这条 Query 和输入流，既不重启 Claude，也不改首消息处理路径。`system/init` 是 Claude 的输出事件，不是创建保存回执。
+
+Mobi 不为等待保存而阻塞 Claude 原生启动回调；会话未保存时只不向这条流交付 Web 首消息。Claude 自己的启动配置仍按原生行为执行。会话进程收到断连时用 SQLite 区分已提交与未提交，不能把查询失败等同于未提交。
+
 ### 提前激活（2026-08-28）
 
 startup 预热成功后**不等首条用户消息**即 attach query 并启动 `sdkOutputLoop`——首条消息等待窗口内的 SDK 旁路流量（Claude Code 原生跨会话消息等）从会话第一秒起被消费落库。配套语义：

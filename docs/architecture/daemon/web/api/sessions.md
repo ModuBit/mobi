@@ -14,6 +14,7 @@
 |------|------|------|------|
 | GET | `/sessions` | 获取会话列表 | - |
 | GET | `/sessions/:id` | 获取会话详情 | - |
+| POST | `/sessions/spawn` | 新建会话，可在同一次创建中提交首条消息 | 工作区须属当前 namespace |
 | GET | `/sessions/archived` | 归档会话全量（归档页数据源，归档时间倒序） | - |
 | POST | `/sessions/:id/resume` | 恢复会话 | - |
 | POST | `/sessions/:id/upload` | 上传文件 | 未归档 |
@@ -81,6 +82,14 @@
     "permissionMode": "default"
 }
 ```
+
+### POST /sessions/spawn — 新建会话
+
+支持在现有目录、工作区、模型、权限及其他启动选项之外，发送可选的 `creationId`（UUID）和 `firstMessage: { localId, content }`（用户消息块）。带首条消息必须带 `creationId`；空白创建可只带标识。旧客户端不传这两个字段仍可建会话。
+
+同一 namespace 下，用相同 `creationId` 和请求重试，返回原 `sessionId`；已提交的首消息不重发。同一个标识不能换配置或消息，否则返回 409。会话、标识和可选首消息在同一个 SQLite 事务提交，随后由现有的 CLI 附着补投消费消息。宿主报到通知不是提交依据；已提交但通知丢失仍认原会话。不修改 SQLite 表结构。
+
+带首条消息创建时，初始标题也随事务提交；空白创建则在第一条 Web 用户消息受理时命名。详见[首条 Web 消息与会话标题](../../sync/message-service.md#首条-web-消息与会话标题)。
 
 ### POST /sessions/:id/permission-mode — 设置权限模式
 
