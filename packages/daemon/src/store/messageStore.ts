@@ -29,6 +29,7 @@ import {
     getMessagesByNativeId,
     getSessionNativeSessionIds,
     hasQueuedMessagesAfter,
+    hasEarlierUserMessage,
     markTerminalReason,
     getMessageSubmitState,
     getMessages,
@@ -90,6 +91,10 @@ export class MessageStore {
 
     getMessages(sessionId: string, limit: number = 200, beforeSeq?: number, excludeSidechain: boolean = false): StoredMessage[] {
         return getMessages(this.db, sessionId, limit, beforeSeq, excludeSidechain)
+    }
+
+    hasEarlierUserMessage(sessionId: string, seq: number): boolean {
+        return hasEarlierUserMessage(this.db, sessionId, seq)
     }
 
     getMessagesAfter(sessionId: string, afterSeq: number, limit: number = 200): StoredMessage[] {

@@ -97,7 +97,7 @@ graph LR
 ```
 
 **MessageService 场景**：
-- 发送消息：`sendMessage`
+- 发送消息：`sendMessage`，首次写入标题后由 `SyncEngine` 刷新缓存并广播（见[首发命名](./message-service.md#首条-web-消息与会话标题)）
 
 **RpcGateway 场景**：
 - 权限操作：`approvePermission`、`denyPermission`

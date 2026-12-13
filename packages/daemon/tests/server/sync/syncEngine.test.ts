@@ -58,7 +58,7 @@ function makeEngine(opts: {
     }
     const sockets = new Map<string, unknown>([['sock-1', fakeSocket]])
     const io = {
-        of() { return { sockets } },
+        of() { return { sockets, to: () => ({ emit: () => {} }) } },
     } as unknown as import('socket.io').Server
 
     const registry = {
@@ -87,6 +87,60 @@ function makeEngine(opts: {
         },
     }
 }
+
+describe('新会话的初始标题', () => {
+    test('空白创建后首发：只用首条正文，落库并即时更新会话标题', async () => {
+        const h = makeEngine({ renameOnline: false })
+        try {
+            const { id } = h.engine.getOrCreateSession('new-untitled', { path: '/work/mobi', host: 'local' }, null, 'default')
+            h.store.messages.addMessage(id, { role: 'agent', content: { type: 'event', data: { type: 'ready' } } })
+            const updates: unknown[] = []
+            h.engine.subscribe(event => {
+                if (event.type === 'session-updated' && event.sessionId === id) updates.push(event.data)
+            })
+            const prefix = '字'.repeat(23) + '👩🏽‍💻'
+            await h.engine.sendMessage(id, { content: ` \n ${prefix}要截断\n不进标题` })
+            const name = `${prefix}…`
+            expect(h.store.sessions.getSession(id)?.metadata).toMatchObject({ name })
+            expect(h.engine.getSession(id)?.metadata?.name).toBe(name)
+            expect(updates).toEqual([{ metadata: expect.objectContaining({ name }) }])
+
+            await h.engine.sendMessage(id, { content: '第二条不能盖掉初始标题' })
+            expect(h.engine.getSession(id)?.metadata?.name).toBe(name)
+            await h.engine.renameSession(id, '手动标题')
+            await h.engine.sendMessage(id, { content: '第三条不能盖掉改名' })
+            expect(h.engine.getSession(id)?.metadata?.name).toBe('手动标题')
+        } finally { h.cleanup() }
+    })
+
+    test('保留已有标题，首条只有附件时不拿文件名冒充正文', async () => {
+        const h = makeEngine({ renameOnline: false })
+        try {
+            const base = { path: '/work/mobi', host: 'local' }
+            const summary = { text: '已有标题', updatedAt: 1 }
+            const named = h.engine.getOrCreateSession('already-named', { ...base, summary }, null, 'default')
+            await h.engine.sendMessage(named.id, { content: '不盖掉已有标题' })
+            expect(h.store.sessions.getSession(named.id)?.metadata).toEqual({ ...base, summary })
+
+            const attachmentOnly = h.engine.getOrCreateSession('attachment-only', base, null, 'default')
+            await h.engine.sendMessage(attachmentOnly.id, {
+                content: [{ type: 'document', id: 'file', filename: 'secret.pdf', size: 1, source: { type: 'url', value: '/work/secret.pdf' } }],
+            })
+            expect(h.store.sessions.getSession(attachmentOnly.id)?.metadata).toEqual(base)
+        } finally { h.cleanup() }
+    })
+
+    test('不重命名已有用户消息的历史会话，即使首条已撤销', async () => {
+        const h = makeEngine({ renameOnline: false })
+        try {
+            const { id } = h.engine.getOrCreateSession('older-untitled', { path: '/work/mobi', host: 'local' }, null, 'default')
+            const old = h.store.messages.addMessage(id, { role: 'user', content: [{ type: 'text', text: '旧首句' }] }, 'old')
+            h.store.messages.softDeleteMessagesFrom(id, old.seq!)
+            await h.engine.sendMessage(id, { content: '不能从这条生成标题' })
+            expect(h.store.sessions.getSession(id)?.metadata).not.toHaveProperty('name')
+        } finally { h.cleanup() }
+    })
+})
 
 describe('SyncEngine.stopTask — Workflow', () => {
     function withWorkflow(rpcReply: unknown = { accepted: true }) {

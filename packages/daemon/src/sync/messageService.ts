@@ -24,6 +24,7 @@ import type { Store, StoredMessage } from '../store'
 import type { MarkPushedResult } from '../store/messages'
 import { stripEgressContent } from './egressStrip'
 import { EventPublisher } from './eventPublisher'
+import { initializeSessionTitle } from './initialSessionTitle'
 
 /**
  * StoredMessage → 对外 DTO 的唯一映射。所有向 web/CLI 下发消息的出口
@@ -83,7 +84,9 @@ export class MessageService {
         private readonly io: Server,
         private readonly publisher: EventPublisher,
         /** 用户消息受理回调（reload 命令观测：SyncEngine 注入，文本原文含命令时登记 pending） */
-        private readonly onUserMessageText?: (sessionId: string, text: string) => void
+        private readonly onUserMessageText?: (sessionId: string, text: string) => void,
+        /** 首次命名后先收敛会话缓存，再沿现有 session-updated 通道发布。 */
+        private readonly onSessionMetadataChanged?: (sessionId: string, metadata: Record<string, unknown>) => void,
     ) {
     }
 
@@ -188,6 +191,10 @@ export class MessageService {
         // 唯一所有者，不要求各调用方补传；web 前端恒带 localId，零感知
         const msg = this.store.messages.addMessage(sessionId, content, payload.localId ?? randomUUID())
         const message = toDecryptedMessage(msg)
+        if (!origin && sentFrom === 'webapp') {
+            const metadata = initializeSessionTitle(this.store, msg, blocks)
+            if (metadata) this.onSessionMetadataChanged?.(sessionId, metadata)
+        }
 
         // 跨会话投递已经由 push-agent-message RPC 把消息推进目标 CLI 的 input stream，
         // 再回灌一次就是同一句话投两遍。判据与另两处出口同源（shared 的 isMobiDelivered：

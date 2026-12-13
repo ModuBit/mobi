@@ -751,6 +751,14 @@ export function getSidechainMessages(
     return rows.reverse().map(toStoredMessage)
 }
 
+/** 已撤销的用户消息也算历史，不把旧会话当成新会话重新命名。 */
+export function hasEarlierUserMessage(db: Database, sessionId: string, seq: number): boolean {
+    return db.prepare(
+        `SELECT 1 FROM messages WHERE session_id = ? AND seq < ? AND is_sidechain = 0
+            AND ${HISTORY_CATEGORY_FILTER} AND json_extract(content, '$.role') = 'user' LIMIT 1`
+    ).get(sessionId, seq) != null
+}
+
 export function getMaxSeq(db: Database, sessionId: string): number {
     const row = db.prepare(
         'SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM messages WHERE session_id = ?'

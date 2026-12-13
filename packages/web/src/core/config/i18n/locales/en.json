@@ -5,6 +5,10 @@
     "left": "Scroll tabs left",
     "right": "Scroll tabs right"
   },
+  "mermaid": {
+    "diagram": "Mermaid diagram",
+    "enlarge": "Enlarge diagram"
+  },
   "common": {
     "loading": "Loading...",
     "awaitingConfirm": "Waiting for confirmation",

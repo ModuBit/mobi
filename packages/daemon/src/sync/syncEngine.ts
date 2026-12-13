@@ -220,7 +220,11 @@ export class SyncEngine {
             canReceiveNow: (sessionId) => this.receiveReadiness.get(sessionId),
         })
         this.workspaceCache = new WorkspaceCache(store, this.eventPublisher)
-        this.messageService = new MessageService(store, io, this.eventPublisher, (sessionId, text) => this.observeReloadCommandText(sessionId, text))
+        this.messageService = new MessageService(
+            store, io, this.eventPublisher,
+            (sessionId, text) => this.observeReloadCommandText(sessionId, text),
+            (sessionId, metadata) => this.handleRealtimeEvent({ type: 'session-updated', sessionId, data: { metadata } }),
+        )
         // skill 清单事件总线：本引擎是统一消费方（订阅 → 按作用面刷新 sdkMetadata）；
         // 发布方（skills 路由 / reload 命令观测）只持 bus 引用，不感知消费逻辑
         this.skillInventory = new SkillInventoryBus()

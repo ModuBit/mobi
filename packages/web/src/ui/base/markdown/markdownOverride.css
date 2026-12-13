@@ -37,3 +37,41 @@
         opacity: 1;
     }
 }
+
+.mermaid-preview-trigger {
+    max-width: 100%;
+    min-height: 44px;
+    vertical-align: top;
+}
+
+.x-markdown .mermaid-preview-trigger[role='button'] {
+    cursor: zoom-in;
+}
+
+.mermaid-preview-trigger .mermaid-diagram {
+    display: block;
+    /* 保留 SVG 固有宽度，否则图片和按内容定宽的气泡彼此依赖。 */
+    width: auto;
+    max-width: 100%;
+}
+
+/* 操作提示放在图外，手机上不依赖 hover，也不盖住图里的节点。 */
+.mermaid-preview-trigger[role='button']::after {
+    content: attr(data-preview-label);
+    display: block;
+    padding-block: 4px;
+    color: var(--mobi-ink-secondary);
+    font: 12px/1.5 var(--font-sans);
+    white-space: normal;
+}
+
+.mermaid-preview-trigger:focus-visible {
+    outline: 2px solid var(--mobi-ink);
+    outline-offset: -2px;
+}
+
+/* Mermaid 默认配色按浅色画布出图，预览里的透明区域不能透出深色遮罩。 */
+.mermaid-preview-canvas > img {
+    color-scheme: light;
+    background-color: Canvas;
+}

@@ -15,6 +15,8 @@
  */
 
 import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { AppImage } from '@/ui/base/display/AppImage'
 import { ensureRendered, readMermaid } from '@/ui/base/markdown/mermaidRender'
 
 interface Props {
@@ -26,9 +28,10 @@ interface Props {
  * mermaid 图渲染（React 组件，只读预览用）。与编辑器 decoration 共享 mermaidRender
  * 的 svg 缓存，同一份 code 不重复跑 dagre。
  *
- * 渲染成单个 `<img src="svg data URL">`（详见 mermaidRender）。
+ * 缩略图和全屏预览共用同一份 SVG data URL，不在消息列表展开 SVG 节点。
  */
 export function MermaidDiagram({ code }: Props) {
+    const { t } = useTranslation()
     // ensureRendered 异步完成后 bump tick 重渲染（读缓存已是 ready）
     const [, setTick] = useState(0)
     useEffect(() => {
@@ -46,6 +49,16 @@ export function MermaidDiagram({ code }: Props) {
     if (r.status === 'loading') {
         return <div style={{ padding: 16, color: 'var(--ant-color-text-tertiary, gray)', fontSize: 12 }}>渲染中…</div>
     }
-    // alt 留空：图本身是内容，但其文本表达即源码，编辑器里可切源码查看；此处作装饰图
-    return <img className="mermaid-diagram" src={r.dataUrl} alt="" draggable={false} style={{ maxWidth: '100%' }} />
+    const previewLabel = t('mermaid.enlarge')
+    return (
+        <AppImage
+            className="mermaid-diagram"
+            classNames={{ root: 'mermaid-preview-trigger', popup: { body: 'mermaid-preview-canvas' } }}
+            src={r.dataUrl}
+            alt={t('mermaid.diagram')}
+            aria-label={previewLabel}
+            data-preview-label={previewLabel}
+            draggable={false}
+        />
+    )
 }

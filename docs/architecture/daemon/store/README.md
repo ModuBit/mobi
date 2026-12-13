@@ -37,7 +37,7 @@ graph TB
 |----------|------|
 | **SessionStore** | 会话 CRUD、按工作区 / 「最近」分页查询（workspaceId 游标）、置顶、metadata / agentState / runtimeState 乐观锁更新 |
 | **WorkspaceStore** | 工作区 CRUD（folders 校验）、删除时同事务解绑名下会话 |
-| **MessageStore** | 消息追加、按位置分页查询（byPosition）、sidechain 查询、排队消息 push/cancel/ack |
+| **MessageStore** | 消息追加、按位置分页查询（byPosition）、sidechain 查询、排队消息 push/cancel/ack；首发命名按 seq 检查是否已有用户消息（包含软删行） |
 | **PushStore** | Web Push 订阅管理（按命名空间） |
 
 ## 数据库配置

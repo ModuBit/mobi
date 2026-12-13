@@ -5,6 +5,10 @@
     "left": "向左滚动页签",
     "right": "向右滚动页签"
   },
+  "mermaid": {
+    "diagram": "Mermaid 图表",
+    "enlarge": "放大查看图表"
+  },
   "common": {
     "loading": "加载中...",
     "awaitingConfirm": "等待确认",

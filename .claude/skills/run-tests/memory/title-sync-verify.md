@@ -36,6 +36,11 @@ grep "custom-title" ~/.claude/projects/-Users-...-demo/<claudeSessionId>.jsonl
 - 验证 mobi 侧：侧边栏 + 对话区标题都更新（title-changed 事件）
 - 验证 CC 侧：jsonl 出现 custom-title entry（= MCP handler 的 syncClaudeRename 生效）
 
+## 初始标题：不等模型改名
+
+- 用临时 HOME 和 `e2e-bootstrap.sh` 启动隔离环境，把模型地址指到无监听的本地端口（例如 `ANTHROPIC_BASE_URL=http://127.0.0.1:1`，使用测试 key）。模型连接失败是故意的；仍须验证标题在消息受理时更新。
+- 桌面从新建页直接发送两句话，侧栏和页头只显示第一句。再空白建一条会话，确认仍显示目录名；切到 390px 后发送长正文，页头立即更新为截断标题，刷新后仍在。
+
 ## 坑
 
 - **rename 输入框 Ctrl+A 不全选** — chrome-devtools `type_text` 会**追加**到现有 value 后（如 "闲聊问候"+"Web重命名测试"→拼接），不替换。是 MCP 工具行为非产品 bug。验证只看「新 custom-title entry 出现」即可，不看标题值是否纯净。若需纯净值：click 框 → 连按 Backspace 删空再 type

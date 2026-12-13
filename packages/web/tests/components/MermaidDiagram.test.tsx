@@ -16,7 +16,8 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import '@testing-library/jest-dom/vitest'
-import { render, waitFor, cleanup } from '@testing-library/react'
+import { render, waitFor, cleanup, fireEvent, screen, within } from '@testing-library/react'
+import i18n from '@/core/config/i18n'
 import { resetMermaidCache } from '@/ui/base/markdown/mermaidRender'
 
 // mock mermaid（懒加载动态 import 也被拦截）
@@ -54,6 +55,29 @@ describe('MermaidDiagram', () => {
         expect(src).toContain('mock-svg')
         // 关键不变量：原始 SVG 不再作为内联 DOM 子树存在
         expect(document.querySelector('svg.mock-svg')).toBeNull()
+    })
+
+    it.each(['click', 'Enter'])('用 %s 打开同一张图的预览，不重复渲染', async (input) => {
+        await i18n.changeLanguage('zh')
+        render(<MermaidDiagram code="graph LR; A-->B" />)
+        const trigger = await screen.findByRole('button', { name: '放大查看图表' })
+        const thumbnail = within(trigger).getByRole('img', { name: 'Mermaid 图表' })
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+        trigger.focus()
+        if (input === 'click') fireEvent.click(thumbnail)
+        else fireEvent.keyDown(trigger, { key: 'Enter' })
+
+        const preview = await screen.findByRole('dialog', { name: 'Mermaid 图表' })
+        expect(within(preview).getByRole('img', { name: 'Mermaid 图表' })).toHaveAttribute('src', thumbnail.getAttribute('src'))
+        expect(renderMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('渲染失败时保留错误提示，不出现预览入口', async () => {
+        renderMock.mockRejectedValueOnce(new Error('Invalid diagram'))
+        render(<MermaidDiagram code="not a diagram" />)
+        expect(await screen.findByText('Invalid diagram')).toBeInTheDocument()
+        expect(screen.queryByRole('button')).not.toBeInTheDocument()
     })
 
     it('code 变化 → 重新 render', async () => {

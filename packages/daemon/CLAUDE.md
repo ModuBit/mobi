@@ -8,6 +8,7 @@
 
 - `src/daemonEntry.ts` — daemon 唯一入口（cli `commands/daemon.ts` 的 `start-sync` 经 `@mobi/daemon/daemonEntry` 动态 import 启动）：主端口 + 宿主通道双 listener 装配 + 同进程 runner 编排 + 写 `daemon.state.json`
 - `src/server.ts` — 双 listener（主端口 Web + 宿主通道）装配
+- `src/sync/initialSessionTitle.ts` — Web 首发命名规则，带首条消息创建与空白创建后发送共用
 - `src/executor/` — 同进程执行器（spawn 管线 / controlServer / worktree / spawnDedup / doctor）
 - `src/plugins/` — 插件只读定义清单：市场安装、技能目录和 Mobi 自带注册；插件、技能和 MCP 管理页共用，拨测只读取本轮私有快照。`pluginCompatibility.ts` 只在插件详情按需归因 Claude Code 版本拒绝，不改变清单或启用意图
 - `src/skills/skillRemoval.ts` — 仅卸载选定作用域的 Claude Code 技能条目：链接只卸链接，保留共享源、其他 agent 条目和安装登记；共享技能根拒绝卸载

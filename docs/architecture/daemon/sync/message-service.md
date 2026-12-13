@@ -112,6 +112,12 @@ flowchart TB
 
 同一个 `origin` 还决定另一件事：来源是 **mobi 自己投递**的（shared `isMobiDelivered`，即带 `fromSessionId`）时**不向 CLI 房间回灌 `new-message`**——那条路径已由 `push-agent-message` RPC 把消息推进目标 CLI 的 input stream，再回灌一次就是同一句话投两遍。判据与 CLI 侧的重连 backfill 守卫同源（先前由调用方传一个 `skipCliEcho` 布尔标志表达，2026-09-13 架构清理时删除：只有一处调用点会传它，却让「什么时候该省这次 emit」多出一个事实）。
 
+### 首条 Web 消息与会话标题
+
+`initializeSessionTitle` 是首发命名的唯一规则：仅无名、没有更早用户消息的会话采用首条用户正文；取首个非空行的第一句话，最多 24 个可见字符，超出加 `…`。附件、引用和系统消息不生成标题；已撤销的历史首条仍算历史。
+
+初始标题在首条消息受理时写入 `metadata.name`，不等待模型。对于先创建再发送的路径，`MessageService` 写入后由 `SyncEngine` 刷新会话缓存并发布 `session-updated`。初始标题不写 `summary`；用户手动重命名或模型调用 `change_title` 仍走原有路径，后续普通消息不重命名。
+
 ## 分页查询
 
 ### getMessagesPage

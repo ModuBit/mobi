@@ -314,6 +314,7 @@ function makeSendService() {
     const added: { sessionId: string; localId: string | undefined }[] = []
     const stored = msg(1, { lifecycle: null })
     const store = {
+        sessions: { getSession: () => null },
         messages: {
             addMessage: (sid: string, _content: unknown, localId?: string) => {
                 added.push({ sessionId: sid, localId })

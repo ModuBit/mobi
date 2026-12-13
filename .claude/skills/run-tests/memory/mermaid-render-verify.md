@@ -33,6 +33,13 @@ getBoundingClientRect 逐层父链查宽度从哪层塌（.ant-bubble-body flex 
 - `new Image()` + onload/onerror 独立加载可排除 DOM 环境干扰
 - `decodeURIComponent(src.slice('data:image/svg+xml,'.length))` 解出 SVG 原文分析
 
+## 聊天图表放大预览
+
+- 用隔离环境中的宽幅横向图做浏览器夹具；不需要调用外部模型。预览入口按「放大查看图表」定位，对话框按「Mermaid 图表」定位。
+- 打开后对照缩略图与预览的 `img.src`，确认是同一份 SVG；用 `offsetWidth` 与 `getBoundingClientRect().width` 对照缩放前后，避免把宽幅图「能打开」误判为「能读」。390px 视口下，两次点击放大实测从 390px 到约 878px。
+- 拖动后读取预览图 `DOMMatrix` 的平移分量；关闭后检查预览消失、焦点回到原图，重开时缩放回 1。深浅两档都应保留图本身的浅色画布。
+- DevTools 元素拖动验证的是鼠标拖拽；触屏视口不等于已验证双指手势。
+
 ## 2026-11-20 双 bug（已修，回归测试在 tests/components/MermaidDiagram.test.tsx）
 
 1. **裸 `<br>` XML 非法**：mermaid v12 `securityLevel:'strict'` 下 label 经 DOMPurify 按 HTML 语法序列化，foreignObject 里换行是裸 `<br>`（void 元素无斜杠）；data URL SVG 按第 XML 解析 → `Unexpected closing tag: p != br` → 整图加载失败。**带 `<br/>` 多行 label 的图全炸，单行 ASCII 图能渲染**——「每次都渲染不出来」的真相（模型画图惯用 `<br/>`）。修 = `mermaidRender.ts` `selfCloseHtmlVoidElements`
