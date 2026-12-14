@@ -42,6 +42,7 @@ export interface OutputStyleSwitchProps {
     clearInProgress?: boolean
     /** 其余禁用原因（会话失活 / 本地模式覆盖等，调用方控件级禁用透传） */
     disabled?: boolean
+    showChevron?: boolean
 }
 
 export function OutputStyleSwitch({
@@ -51,6 +52,7 @@ export function OutputStyleSwitch({
     running = false,
     clearInProgress = false,
     disabled = false,
+    showChevron,
 }: OutputStyleSwitchProps) {
     const { t } = useTranslation()
     const outputStyleMutation = useSwitchOutputStyle()
@@ -87,6 +89,7 @@ export function OutputStyleSwitch({
                 loading={outputStyleMutation.isPending}
                 onChange={handleOutputStyleChange}
                 iconOnly
+                showChevron={showChevron}
                 title={running ? t('composer.outputStyleRunningDisabled') : t('composer.outputStyle')}
             />
             <AdaptiveDialog

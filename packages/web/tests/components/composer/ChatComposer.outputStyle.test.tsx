@@ -134,8 +134,9 @@ describe('OutputStyleSwitch', () => {
         })
     })
 
-    it('收起态仅图标（iconOnly）；下拉项仍按名称+描述完整渲染', async () => {
-        renderSwitch({ outputStyle: 'Learning' })
+    it('隐藏展开箭头后仍保留风格图标和完整选项', async () => {
+        const { container } = renderSwitch({ outputStyle: 'Learning', showChevron: false })
+        expect(container.querySelector('.lucide-chevron-down')).not.toBeInTheDocument()
         // iconOnly 后触发器只渲染图标 + srOnly 可访问名（srOnly 文本不进可见 textContent 之外，
         // 但仍是文本节点，这里断言图标存在即可）
         expect(trigger().querySelector('svg')).not.toBeNull()

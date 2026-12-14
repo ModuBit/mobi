@@ -67,8 +67,10 @@ export interface MorphSelectProps {
   label: string;
   /** Keeps the label for assistive technology only. */
   hideLabel?: boolean;
-  /** Trigger 只渲染 icon + chevron（mobi 本地槽位，composer 收起形态）；可访问名仍走 label（srOnly）。 */
+  /** Trigger 不显示选项文字；可访问名仍走 label（srOnly）。 */
   iconOnly?: boolean;
+  /** 是否显示开合箭头，默认显示；不影响触发器的开合行为。 */
+  showChevron?: boolean;
   /** Trigger 内 value 前的静态缀（mobi 本地槽位，如 effort 圆点）；仅 lid，不进列表项。 */
   prefix?: ReactNode;
   /**
@@ -142,7 +144,7 @@ const valueVariants: Variants = {
 };
 const valueFade: Variants = { enter: { opacity: 0 }, rest: { opacity: 1, x: 0, y: 0, filter: "blur(0px)" }, exit: { opacity: 0, transition: { duration: .08 } } };
 
-export function MorphSelect({ label, hideLabel = false, iconOnly = false, direction = "auto", prefix, items, value, defaultValue = null, onValueChange, placeholder, searchable = "auto", searchPlaceholder,
+export function MorphSelect({ label, hideLabel = false, iconOnly = false, showChevron = true, direction = "auto", prefix, items, value, defaultValue = null, onValueChange, placeholder, searchable = "auto", searchPlaceholder,
   panelWidth = 272, fullWidth = false, stretch = false, maxListHeight = 296, align = "start", name, disabled = false, className, style }: MorphSelectProps) {
   const { t } = useTranslation();
   const placeholderText = placeholder ?? t("common.select");
@@ -448,7 +450,7 @@ export function MorphSelect({ label, hideLabel = false, iconOnly = false, direct
   const layerKey = selected ?? "__empty";
   const rootStyle = { "--ms-panel-w": fullWidth ? "calc(100vw - 2rem)" : `${panelWidth}px`, "--ms-list-max": `${maxListHeight}px`, ...style } as CSSProperties;
 
-  return <div ref={rootRef} className={[styles.root, className].filter(Boolean).join(" ")} style={rootStyle} data-open={open || undefined} data-align={align} data-direction={directionValue} data-stretch={stretch || undefined} data-disabled={disabled || undefined} onBlur={onBlur}>
+  return <div ref={rootRef} className={[styles.root, className].filter(Boolean).join(" ")} style={rootStyle} data-open={open || undefined} data-align={align} data-direction={directionValue} data-stretch={stretch || undefined} data-disabled={disabled || undefined} data-hide-chevron={!showChevron || undefined} onBlur={onBlur}>
     <span id={labelId} className={hideLabel || iconOnly ? styles.srOnly : styles.label}>{label}</span>
 
     <div className={styles.anchor}>
@@ -490,12 +492,14 @@ export function MorphSelect({ label, hideLabel = false, iconOnly = false, direct
                 <X size={14} strokeWidth={1.75} aria-hidden="true" />
               </motion.button>}
             </AnimatePresence>
-            <button type="button" className={styles.closeHit} aria-label={t("common.closeField", { name: label.toLowerCase() })} onClick={() => close(true)} />
+            <button type="button" className={styles.closeHit} aria-label={t("common.closeField", { name: label.toLowerCase() })} onClick={() => close(true)}>
+              {!showChevron && <X size={16} strokeWidth={1.75} aria-hidden="true" />}
+            </button>
           </motion.div>}
 
-          <motion.span className={styles.chevron} aria-hidden="true" initial={false} animate={{ rotate: open ? 180 : 0 }} transition={reduced ? { duration: 0 } : GLIDE}>
+          {showChevron && <motion.span className={styles.chevron} aria-hidden="true" initial={false} animate={{ rotate: open ? 180 : 0 }} transition={reduced ? { duration: 0 } : GLIDE}>
             <ChevronDown size={16} strokeWidth={1.75} />
-          </motion.span>
+          </motion.span>}
         </div>
 
         <motion.div ref={listFaceRef} className={styles.listFace}

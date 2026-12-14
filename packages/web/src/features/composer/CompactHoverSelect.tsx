@@ -50,8 +50,9 @@ export interface CompactHoverSelectProps {
     prefix?: ReactNode
     /** 悬停提示（wrapper title） */
     title?: string
-    /** 收起态仅图标 + chevron */
+    /** 收起态不显示选项文字 */
     iconOnly?: boolean
+    showChevron?: boolean
 }
 
 export function CompactHoverSelect({
@@ -64,6 +65,7 @@ export function CompactHoverSelect({
     prefix,
     title,
     iconOnly,
+    showChevron,
 }: CompactHoverSelectProps) {
     // CompactHoverSelectOption 与 MorphSelectOption 结构同构（value/label/description/icon/disabled）
     const items: MorphSelectItem[] = options
@@ -82,6 +84,7 @@ export function CompactHoverSelect({
                 disabled={disabled || loading}
                 prefix={prefix}
                 iconOnly={iconOnly}
+                showChevron={showChevron}
                 // 模型列表 >8 项时 morph 默认出搜索（searchable auto）——composer 不需要：
                 // 展开即全列表滚动选取，typeahead 键盘检索仍可用
                 searchable={false}

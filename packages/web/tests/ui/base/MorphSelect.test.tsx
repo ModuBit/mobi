@@ -66,6 +66,33 @@ describe('morph-select 基础开合', () => {
         expect(screen.getByRole('option', { name: /简洁模式/ })).toBeInTheDocument()
     })
 
+    it('默认显示展开箭头，可隐藏且不影响键盘开合', () => {
+        const { container, rerender } = render(<Harness />)
+        const chevron = () => container.querySelector('.lucide-chevron-down')
+        expect(chevron()).toBeInTheDocument()
+
+        rerender(<Harness props={{ showChevron: false }} />)
+        const trigger = screen.getByRole('combobox', { name: '输出风格' })
+        expect(chevron()).not.toBeInTheDocument()
+        fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+        expect(trigger).toHaveAttribute('aria-expanded', 'true')
+        expect(screen.getByRole('listbox')).toBeInTheDocument()
+        expect(chevron()).not.toBeInTheDocument()
+        fireEvent.keyDown(trigger, { key: 'Escape' })
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('隐藏箭头时，展开的搜索行仍可用关闭按钮收起', () => {
+        render(<Harness props={{ showChevron: false, searchable: true }} />)
+        const trigger = screen.getByRole('combobox', { name: '输出风格' })
+        fireEvent.click(trigger)
+        const close = screen.getByRole('button', { name: /common.closeField/ })
+        expect(close.querySelector('svg')).toBeInTheDocument()
+        fireEvent.click(close)
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+        expect(trigger).toHaveFocus()
+    })
+
     it('点击选项回调 onValueChange 并收起', () => {
         const onValueChange = vi.fn()
         render(<MorphSelect label="输出风格" items={ITEMS} value="default" onValueChange={onValueChange} />)

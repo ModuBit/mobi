@@ -581,7 +581,7 @@ export function ChatComposer(props: ChatComposerProps) {
     const showSettingsButton = Boolean(onPermissionModeChange && permissionModeOptions.length > 0)
 
     // 权限模式选项：名称 + 描述双行（morph description 槽），tone 色随选项图标；
-    // 触发器 iconOnly（收起态仅当前模式图标 + chevron），色不再依赖容器 tint
+    // 触发器 iconOnly（收起态仅当前模式图标），色不再依赖容器 tint
     const permissionModeIconOptions = useMemo(
         () => buildPermissionModeHoverOptions(t, token),
         [t, token],
@@ -811,6 +811,7 @@ export function ChatComposer(props: ChatComposerProps) {
                                 <CompactHoverSelect
                                     label={t('composer.permissionMode')}
                                     iconOnly
+                                    showChevron={false}
                                     value={permissionMode ?? 'default'}
                                     onChange={v => onPermissionModeChange?.(v as PermissionMode)}
                                     disabled={controlsDisabled}
@@ -824,6 +825,7 @@ export function ChatComposer(props: ChatComposerProps) {
                             content: (
                                 <ModelSettingsSelect
                                     label={t('composer.model')}
+                                    showChevron={false}
                                     model={model ?? 'auto'}
                                     effort={effort ?? DEFAULT_EFFORT}
                                     models={sdkMetadata?.models}
@@ -842,6 +844,7 @@ export function ChatComposer(props: ChatComposerProps) {
                             content: (
                                 <OutputStyleSwitch
                                     sessionId={sessionId}
+                                    showChevron={false}
                                     outputStyle={outputStyle}
                                     availableStyles={availableOutputStyles}
                                     running={running}

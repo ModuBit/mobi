@@ -89,6 +89,8 @@ export interface ModelSettingsSelectProps {
     fastModeState?: FastModeState | null
     onFastModeChange?: (enabled: boolean) => void
     disabled?: boolean
+    /** 外层模型设置按钮是否显示开合箭头，默认显示。 */
+    showChevron?: boolean
 }
 
 export function ModelSettingsSelect({
@@ -102,6 +104,7 @@ export function ModelSettingsSelect({
     fastModeState,
     onFastModeChange,
     disabled,
+    showChevron = true,
 }: ModelSettingsSelectProps) {
     const { t } = useTranslation()
     const isMobile = useIsMobile()
@@ -205,11 +208,13 @@ export function ModelSettingsSelect({
                             <span style={{ flex: 'none', color: effortColor }}>{effortLabel(effort)}</span>
                         </>
                     )}
-                    <ChevronRight
-                        size={14}
-                        aria-hidden="true"
-                        style={{ flex: 'none', marginLeft: 'auto', color: 'var(--text-muted)', transform: isOpen ? 'rotate(-90deg)' : undefined, transition: 'transform var(--duration-fast) var(--ease-standard)' }}
-                    />
+                    {showChevron && (
+                        <ChevronRight
+                            size={14}
+                            aria-hidden="true"
+                            style={{ flex: 'none', marginLeft: 'auto', color: 'var(--text-muted)', transform: isOpen ? 'rotate(-90deg)' : undefined, transition: 'transform var(--duration-fast) var(--ease-standard)' }}
+                        />
+                    )}
                 </>
             )}
         />

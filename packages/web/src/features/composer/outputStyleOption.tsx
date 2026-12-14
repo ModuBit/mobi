@@ -92,6 +92,7 @@ export interface OutputStyleSelectProps {
     title?: string
     /** 收起态仅图标（可访问名转 srOnly）；下拉项详情恒完整渲染 */
     iconOnly?: boolean
+    showChevron?: boolean
 }
 
 /**
@@ -100,7 +101,7 @@ export interface OutputStyleSelectProps {
  * 无确认弹窗 / 无 mutation——会话页（/clear 语义）用 OutputStyleSwitch 包确认后复用本组件，
  * 新建页（本地 state，无 /clear 语义）直接使用。
  */
-export function OutputStyleSelect({ value, options, onChange, disabled, loading, title, iconOnly }: OutputStyleSelectProps) {
+export function OutputStyleSelect({ value, options, onChange, disabled, loading, title, iconOnly, showChevron }: OutputStyleSelectProps) {
     const { t } = useTranslation()
     // ?? 而非 ||：'' 是「跟随 CC 设置」哨兵值，不能坍缩为 'default'
     const known = (v: string) => options.find((o) => o.value === v)
@@ -119,6 +120,7 @@ export function OutputStyleSelect({ value, options, onChange, disabled, loading,
             loading={loading}
             title={title}
             iconOnly={iconOnly}
+            showChevron={showChevron}
         />
     )
 }

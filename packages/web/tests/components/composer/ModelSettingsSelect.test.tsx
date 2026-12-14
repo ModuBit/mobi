@@ -100,6 +100,18 @@ describe('ModelSettingsSelect', () => {
         expect(pill).toHaveTextContent('composer.effortLevels.medium')
     })
 
+    it('箭头默认显示，可只隐藏外层按钮的箭头', () => {
+        const props = { label: '模型', model: 'opus', effort: 'medium' as const }
+        const { rerender } = render(<ModelSettingsSelect {...props} />)
+        expect(screen.getByRole('button', { name: '模型' }).querySelector('.lucide-chevron-right')).toBeInTheDocument()
+
+        rerender(<ModelSettingsSelect {...props} showChevron={false} />)
+        expect(screen.getByRole('button', { name: '模型' }).querySelector('.lucide-chevron-right')).not.toBeInTheDocument()
+        openPanel()
+        expect(screen.getByRole('dialog').querySelector('.lucide-chevron-right')).not.toBeInTheDocument()
+        expect(screen.getByRole('dialog').querySelector('.lucide-chevron-down')).toBeInTheDocument()
+    })
+
     it('点开面板显示当前档位大字与滑杆', () => {
         render(<Harness />)
         openPanel()
