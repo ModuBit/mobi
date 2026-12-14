@@ -24,7 +24,6 @@ import { PageFeedbackHeader } from '@/features/layout/PageFeedbackPlacement'
 import { LiveSystemNoticeBar } from '@/pages/session/LiveSystemNoticeBar'
 import { SessionPageHeader } from '@/pages/session/SessionPageHeader'
 import { ChatContainer } from '@/pages/session/ChatContainer'
-import { ContextRing } from '@/ui/shared/ContextRing'
 import { EdgeSwipeBack } from '@/ui/base/interactive/EdgeSwipeBack'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { useSendMessage } from '@/core/data/hooks/mutations/useSendMessage'
@@ -71,30 +70,16 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
     // 小屏展开检查器、或桌面检查器独占时，通知交回应用壳，不挂进不可见的聊天栏。
     const showHeaderNotices = !(expanded && (isMobile || chatHidden))
 
-    const headerRight = (
-        <>
-            {/* 移动端水位圆环（PC 挂 composer 工具栏）——参照 codex/chatgpt 双端分流 */}
-            {isMobile && session.runtimeState?.contextUsage ? (
-                <ContextRing
-                    usage={session.runtimeState.contextUsage}
-                    size={22}
-                    placement="bottomRight"
-                    onCompact={() => compactSend.mutate({ ...emptySegments(), text: COMPACT_COMMAND })}
-                    compactDisabled={running}
-                />
-            ) : null}
-            {showExpand && (
-                <AppTooltip title={t('session.inspector.expand')}>
-                    <IconButton
-                        icon={<PanelRight size={16} />}
-                        size={isMobile ? 44 : 24}
-                        aria-label={t('session.inspector.expand')}
-                        onClick={() => setExpanded(sessionId, true)}
-                    />
-                </AppTooltip>
-            )}
-        </>
-    )
+    const headerRight = showExpand ? (
+        <AppTooltip title={t('session.inspector.expand')}>
+            <IconButton
+                icon={<PanelRight size={16} />}
+                size={isMobile ? 44 : 24}
+                aria-label={t('session.inspector.expand')}
+                onClick={() => setExpanded(sessionId, true)}
+            />
+        </AppTooltip>
+    ) : null
 
     // key={sessionId}：切会话必须重新挂载，不能复用组件实例。
     // 聊天容器内部有一批「只在挂载时生效」或「跨会话必须归零」的状态——
@@ -107,7 +92,13 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
     return (
         <Layout style={{ height: '100%' }}>
             <PageFeedbackHeader active={showHeaderNotices}>
-                <SessionPageHeader session={session} displayName={displayName} agentStatus={agentStatus} right={headerRight} />
+                <SessionPageHeader
+                    session={session}
+                    displayName={displayName}
+                    agentStatus={agentStatus}
+                    right={headerRight}
+                    onCompact={isMobile ? () => compactSend.mutate({ ...emptySegments(), text: COMPACT_COMMAND }) : undefined}
+                />
             </PageFeedbackHeader>
 
             {/* 实时系统提示横幅（02 票）：warning informational 的 SSE 到达提示，纯内存态刷新即消失 */}

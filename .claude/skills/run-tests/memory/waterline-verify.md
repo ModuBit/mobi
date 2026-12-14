@@ -24,17 +24,9 @@ metadata:
      AND json_extract(content,'$.content.data.message.usage') IS NOT NULL ORDER BY position_at;"
    ```
    断言：in/cc/cr 非零、逐条单调递增；`sessions.runtime_state` 的 `contextUsage.totalTokens` = **最后一条主线 assistant 四项和**（in+cc+cr+out，瞬时水位），**绝不等于** result 累计（概要里更大的那个数）
-4. **圆环双端断言**（evaluate_script，比 snapshot 可靠）：
-   ```js
-   () => Array.from(document.querySelectorAll('svg[role="button"]'))
-     .map(r => ({ ariaLabel: r.getAttribute('aria-label'), w: r.getAttribute('width'), y: Math.round(r.getBoundingClientRect().y) }))
-   ```
-   - PC：圆环 y 在页面底部（composer 工具栏，w=20）
-   - `resize_page 390x844`（实际窗口最小宽可能 500，useIsMobile 仍生效）：圆环唯一且 y≈13（ChatPane header，w=22）
+4. **圆环双端断言**：PC 在输入栏查 `svg[role="button"]`（20px、名称 `N%`）；手机在标题胶囊内查 `header button svg[data-tone]`（14px，仅展示），用受信点击标题打开用量详情。具体触区与窄屏走查见 [[chat-verify]]。
 
 ## 坑
-
-- 圆环 aria-label 是 `N%`——`svg[role="button"]` 是其稳定选择器；a11y snapshot 里显示为 button "N%"
 - e2e 走网关渠道（模型选择器 glm-5.2）时 result.modelUsage 的 key 仍是 CLI 请求名（claude-sonnet-4-6），窗口大小取自该模型（200k），非网关上游
 - 两把尺子：turn 概要 tokens = result 累计（流量）；圆环 % = contextUsage/maxTokens（水位）。断言时别混
 
@@ -46,7 +38,7 @@ contextUsage 现可携带 `breakdown`（getContextUsage summary 口径）。E2E 
 sqlite3 ~/.mobi-e2e/mobi.db "SELECT json_extract(runtime_state,'$.contextUsage.breakdown.categories'), json_extract(runtime_state,'$.contextUsage.breakdown.autocompactBufferTokens') FROM sessions WHERE id='<sid>';"
 ```
 
-- Popover：点 `svg[role=button]`（圆环）→ 方格网 + 类目列表（CC 序：System prompt → System tools → MCP tools → Memory files → Skills → Messages → Free space → Autocompact buffer）；MCP/Memory/Skills 行可点击展开逐项明细
+- Popover：从上面的端别入口打开 → 方格网 + 类目列表（CC 序：System prompt → System tools → MCP tools → Memory files → Skills → Messages → Free space → Autocompact buffer）；MCP/Memory/Skills 行可点击展开逐项明细
 - 口径注意：类目数字是**本地估算**，各类目之和可能 > totalTokens（total 是实测 usage 锚定）——圆环 % 与方格网占比不是同一把尺子，勿互推
 
 ## 新版默认压缩窗口

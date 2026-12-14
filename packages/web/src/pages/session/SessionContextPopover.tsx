@@ -34,6 +34,7 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { CopyButton } from '@/ui/base/interactive/copy-button/CopyButton'
 import { Popover } from '@/ui/base/interactive/popover/Popover'
+import { ContextRingGraphic, ContextUsageDetails } from '@/ui/shared/ContextRing'
 import { WorktreeMergeModal } from '@/ui/shared/WorktreeMergeModal'
 import { WorktreeStateTag } from '@/ui/shared/WorktreeStateTag'
 
@@ -55,6 +56,73 @@ const AvatarButton = styled(IconButton)`
     @media (pointer: coarse) {
         &::after { inset: -${AVATAR_TOUCH_OUTSET}px; }
         &:first-of-type { margin-inline-start: ${AVATAR_TOUCH_OUTSET}px; }
+    }
+`
+
+const HeaderTitle = styled.span`
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-body);
+    font-weight: 500;
+`
+
+const InlineAvatar = styled.span`
+    display: grid;
+    flex: none;
+    place-items: center;
+`
+
+const HeaderIdentity = styled.span`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    flex: 1;
+    min-width: 0;
+    line-height: 1.25;
+`
+
+const HeaderMeta = styled.span`
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+    color: var(--text-secondary);
+    font-size: 11px;
+
+    & > svg { margin-inline-start: auto; }
+`
+
+const WorkspaceTitle = styled.span`
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+`
+
+const CompactTrigger = styled.button`
+    display: flex;
+    align-items: center;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 44px;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--surface-muted);
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    text-align: start;
+    cursor: pointer;
+
+    &[aria-expanded='true'], &:active { background: var(--ant-color-bg-text-active); }
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
     }
 `
 
@@ -259,10 +327,12 @@ function ForkSource({ sessionId, onNavigate }: { sessionId: string; onNavigate: 
     )
 }
 
-function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
+function SessionCard({ session, displayName, summary, workspaceName, usageDetails, onMerge, onNavigate }: {
     session: Session
     displayName: string
     summary: WorktreeSummary | null
+    workspaceName?: string
+    usageDetails?: ReactNode
     onMerge: () => void
     onNavigate: () => void
 }) {
@@ -278,8 +348,6 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
         ? session.runtimeState?.effort ?? DEFAULT_EFFORT
         : undefined
     const permissionMode = session.permissionMode ?? 'default'
-    const { data: workspaces } = useWorkspaces()
-    const workspaceName = session.workspaceId ? workspaces?.find(workspace => workspace.id === session.workspaceId)?.name : undefined
     const state = readSessionState(session)
     const sourceId = forkedFrom?.sessionId ?? forkFrom?.parentSessionId
     const worktreeRunning = summary?.state === 'running'
@@ -311,6 +379,7 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
                     <dd>{t(`composer.permissionModes.${permissionMode}`)}</dd>
                 </Fields>
             </Section>
+            {usageDetails && <Section>{usageDetails}</Section>}
             {(workspaceName || path || gitBranch) && (
                 <Section>
                     <SectionTitle>{t('session.details.environment')}</SectionTitle>
@@ -365,17 +434,28 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
 interface SessionContextPopoverProps {
     session: Session
     displayName: string
+    /** 紧凑页头将标题和头像合为一个触发器，以标题宽度补足触区。 */
+    compact?: boolean
+    onCompact?: () => void
     children: ReactNode
 }
 
-/** 页头头像打开会话名片；与用量环共用 Popover，不在聊天区预留位置。 */
-export function SessionContextPopover({ session, displayName, children }: SessionContextPopoverProps) {
+/** 页头打开会话名片，移动端同时在这里查看上下文用量。 */
+export function SessionContextPopover({ session, displayName, compact = false, onCompact, children }: SessionContextPopoverProps) {
     const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const [mergeOpen, setMergeOpen] = useState(false)
     const worktree = session.metadata?.worktree
     const { data: worktrees } = useWorktrees({ enabled: Boolean(worktree) })
     const summary = findWorktree(worktree, worktrees)
+    const infoLabel = t('session.details.title')
+    const { data: workspaces } = useWorkspaces()
+    const workspaceName = workspaces?.find(workspace => workspace.id === session.workspaceId)?.name
+    const usage = compact ? session.runtimeState?.contextUsage : undefined
+    const compactAction = session.status !== 'archived' && onCompact ? () => {
+        setOpen(false)
+        onCompact()
+    } : undefined
 
     return (
         <>
@@ -385,7 +465,7 @@ export function SessionContextPopover({ session, displayName, children }: Sessio
                 onOpenChange={setOpen}
                 side="bottom"
                 align="start"
-                sideOffset={AVATAR_TOUCH_OUTSET}
+                sideOffset={compact ? 4 : AVATAR_TOUCH_OUTSET}
                 maxWidth="calc(100vw - 32px)"
                 panelStyle={{ width: 'min(340px, calc(100vw - 32px))' }}
                 content={(
@@ -393,6 +473,8 @@ export function SessionContextPopover({ session, displayName, children }: Sessio
                         session={session}
                         displayName={displayName}
                         summary={summary}
+                        workspaceName={workspaceName}
+                        usageDetails={usage && <ContextUsageDetails usage={usage} onCompact={compactAction} compactDisabled={session.running} />}
                         onNavigate={() => setOpen(false)}
                         onMerge={() => {
                             setOpen(false)
@@ -401,8 +483,24 @@ export function SessionContextPopover({ session, displayName, children }: Sessio
                     />
                 )}
             >
-                <AvatarButton type="button" icon={children} size={28} aria-label={t('session.details.title')} active={open} />
+                {compact ? (
+                    <CompactTrigger type="button" aria-label={`${displayName} · ${infoLabel}`}>
+                        <InlineAvatar aria-hidden="true">{children}</InlineAvatar>
+                        <HeaderIdentity>
+                            <HeaderTitle>{displayName}</HeaderTitle>
+                            {(workspaceName || usage) && (
+                                <HeaderMeta>
+                                    {workspaceName && <WorkspaceTitle>{workspaceName}</WorkspaceTitle>}
+                                    {usage && <ContextRingGraphic usage={usage} size={14} />}
+                                </HeaderMeta>
+                            )}
+                        </HeaderIdentity>
+                    </CompactTrigger>
+                ) : (
+                    <AvatarButton type="button" icon={children} size={28} aria-label={infoLabel} active={open} />
+                )}
             </Popover>
+            {!compact && <HeaderTitle>{displayName}</HeaderTitle>}
             {worktree && (
                 <WorktreeMergeModal open={mergeOpen} summary={summary} onClose={() => setMergeOpen(false)} />
             )}

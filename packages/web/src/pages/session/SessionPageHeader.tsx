@@ -25,36 +25,53 @@ import { PixelAvatar } from '@/ui/pixel-avatar/PixelAvatar'
 import type { AgentStatus } from '@/ui/pixel-avatar/types'
 import { SessionContextPopover } from './SessionContextPopover'
 
-const Title = styled.span`
+const MobileHeader = styled.div`
+    display: flex;
+    align-items: center;
     flex: 1 1 auto;
     min-width: 0;
-    font-family: var(--font-body);
-    font-weight: 500;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    gap: 6px;
+`
+
+const HeaderAction = styled.span`
+    display: inline-flex;
+    flex: none;
+
+    & button {
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 1px var(--border-subtle);
+        background: var(--surface-muted);
+    }
 `
 
 /** 归档状态页也能查会话名片，不必为查看信息先取消归档。 */
-export function SessionPageHeader({ session, displayName, agentStatus, right }: {
+export function SessionPageHeader({ session, displayName, agentStatus, right, onCompact }: {
     session: Session
     displayName: string
     agentStatus: AgentStatus
     right?: ReactNode
+    onCompact?: () => void
 }) {
     const isMobile = useIsMobile()
+    const context = (
+        <SessionContextPopover key={session.id} session={session} displayName={displayName} compact={isMobile} onCompact={onCompact}>
+            <PixelAvatar name={session.id} status={agentStatus} size={18} />
+        </SessionContextPopover>
+    )
     return (
         <PageHeader
             edgeSwipe={isMobile}
-            right={right}
-            left={(
+            right={isMobile ? undefined : right}
+            left={isMobile ? (
+                <MobileHeader>
+                    <HeaderAction><MobileMenuButton /></HeaderAction>
+                    {context}
+                    {right && <HeaderAction>{right}</HeaderAction>}
+                </MobileHeader>
+            ) : (
                 <>
                     <SidebarToggle />
-                    {isMobile && <MobileMenuButton />}
-                    <SessionContextPopover key={session.id} session={session} displayName={displayName}>
-                        <PixelAvatar name={session.id} status={agentStatus} size={18} />
-                    </SessionContextPopover>
-                    <Title>{displayName}</Title>
+                    {context}
                 </>
             )}
         />

@@ -64,9 +64,9 @@ const wrapper = ({ children }: { children: ReactNode }) => (
     </QueryClientProvider>
 )
 
-function renderContext(metadata: SessionMetadataSummary | null, props: Partial<Session> = {}) {
+function renderContext(metadata: SessionMetadataSummary | null, props: Partial<Session> = {}, compact = false, onCompact?: () => void) {
     const session = { id: 's1', active: true, running: false, metadata, ...props } as Session
-    return render(<SessionContextPopover session={session} displayName="会话标题"><span>头像</span></SessionContextPopover>, { wrapper })
+    return render(<SessionContextPopover session={session} displayName="会话标题" compact={compact} {...(onCompact && { onCompact })}><span>头像</span></SessionContextPopover>, { wrapper })
 }
 
 function openPopover() {
@@ -102,6 +102,56 @@ describe('SessionContextPopover 会话信息', () => {
         await waitFor(() => expect(button).toHaveAttribute('data-copy-state', 'error'))
         expect(panel.getByText(/session\.details\.copyLink: chat\.copyFailed/)).toBeInTheDocument()
         expect(feedbackQueue.getSnapshot()).toBe(before)
+    })
+
+    it('紧凑页头的头像和会话标题共用一个名片入口', () => {
+        renderContext(null, {}, true)
+        const trigger = screen.getByRole('button', { name: /会话标题.*session\.details\.title/ })
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+        expect(trigger).toContainElement(screen.getByText('头像'))
+        fireEvent.click(within(trigger).getByText('会话标题'))
+        expect(trigger).toHaveAttribute('aria-expanded', 'true')
+        expect(within(getPopover()).getByRole('heading', { name: '会话标题' })).toBeInTheDocument()
+    })
+
+    it('工作区、用量指示和标题共用入口，压缩从同一名片执行', () => {
+        const onCompact = vi.fn()
+        renderContext({ path: '/p', host: 'localhost', gitBranch: 'topic/demo' }, {
+            workspaceId: 'w1', runtimeState: { contextUsage: { totalTokens: 65000, maxTokens: 100000, percentage: 65 } },
+        }, true, onCompact)
+        const trigger = screen.getByRole('button', { name: /会话标题.*session\.details\.title/ })
+        expect(screen.getAllByRole('button')).toEqual([trigger])
+        expect(trigger).toContainElement(screen.getByText('研发工作区'))
+        expect(screen.queryByText('topic/demo')).not.toBeInTheDocument()
+        fireEvent.click(screen.getByText('研发工作区'))
+        const panel = within(getPopover())
+        expect(panel.getByText('topic/demo')).toBeInTheDocument()
+        expect(panel.getByText('session.contextUsage.used')).toBeInTheDocument()
+        fireEvent.click(panel.getByRole('button', { name: 'session.contextUsage.compact' }))
+        expect(onCompact).toHaveBeenCalledOnce()
+        expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it.each(['running', 'archived'] as const)('移动名片在 %s 状态下不执行压缩', (state) => {
+        const onCompact = vi.fn()
+        renderContext(null, {
+            ...(state === 'running' ? { running: true } : { status: 'archived' }),
+            runtimeState: { contextUsage: { totalTokens: 80000, maxTokens: 100000, percentage: 80 } },
+        }, true, onCompact)
+        fireEvent.click(screen.getByRole('button', { name: /会话标题.*session\.details\.title/ }))
+        const panel = within(getPopover())
+        expect(panel.getByText('session.contextUsage.used')).toBeInTheDocument()
+        const button = panel.queryByRole('button', { name: 'session.contextUsage.compact' })
+        if (state === 'running') expect(button).toBeDisabled()
+        else expect(button).not.toBeInTheDocument()
+        expect(onCompact).not.toHaveBeenCalled()
+    })
+
+    it('桌面页头的标题不属于头像按钮', () => {
+        renderContext(null)
+        const trigger = screen.getByRole('button', { name: 'session.details.title' })
+        expect(trigger).not.toContainElement(screen.getByText('会话标题'))
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     })
 
     it('待确认优先于运行中，并回显工作区、模型、档位和权限', () => {

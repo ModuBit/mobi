@@ -106,7 +106,7 @@ describe('SessionDetail（特征化）', () => {
         expect(screen.queryByText('/p')).not.toBeInTheDocument()
         expect(screen.getByTestId('chat-container')).toBeInTheDocument()
 
-        const avatar = screen.getByRole('button', { name: 'session.details.title' })
+        const avatar = screen.getByRole('button', { name: /session\.details\.title$/ })
         expect(avatar).toContainElement(screen.getByTestId('pixel-avatar'))
         expect(avatar).toHaveAttribute('aria-expanded', 'false')
         fireEvent.click(avatar)
@@ -124,7 +124,7 @@ describe('SessionDetail（特征化）', () => {
         render(<SessionDetail sessionId="s1" />, { wrapper })
         expect(screen.queryByTestId('chat-container')).not.toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'session.archived.unarchive' })).toBeInTheDocument()
-        fireEvent.click(screen.getByRole('button', { name: 'session.details.title' }))
+        fireEvent.click(screen.getByRole('button', { name: /session\.details\.title$/ }))
         expect(screen.getByRole('heading', { name: '旧会话' })).toBeInTheDocument()
         expect(screen.getByText('session.details.status.archived')).toBeInTheDocument()
     })
