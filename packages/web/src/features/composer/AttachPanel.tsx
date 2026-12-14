@@ -42,6 +42,7 @@ export interface AttachPanelProps {
     onAttach: (source: 'file' | 'photo' | 'video') => void
     /** 打开画板；缺省不渲染画板项（新建页无画板入口） */
     onSketch?: () => void
+    onOpenChange?: (open: boolean) => void
 }
 
 /* 弹层里的一切都要用 cssVars.ts 注入 :root/.dark 的全局变量（弹层 portal 到 body，
@@ -96,16 +97,20 @@ function RowButton({ icon, title, onClick }: { icon: ReactNode; title: string; o
     )
 }
 
-export function AttachPanel({ disabled, onAttach, onSketch }: AttachPanelProps) {
+export function AttachPanel({ disabled, onAttach, onSketch, onOpenChange }: AttachPanelProps) {
     const { t } = useTranslation()
     const isMobile = useIsMobile()
     // 受控开合：只为相机行能自己收面板（menu 项选中即关由 Radix 负责）
     const [open, setOpen] = useState(false)
+    const changeOpen = (next: boolean) => {
+        setOpen(next)
+        onOpenChange?.(next)
+    }
 
     /** 相机行：先跑动作，再收面板（`content` 项不会被 Radix 当成选中） */
     const pickCamera = (source: 'photo' | 'video') => {
         onAttach(source)
-        setOpen(false)
+        changeOpen(false)
     }
 
     const items: DropdownItem[] = [
@@ -170,7 +175,7 @@ export function AttachPanel({ disabled, onAttach, onSketch }: AttachPanelProps) 
             side="top"
             align="start"
             open={open}
-            onOpenChange={setOpen}
+            onOpenChange={changeOpen}
         />
     )
 }

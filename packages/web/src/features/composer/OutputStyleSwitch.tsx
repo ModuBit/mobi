@@ -43,6 +43,7 @@ export interface OutputStyleSwitchProps {
     /** 其余禁用原因（会话失活 / 本地模式覆盖等，调用方控件级禁用透传） */
     disabled?: boolean
     showChevron?: boolean
+    onConfirmationOpenChange?: (open: boolean) => void
 }
 
 export function OutputStyleSwitch({
@@ -53,6 +54,7 @@ export function OutputStyleSwitch({
     clearInProgress = false,
     disabled = false,
     showChevron,
+    onConfirmationOpenChange,
 }: OutputStyleSwitchProps) {
     const { t } = useTranslation()
     const outputStyleMutation = useSwitchOutputStyle()
@@ -72,10 +74,14 @@ export function OutputStyleSwitch({
 
     // 确认框走自管自适应壳（PC 居中 Dialog / 移动端底部 sheet），确认才真正切换
     const [pendingStyle, setPendingStyle] = useState<{ value: string; label: string } | null>(null)
+    const changePendingStyle = (next: typeof pendingStyle) => {
+        setPendingStyle(next)
+        onConfirmationOpenChange?.(next !== null)
+    }
     const handleOutputStyleChange = (style: unknown) => {
         const value = String(style)
         const label = outputStyleOptions.find((o) => o.value === value)?.label ?? value
-        setPendingStyle({ value, label })
+        changePendingStyle({ value, label })
     }
 
     // title 直传壳层（CompactHoverSelect 的 wrapper span）：这里不再包 inline 级 span——
@@ -94,7 +100,7 @@ export function OutputStyleSwitch({
             />
             <AdaptiveDialog
                 open={pendingStyle !== null}
-                onOpenChange={(next) => { if (!next) setPendingStyle(null) }}
+                onOpenChange={(next) => { if (!next) changePendingStyle(null) }}
                 title={t('composer.outputStyleSwitchTitle')}
                 width={400}
                 body={(
@@ -104,14 +110,14 @@ export function OutputStyleSwitch({
                 )}
                 footer={(
                     <>
-                        <Button variant="secondary" onClick={() => setPendingStyle(null)}>
+                        <Button variant="secondary" onClick={() => changePendingStyle(null)}>
                             {t('common.cancel')}
                         </Button>
                         <Button
                             variant="primary"
                             onClick={() => {
                                 const next = pendingStyle
-                                setPendingStyle(null)
+                                changePendingStyle(null)
                                 if (next) outputStyleMutation.mutate({ sessionId, style: next.value })
                             }}
                         >

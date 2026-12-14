@@ -54,7 +54,8 @@ function renderPanel(overrides: Partial<Parameters<typeof AttachPanel>[0]> = {})
  *  因为触发器是开合切换——再点一次会关掉 */
 function openPanel() {
     if (screen.queryByRole('menu')) return
-    fireEvent.pointerDown(screen.getByTestId('attach-trigger'), { button: 0 })
+    // 键盘入口避免依赖不同 jsdom 版本的 PointerEvent 支持。
+    fireEvent.keyDown(screen.getByTestId('attach-trigger'), { key: 'ArrowDown' })
     expect(screen.getByRole('menu')).toBeTruthy()
 }
 
@@ -65,10 +66,13 @@ function pick(text: string) {
 }
 
 describe('AttachPanel', () => {
-    afterEach(cleanup)
+    afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
     beforeEach(() => {
         mocks.isMobile = false
+        // DropdownMenu 会自动闭合失效的锚点，jsdom 需要显式提供非零盒。
+        vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect')
+            .mockReturnValue(DOMRect.fromRect({ x: 16, y: 200, width: 44, height: 32 }))
     })
 
     it('PC：文件 + 画板两项（无相机行），点击触发对应回调', () => {

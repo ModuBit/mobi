@@ -21,10 +21,14 @@ import { CLOSE_SETTLE_MS } from '@/ui/base/interactive/morph-select/morphTiming'
 export interface ToolStripItem {
   key: string
   content: ReactNode
+  /** 移动端简版不呈现的项。 */
+  fullOnly?: boolean
 }
 
 export interface ToolStripProps {
   items: ToolStripItem[]
+  compact?: boolean
+  onPanelOpenChange?: (open: boolean) => void
   /** 布局占用透传（主栏里 flex:1 占满 + 与 send 之间的全部剩余空间） */
   style?: CSSProperties
 }
@@ -80,6 +84,10 @@ const Root = styled.div<{ 'data-fade'?: 'none' | 'start' | 'end' | 'both' }>`
      撤裁剪的同时逐项做「窗口修饰」（decorateItems：裁到可视窗口 + 逐项渐隐），
      否则滚出条外的项会一起漏出来、而条级渐隐又跟着丢了 */
   clip-path: inset(0);
+  &[data-compact] {
+    pointer-events: none;
+    & [data-strip-item]:not([hidden]) { pointer-events: auto; }
+  }
   &[data-panel='open'] {
     clip-path: inset(-9999px);
     /* 展开期间整条提层：row 的 transform/will-change 自成堆叠上下文，morph 给展开态
@@ -178,7 +186,7 @@ function itemFadeMask(left: number, width: number, view: number, band: number): 
   return `linear-gradient(to right, ${parts.join(', ')})`
 }
 
-export function ToolStrip({ items, style }: ToolStripProps) {
+export function ToolStrip({ items, style, compact = false, onPanelOpenChange }: ToolStripProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const [fade, setFade] = useState<FadeState>('none')
@@ -318,6 +326,7 @@ export function ToolStrip({ items, style }: ToolStripProps) {
       if (item !== openItemRef.current) {
         if (openItemRef.current) exitingRef.current.add(openItemRef.current)
         openItemRef.current = item
+        onPanelOpenChange?.(open)
       }
       if (open) setUnclipped(true)
       if (timer !== null) { window.clearTimeout(timer); timer = null }
@@ -335,13 +344,13 @@ export function ToolStrip({ items, style }: ToolStripProps) {
       decorateItems(open || unclippedRef.current)
     }
     const observer = new MutationObserver(sync)
-    observer.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-open'] })
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-open'] })
     sync()
     return () => {
       observer.disconnect()
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [])
+  }, [onPanelOpenChange, decorateItems])
 
   // 项增删（权限模式等条件渲染）或展开态切换时重算逐项裁剪；
   // 依赖用 key 序列而非数组身份（items 每渲染都是新数组）；
@@ -435,18 +444,22 @@ export function ToolStrip({ items, style }: ToolStripProps) {
   }
 
   return (
-    <Root ref={rootRef} data-fade={fade} data-dragging={dragging} data-panel={unclipped ? 'open' : undefined}
-      style={style}
+    <Root ref={rootRef} data-composer-tools data-fade={fade} data-dragging={dragging} data-panel={unclipped ? 'open' : undefined}
+      data-compact={compact || undefined} style={style}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove}
       onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onClickCapture={onClickCapture} onFocusCapture={onFocusCapture}
     >
       <Row ref={rowRef}>
-        {items.map(item => (
-          <span key={item.key} data-strip-item style={{ display: 'flex', alignItems: 'center', flex: 'none' }}>
-            {item.content}
-          </span>
-        ))}
+        {items.map(item => {
+          const hidden = compact && item.fullOnly
+          return (
+            <span key={item.key} data-strip-item={item.key} hidden={hidden} inert={hidden}
+              style={{ display: hidden ? 'none' : 'flex', alignItems: 'center', flex: 'none' }}>
+              {item.content}
+            </span>
+          )
+        })}
       </Row>
     </Root>
   )

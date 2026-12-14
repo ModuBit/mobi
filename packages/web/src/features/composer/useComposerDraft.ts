@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { dedupeQuotes, extractQuotesFromEditorStateJSON, getDraft, saveDraft } from '@/core/lib/composerDrafts'
 import type { FileAttachment } from '@/core/lib/fileAttachments'
 import { bucketCompletedAttachments, fileRefToPlaceholderAttachment } from '@/core/lib/fileAttachments'
@@ -57,6 +57,7 @@ export function useComposerDraft(
     sessionId: string | undefined,
     state: UseComposerDraftState,
     setters: UseComposerDraftSetters,
+    restoreBeforePaint = false,
 ): void {
     // 用 ref 镜像最新值，使卸载时的清理函数能读到最新 text/attachments（避免闭包陈旧）
     const textRef = useRef(state.text)
@@ -75,12 +76,14 @@ export function useComposerDraft(
     // effect 实际仅在 sessionId 变化时重跑；显式声明依赖避免未来 setter 变为不稳定时静默用过期闭包
     const { setText, setAttachments, setQuotes, applyEditorState } = setters
 
-    useEffect(() => {
+    // 只在进入新会话时选恢复时机；调节窗口绝不能重灌正在编辑的草稿。
+    const restoreBeforePaintRef = useRef(restoreBeforePaint)
+    restoreBeforePaintRef.current = restoreBeforePaint
+    useLayoutEffect(() => {
         if (!sessionId) return
         const currentSessionId = sessionId
 
-        // 延迟一帧恢复，避免与 Sender 受控组件渲染竞争（同 hapi）
-        const frame = requestAnimationFrame(() => {
+        const restore = () => {
             const draft = getDraft(currentSessionId)
             if (draft) {
                 if (draft.text) setText(draft.text)
@@ -97,6 +100,13 @@ export function useComposerDraft(
                 const merged = dedupeQuotes([...draft.quotes, ...carried])
                 if (merged.length > 0) setQuotes(merged.slice(0, QUOTE_MAX_COUNT))
             }
+        }
+        // 手机首帧即按恢复后的草稿决定形态；仍等一帧再允许存盘，避免 StrictMode
+        // 紧接着模拟卸载时把尚未提交的初始空状态写回草稿库。
+        const beforePaint = restoreBeforePaintRef.current
+        if (beforePaint) restore()
+        const frame = requestAnimationFrame(() => {
+            if (!beforePaint) restore()
             draftReadyRef.current = true
         })
 

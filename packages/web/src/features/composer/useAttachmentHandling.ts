@@ -78,6 +78,8 @@ export function useAttachmentHandling(
     const feedback = usePageFeedback()
     const isMobile = useIsMobile()
     const [attachments, setAttachments] = useState<FileAttachment[]>([])
+    const [isPickingFile, setIsPickingFile] = useState(false)
+    const pickerRef = useRef<HTMLInputElement | null>(null)
     const abortControllersRef = useRef<Map<string, AbortController>>(new Map())
 
     // 拖拽状态（计数器解决子元素间 dragenter/dragleave 频繁触发问题）
@@ -90,6 +92,8 @@ export function useAttachmentHandling(
     useEffect(() => {
         // 首次挂载：abortControllersRef 与 attachments 都已是初始空态，无需操作
         return () => {
+            pickerRef.current = null
+            setIsPickingFile(false)
             abortControllersRef.current.forEach(c => c.abort())
             abortControllersRef.current.clear()
             setAttachments([])
@@ -206,14 +210,25 @@ export function useAttachmentHandling(
         } else if (!isMobile) {
             input.accept = getAcceptExtensions()
         }
-        input.onchange = (e) => {
-            const files = (e.target as HTMLInputElement).files
-            if (import.meta.env.DEV) console.log('[Upload] input.onchange 触发, files=', files?.length ?? 0)
-            if (!files) return
-            processFiles(Array.from(files))
+        const finish = () => {
+            if (pickerRef.current !== input) return false
+            pickerRef.current = null
+            setIsPickingFile(false)
+            return true
         }
+        input.addEventListener('cancel', finish, { once: true })
+        input.onchange = () => {
+            if (finish() && input.files) processFiles(Array.from(input.files))
+        }
+        pickerRef.current = input
+        setIsPickingFile(true)
         if (import.meta.env.DEV) console.log('[Upload] handleAttach → input.click()')
-        input.click()
+        try {
+            input.click()
+        } catch (err) {
+            finish()
+            throw err
+        }
     }, [processFiles, isMobile])
 
     /**
@@ -364,6 +379,7 @@ export function useAttachmentHandling(
     }, [])
 
     return {
+        isPickingFile,
         attachments,
         setAttachments,
         isDragOver,

@@ -3,7 +3,7 @@ name: chat-verify
 description: 对话交互 / 等待轮询 / 权限审批 / 排队消息 / 停止 abort / 渲染验证 / 触发工具折叠分组
 metadata:
   type: recipe
-  last_verified: 2026-12-12
+  last_verified: 2026-12-14
 ---
 
 # 对话与验证
@@ -106,7 +106,8 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 - **停止按钮不独立** — 见上，是 composer 合并按钮的停止态，输入框空才出现
 - **i18n JSON 改动 HMR 不生效** — `navigate_page` 刷新页面（注意 reload 偶发丢 page，见 [[browser-connect]]）
 - **诊断数据缺失回到代码排查** — 不要用 `evaluate_script` 注入数据或绕过 UI；数据没出现说明代码有问题（`.click()` 点 UI 按钮不算绕过）
-- **会话名片** — 点页头 `button[aria-label="会话信息"]`，核对 `aria-expanded` 与 `[data-mobi-popover]`。开合前后聊天区矩形应完全相同；上下文用量另点用量环。归档后在同一链接仍可点头像，名片显示「已归档」、聊天区不挂载。名片和用量环面板均无尖角；在 390px 触屏视口，头像的 28px 外观和四边各 8px 的扩展命中区可分开量（开合都用 `elementFromPoint`，同时核对菜单边缘仍归菜单）。复制链接可在隔离页 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname，不改系统剪贴板；原按钮短暂显示「已复制」后复位，全局短 Toast 不入队。工作树入口见 [[worktree-verify]]。
+- **会话名片** — 桌面点 `button[aria-label="会话信息"]`，上下文用量仍另点输入栏的环；手机点 `button[aria-label$=" · 会话信息"]` 的头像、标题、工作区名或小环，均只打开一张名片。归档后在原链接仍可打开，显示「已归档」、聊天区不挂载。320px 长标题／长工作区夹具断言两行截断、用量环仍宽 14px，三个胶囊各高 44px 且 `elementFromPoint` 分别命中；量面板两侧不得超出视口。用量夹具必须有 `costUsd`，否则整段 runtimeState 校验不过。复制可在隔离页用 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname；原按钮短暂显示「已复制」，全局短 Toast 不入队。工作树入口见 [[worktree-verify]]。
+- **手机 Sender 两态** — 390px 用受信点击聚焦空输入框，打开附件菜单时完整版仍在；离开后空输入栏收回，有文字草稿时点标题不收回。逐帧记录 `.composer-card` 高度和附件／发送按钮底边相对卡底的距离：空态展开实测 56→116px，两按钮偏差均为 0；减慢 CSS 过渡后，用受信点击在展开未落定时点标题，目标反转的首帧高度与前一帧相同（107.34px），落定到 56px，发送钮未跳位。减少动态效果时 `.chat-input` 的过渡时长为 0。真实软键盘和系统选取器不能用视口模拟代验。
 - **`prompt_suggestion` 首轮被 suppress** — SDK 文档明确「Suppressed on the first turn」；E2E 验证 suggestion chip 必须等**第二轮完整独立 turn**（首条消息 result 到达、running 复位后再发第二条）才出现。只发一条消息断言 chip 不存在是**误判**。同源坑：SDK 直接传 `promptSuggestions: true` 跑单轮也无 `prompt_suggestion`，别据此断定「SDK 没传参」
 ## 触发工具折叠分组（验证 groupToolCalls）
 

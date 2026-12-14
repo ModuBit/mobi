@@ -28,7 +28,7 @@
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { useEffect, useRef } from 'react'
-import { render, screen, fireEvent, createEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, createEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { App } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import '@testing-library/jest-dom/vitest'
@@ -95,8 +95,16 @@ vi.mock('@/core/data/hooks/mutations/useSwitchOutputStyle', () => ({
 }))
 
 // vitest 未开 globals，渲染型测试必须显式 cleanup，否则 DOM 跨用例累积
+const { screenSize } = vi.hoisted(() => ({ screenSize: { mobile: false } }))
+vi.mock('@/core/data/hooks/useMediaQuery', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/core/data/hooks/useMediaQuery')>(),
+    useIsMobile: () => screenSize.mobile,
+}))
+
 afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
+    screenSize.mobile = false
     uploadFileSpy.mockClear()
     deleteUploadSpy.mockClear()
 })
@@ -162,6 +170,50 @@ describe('ChatComposer local 只读态附件闸', () => {
 
         renderComposer({}) // 正常模式：发送钮在场
         expect(document.querySelector('.anticon-arrow-up')).not.toBeNull()
+    })
+})
+
+describe('移动端输入栏', () => {
+    const fullControl = () => screen.queryByRole('combobox', { name: 'composer.outputStyle' })
+
+    it('空输入框聚焦展开，打开附件菜单时不收起，点到外部才收起', async () => {
+        screenSize.mobile = true
+        // DropdownMenu 会拒绝尺寸为零的锚点；jsdom 没有布局。
+        vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect')
+            .mockReturnValue(DOMRect.fromRect({ x: 16, y: 200, width: 44, height: 32 }))
+        renderComposer({ sessionId: 'mobile-empty' })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        expect(fullControl()).not.toBeInTheDocument()
+        act(() => editor.focus())
+        expect(fullControl()).toBeInTheDocument()
+
+        const attach = screen.getByRole('button', { name: 'composer.attach' })
+        act(() => attach.focus())
+        fireEvent.keyDown(attach, { key: 'ArrowDown' })
+        const menu = await screen.findByRole('menu')
+        expect(attach).toHaveAttribute('aria-expanded', 'true')
+        expect(fullControl()).toBeInTheDocument()
+        fireEvent.keyDown(menu, { key: 'Escape' })
+        await waitFor(() => expect(menu).not.toBeInTheDocument())
+        act(() => (document.activeElement as HTMLElement).blur())
+        fireEvent.pointerDown(document.body, { button: 0 })
+        await waitFor(() => expect(fullControl()).not.toBeInTheDocument())
+        expect(screen.getByLabelText('composer.inputLabel')).toBe(editor)
+    })
+
+    it.each([
+        { text: '草稿', files: [], images: [], quotes: [] },
+        { text: '', files: [{ id: 'f1', filename: 'draft.txt', path: '/draft.txt', mimeType: 'text/plain', size: 5 }], images: [], quotes: [] },
+        { text: '', files: [], images: [], quotes: [{ messageId: 'm1', role: 'agent' as const, excerpt: '引用草稿' }] },
+    ])('回填有内容时，离开仍保留完整版：%j', async (segments) => {
+        screenSize.mobile = true
+        renderComposer({ sessionId: `mobile-${segments.text ? 'text' : segments.files.length ? 'file' : 'quote'}`, draftRequest: { nonce: 1, segments } })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        await waitFor(() => expect(screen.getByRole('button', { name: 'composer.send' })).toBeEnabled())
+        act(() => editor.blur())
+        fireEvent.pointerDown(document.body, { button: 0 })
+        expect(fullControl()).toBeInTheDocument()
+        expect(screen.getByLabelText('composer.inputLabel')).toBe(editor)
     })
 })
 
