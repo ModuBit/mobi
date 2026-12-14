@@ -51,7 +51,7 @@ export function SessionPageHeader({ session, displayName, agentStatus, right }: 
                 <>
                     <SidebarToggle />
                     {isMobile && <MobileMenuButton />}
-                    <SessionContextPopover key={session.id} session={session} displayName={displayName} size={isMobile ? 44 : 40}>
+                    <SessionContextPopover key={session.id} session={session} displayName={displayName}>
                         <PixelAvatar name={session.id} status={agentStatus} size={18} />
                     </SessionContextPopover>
                     <Title>{displayName}</Title>

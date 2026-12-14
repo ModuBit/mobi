@@ -205,15 +205,15 @@ describe('Popover manual 触发', () => {
 })
 
 describe('Popover 渲染与焦点', () => {
-    it('面板带 data-mobi-popover / data-state，panelClassName 与 arrow 生效', () => {
-        renderPopover({ trigger: 'click', arrow: true, panelClassName: 'custom-panel' })
+    it('面板保留自定义样式和开合标记，不额外渲染尖角', () => {
+        renderPopover({ trigger: 'click', panelClassName: 'custom-panel' })
         fireEvent.click(screen.getByRole('button', { name: '触发' }))
 
         const content = panel() as HTMLElement
         expect(content).toBeTruthy()
         expect(content.dataset.state).toBe('open')
         expect(content).toHaveClass('custom-panel')
-        expect(content.querySelector('svg')).toBeTruthy()
+        expect(content.querySelector('svg')).toBeNull()
     })
 
     it('鼠标打开不抢焦点，键盘打开才聚焦面板', () => {

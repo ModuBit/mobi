@@ -193,6 +193,20 @@ describe('应用内操作反馈', () => {
         expect(shown('旧反馈')).not.toBeInTheDocument()
     })
 
+    it.each(['关闭', '到期'] as const)('最后一条 Toast %s时，空栈的几何变化不会藏掉正在离场的卡片', (reason) => {
+        vi.useFakeTimers()
+        const geometry = mockToastRoom()
+        render(<FeedbackViewport />)
+        act(() => { feedback.info('留到淡出结束', 1000) })
+        const card = screen.getByRole('listitem', { name: '留到淡出结束' })
+        if (reason === '关闭') fireEvent.click(within(card).getByRole('button', { name: 'common.close' }))
+        else tick(1000)
+        // 最后一项从队列移出后列表高度归零，真实视口跟着缩小。
+        geometry.setRoom(16)
+        expect(shown('留到淡出结束')).not.toBeInTheDocument()
+        expect(card).toBeVisible()
+    })
+
     it('键盘聚焦展开全部三条；Esc 只在提示内生效，关闭最后一条后归还焦点', () => {
         render(<><input aria-label="草稿" /><FeedbackViewport /></>)
         const input = screen.getByRole('textbox', { name: '草稿' })

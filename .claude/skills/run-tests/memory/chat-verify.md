@@ -106,7 +106,7 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 - **停止按钮不独立** — 见上，是 composer 合并按钮的停止态，输入框空才出现
 - **i18n JSON 改动 HMR 不生效** — `navigate_page` 刷新页面（注意 reload 偶发丢 page，见 [[browser-connect]]）
 - **诊断数据缺失回到代码排查** — 不要用 `evaluate_script` 注入数据或绕过 UI；数据没出现说明代码有问题（`.click()` 点 UI 按钮不算绕过）
-- **会话名片** — 点页头 `button[aria-label="会话信息"]`，核对 `aria-expanded` 与 `[data-mobi-popover]`。开合前后聊天区矩形应完全相同；上下文用量另点用量环。归档后在同一链接仍可点头像，名片显示「已归档」、聊天区不挂载。复制链接可在隔离页 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname，不改系统剪贴板。工作树入口见 [[worktree-verify]]。
+- **会话名片** — 点页头 `button[aria-label="会话信息"]`，核对 `aria-expanded` 与 `[data-mobi-popover]`。开合前后聊天区矩形应完全相同；上下文用量另点用量环。归档后在同一链接仍可点头像，名片显示「已归档」、聊天区不挂载。名片和用量环面板均无尖角；在 390px 触屏视口，头像的 28px 外观和四边各 8px 的扩展命中区可分开量（开合都用 `elementFromPoint`，同时核对菜单边缘仍归菜单）。复制链接可在隔离页 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname，不改系统剪贴板；原按钮短暂显示「已复制」后复位，全局短 Toast 不入队。工作树入口见 [[worktree-verify]]。
 - **`prompt_suggestion` 首轮被 suppress** — SDK 文档明确「Suppressed on the first turn」；E2E 验证 suggestion chip 必须等**第二轮完整独立 turn**（首条消息 result 到达、running 复位后再发第二条）才出现。只发一条消息断言 chip 不存在是**误判**。同源坑：SDK 直接传 `promptSuggestions: true` 跑单轮也无 `prompt_suggestion`，别据此断定「SDK 没传参」
 ## 触发工具折叠分组（验证 groupToolCalls）
 

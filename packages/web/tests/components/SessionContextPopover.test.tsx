@@ -23,6 +23,7 @@ import type { ReactNode } from 'react'
 import type { WorktreeSummary } from '@mobi/shared'
 import { SessionContextPopover } from '@/pages/session/SessionContextPopover'
 import type { Session, SessionMetadataSummary } from '@/core/data/api/types'
+import { feedbackQueue } from '@/core/feedback/feedback'
 
 const { copy, sourceSession } = vi.hoisted(() => ({
     copy: vi.fn().mockResolvedValue(true),
@@ -65,7 +66,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 function renderContext(metadata: SessionMetadataSummary | null, props: Partial<Session> = {}) {
     const session = { id: 's1', active: true, running: false, metadata, ...props } as Session
-    return render(<SessionContextPopover session={session} displayName="会话标题" size={40}><span>头像</span></SessionContextPopover>, { wrapper })
+    return render(<SessionContextPopover session={session} displayName="会话标题"><span>头像</span></SessionContextPopover>, { wrapper })
 }
 
 function openPopover() {
@@ -85,10 +86,22 @@ describe('SessionContextPopover 会话信息', () => {
         openPopover()
         const panel = within(getPopover())
         expect(panel.getByRole('heading', { name: '会话标题' })).toBeInTheDocument()
+        expect(panel.queryByText('session.details.title')).not.toBeInTheDocument()
         expect(panel.getByText('session.details.status.idle')).toBeInTheDocument()
         expect(panel.queryByText('session.details.environment')).not.toBeInTheDocument()
-        fireEvent.click(panel.getByRole('button', { name: 'session.details.copyLink' }))
-        await waitFor(() => expect(copy).toHaveBeenCalledWith(`${window.location.origin}/sessions/s1`))
+        const button = panel.getByRole('button', { name: 'session.details.copyLink' })
+        const before = feedbackQueue.getSnapshot()
+        fireEvent.click(button)
+        await waitFor(() => expect(button).toHaveAttribute('data-copy-state', 'copied'))
+        expect(copy).toHaveBeenCalledWith(`${window.location.origin}/sessions/s1`, undefined)
+        expect(panel.getByText(/session\.details\.copyLink: chat\.copied/)).toBeInTheDocument()
+        expect(feedbackQueue.getSnapshot()).toBe(before)
+
+        copy.mockResolvedValueOnce(false)
+        fireEvent.click(button)
+        await waitFor(() => expect(button).toHaveAttribute('data-copy-state', 'error'))
+        expect(panel.getByText(/session\.details\.copyLink: chat\.copyFailed/)).toBeInTheDocument()
+        expect(feedbackQueue.getSnapshot()).toBe(before)
     })
 
     it('待确认优先于运行中，并回显工作区、模型、档位和权限', () => {

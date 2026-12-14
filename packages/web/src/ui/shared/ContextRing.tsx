@@ -162,10 +162,8 @@ export function ContextRing({ usage, size = 20, placement = 'top', onCompact, co
     return (
         <Popover
             trigger="click"
-            // 箭头指向触发中心：align="center" 让面板与箭头锚在圆环中心（antd placement 的等价映射）
             side={placement === 'top' ? 'top' : 'bottom'}
             align={placement === 'bottomRight' ? 'end' : 'center'}
-            arrow
             open={popoverOpen}
             onOpenChange={(open) => {
                 setPopoverOpen(open)

@@ -256,7 +256,6 @@
       "openSource": "打开原会话",
       "sourceMissing": "原会话不存在或已被删除",
       "copyLink": "复制会话链接",
-      "linkCopied": "已复制会话链接",
       "status": {
         "running": "运行中",
         "awaiting": "等待你确认",

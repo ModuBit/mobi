@@ -256,7 +256,6 @@
       "openSource": "Open original session",
       "sourceMissing": "Original session not found",
       "copyLink": "Copy session link",
-      "linkCopied": "Session link copied",
       "status": {
         "running": "Running",
         "awaiting": "Waiting for your confirmation",

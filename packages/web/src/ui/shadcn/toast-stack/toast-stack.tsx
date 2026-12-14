@@ -174,7 +174,10 @@ function ToastItem({ item, typeLabel, offset, direction, scale, tuckedHeight, fr
             style={{ zIndex: item.sequence }}
             initial={reduced ? false : { y: -10 * direction, opacity: 0 }}
             animate={{ y: offset * direction, scale, opacity: 1 }}
-            exit={reduced ? { opacity: 0 } : { y: (offset - 8) * direction, opacity: 0, scale: scale * 0.98 }}
+            exit={reduced ? { opacity: 0 } : {
+                y: (offset - 8) * direction, opacity: 0, scale: scale * 0.98,
+                transition: { duration: motionTokens.duration.exit, ease: [...motionTokens.ease.inOut] },
+            }}
             transition={reduced ? { duration: 0 } : { ...motionTokens.spring.smooth, opacity: FADE }}
             onKeyDown={event => {
                 if (event.key !== 'Escape') return
@@ -234,14 +237,14 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
     const list = useRef<HTMLOListElement>(null)
     const priorFocus = useRef<HTMLElement | null>(null)
     const visible = items.slice(0, VISIBLE_COUNT)
-    // 已测量的条目在真正卸载时才移除；离场期间仍观察，空栈不读布局。
-    const hasCards = visible.length > 0 || Object.keys(heights).length > 0
+    const hasLiveCards = visible.length > 0
     const expanded = hovered || focused || tapped
 
     const measureRoom = useCallback(() => {
         const node = region.current
         const stackList = list.current
-        if (!node || !stackList) return
+        // 只判断待展示的首条。最后一条离队后列表高度归零，但其退出动画仍需可见。
+        if (!hasLiveCards || !node || !stackList) return
         const viewport = readUsableViewport()
         const inset = `${Math.max(0, window.innerHeight - viewport.bottom)}px`
         if (node.style.getPropertyValue('--toast-viewport-inset') !== inset) {
@@ -259,16 +262,16 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
             priorFocus.current.focus({ preventScroll: true })
         }
         setHasRoom(enough)
-    }, [opensUp])
+    }, [hasLiveCards, opensUp])
 
     useLayoutEffect(() => {
         const node = region.current
-        if (!hasCards || !node) return
+        if (!hasLiveCards || !node) return
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measureRoom)
         observer?.observe(node)
         const unsubscribe = subscribeViewportChange(measureRoom)
         return () => { observer?.disconnect(); unsubscribe() }
-    }, [hasCards, measureRoom])
+    }, [hasLiveCards, measureRoom])
 
     // 不用透明 DOM 面捕获指针。展开时监听实际列表框，以便跨过空隙仍保持打开，点击可穿透。
     useEffect(() => {
@@ -315,7 +318,7 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
         : (sizes[0] ?? 0) + PEEK * Math.max(0, sizes.length - 1)
 
     // 新条目或换档时赶在绘制前重测；其余尺寸变化由 ResizeObserver 兜住。
-    useLayoutEffect(() => { if (hasCards) measureRoom() }, [hasCards, measureRoom, placement, stackHeight])
+    useLayoutEffect(() => { measureRoom() }, [measureRoom, placement, stackHeight])
 
     return (
         <NotificationViewport

@@ -43,6 +43,7 @@ metadata:
   ```
 
 - 验自选落点：在隔离 Web 服务下用临时夹具直接渲染真实 `Alert` 和 `FeedbackViewport`，用选择控件遍历六档。用浮层矩形对照视口边缘和中心，同时量夹具里的固定基准控件。底部短 Toast 加三条，受信 hover 展开后按新到旧核对 y 坐标递减；移动视口模拟 `--kb-inset: 250px`，底缘应精确抬升 250px 且首条仍可读。此方法只覆盖键盘腾出，不等同真机键盘测试。
+- 通知退场：复用上面的隔离组件夹具。末条短 Toast 分别用受信点击关闭和自然到期触发；Alert 分别点击关闭和把受控 `open` 翻为 `false`。在触发前挂 rAF，采样卡片是否在 DOM、计算后的 `visibility` / `opacity`、Alert 外壳的高度，区分「节点还在但不可见」与真正卸载。默认落点及 `bottom-*` 都应看得到连续的中间透明度，末条进空栈不能立即 `visibility: hidden`；退出交互和最终卸载分开断言。以 `prefers-reduced-motion: reduce` 重开夹具，关闭后不应采到中间透明度。
 - XHR 计时（`initScript` 里 patch `open/send`，axios 走 XHR）：只记 `/messages` 与会话详情的 GET，时间取 `performance.now()`，读数时换算成「相对首拉发的毫秒」。
 - SSE 生命线：`initScript` 里包一层 `console.log` 收 `[SSE] …`（DEV 下客户端自己打）+ 包 `window.fetch` 记 `/api/events` 的发起与响应码，得到 `onerror → scheduleReconnect → onopen 重连` 的时间线。
 - 断连提示出现 / 消失：只匹配含断连文案的 `[role="status"]`，别数 Live Region 或旧 antd 类名。CDP Offline 不一定立即切断已经建立的 SSE；测试代理主动结束事件流并暂拒重连，页面与其它请求仍可观察，恢复后走真实重连。

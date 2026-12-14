@@ -56,8 +56,6 @@ export interface PopoverProps {
     openDelay?: number
     /** hover 意图：离开 trigger / 面板后延迟关闭（毫秒），默认 160 */
     closeDelay?: number
-    /** 面板箭头（Radix Arrow），默认不渲染 */
-    arrow?: boolean
     panelClassName?: string
     panelStyle?: CSSProperties
     /** 面板内衬，默认 12px（antd overlayInnerStyle 的替身） */
@@ -91,7 +89,6 @@ export function Popover({
     sideOffset = 6,
     openDelay = DEFAULT_OPEN_DELAY,
     closeDelay = DEFAULT_CLOSE_DELAY,
-    arrow = false,
     panelClassName,
     panelStyle,
     panelPadding,
@@ -259,7 +256,6 @@ export function Popover({
                 }}
             >
                 {content}
-                {arrow && <PopoverPrimitive.Arrow className={styles.arrow} width={12} height={6} />}
             </PopoverPrimitive.Content>
         </PopoverPrimitive.Portal>
     )

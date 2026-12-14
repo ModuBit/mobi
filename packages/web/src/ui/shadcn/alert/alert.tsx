@@ -137,8 +137,15 @@ function AlertPresence({ open, onDismiss, ...props }: Omit<AlertProps, "placemen
   const isOpen = open ?? !dismissed;
   const dismiss = onDismiss && (() => open === undefined ? setDismissed(true) : onDismiss());
   const presence: Transition = reduce ? { duration: 0 } : { height: motionTokens.spring.smooth, opacity: { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] } };
-  const exit: TargetAndTransition = { height: 0, opacity: 0, transition: reduce ? { duration: 0 } : { height: motionTokens.spring.smooth, opacity: exitFast } };
-  // Presence collapses the height with the fade, so the content below closes the gap instead of jumping.
+  // 先淡出再渐收高度，避免内容还没淡下去就被裁掉，也不留一个透明的占位尾巴。
+  const leave: Transition = { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.inOut] };
+  const exit: TargetAndTransition = {
+    height: 0, opacity: 0,
+    transition: reduce ? { duration: 0 } : {
+      opacity: leave,
+      height: { ...leave, duration: motionTokens.duration.fast, delay: motionTokens.duration.standard - motionTokens.duration.fast },
+    },
+  };
   return <AnimatePresence initial={false} onExitComplete={() => { if (open === undefined) onDismiss?.(); }}>
     {isOpen && <motion.div key="alert" className={styles.presence} initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={exit} transition={presence} ref={shell} onAnimationStart={() => setClip("hidden")} onAnimationComplete={() => setClip("")}>
       <AlertBox {...props} reduce={reduce} onDismiss={dismiss} animateIcon/>

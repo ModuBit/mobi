@@ -18,7 +18,7 @@ import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import styled from '@emotion/styled'
-import { ArrowUpRight, Link2 } from 'lucide-react'
+import { ArrowUpRight } from 'lucide-react'
 import { DEFAULT_EFFORT, DEFAULT_MODEL, findCatalogModel, resolveModelEffortLevels, type WorktreeSummary } from '@mobi/shared'
 import { classifyRequestFailure } from '@/core/data/api/client'
 import type { Session } from '@/core/data/api/types'
@@ -26,20 +26,36 @@ import { useSDKMetadata } from '@/core/data/hooks/queries/useSDKMetadata'
 import { useSession } from '@/core/data/hooks/queries/useSession'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
 import { useWorktrees } from '@/core/data/hooks/queries/useWorktrees'
-import { usePageFeedback } from '@/core/feedback/usePageFeedback'
-import { copyTextToClipboard } from '@/core/utils/clipboard'
 import { getSessionAvatarStatus } from '@/core/utils/sessionStatus'
 import { getSessionDisplayName } from '@/core/utils/sessionUtils'
 import { STATUS_DOT_COLORS } from '@/core/utils/statusColor'
 import { buildModelSelectOptions } from '@/domain/session/modelSelectOptions'
 import { IconButton } from '@/ui/base/interactive/IconButton'
 import { Button } from '@/ui/base/interactive/button/Button'
+import { CopyButton } from '@/ui/base/interactive/copy-button/CopyButton'
 import { Popover } from '@/ui/base/interactive/popover/Popover'
 import { WorktreeMergeModal } from '@/ui/shared/WorktreeMergeModal'
 import { WorktreeStateTag } from '@/ui/shared/WorktreeStateTag'
 
+const AVATAR_TOUCH_OUTSET = 8
+
 const AvatarButton = styled(IconButton)`
+    position: relative;
     flex: none;
+    padding: 0;
+
+    /* 底色和占位紧贴头像；热区只向四周借空隙，不覆盖相邻菜单按钮。 */
+    &::after {
+        content: '';
+        position: absolute;
+        inset: -6px;
+    }
+    /* 桌面侧栏已展开时头像是首项，避免页头左边缘裁掉额外热区。 */
+    &:first-of-type { margin-inline-start: 6px; }
+    @media (pointer: coarse) {
+        &::after { inset: -${AVATAR_TOUCH_OUTSET}px; }
+        &:first-of-type { margin-inline-start: ${AVATAR_TOUCH_OUTSET}px; }
+    }
 `
 
 const Panel = styled.div`
@@ -60,12 +76,6 @@ const Identity = styled.div`
     padding: 12px;
     border-radius: var(--radius-control);
     background: var(--surface-muted);
-`
-
-const Kicker = styled.div`
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--text-secondary);
 `
 
 const Title = styled.h2`
@@ -188,6 +198,11 @@ const CardButton = styled(Button)`
     @media (pointer: coarse) { min-height: 44px; }
 `
 
+const CopyLinkButton = styled(CopyButton)`
+    min-height: 40px;
+    @media (pointer: coarse) { min-height: 44px; }
+`
+
 const SourceRow = styled.div`
     & > a {
         display: flex;
@@ -252,7 +267,6 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
     onNavigate: () => void
 }) {
     const { t } = useTranslation()
-    const feedback = usePageFeedback()
     const { path, gitBranch, worktree, forkedFrom, forkFrom } = session.metadata ?? {}
     const model = session.runtimeState?.model ?? DEFAULT_MODEL
     const { data: sdkMetadata } = useSDKMetadata(session.id, model !== DEFAULT_MODEL)
@@ -273,17 +287,13 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
     const worktreePath = worktree?.worktreePath !== path ? worktree?.worktreePath : undefined
     const worktreeBranch = worktree?.branch !== gitBranch ? worktree?.branch : undefined
 
-    const copyLink = async () => {
-        // 复制会话的稳定地址，不带当前页的查询参数或片段。
-        const url = new URL(`/sessions/${encodeURIComponent(session.id)}`, window.location.origin)
-        if (await copyTextToClipboard(url.href)) feedback.success(t('session.details.linkCopied'))
-        else feedback.error(t('chat.copyFailed'))
-    }
+    // 复制当前站点的稳定会话地址，不带当前页的查询参数或片段。
+    const sessionPath = `/sessions/${encodeURIComponent(session.id)}`
+    const sessionLink = typeof window === 'undefined' ? sessionPath : new URL(sessionPath, window.location.origin).href
 
     return (
         <Panel>
             <Identity>
-                <Kicker>{t('session.details.title')}</Kicker>
                 <Title>{displayName}</Title>
                 <State style={{ '--session-state-color': state.color } as CSSProperties}>
                     {t(`session.details.status.${state.key}`)}
@@ -340,10 +350,13 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
             )}
             {sourceId && <ForkSource sessionId={sourceId} onNavigate={onNavigate} />}
             <Footer>
-                <CardButton variant="ghost" size="sm" onClick={() => { void copyLink() }}>
-                    <Link2 size={15} strokeWidth={1.5} aria-hidden="true" />
-                    {t('session.details.copyLink')}
-                </CardButton>
+                <CopyLinkButton
+                    variant="plain"
+                    value={sessionLink}
+                    label={t('session.details.copyLink')}
+                    copiedLabel={t('chat.copied')}
+                    failedLabel={t('chat.copyFailed')}
+                />
             </Footer>
         </Panel>
     )
@@ -352,12 +365,11 @@ function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
 interface SessionContextPopoverProps {
     session: Session
     displayName: string
-    size: number
     children: ReactNode
 }
 
 /** 页头头像打开会话名片；与用量环共用 Popover，不在聊天区预留位置。 */
-export function SessionContextPopover({ session, displayName, size, children }: SessionContextPopoverProps) {
+export function SessionContextPopover({ session, displayName, children }: SessionContextPopoverProps) {
     const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const [mergeOpen, setMergeOpen] = useState(false)
@@ -373,7 +385,7 @@ export function SessionContextPopover({ session, displayName, size, children }: 
                 onOpenChange={setOpen}
                 side="bottom"
                 align="start"
-                arrow
+                sideOffset={AVATAR_TOUCH_OUTSET}
                 maxWidth="calc(100vw - 32px)"
                 panelStyle={{ width: 'min(340px, calc(100vw - 32px))' }}
                 content={(
@@ -389,7 +401,7 @@ export function SessionContextPopover({ session, displayName, size, children }: 
                     />
                 )}
             >
-                <AvatarButton type="button" icon={children} size={size} aria-label={t('session.details.title')} active={open} />
+                <AvatarButton type="button" icon={children} size={28} aria-label={t('session.details.title')} active={open} />
             </Popover>
             {worktree && (
                 <WorktreeMergeModal open={mergeOpen} summary={summary} onClose={() => setMergeOpen(false)} />
