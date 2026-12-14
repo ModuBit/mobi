@@ -246,9 +246,28 @@
         "unknown": "分叉激活失败"
       }
     },
+    "details": {
+      "title": "会话信息",
+      "configuration": "当前配置",
+      "environment": "工作环境",
+      "workspace": "工作区",
+      "directory": "工作目录",
+      "forkSource": "分叉自",
+      "openSource": "打开原会话",
+      "sourceMissing": "原会话不存在或已被删除",
+      "copyLink": "复制会话链接",
+      "linkCopied": "已复制会话链接",
+      "status": {
+        "running": "运行中",
+        "awaiting": "等待你确认",
+        "idle": "空闲",
+        "inactive": "未连接",
+        "dormant": "已休眠",
+        "archived": "已归档"
+      }
+    },
     "worktree": {
       "title": "工作树 {{name}}",
-      "openAria": "查看工作树 {{name}}",
       "runningHint": "会话运行中，暂不可合回",
       "unavailableHint": "工作树不在扫描列表中（可能已被移除）",
       "mergeBack": "合回主仓库"

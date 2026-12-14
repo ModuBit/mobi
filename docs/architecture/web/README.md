@@ -323,7 +323,7 @@ packages/web/src/
 │       ├── SessionDetail.tsx / ChatPane.tsx / InspectorPane.tsx / WorkspaceSplitter.tsx
 │       │                           WorkspaceSplitter：桌面 = 聊天 ↔ 检查器双可收起分栏组（uiarc resizable-panels）
 │       ├── ChatContainer.tsx / ChatComposer.tsx / ComposerInfoPanel.tsx
-│       ├── SessionContextBar.tsx / LiveSystemNoticeBar.tsx / TerminalTabLabel.tsx
+│       ├── SessionPageHeader.tsx / SessionContextPopover.tsx / LiveSystemNoticeBar.tsx / TerminalTabLabel.tsx
 │       └── inspectorActions.tsx / InspectorEmptyState.tsx / SessionCreating.tsx
 │
 └── styles/                     全局样式
@@ -689,6 +689,8 @@ Web 端区分三种状态，使用不同的管理方案：
 - **Content Area**：主内容区域，根据视图模式切换聊天/文件/终端
 
 移动端时 RailNav 替换为汉堡菜单（MobileMenu），ContentSidebar 变为全屏覆盖。
+
+聊天页与归档状态页共用会话页头。点击头像，用与用量环相同的锚定 Popover 查看会话名片：状态、当前模型与权限、工作环境，以及有数据时的工作树和分叉来源。名片支持复制会话链接；聊天区不预留信息栏，用量仍只在用量环里。
 
 会话页输入栏的权限模式、模型设置和输出风格通过 `showChevron={false}` 隐藏外层开合箭头；新建会话页和模型面板内的选择器沿用默认显示。
 

@@ -1,0 +1,399 @@
+/*
+ * Copyright Maner·Fan
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useTranslation } from 'react-i18next'
+import styled from '@emotion/styled'
+import { ArrowUpRight, Link2 } from 'lucide-react'
+import { DEFAULT_EFFORT, DEFAULT_MODEL, findCatalogModel, resolveModelEffortLevels, type WorktreeSummary } from '@mobi/shared'
+import { classifyRequestFailure } from '@/core/data/api/client'
+import type { Session } from '@/core/data/api/types'
+import { useSDKMetadata } from '@/core/data/hooks/queries/useSDKMetadata'
+import { useSession } from '@/core/data/hooks/queries/useSession'
+import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
+import { useWorktrees } from '@/core/data/hooks/queries/useWorktrees'
+import { usePageFeedback } from '@/core/feedback/usePageFeedback'
+import { copyTextToClipboard } from '@/core/utils/clipboard'
+import { getSessionAvatarStatus } from '@/core/utils/sessionStatus'
+import { getSessionDisplayName } from '@/core/utils/sessionUtils'
+import { STATUS_DOT_COLORS } from '@/core/utils/statusColor'
+import { buildModelSelectOptions } from '@/domain/session/modelSelectOptions'
+import { IconButton } from '@/ui/base/interactive/IconButton'
+import { Button } from '@/ui/base/interactive/button/Button'
+import { Popover } from '@/ui/base/interactive/popover/Popover'
+import { WorktreeMergeModal } from '@/ui/shared/WorktreeMergeModal'
+import { WorktreeStateTag } from '@/ui/shared/WorktreeStateTag'
+
+const AvatarButton = styled(IconButton)`
+    flex: none;
+`
+
+const Panel = styled.div`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 2px;
+    max-height: min(480px, 76dvh);
+    overflow-y: auto;
+    font-size: 13px;
+    line-height: 1.5;
+`
+
+const Identity = styled.div`
+    display: grid;
+    justify-items: start;
+    gap: 5px;
+    padding: 12px;
+    border-radius: var(--radius-control);
+    background: var(--surface-muted);
+`
+
+const Kicker = styled.div`
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+`
+
+const Title = styled.h2`
+    margin: 0;
+    min-width: 0;
+    font-size: 16px;
+    font-weight: 650;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    text-wrap: balance;
+`
+
+const State = styled.span`
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 12px;
+
+    &::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--session-state-color, currentColor);
+    }
+`
+
+const Section = styled.section`
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding-inline: 4px;
+
+    & + & {
+        border-top: 1px solid var(--border-subtle);
+        padding-top: 10px;
+    }
+`
+
+const SectionTitle = styled.h3`
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+`
+
+const Fields = styled.dl`
+    display: grid;
+    grid-template-columns: minmax(0, 29%) minmax(0, 1fr);
+    gap: 5px 12px;
+    margin: 0;
+
+    & > dt {
+        color: var(--text-secondary);
+        overflow-wrap: anywhere;
+    }
+
+    & > dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
+`
+
+const CodeValue = styled.dd`
+    font-family: var(--font-mono);
+    font-size: 12px;
+`
+
+const BranchValue = styled(CodeValue)`
+    color: var(--mobi-success);
+`
+
+/** 优先在目录段之间折行，不插入可见字符，也不改变选中复制的路径。 */
+function PathValue({ path }: { path: string }) {
+    return (
+        <CodeValue>
+            {path.split(/(?<=[/\\])/).map((part, index) => (
+                <Fragment key={index}>{index > 0 && <wbr />}{part}</Fragment>
+            ))}
+        </CodeValue>
+    )
+}
+
+const Effort = styled.span`
+    color: var(--text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+`
+
+const WorktreeState = styled.dd`
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+`
+
+const Hint = styled.p`
+    margin: 0;
+    color: var(--text-secondary);
+    text-wrap: pretty;
+`
+
+const ActionRow = styled.div`
+    display: flex;
+    justify-content: flex-end;
+`
+
+const Footer = styled.div`
+    display: flex;
+    justify-content: flex-start;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 4px;
+`
+
+const CardButton = styled(Button)`
+    min-height: 40px;
+    @media (pointer: coarse) { min-height: 44px; }
+`
+
+const SourceRow = styled.div`
+    & > a {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 40px;
+        color: var(--primary);
+        overflow-wrap: anywhere;
+        text-decoration: none;
+    }
+
+    & svg { flex: none; }
+    @media (pointer: coarse) { & > a { min-height: 44px; } }
+    @media (hover: hover) { & > a:hover { text-decoration: underline; } }
+`
+
+/** 路径归一差异时按 name + branch + repoRoot 兜底，不能命中另一仓库的同名工作树。 */
+function findWorktree(worktree: NonNullable<Session['metadata']>['worktree'], worktrees: WorktreeSummary[] | undefined) {
+    if (!worktree || !worktrees) return null
+    return worktrees.find(item => item.worktreePath === worktree.worktreePath)
+        ?? worktrees.find(item => item.name === worktree.name && item.branch === worktree.branch && item.repoRoot === worktree.basePath)
+        ?? null
+}
+
+/** 保留状态优先；在线态与头像共用待确认 / 输出 / 空闲的判据。 */
+function readSessionState(session: Session): { key: string; color?: string } {
+    if (session.status === 'archived' || session.status === 'dormant') return { key: session.status }
+    switch (getSessionAvatarStatus(session)) {
+        case 'awaiting_auth': return { key: 'awaiting', color: STATUS_DOT_COLORS.awaiting_auth }
+        case 'outputting': return { key: 'running', color: STATUS_DOT_COLORS.running }
+        case 'idle': return { key: 'idle', color: STATUS_DOT_COLORS.idle }
+        default: return { key: 'inactive' }
+    }
+}
+
+function ForkSource({ sessionId, onNavigate }: { sessionId: string; onNavigate: () => void }) {
+    const { t } = useTranslation()
+    const { data: source, error } = useSession(sessionId)
+    return (
+        <Section>
+            <SectionTitle>{t('session.details.forkSource')}</SectionTitle>
+            {error && classifyRequestFailure(error) === 'not-found' ? (
+                <Hint>{t('session.details.sourceMissing')}</Hint>
+            ) : (
+                <SourceRow>
+                    <Link to="/sessions/$sessionId" params={{ sessionId }} onClick={onNavigate}>
+                        <span>{source ? getSessionDisplayName(source) : t('session.details.openSource')}</span>
+                        <ArrowUpRight size={14} strokeWidth={1.5} aria-hidden="true" />
+                    </Link>
+                </SourceRow>
+            )}
+        </Section>
+    )
+}
+
+function SessionCard({ session, displayName, summary, onMerge, onNavigate }: {
+    session: Session
+    displayName: string
+    summary: WorktreeSummary | null
+    onMerge: () => void
+    onNavigate: () => void
+}) {
+    const { t } = useTranslation()
+    const feedback = usePageFeedback()
+    const { path, gitBranch, worktree, forkedFrom, forkFrom } = session.metadata ?? {}
+    const model = session.runtimeState?.model ?? DEFAULT_MODEL
+    const { data: sdkMetadata } = useSDKMetadata(session.id, model !== DEFAULT_MODEL)
+    const catalogModel = findCatalogModel(sdkMetadata?.models, model)
+    const modelLabel = catalogModel?.displayName
+        ?? buildModelSelectOptions(sdkMetadata?.models).find(option => option.value === model)?.label
+        ?? model
+    const effort = resolveModelEffortLevels(catalogModel).length > 0
+        ? session.runtimeState?.effort ?? DEFAULT_EFFORT
+        : undefined
+    const permissionMode = session.permissionMode ?? 'default'
+    const { data: workspaces } = useWorkspaces()
+    const workspaceName = session.workspaceId ? workspaces?.find(workspace => workspace.id === session.workspaceId)?.name : undefined
+    const state = readSessionState(session)
+    const sourceId = forkedFrom?.sessionId ?? forkFrom?.parentSessionId
+    const worktreeRunning = summary?.state === 'running'
+    // Worktree 会话的当前工作目录和分支通常就是工作树的，只展示不同的值。
+    const worktreePath = worktree?.worktreePath !== path ? worktree?.worktreePath : undefined
+    const worktreeBranch = worktree?.branch !== gitBranch ? worktree?.branch : undefined
+
+    const copyLink = async () => {
+        // 复制会话的稳定地址，不带当前页的查询参数或片段。
+        const url = new URL(`/sessions/${encodeURIComponent(session.id)}`, window.location.origin)
+        if (await copyTextToClipboard(url.href)) feedback.success(t('session.details.linkCopied'))
+        else feedback.error(t('chat.copyFailed'))
+    }
+
+    return (
+        <Panel>
+            <Identity>
+                <Kicker>{t('session.details.title')}</Kicker>
+                <Title>{displayName}</Title>
+                <State style={{ '--session-state-color': state.color } as CSSProperties}>
+                    {t(`session.details.status.${state.key}`)}
+                </State>
+            </Identity>
+            <Section>
+                <SectionTitle>{t('session.details.configuration')}</SectionTitle>
+                <Fields>
+                    <dt>{t('composer.model')}</dt>
+                    <dd>
+                        <span>{modelLabel}</span>
+                        {effort && <><span aria-hidden="true"> · </span><Effort>{t(`composer.effortLevels.${effort}`)}</Effort></>}
+                    </dd>
+                    <dt>{t('composer.permissionMode')}</dt>
+                    <dd>{t(`composer.permissionModes.${permissionMode}`)}</dd>
+                </Fields>
+            </Section>
+            {(workspaceName || path || gitBranch) && (
+                <Section>
+                    <SectionTitle>{t('session.details.environment')}</SectionTitle>
+                    <Fields>
+                        {workspaceName && <><dt>{t('session.details.workspace')}</dt><dd>{workspaceName}</dd></>}
+                        {path && <><dt>{t('session.details.directory')}</dt><PathValue path={path} /></>}
+                        {gitBranch && <><dt>{t('settings.worktrees.columns.branch')}</dt><BranchValue>{gitBranch}</BranchValue></>}
+                    </Fields>
+                </Section>
+            )}
+            {worktree && (
+                <Section>
+                    <SectionTitle>{t('session.worktree.title', { name: worktree.name })}</SectionTitle>
+                    {(worktreeBranch || worktreePath || summary) && (
+                        <Fields>
+                            {worktreeBranch && <><dt>{t('settings.worktrees.columns.branch')}</dt><BranchValue>{worktreeBranch}</BranchValue></>}
+                            {worktreePath && <><dt>{t('settings.worktrees.columns.path')}</dt><PathValue path={worktreePath} /></>}
+                            {summary && (
+                                <>
+                                    <dt>{t('settings.worktrees.columns.state')}</dt>
+                                    <WorktreeState>
+                                        <WorktreeStateTag state={summary.state} />
+                                        <span>{t('settings.worktrees.dirtyFiles', { count: summary.dirtyFileCount })}</span>
+                                    </WorktreeState>
+                                </>
+                            )}
+                        </Fields>
+                    )}
+                    {worktreeRunning && <Hint>{t('session.worktree.runningHint')}</Hint>}
+                    {!summary && <Hint>{t('session.worktree.unavailableHint')}</Hint>}
+                    <ActionRow>
+                        <CardButton variant="primary" size="sm" disabled={!summary || worktreeRunning} onClick={onMerge}>
+                            {t('session.worktree.mergeBack')}
+                        </CardButton>
+                    </ActionRow>
+                </Section>
+            )}
+            {sourceId && <ForkSource sessionId={sourceId} onNavigate={onNavigate} />}
+            <Footer>
+                <CardButton variant="ghost" size="sm" onClick={() => { void copyLink() }}>
+                    <Link2 size={15} strokeWidth={1.5} aria-hidden="true" />
+                    {t('session.details.copyLink')}
+                </CardButton>
+            </Footer>
+        </Panel>
+    )
+}
+
+interface SessionContextPopoverProps {
+    session: Session
+    displayName: string
+    size: number
+    children: ReactNode
+}
+
+/** 页头头像打开会话名片；与用量环共用 Popover，不在聊天区预留位置。 */
+export function SessionContextPopover({ session, displayName, size, children }: SessionContextPopoverProps) {
+    const { t } = useTranslation()
+    const [open, setOpen] = useState(false)
+    const [mergeOpen, setMergeOpen] = useState(false)
+    const worktree = session.metadata?.worktree
+    const { data: worktrees } = useWorktrees({ enabled: Boolean(worktree) })
+    const summary = findWorktree(worktree, worktrees)
+
+    return (
+        <>
+            <Popover
+                trigger="click"
+                open={open}
+                onOpenChange={setOpen}
+                side="bottom"
+                align="start"
+                arrow
+                maxWidth="calc(100vw - 32px)"
+                panelStyle={{ width: 'min(340px, calc(100vw - 32px))' }}
+                content={(
+                    <SessionCard
+                        session={session}
+                        displayName={displayName}
+                        summary={summary}
+                        onNavigate={() => setOpen(false)}
+                        onMerge={() => {
+                            setOpen(false)
+                            setMergeOpen(true)
+                        }}
+                    />
+                )}
+            >
+                <AvatarButton type="button" icon={children} size={size} aria-label={t('session.details.title')} active={open} />
+            </Popover>
+            {worktree && (
+                <WorktreeMergeModal open={mergeOpen} summary={summary} onClose={() => setMergeOpen(false)} />
+            )}
+        </>
+    )
+}

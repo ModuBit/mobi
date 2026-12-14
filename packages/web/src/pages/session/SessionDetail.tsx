@@ -29,6 +29,8 @@ import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeS
 import { ChatPane } from '@/pages/session/ChatPane'
 import { InspectorPane } from '@/pages/session/InspectorPane'
 import { WorkspaceSplitter } from '@/pages/session/WorkspaceSplitter'
+import { SessionPageHeader } from '@/pages/session/SessionPageHeader'
+import { PageFeedbackHeader } from '@/features/layout/PageFeedbackPlacement'
 import { getAgentStatus } from '@/ui/pixel-avatar/types'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
 import { getSessionDisplayName } from '@/core/utils/sessionUtils'
@@ -48,6 +50,13 @@ const CenteredState = styled.div`
     justify-content: center;
     align-items: center;
     height: 100%;
+`
+
+const ArchivedPage = styled.div`
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow-y: auto;
 `
 
 /**
@@ -137,31 +146,35 @@ export function SessionDetail({ sessionId }: SessionDetailProps) {
         return <SessionLoadFailed error={error} onRetry={() => { void refetch() }} />
     }
 
-    // 深链接进入归档会话（session-retention 票 05）：状态页替消息内容，
-    // 原地取消归档后 status 更新、详情自然切回正常渲染
+    const displayName = getSessionDisplayName(session)
+
+    // 归档深链接仍用状态页替代消息，只复用页头以保留会话名片入口。
     if (session.status === 'archived') {
         return (
-            <Result
-                icon={<Archive size={48} />}
-                title={t('session.archived.title')}
-                subTitle={t('session.archived.desc')}
-                extra={
-                    <Button
-                        variant="primary"
-                        loading={unarchive.isPending && unarchive.variables === session.id}
-                        onClick={() => unarchive.mutate(session.id, {
-                            // 失败必须有反馈（409 gate 逐项原因 / 其余通用错误），与归档页同口径
-                            onError: (error) => reportUnarchiveFailure(t, error, feedback),
-                        })}
-                    >
-                        {t('session.archived.unarchive')}
-                    </Button>
-                }
-            />
+            <ArchivedPage>
+                <PageFeedbackHeader active>
+                    <SessionPageHeader session={session} displayName={displayName} agentStatus={agentStatus} />
+                </PageFeedbackHeader>
+                <Result
+                    icon={<Archive size={48} />}
+                    title={t('session.archived.title')}
+                    subTitle={t('session.archived.desc')}
+                    extra={
+                        <Button
+                            variant="primary"
+                            loading={unarchive.isPending && unarchive.variables === session.id}
+                            onClick={() => unarchive.mutate(session.id, {
+                                // 失败必须有反馈（409 gate 逐项原因 / 其余通用错误），与归档页同口径
+                                onError: (error) => reportUnarchiveFailure(t, error, feedback),
+                            })}
+                        >
+                            {t('session.archived.unarchive')}
+                        </Button>
+                    }
+                />
+            </ArchivedPage>
         )
     }
-
-    const displayName = getSessionDisplayName(session)
 
     return (
         <WorkspaceSplitter

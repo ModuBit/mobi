@@ -20,22 +20,18 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { useTranslation } from 'react-i18next'
 import { PanelRight } from 'lucide-react'
 import styled from '@emotion/styled'
-import { PageHeader } from '@/features/layout/PageHeader'
 import { PageFeedbackHeader } from '@/features/layout/PageFeedbackPlacement'
 import { LiveSystemNoticeBar } from '@/pages/session/LiveSystemNoticeBar'
-import { SessionContextBar } from '@/pages/session/SessionContextBar'
+import { SessionPageHeader } from '@/pages/session/SessionPageHeader'
 import { ChatContainer } from '@/pages/session/ChatContainer'
 import { ContextRing } from '@/ui/shared/ContextRing'
-import { MobileMenuButton } from '@/features/layout/mobileMenu'
-import { SidebarToggle } from '@/features/layout/SidebarToggle'
-import { PixelAvatar } from '@/ui/pixel-avatar/PixelAvatar'
 import { EdgeSwipeBack } from '@/ui/base/interactive/EdgeSwipeBack'
 import { useIsMobile } from '@/core/data/hooks/useMediaQuery'
 import { useSendMessage } from '@/core/data/hooks/mutations/useSendMessage'
 import { emptySegments } from '@/domain/chat/composerSegments'
 import { COMPACT_COMMAND } from '@/domain/chat/presentation'
 import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
-import type { Session, SessionMetadataSummary } from '@/core/data/api/types'
+import type { Session } from '@/core/data/api/types'
 import type { AgentStatus } from '@/ui/pixel-avatar/types'
 
 const ChatWrapper = styled.div`
@@ -56,7 +52,7 @@ export interface ChatPaneProps {
  * 会话页左侧聊天面板（聊天 ↔ 检查器分栏的左栏）
  *
  * 承载 PageHeader（SidebarToggle / 移动端 MobileMenuButton / PixelAvatar / 会话名 /
- * 展开按钮）+ SessionContextBar + ChatContainer。
+ * 展开按钮）+ ChatContainer；工作目录、分支和工作树由页头头像打开。
  * - 展开按钮仅在检视面板收起（!expanded）时显示
  * - 归档会话入口移至会话列表（SidebarWorkspaces / MobileWorkspaceList），避免误触
  * - 移动端另挂 EdgeSwipeBack（左缘右滑开菜单）
@@ -74,28 +70,6 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
     const showExpand = !expanded
     // 小屏展开检查器、或桌面检查器独占时，通知交回应用壳，不挂进不可见的聊天栏。
     const showHeaderNotices = !(expanded && (isMobile || chatHidden))
-
-    // header 内容两分支复用（同一时刻只渲染一支，元素复用安全）
-    const headerLeft = (
-        <>
-            <SidebarToggle />
-            {isMobile && <MobileMenuButton />}
-            <PixelAvatar name={sessionId} status={agentStatus} size={18} />
-            <span
-                style={{
-                    fontFamily: 'var(--font-body)',
-                    fontWeight: 500,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    minWidth: 0,
-                    flex: '1 1 auto',
-                }}
-            >
-                {displayName}
-            </span>
-        </>
-    )
 
     const headerRight = (
         <>
@@ -133,15 +107,11 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
     return (
         <Layout style={{ height: '100%' }}>
             <PageFeedbackHeader active={showHeaderNotices}>
-                <PageHeader left={headerLeft} right={headerRight} edgeSwipe={isMobile} />
+                <SessionPageHeader session={session} displayName={displayName} agentStatus={agentStatus} right={headerRight} />
             </PageFeedbackHeader>
 
             {/* 实时系统提示横幅（02 票）：warning informational 的 SSE 到达提示，纯内存态刷新即消失 */}
             <LiveSystemNoticeBar sessionId={sessionId} />
-
-            <SessionContextBar
-                metadata={session.metadata as SessionMetadataSummary | null}
-            />
 
             <Layout.Content style={{ position: 'relative', overflow: 'hidden' }}>
                 <ChatWrapper>

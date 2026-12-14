@@ -246,9 +246,28 @@
         "unknown": "Fork activation failed"
       }
     },
+    "details": {
+      "title": "Session details",
+      "configuration": "Current settings",
+      "environment": "Environment",
+      "workspace": "Workspace",
+      "directory": "Working directory",
+      "forkSource": "Forked from",
+      "openSource": "Open original session",
+      "sourceMissing": "Original session not found",
+      "copyLink": "Copy session link",
+      "linkCopied": "Session link copied",
+      "status": {
+        "running": "Running",
+        "awaiting": "Waiting for your confirmation",
+        "idle": "Idle",
+        "inactive": "Not connected",
+        "dormant": "Dormant",
+        "archived": "Archived"
+      }
+    },
     "worktree": {
       "title": "Worktree {{name}}",
-      "openAria": "View worktree {{name}}",
       "runningHint": "The session is running; merge-back is unavailable",
       "unavailableHint": "This worktree is not in the scan list (it may have been removed)",
       "mergeBack": "Merge back into main"

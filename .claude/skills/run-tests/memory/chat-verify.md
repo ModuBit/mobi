@@ -106,8 +106,7 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 - **停止按钮不独立** — 见上，是 composer 合并按钮的停止态，输入框空才出现
 - **i18n JSON 改动 HMR 不生效** — `navigate_page` 刷新页面（注意 reload 偶发丢 page，见 [[browser-connect]]）
 - **诊断数据缺失回到代码排查** — 不要用 `evaluate_script` 注入数据或绕过 UI；数据没出现说明代码有问题（`.click()` 点 UI 按钮不算绕过）
-- **`take_snapshot` 漏条件渲染的纯布局内容** — 展开态/收起态切换渲染的纯 styled div（如吊顶 `ContextUsageDetail`）a11y tree 常不显示文本节点，看着像没渲染；用 `evaluate_script` 读 `element.innerText` 验证（只读诊断，不改状态）
-- **吊顶点击 toggle 不直观** — `SessionContextBar` 点击切换 expanded，但单测外难直接观察；读 `[aria-label="session-context"]` 的 `data-expanded` 属性判断当前态
+- **会话名片** — 点页头 `button[aria-label="会话信息"]`，核对 `aria-expanded` 与 `[data-mobi-popover]`。开合前后聊天区矩形应完全相同；上下文用量另点用量环。归档后在同一链接仍可点头像，名片显示「已归档」、聊天区不挂载。复制链接可在隔离页 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname，不改系统剪贴板。工作树入口见 [[worktree-verify]]。
 - **`prompt_suggestion` 首轮被 suppress** — SDK 文档明确「Suppressed on the first turn」；E2E 验证 suggestion chip 必须等**第二轮完整独立 turn**（首条消息 result 到达、running 复位后再发第二条）才出现。只发一条消息断言 chip 不存在是**误判**。同源坑：SDK 直接传 `promptSuggestions: true` 跑单轮也无 `prompt_suggestion`，别据此断定「SDK 没传参」
 ## 触发工具折叠分组（验证 groupToolCalls）
 

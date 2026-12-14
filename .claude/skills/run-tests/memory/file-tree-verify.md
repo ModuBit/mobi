@@ -10,7 +10,7 @@ metadata:
 
 ## 打开文件树
 
-1. 会话页右上方 SessionContextBar 的 `right` 槽有「展开检视面板」按钮（`PanelRight` 图标，仅 `!expanded` 时渲染）。**无 aria-label**，靠图标 + tooltip `session.inspector.expand`。定位法：找 `ant-btn-text` 里只含一个 svg、无文本、且在 header 区的按钮，`.click()`。
+1. 会话页右上方点「打开文件面板」（`ChatPane` 页头的 `PanelRight` 图标钮，仅检查器收起时显示）；左侧头像打开的是会话信息，不是文件面板。
 2. 面板展开后出现 tab 行，点 `Open File` tab（`role=tab`，name="Open File"）即出文件树。
 3. 展开目录：`click` 对应 `treeitem`（`expandAction="click"`，点节点标题即切换展开，不必点 caret）。
 

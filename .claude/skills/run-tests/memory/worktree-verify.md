@@ -38,7 +38,7 @@ metadata:
 ## 关键语义：active 会话的 worktree 视为「运行中」，不可合回
 
 列表接口的 running 判定是 **active（CLI 进程在）或 running（轮次进行中）**——轮次结束后
-会话仍 active，吊顶弹层会显示「运行中，暂不可合回」。合回前必须先**休眠**：
+会话仍 active，头像弹层会显示「运行中，暂不可合回」。合回前必须先**休眠**：
 
 - 行内 `button[title="更多"]` 用 `pointerdown`（`{button:0,buttons:1,pointerType:'mouse',bubbles:true}`
   + pointerup）打开 uiarc 菜单；`.click()` 对 hover 隐藏按钮不可靠
@@ -48,7 +48,7 @@ metadata:
 
 ## 场景 ① 合回（no-ff / squash）
 
-1. 吊顶 `[data-testid="worktree-badge"]` → 弹层「合回主仓库」→ Modal（默认 no-ff，目标 = 主仓库当前分支）
+1. 点页头头像「会话信息」→ 弹层「合回主仓库」→ Modal（默认 no-ff，目标 = 主仓库当前分支）
 2. 确认后断言（全部在仓库里，不要只看 UI）：
    ```bash
    git -C ~/workspace/wt-e2e log --oneline --graph -5      # no-ff：Merge 提交 + WIP 提交
@@ -84,7 +84,7 @@ metadata:
 - 主题默认 dark（uiStore 初始 theme='dark'）：先验 dark，再从侧栏「设置」菜单切「浅色模式」
   （菜单同样要 pointerdown），切完等 500ms 再截图
 - 移动端 `resize_page(390x844)` 后设置页与合回 Modal 均可用（Modal 宽度 clamp 到视口）；
-  吊顶弹层 `[data-mobi-popover]` 宽度 min(320, 100vw-32)，不溢出
+  头像弹层 `[data-mobi-popover]` 宽度为 `min(340px, 100vw - 32px)`；长路径优先在目录边界换行，不溢出。
 
 ## 坑速记
 

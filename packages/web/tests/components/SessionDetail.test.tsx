@@ -47,11 +47,6 @@ vi.mock('@/core/data/hooks/queries/useSession', () => ({
 vi.mock('@/pages/session/ChatContainer', () => ({
     ChatContainer: () => <div data-testid="chat-container" />,
 }))
-vi.mock('@/pages/session/SessionContextBar', () => ({
-    SessionContextBar: ({ metadata }: { metadata: unknown }) => (
-        <div data-testid="session-context-bar">{metadata ? 'has-metadata' : 'no-metadata'}</div>
-    ),
-}))
 // PixelAvatar 内部使用 canvas（jsdom 无 getContext），stub 掉避免崩溃
 vi.mock('@/ui/pixel-avatar/PixelAvatar', () => ({
     PixelAvatar: () => <div data-testid="pixel-avatar" />,
@@ -101,16 +96,37 @@ describe('SessionDetail（特征化）', () => {
         expect(screen.getByText('common.backHome')).toBeInTheDocument()
     })
 
-    it('加载完成后渲染 SessionContextBar 与聊天区', () => {
+    it('会话信息不占聊天区空间，只在点击页头头像后显示', async () => {
         vi.mocked(useSession).mockReturnValue({
-            data: { id: 's1', metadata: { path: '/p' } },
+            data: { id: 's1', metadata: { path: '/p', gitBranch: 'topic/demo' } },
             isLoading: false,
             error: null,
         } as never)
         render(<SessionDetail sessionId="s1" />, { wrapper })
-        expect(screen.getByTestId('session-context-bar')).toBeInTheDocument()
-        expect(screen.getByText('has-metadata')).toBeInTheDocument()
+        expect(screen.queryByText('/p')).not.toBeInTheDocument()
         expect(screen.getByTestId('chat-container')).toBeInTheDocument()
+
+        const avatar = screen.getByRole('button', { name: 'session.details.title' })
+        expect(avatar).toContainElement(screen.getByTestId('pixel-avatar'))
+        expect(avatar).toHaveAttribute('aria-expanded', 'false')
+        fireEvent.click(avatar)
+        expect(avatar).toHaveAttribute('aria-expanded', 'true')
+        expect(await screen.findByText('/p')).toBeInTheDocument()
+        expect(screen.getByText('topic/demo')).toBeInTheDocument()
+    })
+
+    it('归档页不加载聊天，但仍能点头像查看会话名片', () => {
+        vi.mocked(useSession).mockReturnValue({
+            data: { id: 's1', metadata: { name: '旧会话' }, status: 'archived' },
+            isLoading: false,
+            error: null,
+        } as never)
+        render(<SessionDetail sessionId="s1" />, { wrapper })
+        expect(screen.queryByTestId('chat-container')).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'session.archived.unarchive' })).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'session.details.title' }))
+        expect(screen.getByRole('heading', { name: '旧会话' })).toBeInTheDocument()
+        expect(screen.getByText('session.details.status.archived')).toBeInTheDocument()
     })
 
     it('挂载时清零该 session 的未读角标', () => {
