@@ -17,8 +17,24 @@
 /* AnimatePresence pops the outgoing .description out of flow at its measured offset; its margin would then move it as it leaves. */
 .description[data-motion-pop-id] { margin: 0; }
 
+/* localMods：独立使用时的视口落点；组装层也可用 AlertViewport 指定共用浮层。 */
+.viewport {
+    --alert-gutter-start: max(12px, env(safe-area-inset-left, 0px));
+    --alert-gutter-end: max(12px, env(safe-area-inset-right, 0px));
+    z-index: var(--mobi-z-toast);
+    inset-block-start: calc(max(env(safe-area-inset-top, 0px), env(titlebar-area-height, 0px)) + 12px);
+    inset-inline-end: var(--alert-gutter-end);
+    width: min(420px, calc(100% - var(--alert-gutter-start) - var(--alert-gutter-end)));
+}
+
+@media (max-width: 767px) {
+    .viewport { inset-inline-start: var(--alert-gutter-start); margin-inline: auto; }
+}
+
 /* localMods：语义色接双档令牌；可换行文案；桌面/触屏关闭钮热区与键盘焦点。 */
 .alert {
+    pointer-events: auto;
+    box-shadow: var(--shadow-floating);
     --info: var(--mobi-ink-secondary);
     --success: var(--mobi-success);
     --warning: var(--mobi-warning);

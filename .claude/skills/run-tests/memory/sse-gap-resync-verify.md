@@ -85,7 +85,7 @@ metadata:
 - 经代理的页面**首次**打开可能撞上 vite deps 重新优化（同一依赖两个 `?v=` 哈希 → React 双实例）落 ErrorBoundary（文案是 `errorBoundary.title` 这类未翻译键）→ reload 一次即可，环境噪声。
 - 经代理的页面里 vite HMR 的 ws 握手必失败（`Unexpected response code: 200`，代理不转发升级）→ console 里周期性出现，属预期噪声；副作用是这个页面收不到热更新与整页重载通知，改了源码要手动 reload 才生效。
 - **手机视口 + 断网时菜单里会话列表是空的**（列表查询离线失败、无缓存）：要进入会话页得先在线打开菜单把列表加载出来，再断网，再点会话行。菜单里「工作区」分组默认折叠，先点分组标题。
-- 「连接已断开」通知固定在页头之下（`placement: 'top'` + `mobi-conn-notice`），不再盖住头部菜单按钮；落点断言见 [[load-failure-verify]] 的 N1。
+- 「连接已断开」浮在页头下方，不改变聊天区或输入区的尺寸，也不拦页头按钮；几何断言见 [[load-failure-verify]] 的 N1。
 - **完全断网时进会话页走不到消息窗口**：会话详情查询失败 → 「无法连接到服务器」卡（重连后自愈，见 [[load-failure-verify]] F5）。要验消息首拉失败必须用混沌开关造部分故障。
 - 首拉失败时页面是整屏失败态（窗口为空）或列表顶部的提示条（已有实时行），见 [[load-failure-verify]] F1 / F2。
 - `take_screenshot` / `take_snapshot` 的 `filePath` 必须在 workspace roots 内（`/tmp` 被拒）→ 存 `.scratch/e2e/`（gitignored）。快照大（长会话 50KB+）→ 存文件再 grep，别读全文。

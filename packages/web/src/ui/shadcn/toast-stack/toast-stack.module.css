@@ -74,11 +74,28 @@
     overflow: auto;
     scrollbar-width: none;
     overscroll-behavior: contain;
-    --info: var(--ant-color-info);
-    --success: var(--ant-color-success);
-    --warning: var(--ant-color-warning);
+    --info: var(--mobi-primary);
+    --success: var(--mobi-success);
+    --warning: var(--mobi-warning);
     --shadow-raised: var(--shadow-floating);
 }
+.viewport:not(.contained)[data-placement] {
+    /* 选择独立落点后不再借用应用页头/审批栈的位置。 */
+    --toast-room: min(42dvh, calc(100dvh - var(--notification-top-inset) - var(--notification-bottom-inset) - 6px));
+}
+.viewport:not(.contained)[data-placement^="bottom-"] {
+    /* 限高时仍从底端看到首条，向上滚动查看展开的剩余条目。 */
+    display: flex;
+    flex-direction: column-reverse;
+    padding-top: 0;
+    padding-bottom: 6px;
+}
+.viewport[data-placement^="bottom-"] .list {
+    flex: none;
+    margin-top: 10px;
+    margin-bottom: 0;
+}
+.viewport[data-placement^="bottom-"] .item { top: auto; bottom: 0; transform-origin: 50% 100%; }
 .viewport[data-empty="true"] { overflow: visible; }
 .list { pointer-events: none; margin-inline: 8px; margin-bottom: 10px; }
 .item { top: 0; bottom: auto; }

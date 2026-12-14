@@ -160,10 +160,9 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         vi.useRealTimers()
     })
 
-    it('断连后在聊天页头下只显示一条重连状态，恢复后静默收起且不抢焦点', async () => {
+    it('断连后只显示一条浮动重连状态，不占用聊天区布局；恢复后静默收起且不抢焦点', async () => {
         await renderProvider('chat')
         const chat = screen.getByRole('region', { name: '聊天区' })
-        const menu = within(chat).getByRole('button', { name: '打开菜单' })
         const draft = within(chat).getByRole('textbox', { name: '草稿' })
         draft.focus()
         fireEvent.change(draft, { target: { value: '未发送' } })
@@ -171,10 +170,8 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
 
         const warning = screen.getByRole('status')
-        expect(chat).toContainElement(warning)
+        expect(chat).not.toContainElement(warning)
         expect(warning).toHaveTextContent('notification.sseDisconnectedDesc')
-        expect(menu.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-        expect(warning.compareDocumentPosition(draft) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
         expect(draft).toHaveFocus()
 
         fire(() => sseListener.current!({ type: 'connection-changed', connected: true, reconnected: true }))
@@ -183,15 +180,17 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         expect(draft).toHaveValue('未发送')
     })
 
-    it('没有可见聊天页头时交给应用壳；手动收起只对本次断连有效', async () => {
+    it('切换可见页头不重挂浮动提示；手动收起只对本次断连有效', async () => {
         const result = await renderProvider('shell')
-        const chat = screen.getByRole('region', { name: '聊天区' })
         const disconnect = () => fire(() => sseListener.current!({ type: 'connection-changed', connected: false }))
         disconnect()
-        expect(chat).not.toContainElement(screen.getByRole('status'))
+        const warning = screen.getByRole('status')
+        const rootStyle = document.documentElement.style
+        const fallbackTop = rootStyle.getPropertyValue('--mobi-page-feedback-top')
 
         result.rerender(result.makeTree('chat'))
-        expect(chat).toContainElement(screen.getByRole('status'))
+        expect(screen.getByRole('status')).toBe(warning)
+        expect(rootStyle.getPropertyValue('--mobi-page-feedback-top')).not.toBe(fallbackTop)
         fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
         expect(screen.queryByRole('status')).not.toBeInTheDocument()
         disconnect()
@@ -200,7 +199,7 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
         fire(() => sseListener.current!({ type: 'connection-changed', connected: true, reconnected: true }))
         expect(screen.queryByRole('status')).not.toBeInTheDocument()
         disconnect()
-        expect(chat).toContainElement(screen.getByRole('status'))
+        expect(screen.getByRole('status')).toHaveTextContent('notification.sseDisconnectedDesc')
     })
 
     it('回前台 → reconnectIfStale 被调用(断线时 subscriptionId 已清空,不得早退跳过)', async () => {

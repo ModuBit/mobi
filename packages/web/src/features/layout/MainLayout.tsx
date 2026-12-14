@@ -31,7 +31,7 @@ import { useEffect, useRef, useState, Suspense, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Helmet } from 'react-helmet-async'
 import { UpdatePrompt } from './UpdatePrompt'
-import { ReadyNotificationHeader } from './ReadyNotificationHeader'
+import { ReadyNotificationHeader, ReadyNotificationPageAction } from './ReadyNotificationHeader'
 import { PageFeedbackPlacement } from './PageFeedbackPlacement'
 import { registerServiceWorker } from '@/core/pwa/registerSW'
 import { setUpdateReload, useUpdateAvailable } from '@/core/pwa/useUpdateAvailable'
@@ -248,7 +248,7 @@ export function MainLayout() {
             }}>
                 {isWco && <WcoTitleBar />}
                 <ReadyNotificationHeader>
-                    <PageFeedbackPlacement>
+                    <PageFeedbackPlacement readyNotice={<ReadyNotificationPageAction />}>
                         <Layout style={{
                             flex: 1,
                             minHeight: 0,

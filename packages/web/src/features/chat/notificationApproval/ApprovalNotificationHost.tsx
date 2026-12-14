@@ -22,26 +22,29 @@ import styled from '@emotion/styled'
 import { useApprovalNotificationStore, type ApprovalNotificationItem } from '@/core/data/stores/approvalNotificationStore'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { IconButton } from '@/ui/base/interactive/IconButton'
+import { NotificationViewport, type NotificationPlacement } from '@/ui/base/layout/NotificationViewport'
 import { ApprovalNotificationCard } from './ApprovalNotificationCard'
 
-const Viewport = styled.div`
+const Viewport = styled(NotificationViewport)`
     --approval-top: var(--mobi-page-feedback-top, calc(64px + env(safe-area-inset-top, 0px) + env(titlebar-area-height, 0px)));
     --approval-gutter-start: max(12px, env(safe-area-inset-left, 0px));
     --approval-gutter-end: max(12px, env(safe-area-inset-right, 0px));
     /* 键盘已在场时优先保证答题空间；否则下方保留 Sender、提示间隙及至少一条短反馈。 */
     --approval-content-reserve: max(0px, calc(184px - var(--kb-inset, 0px)));
-    position: fixed;
+    --approval-room: calc(100dvh - var(--approval-top) - var(--kb-inset, 0px) - max(12px, env(safe-area-inset-bottom, 0px)));
+    &[data-placement] {
+        --approval-room: calc(100dvh - var(--notification-top-inset) - var(--notification-bottom-inset));
+    }
     z-index: var(--mobi-z-approval);
     inset-block-start: var(--approval-top);
     inset-inline-end: var(--approval-gutter-end);
     width: min(420px, calc(100% - var(--approval-gutter-start) - var(--approval-gutter-end)));
-    max-height: clamp(0px, calc(100dvh - var(--approval-top) - var(--kb-inset, 0px) - max(12px, env(safe-area-inset-bottom, 0px)) - var(--approval-content-reserve)), 60dvh);
+    max-height: clamp(0px, calc(var(--approval-room) - var(--approval-content-reserve)), 60dvh);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
     overflow: auto;
     overscroll-behavior: contain;
-    pointer-events: none;
 
     @media (max-width: 767px) {
         inset-inline-start: var(--approval-gutter-start);
@@ -89,12 +92,13 @@ const DismissButton = styled(IconButton)`
 `
 
 interface ApprovalNotificationHostProps {
+    placement?: NotificationPlacement
     /** 组装层注入布局的导航协调；菜单不在场就立即执行。 */
     navigateAfterMenu: (go: () => void) => void
 }
 
 /** 信箱一条对应主树里的一个可操作面板，无倒计时、无淘汰，也不重建查询或主题 Provider。 */
-export function ApprovalNotificationHost({ navigateAfterMenu }: ApprovalNotificationHostProps) {
+export function ApprovalNotificationHost({ navigateAfterMenu, placement }: ApprovalNotificationHostProps) {
     const { t } = useTranslation()
     const items = useApprovalNotificationStore(s => s.items)
     const viewportRef = useRef<HTMLDivElement>(null)
@@ -102,7 +106,7 @@ export function ApprovalNotificationHost({ navigateAfterMenu }: ApprovalNotifica
 
     useLayoutEffect(() => {
         const viewport = viewportRef.current
-        if (!hasItems || !viewport) return
+        if (placement || !hasItems || !viewport) return
         const root = document.documentElement
         const remeasure = () => {
             // Toast 为卡片的实际可见高度让位；多张卡片滚动时不按全部内容的高度占位。
@@ -118,19 +122,15 @@ export function ApprovalNotificationHost({ navigateAfterMenu }: ApprovalNotifica
             root.style.removeProperty('--mobi-approval-notices-height')
             root.style.removeProperty('--mobi-approval-notices-gap')
         }
-    }, [hasItems])
+    }, [hasItems, placement])
 
     return (
-        <>
+        <Viewport ref={viewportRef} placement={placement}>
             <span className="sr-only" role="status">
                 {hasItems && `${t('chat.tool.waitingForApproval')}: ${items.map(item => item.body).join(' · ')}`}
             </span>
-            {hasItems && (
-                <Viewport ref={viewportRef}>
-                    {items.map(item => <ApprovalNotice key={item.key} item={item} navigateAfterMenu={navigateAfterMenu} />)}
-                </Viewport>
-            )}
-        </>
+            {items.map(item => <ApprovalNotice key={item.key} item={item} navigateAfterMenu={navigateAfterMenu} />)}
+        </Viewport>
     )
 }
 

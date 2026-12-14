@@ -6,7 +6,7 @@
 
 **默认 antd**（含新代码）。shadcn 系组件仅限「归属登记表」内已迁移组件——机器事实源 `registry.json`（`tests/conventions/componentRegistry.test.ts` 守卫一致性），表与迁移流程见 [docs/conventions/web.md「组件选型」章](../../docs/conventions/web.md#组件选型)。要点：官方组件默认 Base UI（components.json 已锁）；同一组件禁止多实现（替换迁移先删旧再登记）；registry 组件不预装、迁移须真机验收后登记入表；registry 组件统一落 `src/ui/shadcn/<组件名>/`（shadcn 是体系名非来源名，来源只记 registry.json）；antx + 流式渲染管线为永久禁区；registry 后端包（@radix-ui/@base-ui 等）只允许被 `src/ui/shadcn/` 消费（lint 已强制）。**自管件**（深度本地化后脱离 registry 的组件，如 bottom-sheet/copy-button/dropdown-menu/morph-select/select/combobox/multi-select）落 `src/ui/base/interactive/<组件名>/`，后端包禁区同样覆盖 `src/ui/base/**`。表单选择器分工：通用单选/可搜索选择归自管 `Select`/`Combobox`（`Combobox` 支持 `footer`（弹层底部固定入口）与 `variant="borderless"`（嵌入工具条）），chip 多选归 `MultiSelect`（`mode="tags"` 支持自由输入任意值）；**antd `Select` 已全站清零**。按钮体系 = 自管 uiarc Button 族（`Button`/`IconButton`/`ActionButton`/`ConfirmMorph` 等，映射见 `.scratch/button-migration/spec.md`），**antd `Button` 已全站清零且 eslint 禁新增**（唯一豁免 `composer/SubmitButton`）；**antd `Popover` 亦已全站清零且 eslint 禁新增**——锚定浮层统一用自管 `ui/base/interactive/popover/Popover`（click / hover / hover+click / manual 四种触发，hover 打开不抢焦点、指针移入面板不关闭）；**antd `Tooltip` 同样清零且禁新增**——纯文字提示统一经 `ui/base/interactive/AppTooltip`（自管 uiarc Tooltip 底座，保留触屏长按语义）；**antd `Tabs` 亦已全站清零且 eslint 禁新增**——页签条统一用自管 `ui/base/interactive/tabStrip` 的 TabStrip 族（分段控件外壳 + tablist 外的右端 `extra` 槽 + `keepMounted` 面板，先例 `ScopeTabbedSection`）；**antd `Radio` 同样清零且禁新增**——整组短文本单选用 uiarc `RadioGroup`、带描述/卡片壳用 `RadioCards`，单行布尔用自管 `ui/base/interactive/radio/Radio`（指示器复用 radio-cards 的 `RadioIndicator`，首例 WorkspaceFormModal 文件夹行）
 
-短操作反馈统一使用 UIArc Toast Stack：React 调用方用 `usePageFeedback`，非 React 操作在发起时捕获 `capturePageFeedback`，登录表单单独走 `captureLoginFeedback`；不要等异步操作结束才捕获。断连用页头下的 Alert，跨会话审批/提问使用独立卡片。ESLint 禁用 antd `message` / `notification`（包括 `App.useApp()` 入口），不限制浏览器系统通知。**Alert 归属例外**：UIArc Alert 只用于 `PageFeedbackPlacement` 的全局连接状态行，设置、表单和弹窗等局部提示继续使用 antd Alert。
+短操作反馈统一使用 UIArc Toast Stack：React 调用方用 `usePageFeedback`，非 React 操作在发起时捕获 `capturePageFeedback`，登录表单单独走 `captureLoginFeedback`；不要等异步操作结束才捕获。断连 Alert 和会话完成胶囊浮在页头下方，不占页面布局；跨会话审批/提问使用独立浮动卡片。ESLint 禁用 antd `message` / `notification`（包括 `App.useApp()` 入口），不限制浏览器系统通知。**Alert 归属例外**：UIArc Alert 只用于 `PageFeedbackPlacement` 的全局连接状态行，设置、表单和弹窗等局部提示继续使用 antd Alert。
 
 ## 编码规范
 
@@ -30,7 +30,8 @@
 | `src/core/feedback/usePageFeedback.ts` | React 页面捕获当前登录代次的发布器 |
 | `src/core/feedback/feedback.ts` | 短反馈队列及非 React／登录页发布入口；独立于会话与系统通知 |
 | `src/app/FeedbackViewport.tsx` | 登录及主界面共用的顶端短反馈视口 |
-| `src/features/layout/PageFeedbackPlacement.tsx` | 断连状态行和顶部提醒的页头相对锚位 |
+| `src/ui/base/layout/NotificationViewport.tsx` | 断连、短 Toast 和审批卡共用的固定浮层；调用方只定位置，不预留空间 |
+| `src/features/layout/PageFeedbackPlacement.tsx` | 断连状态和完成提醒的页头相对锚位 |
 | `src/core/config/i18n/translate.ts` | 共享翻译函数契约与可选插值参数适配 |
 | `src/features/layout/ReadyNotificationHeader.tsx` | 前台完成提醒的页头胶囊；聚合后可选会话，复用菜单离场导航 |
 | `src/core/data/stores/readyNotificationStore.ts` | 按会话合并瞬时完成事件，与未读角标独立 |

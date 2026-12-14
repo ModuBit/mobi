@@ -18,16 +18,19 @@
 // localMods：motionTokens 接项目单源；关闭钮可传入本地化名称；离场时从交互和无障碍树移除。
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { HTMLAttributes, ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotion, type AnimationPlaybackControls, type HTMLMotionProps, type MotionProps, type TargetAndTransition, type Transition } from "motion/react";
 import { Check, Info as InfoCircle, TriangleAlert as WarningTriangle, CircleX as XmarkCircle, X } from "lucide-react";
+import { NotificationViewport, type NotificationPlacement } from "@/ui/base/layout/NotificationViewport";
 import { motionTokens } from "@/ui/base/motion/motionTokens";
 import styles from "./alert.module.css";
 
 export type AlertTone = "info" | "success" | "warning" | "danger";
 export interface AlertProps extends HTMLAttributes<HTMLDivElement> {
   tone?: AlertTone;
+  /** 显式指定视口落点；缺省沿用共用浮层，或独立 Alert 的默认落点。 */
+  placement?: NotificationPlacement;
   title: string;
   children?: ReactNode;
   /** Controls presence. Hiding the alert collapses its height and fades it out. */
@@ -37,7 +40,7 @@ export interface AlertProps extends HTMLAttributes<HTMLDivElement> {
   /** 关闭按钮的无障碍名称；缺省沿用上游英文文案。 */
   dismissLabel?: string;
 }
-type AlertBoxProps = Omit<AlertProps, "open"> & { reduce: boolean | null; animateIcon?: boolean };
+type AlertBoxProps = Omit<AlertProps, "open" | "placement"> & { reduce: boolean | null; animateIcon?: boolean };
 
 const icons = { info: InfoCircle, success: Check, warning: WarningTriangle, danger: XmarkCircle };
 const exitFast: Transition = { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] };
@@ -109,7 +112,23 @@ function AlertBox({ tone = "info", title, children, className, reduce, onDismiss
   </div>;
 }
 
-export function Alert({ open, onDismiss, ...props }: AlertProps) {
+const AlertViewportContext = createContext(false);
+
+/** 让多个提示共用一个浮层；不接受普通 DOM 容器作为挂载点。 */
+export function AlertViewport({ children, className = styles.viewport, ...props }: ComponentProps<typeof NotificationViewport>) {
+  return <NotificationViewport {...props} className={className}>
+    <AlertViewportContext.Provider value={true}>{children}</AlertViewportContext.Provider>
+  </NotificationViewport>;
+}
+
+/** 默认自行浮动；处于 AlertViewport 内时保持组内排版，两种都不占页面布局。 */
+export function Alert({ placement, ...props }: AlertProps) {
+  const inViewport = useContext(AlertViewportContext);
+  const content = <AlertPresence {...props}/>;
+  return inViewport && !placement ? content : <AlertViewport placement={placement}>{content}</AlertViewport>;
+}
+
+function AlertPresence({ open, onDismiss, ...props }: Omit<AlertProps, "placement">) {
   const reduce = useReducedMotion();
   const [dismissed, setDismissed] = useState(false);
   const shell = useRef<HTMLDivElement>(null);

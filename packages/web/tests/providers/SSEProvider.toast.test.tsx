@@ -86,7 +86,8 @@ import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotific
 import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
 import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
 import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
-import { ReadyNotificationHeader, ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
+import { ReadyNotificationHeader, ReadyNotificationPageAction } from '@/features/layout/ReadyNotificationHeader'
+import { PageFeedbackHeader, PageFeedbackPlacement } from '@/features/layout/PageFeedbackPlacement'
 import { SSEProvider } from '@/core/providers/SSEProvider'
 
 async function renderProvider() {
@@ -99,8 +100,12 @@ async function renderProvider() {
                 <AntdApp>
                     <SSEProvider>
                         <ReadyNotificationHeader>
-                            <header aria-label="会话标题栏"><ReadyNotificationHeaderSlot /></header>
-                            <input aria-label="正在编辑" />
+                            <PageFeedbackPlacement readyNotice={<ReadyNotificationPageAction />}>
+                                <PageFeedbackHeader active>
+                                    <header aria-label="会话标题栏" />
+                                </PageFeedbackHeader>
+                                <input aria-label="正在编辑" />
+                            </PageFeedbackPlacement>
                         </ReadyNotificationHeader>
                     </SSEProvider>
                 </AntdApp>
@@ -145,14 +150,15 @@ describe('SSEProvider toast 分支(渲染集成)', () => {
         act(() => sseListener.current!(toast({ kind: 'ready', sessionId, sessionName, title: 'Ready', body: 'Legacy text', url: `/sessions/${sessionId}` })))
     }
 
-    it('单条显示在真实页头，保持输入焦点；点击后收起并跳转', async () => {
+    it('单条浮动显示，不占标题栏空间且保持输入焦点；点击后收起并跳转', async () => {
         await renderProvider()
         const editor = screen.getByRole('textbox', { name: '正在编辑' })
         editor.focus()
         ready('s1', '测试会话')
 
         const header = screen.getByRole('banner', { name: '会话标题栏' })
-        const pill = within(header).getByRole('button', { name: 'notification.replyReadyNamed: 测试会话' })
+        const pill = screen.getByRole('button', { name: 'notification.replyReadyNamed: 测试会话' })
+        expect(header).not.toContainElement(pill)
         expect(editor).toHaveFocus()
         expect(screen.getByRole('status')).toHaveTextContent('测试会话')
         expect(notifyInfoSpy).not.toHaveBeenCalled()

@@ -19,6 +19,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FeedbackViewport } from '@/app/FeedbackViewport'
 import { captureLoginFeedback, feedbackQueue } from '@/core/feedback/feedback'
+import { Alert, AlertViewport } from '@/ui/shadcn/alert/alert'
 
 const feedback = captureLoginFeedback()
 
@@ -68,6 +69,63 @@ afterEach(() => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     vi.useRealTimers()
+})
+
+describe('提示组件自行浮动', () => {
+    it('Alert 直接在页面中使用也不会进入布局，即使页面限制裁切', () => {
+        const page = (open: boolean) => (
+            <section aria-label="当前页面" style={{ transform: 'translateZ(0)', overflow: 'hidden' }}>
+                <button type="button">原有控件</button>
+                <Alert open={open} title="需要关注" />
+            </section>
+        )
+        const { rerender, unmount } = render(page(false))
+        const content = screen.getByRole('region', { name: '当前页面' })
+        const control = screen.getByRole('button', { name: '原有控件' })
+        control.focus()
+        rerender(page(true))
+        const alert = screen.getByRole('status')
+        expect(content).not.toContainElement(alert)
+        expect(content.children).toHaveLength(1)
+        expect(control).toHaveFocus()
+        unmount()
+        expect(alert).not.toBeInTheDocument()
+    })
+
+    it('位置参数可以为 Alert 及共用浮层单独定位，不把位置参数传给提示面', () => {
+        render(
+            <AlertViewport placement="top-left">
+                <Alert title="跟随共用位置" />
+                <Alert title="单独指定位置" placement="bottom-right" />
+            </AlertViewport>,
+        )
+        const grouped = screen.getByText('跟随共用位置').closest('[data-placement]')
+        const standalone = screen.getByText('单独指定位置').closest('[data-placement]')
+        expect(grouped).toHaveAttribute('data-placement', 'top-left')
+        expect(standalone).toHaveAttribute('data-placement', 'bottom-right')
+        expect(standalone?.parentElement).toBe(document.body)
+        expect(screen.getByText('单独指定位置').closest('[role="status"]')).not.toHaveAttribute('placement')
+    })
+
+    it('位置参数移动整个 Toast Stack，清除参数恢复原落点且保留当前条目', () => {
+        const { rerender } = render(<FeedbackViewport />)
+        act(() => { feedback.success('位置改变后仍保留') })
+        const toast = shown('位置改变后仍保留')
+        expect(toast).not.toBeNull()
+        expect(viewport()).not.toHaveAttribute('data-placement')
+        rerender(<FeedbackViewport placement="bottom-center" />)
+        expect(viewport()).toHaveAttribute('data-placement', 'bottom-center')
+        expect(shown('位置改变后仍保留')).toBe(toast)
+        rerender(<FeedbackViewport />)
+        expect(viewport()).not.toHaveAttribute('data-placement')
+    })
+
+    it('短 Toast 不挂在调用方的裁切容器里', () => {
+        render(<section aria-label="当前页面" style={{ transform: 'translateZ(0)', overflow: 'hidden' }}><FeedbackViewport /></section>)
+        act(() => { feedback.success('保存成功') })
+        expect(screen.getByRole('region', { name: '当前页面' })).not.toContainElement(viewport())
+        expect(within(viewport()).getByText('保存成功')).toBeInTheDocument()
+    })
 })
 
 describe('应用内操作反馈', () => {

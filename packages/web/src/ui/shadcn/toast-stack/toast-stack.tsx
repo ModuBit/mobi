@@ -15,12 +15,13 @@
  */
 
 // UIArc Toast Stack（https://uiarc.dev/r/toast-stack.json，2026-12-12），本地扩展见 registry.json。
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PointerEvent } from 'react'
 import { AnimatePresence, motion, useIsPresent, useReducedMotion } from 'motion/react'
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from 'lucide-react'
 import { motionTokens } from '@/ui/base/motion/motionTokens'
 import type { FeedbackItem, FeedbackType } from '@/core/feedback/feedback'
+import { NotificationViewport, type NotificationPlacement } from '@/ui/base/layout/NotificationViewport'
 import { readUsableViewport, subscribeViewportChange } from '@/ui/base/layout/usableViewport'
 import styles from './toast-stack.module.css'
 
@@ -40,6 +41,8 @@ const subscribeVisibility = (listener: () => void) => {
 const isHidden = () => document.visibilityState === 'hidden'
 
 interface ToastStackProps {
+    /** 缺省跟随应用顶部通知栈；显式落点独立于页头与审批卡。 */
+    placement?: NotificationPlacement
     items: readonly FeedbackItem[]
     label: string
     closeLabel: string
@@ -52,6 +55,7 @@ interface ToastItemProps extends Pick<ToastStackProps, 'closeLabel' | 'onDismiss
     item: FeedbackItem
     typeLabel: string
     offset: number
+    direction: 1 | -1
     scale: number
     tuckedHeight?: number
     front: boolean
@@ -63,7 +67,7 @@ interface ToastItemProps extends Pick<ToastStackProps, 'closeLabel' | 'onDismiss
     handOff: (leaving: HTMLElement) => void
 }
 
-function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expanded, paused, reduced, measure, closeLabel, onDismiss, onAction, toggleTap, handOff }: ToastItemProps) {
+function ToastItem({ item, typeLabel, offset, direction, scale, tuckedHeight, front, expanded, paused, reduced, measure, closeLabel, onDismiss, onAction, toggleTap, handOff }: ToastItemProps) {
     const present = useIsPresent()
     const titleId = useId()
     const nodeRef = useRef<HTMLLIElement>(null)
@@ -168,9 +172,9 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
             aria-hidden={!present || !visible}
             aria-labelledby={titleId}
             style={{ zIndex: item.sequence }}
-            initial={reduced ? false : { y: -10, opacity: 0 }}
-            animate={{ y: offset, scale, opacity: 1 }}
-            exit={reduced ? { opacity: 0 } : { y: offset - 8, opacity: 0, scale: scale * 0.98 }}
+            initial={reduced ? false : { y: -10 * direction, opacity: 0 }}
+            animate={{ y: offset * direction, scale, opacity: 1 }}
+            exit={reduced ? { opacity: 0 } : { y: (offset - 8) * direction, opacity: 0, scale: scale * 0.98 }}
             transition={reduced ? { duration: 0 } : { ...motionTokens.spring.smooth, opacity: FADE }}
             onKeyDown={event => {
                 if (event.key !== 'Escape') return
@@ -217,7 +221,8 @@ function ToastItem({ item, typeLabel, offset, scale, tuckedHeight, front, expand
 }
 
 /** 源自 UIArc 顶端镜像：只卡片可命中，收拢后仅首条可操作。 */
-export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, onAction }: ToastStackProps) {
+export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, onAction, placement }: ToastStackProps) {
+    const opensUp = placement?.startsWith('bottom-') ?? false
     const reduced = !!useReducedMotion()
     const hidden = useSyncExternalStore(subscribeVisibility, isHidden, () => false)
     const [hovered, setHovered] = useState(false)
@@ -225,7 +230,7 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
     const [tapped, setTapped] = useState(false)
     const [heights, setHeights] = useState<Record<number, number>>({})
     const [hasRoom, setHasRoom] = useState(true)
-    const region = useRef<HTMLElement>(null)
+    const region = useRef<HTMLDivElement>(null)
     const list = useRef<HTMLOListElement>(null)
     const priorFocus = useRef<HTMLElement | null>(null)
     const visible = items.slice(0, VISIBLE_COUNT)
@@ -233,24 +238,28 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
     const hasCards = visible.length > 0 || Object.keys(heights).length > 0
     const expanded = hovered || focused || tapped
 
-    const measureRoom = useRef(() => {
+    const measureRoom = useCallback(() => {
         const node = region.current
-        if (!node || !list.current) return
+        const stackList = list.current
+        if (!node || !stackList) return
         const viewport = readUsableViewport()
         const inset = `${Math.max(0, window.innerHeight - viewport.bottom)}px`
         if (node.style.getPropertyValue('--toast-viewport-inset') !== inset) {
             node.style.setProperty('--toast-viewport-inset', inset)
         }
-        // CSS 决定审批占位与限高；只量剩下的盒子，不复刻审批或键盘布局公式。
+        // 只量首条从堆叠起点能露出的空间。用布局偏移，不把列表滚动量误算成可用高度变化。
         const box = node.getBoundingClientRect()
         if (box.width === 0) return
-        const top = box.top + list.current.offsetTop
-        const enough = top >= viewport.top && Math.min(box.bottom, viewport.bottom) - top >= MIN_READABLE_HEIGHT
+        const top = box.top + stackList.offsetTop
+        const bottom = top + stackList.offsetHeight
+        const enough = opensUp
+            ? bottom <= viewport.bottom && bottom - Math.max(box.top, viewport.top) >= MIN_READABLE_HEIGHT
+            : top >= viewport.top && Math.min(box.bottom, viewport.bottom) - top >= MIN_READABLE_HEIGHT
         if (!enough && node.contains(document.activeElement) && priorFocus.current?.isConnected) {
             priorFocus.current.focus({ preventScroll: true })
         }
         setHasRoom(enough)
-    }).current
+    }, [opensUp])
 
     useLayoutEffect(() => {
         const node = region.current
@@ -306,16 +315,22 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
         : (sizes[0] ?? 0) + PEEK * Math.max(0, sizes.length - 1)
 
     // 新条目或换档时赶在绘制前重测；其余尺寸变化由 ResizeObserver 兜住。
-    useLayoutEffect(() => { if (hasCards) measureRoom() }, [hasCards, measureRoom, stackHeight])
+    useLayoutEffect(() => { if (hasCards) measureRoom() }, [hasCards, measureRoom, placement, stackHeight])
 
     return (
-        <section
+        <NotificationViewport
             ref={region}
+            placement={placement}
+            role="region"
             className={`${styles.viewport} ${styles['bottom-center']}`}
             data-empty={visible.length === 0}
             aria-label={label}
             aria-live="polite"
             aria-relevant="additions text"
+            onTransitionEnd={event => {
+                // 键盘动画只改位置、不一定改尺寸；底部落定后重新确认首条可读。
+                if (opensUp && event.target === event.currentTarget && event.propertyName === 'bottom') measureRoom()
+            }}
             onFocus={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) priorFocus.current = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null
                 setFocused(true)
@@ -340,6 +355,7 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
                             typeLabel={typeLabels[item.type]}
                             closeLabel={closeLabel}
                             offset={offsets[index]}
+                            direction={opensUp ? -1 : 1}
                             scale={expanded ? 1 : 1 - index * STEP}
                             tuckedHeight={!expanded && index > 0 ? sizes[0] : undefined}
                             front={index === 0}
@@ -355,6 +371,6 @@ export function ToastStack({ items, label, closeLabel, typeLabels, onDismiss, on
                     ))}
                 </AnimatePresence>
             </ol>
-        </section>
+        </NotificationViewport>
     )
 }

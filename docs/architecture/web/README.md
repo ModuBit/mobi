@@ -471,12 +471,12 @@ daemon 的 broadcast 不重放断连期间的事件：`message-received` 错过�
 
 ### 通知与权限引导
 
-- `SSEProvider` 分派前后台通知：前台审批进入审批信箱，卡片有 `requestId` 时只认 `session.agentState.requests` 中的原请求；原请求消失便收起。普通完成提醒进 `readyNotificationStore`，按会话去重，由 `ReadyNotificationHeader` 在当前聊天页头显示胶囊，没有可见聊天页头时落在应用页头。手机打开导航菜单时，同一枚胶囊移入菜单标题行，不留被遮罩盖住的可点击副本；移动菜单在锚定弹层之下使用固定层号，不参与通用浮层的动态排序。单条点按直达，多条展开选择；胶囊收起不清会话未读角标。系统通知和降级路径仍由 SSE 层处理。
+- `SSEProvider` 分派前后台通知：前台审批进入审批信箱，卡片有 `requestId` 时只认 `session.agentState.requests` 中的原请求；原请求消失便收起。普通完成提醒进 `readyNotificationStore`，按会话去重，由 `ReadyNotificationHeader` 提供页头下的浮动胶囊。手机打开导航菜单时，同一枚胶囊浮在菜单标题行的留白处，不挤占标题或菜单项空间，也不留被遮罩盖住的可点击副本；移动菜单在锚定弹层之下使用固定层号，不参与通用浮层的动态排序。单条点按直达，多条展开选择；胶囊收起不清会话未读角标。系统通知和降级路径仍由 SSE 层处理。
 - 登录和主界面共用 `FeedbackViewport` 的 UIArc Toast Stack；短反馈从顶部向下展开，按 ID 更新，可带一个动作。仅收拢后的可读首条消耗展示时间；被叠住、在队列中或可视空间不足时暂停，恢复可读再继续；空栈不观察几何，保留播报容器。React 调用方用 `usePageFeedback`，非 React 操作在开始时用 `capturePageFeedback` 捕获发布器，登录表单独用 `captureLoginFeedback`。退出登录同步清空队列并使旧代次发布器失效。该队列不接收会话完成、断连、待审批或系统通知。
 - 后台 SSE 提醒和设置页「发送测试通知」共用 `showSystemNotification`，Service Worker 就绪沿用统一的 10 秒等待上限。后台 SSE 等待超时或显示失败才回落到页面，晚于超时就绪不会补发第二份系统通知。daemon Web Push、系统通知载荷和点击协议不变。
 - 删除会话成功后，桌面和手机共用 `notifySessionDeleted` 呈现结果：保留工作树与保留原对话记录可以同时提示，均未保留时才显示普通成功。关闭、跳转与缓存清理由各入口负责。
-- `PageFeedbackPlacement` 将断连 UIArc Alert 放在可见聊天页头下的正常布局里，无聊天页头时由应用壳承载。重复断连只保留一份，关闭只隐藏本次，重连静默撤下；补拉与重试不变。
-- `ApprovalNotificationHost` 在主 React 树中直渲染独立审批卡，不重复建立主题或 Query 根。桌面靠右、手机居中，按可用高度滚动，不受普通 Toast 的倒计时和队列淘汰影响。顶部落点避开页头与断连行，短 Toast 接在审批栈下方。
+- `NotificationViewport` 在组件层统一把通知固定挂到 `body`，不进入调用方的布局或裁切容器，透明区域不拦指针。`Alert` 单独使用也会自行浮动；`PageFeedbackPlacement` 通过 `AlertViewport` 让断连 Alert 和完成胶囊共用一个浮层，以可见聊天页头的底边定位，无聊天页头则回落应用壳。切换锚点只移动浮层。重复断连只保留一份，关闭只隐藏本次，重连静默撤下；补拉与重试不变。
+- `ApprovalNotificationHost` 与短 Toast 都使用 `NotificationViewport`，保留原 React 上下文，不重建主题或 Query 根。审批卡桌面靠右、手机居中，可按可用高度滚动，不受普通 Toast 的倒计时和队列淘汰影响。审批卡和短 Toast 在缺省位置依次避让前面的浮层，不影响页面尺寸。显式 `placement` 选择独立的视口落点，不参与这条默认堆叠。
 - 点击前台通知跳转时，若移动菜单仍在场，等其离场后再执行；切到桌面而直接卸载菜单时，当场结算已登记的导航，不等离场回调。
 - `ChatContainer` 发现已成功完成的非空回合后，`NotificationPermissionGate` 才可在输入区上方提示。浏览器权限仍为 `default` 且未跳过时才显示，用户点按后才发起授权；关闭浏览器提示不等于主动跳过，仍可重试。引导不查询 daemon 的订阅状态；通知设置页仍读取订阅状态。
 

@@ -45,16 +45,16 @@ const OTHER_SESSION = { ...SECOND, sessionId: 's2', url: '/sessions/s2' }
 const bash = (command: string): PendingRequest => ({ tool: 'Bash', arguments: { command }, sdkHints: { suppressAlwaysAllowRule: true } })
 const defaultRequests = { r1: bash('pwd'), r2: bash('ls') }
 
-function HostWithLayoutNavigation() {
+function HostWithLayoutNavigation({ placement }: Pick<React.ComponentProps<typeof ApprovalNotificationHost>, 'placement'>) {
     return (
-        <>
+        <section aria-label="当前页面" style={{ transform: 'translateZ(0)', overflow: 'hidden' }}>
             <input aria-label="当前草稿" />
-            <ApprovalNotificationHost navigateAfterMenu={useMenuNavigate()} />
-        </>
+            <ApprovalNotificationHost navigateAfterMenu={useMenuNavigate()} placement={placement} />
+        </section>
     )
 }
 
-function renderHost(requests: Record<string, PendingRequest> = defaultRequests) {
+function renderHost(requests: Record<string, PendingRequest> = defaultRequests, placement?: React.ComponentProps<typeof ApprovalNotificationHost>['placement']) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
     const replaceRequests = (next: Record<string, PendingRequest>, sessionId = FIRST.sessionId) => {
         qc.setQueryData(queryKeys.session(sessionId), { agentState: { requests: next } })
@@ -62,7 +62,7 @@ function renderHost(requests: Record<string, PendingRequest> = defaultRequests) 
     api.sessions.get.mockImplementation(async (sessionId: string) => ({ data: { session: qc.getQueryData(queryKeys.session(sessionId)) } }))
     replaceRequests(requests)
     replaceRequests({ r2: bash('ls') }, OTHER_SESSION.sessionId)
-    render(<QueryClientProvider client={qc}><HostWithLayoutNavigation /></QueryClientProvider>)
+    render(<QueryClientProvider client={qc}><HostWithLayoutNavigation placement={placement} /></QueryClientProvider>)
     return replaceRequests
 }
 
@@ -86,6 +86,19 @@ describe('ApprovalNotificationHost', () => {
     afterEach(() => {
         cleanup()
         useUiStore.setState({ mobileMenuOpen: false, menuSheetPresent: false, pendingMenuNavigation: null })
+    })
+
+    it('位置参数把审批卡移出默认堆叠，不再给默认短提示预留高度', () => {
+        renderHost(defaultRequests, 'bottom-left')
+        push(FIRST)
+        expect(card(FIRST.body).closest('[data-placement]')).toHaveAttribute('data-placement', 'bottom-left')
+        expect(document.documentElement.style.getPropertyValue('--mobi-approval-notices-height')).toBe('')
+    })
+
+    it('可操作卡片自行浮动，不挂在调用方的裁切容器里', () => {
+        renderHost()
+        push(FIRST)
+        expect(screen.getByRole('region', { name: '当前页面' })).not.toContainElement(card(FIRST.body))
     })
 
     it('同会话的两张卡各自操作原请求，不导航且不抢输入焦点', async () => {

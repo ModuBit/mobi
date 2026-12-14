@@ -88,8 +88,8 @@ src/
 
 | 组件 | 归属 | 与上游 | 迁移于 | 说明 |
 |---|---|---|---|---|
-| alert | arc（uiarc） | tracked | 2026-12-12 | **用途例外：仅 `PageFeedbackPlacement` 的全局 SSE 连接状态行**，页头下布局内显示，恢复静默收起。设置、表单、弹窗等局部提示仍归 antd Alert，不以此迁移其它 Alert。CSS 原样快照加独立覆盖块，支持本地化关闭与双档主题。 |
-| toast-stack | arc（uiarc） | adopted | 2026-12-12 | 应用根的短操作反馈；React 用 `usePageFeedback`，非 React 在操作发起时调用 `capturePageFeedback`，登录表单用 `captureLoginFeedback`。默认 3 秒，显式时长用毫秒；只有可读首条计时。保留按 ID 更新与单动作。ESLint 禁止 antd `message` / `notification`，覆盖直接导入、深层 App 入口与 `App.useApp()`；系统通知不受限。 |
+| alert | arc（uiarc） | tracked | 2026-12-12 | **用途例外：仅作全局通知，目前用于 SSE 断连**。直接使用即浮动；和其它页级提示共用落点时用 `AlertViewport`，不用页面内的占位容器。设置、表单、弹窗等局部提示仍归 antd Alert。CSS 原样快照加独立覆盖块，支持本地化关闭与双档主题。 |
+| toast-stack | arc（uiarc） | adopted | 2026-12-12 | 应用根的短操作反馈，视口自行浮动；React 用 `usePageFeedback`，非 React 在操作发起时调用 `capturePageFeedback`，登录表单用 `captureLoginFeedback`。默认 3 秒，显式时长用毫秒；只有可读首条计时。保留按 ID 更新与单动作。ESLint 禁止 antd `message` / `notification`，覆盖直接导入、深层 App 入口与 `App.useApp()`；系统通知不受限。 |
 | switch | arc（uiarc） | tracked | 2026-11-11 | Radix Switch 底座 + motion 拇指弹簧（按压伸展）；antd `Switch` 全站清零，**eslint `no-restricted-imports` 禁新增**。消费点：SettingRow `variant="switch"` 右槽、ProviderCard 启用开关（loading 形态以 `disabled`+`aria-busy` 替代）、ElicitationFormCard boolean 字段（`BooleanSwitch` 桥 antd Form 注入契约）。触觉委托按 `role=switch` 排除，反馈由 onChange 按新状态决定 |
 | checkbox | arc（uiarc） | tracked | 2026-11-11 | Radix Checkbox 底座 + motion 对勾/横杠 morph（同一 path 变形）；antd `Checkbox` 全站清零，**eslint `no-restricted-imports` 禁新增**。消费点：OptionRow multi 模式 mark（纯视觉 aria-hidden，点击穿透行 div；完成态选中色局部覆盖 `--control-on`/`--control-glyph`） |
 | radio-group | arc（uiarc） | tracked | 2026-11-11 | 已消费：WorktreeMergeModal 合并策略单选（legend 作字段标题 + 两条带描述选项）。antd `Radio` 已全站清零且 **eslint `no-restricted-imports` 禁新增**；单行布尔单选用自管 `ui/base/interactive/radio/Radio`（指示器复用 radio-cards 导出的 `RadioIndicator`） |
@@ -97,6 +97,10 @@ src/
 | skeleton | arc（uiarc） | tracked | 2026-11-15 | 脉冲占位骨架（avatar+文本行，1–6 行阶梯错拍；children 形态交叉淡入+高度弹簧暂未消费）；antd `Skeleton` 全站清零。消费点：SkillsSection 列表加载（按行 avatar+lines 对齐 ManageRow 内衬）、AgentDrawerContent sidechain 加载（user 行右对齐容器）、FileTreeView 目录首载；css 别名（`--space-1`/`--ease-in-out`）补齐进 cssVars 单源 |
 | dialog | arc（uiarc） | tracked | 2026-11-17 | 居中模态（标题/说明文字切换动效 + 内置关闭钮）；antd `Modal` 的桌面档替代，**antd `Modal` 已全站清零且 eslint `no-restricted-imports` 禁新增**。端别自适应统一入口 `ui/base/interactive/adaptiveDialog` 的 `AdaptiveDialog`（PC = 本组件，移动端 = BottomSheet；body/footer 两档同源，调用方不写端别分支）。命令式确认（原 `App.useApp().modal.confirm`）改为「hook 返回 `confirmNode` + 调用方渲染」的受控形态（先例 `features/layout/useForceUpdate`、`useSessionDelete`）；删除中/提交中锁关闭走 `onOpenChange` 不翻转 open（移动端即「否决即回位」） |
 | resizable-panels | arc（uiarc） | tracked | 2026-12-04 | 水平可拖拽分栏（1:1 跟手、越界橡皮筋阻力区、收起线实时预览收起/回展与快速甩动、键盘调节）。消费点：桌面端 `MainLayout` 侧边栏与主内容区分栏（固定像素目标宽度持久化、去掉恢复小标签、贴左裁剪过渡）；文件视图的编辑器 ↔ 文件树、审查视图的变更文件清单 ↔ 文件树（都经 `ui/base/layout/CollapsibleSplitLayout` 封装：右栏可收起、`restoreTab=false`，副栏是定宽面板、目标宽度由分栏组自记；外部展开态与分栏组当前状态经 `usePanelsCollapseSync` 双向同步——拖拽越线 / 键盘收起回写消费方状态，消费方改状态才下发命令）；会话页的聊天 ↔ 检查器（两栏都可收起、与树分栏不同形——`pages/session/WorkspaceSplitter` 直接组装分栏组：`subtle` 分隔线、`restoreTab=false`，`workspaceStore` 的 expanded / chatHidden 映射成收起数组，同样经 `usePanelsCollapseSync` 双向同步；检查器是定宽面板，目标宽度按会话记在 `workspaceStore`、只在用户显式调宽落定时写；移动端走 `MobileSlideSplit` 全屏滑动切换）。本地扩展收口于通用能力（命令式 `collapse`/`restore`——`restore` 没有目标宽 / 钉宽 / 记忆宽时回落默认份额折算宽，挂载即收起的面板首次展开落在默认布局位置而不是被压在最小宽度，`collapse` 遇对侧也已收起时换边占满、对侧只被裁剪淡入不逐帧重排，挂载即收起面板的初始份额按比例让给展开面板；实时收起/预览回调、`restoreTab`、`dividerVisibility`、`handleHitArea`、面板级 `hidden`、`anchor`（首栏默认 `start`，被挤压时内容贴左裁剪）/锁宽、`onReset(available)`（入参为分栏组当前可用宽）、面板 `pinWidth` 目标宽度——静止时由 CSS 恒定目标像素宽、窗口缩放由其余面板吸收、放不下让位拉宽恢复；`"auto"` 由分栏组自记：首次展开落定的像素宽即目标宽度，之后只有用户显式调宽才改，单栏占满时不钉）与独立 CSS 覆盖块（移除 `container-type: inline-size` 以免偏移 `fixed` 浮层；抓手命中区读 `--handle-hit-before` / `--handle-hit-after`，由分栏组经 `handleHitArea` 写在自己的根节点上——默认维持上游对称 6px，偏置只属于本组、嵌套分栏各用各的值；`dividerVisibility` 两档本地形态——`interactive` 分隔线恒透明、`subtle` 常驻 1px 细线且交互态线本体不变色，可拖拽指示都收在握把两端的渐隐短线上，长度 `--grip-tail` 默认 48px） |
+
+### 通知浮层的位置
+
+`Alert`、`AlertViewport`、`ToastStack`（含 `FeedbackViewport`）与 `ApprovalNotificationHost` 共用可选的 `placement`：`top-left`、`top-center`、`top-right`、`bottom-left`、`bottom-center`、`bottom-right`。不传则沿用原有锚点和避让关系。显式落点独立于默认页头队列；底部短 Toast 向上展开并避让键盘。共用 `AlertViewport` 时，未指定位置的 Alert 随组显示，单条显式位置则独立浮动。不论落点，通知都不进入页面布局。
 
 ### 已自管组件（脱离 registry，归 `ui/base/` 体系）
 

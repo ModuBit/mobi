@@ -88,7 +88,8 @@ import { Z_OVERLAY } from '@/core/config/theme/cssVars'
 import { useUiStore } from '@/core/data/stores/uiStore'
 import { useReadyNotificationStore } from '@/core/data/stores/readyNotificationStore'
 import { MobileMenuDrawer } from '@/features/layout/mobileMenu'
-import { ReadyNotificationHeader, ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
+import { ReadyNotificationHeader, ReadyNotificationPageAction } from '@/features/layout/ReadyNotificationHeader'
+import { PageFeedbackHeader, PageFeedbackPlacement } from '@/features/layout/PageFeedbackPlacement'
 import { useMenuNavigate } from '@/features/layout/useMenuNavigate'
 
 beforeEach(() => {
@@ -144,7 +145,11 @@ describe('移动菜单中的完成提醒', () => {
         sheet.real = true
         render(
             <ReadyNotificationHeader>
-                <header aria-label="会话页头"><ReadyNotificationHeaderSlot /></header>
+                <PageFeedbackPlacement readyNotice={<ReadyNotificationPageAction />}>
+                    <PageFeedbackHeader active>
+                        <header aria-label="会话页头" />
+                    </PageFeedbackHeader>
+                </PageFeedbackPlacement>
                 <MobileMenuDrawer />
             </ReadyNotificationHeader>,
         )
@@ -203,7 +208,9 @@ describe('移动菜单中的完成提醒', () => {
         fireEvent.click(screen.getByTestId('bottom-sheet-overlay'))
         await waitFor(() => expect(useUiStore.getState().menuSheetPresent).toBe(false))
         expect(navigate).not.toHaveBeenCalled()
-        expect(within(screen.getByRole('banner', { name: '会话页头' })).getByRole('button', { name: 'notification.replyReadyCount' })).toBeInTheDocument()
+        const restored = screen.getByRole('button', { name: 'notification.replyReadyCount' })
+        expect(dialog).not.toContainElement(restored)
+        expect(screen.getByRole('banner', { name: '会话页头' })).not.toContainElement(restored)
     })
 })
 

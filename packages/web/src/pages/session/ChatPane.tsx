@@ -22,7 +22,6 @@ import { PanelRight } from 'lucide-react'
 import styled from '@emotion/styled'
 import { PageHeader } from '@/features/layout/PageHeader'
 import { PageFeedbackHeader } from '@/features/layout/PageFeedbackPlacement'
-import { ReadyNotificationHeaderSlot } from '@/features/layout/ReadyNotificationHeader'
 import { LiveSystemNoticeBar } from '@/pages/session/LiveSystemNoticeBar'
 import { SessionContextBar } from '@/pages/session/SessionContextBar'
 import { ChatContainer } from '@/pages/session/ChatContainer'
@@ -100,7 +99,6 @@ export function ChatPane({ sessionId, session, displayName, agentStatus }: ChatP
 
     const headerRight = (
         <>
-            {showHeaderNotices && <ReadyNotificationHeaderSlot />}
             {/* 移动端水位圆环（PC 挂 composer 工具栏）——参照 codex/chatgpt 双端分流 */}
             {isMobile && session.runtimeState?.contextUsage ? (
                 <ContextRing

@@ -14,8 +14,7 @@
  * limitations under the License.
  */
 
-import { createContext, useContext, useEffect, useState, type ReactNode, type RefCallback } from 'react'
-import { createPortal } from 'react-dom'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import styled from '@emotion/styled'
 import { Check } from 'lucide-react'
@@ -29,44 +28,38 @@ import { DropdownMenu, type DropdownMenuAnchor } from '@/ui/base/interactive/dro
 import { useMenuNavigate } from './useMenuNavigate'
 
 const DISPLAY_MS = 6000
-const SlotContext = createContext<RefCallback<HTMLDivElement> | null>(null)
-const MenuActionContext = createContext<ReactNode>(null)
+const ReadyNoticeContext = createContext<{ page: ReactNode; menu: ReactNode } | null>(null)
 
-const InlineSlot = styled.div`
-    display: flex;
-    &:empty { display: none; }
-`
-
-/** 当前可见的聊天页头提供内联落点。无聊天页头的页面继续由应用壳提示。 */
-export function ReadyNotificationHeaderSlot() {
-    const ref = useContext(SlotContext)
-    return ref ? <InlineSlot ref={ref} /> : null
-}
-
-const FallbackRail = styled.div`
-    display: flex;
-    flex: none;
-    justify-content: flex-end;
-    padding-inline: 16px;
-    padding-top: env(safe-area-inset-top, 0px);
+const MenuNotice = styled.div`
+    /* 菜单标题和关闭钮保持原位，胶囊用标题左侧的空位，不参加三栏布局。 */
+    position: absolute;
+    inset-inline-start: var(--space-4);
+    inset-block-end: calc(var(--space-2) - 2px);
+    --ready-pill-width: min(216px, calc(50vw - 48px));
 `
 
 const PillButton = styled(Button)`
-    max-width: min(216px, 36vw);
+    max-width: var(--ready-pill-width, min(216px, 60vw));
     min-height: 40px;
+    pointer-events: auto;
+    box-shadow: var(--shadow-resting);
     font-variant-numeric: tabular-nums;
     @media (max-width: 767px) {
         min-height: 44px;
     }
 `
 
+export function ReadyNotificationPageAction() {
+    return useContext(ReadyNoticeContext)?.page
+}
+
 /** 必须作为导航 sheet 的 React 子节点渲染，点胶囊与其弹出的列表才算面板内交互。 */
 export function ReadyNotificationMenuAction() {
-    return useContext(MenuActionContext)
+    const control = useContext(ReadyNoticeContext)?.menu
+    return control ? <MenuNotice>{control}</MenuNotice> : null
 }
 
 export function ReadyNotificationHeader({ children }: { children: ReactNode }) {
-    const [slot, setSlot] = useState<HTMLDivElement | null>(null)
     const [paused, setPaused] = useState(false)
     const isMobile = useIsMobile()
     const menuOpen = useUiStore(s => s.mobileMenuOpen)
@@ -96,13 +89,10 @@ export function ReadyNotificationHeader({ children }: { children: ReactNode }) {
     // 已请求离场、遮罩还未卸载时两个位置都不出按钮；重开只恢复菜单内那一枚。
     const showInPage = !isMobile || !(menuOpen || menuPresent)
     return (
-        <SlotContext.Provider value={setSlot}>
-            <MenuActionContext.Provider value={isMobile && menuOpen ? control : null}>
-                <span className="sr-only" role="status" aria-atomic="true">{label}</span>
-                {showInPage && control && (slot ? createPortal(control, slot) : <FallbackRail>{control}</FallbackRail>)}
-                {children}
-            </MenuActionContext.Provider>
-        </SlotContext.Provider>
+        <ReadyNoticeContext.Provider value={{ page: showInPage ? control : null, menu: isMobile && menuOpen ? control : null }}>
+            <span className="sr-only" role="status" aria-atomic="true">{label}</span>
+            {children}
+        </ReadyNoticeContext.Provider>
     )
 }
 

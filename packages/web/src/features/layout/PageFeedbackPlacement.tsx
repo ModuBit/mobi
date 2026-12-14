@@ -15,11 +15,11 @@
  */
 
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefCallback } from 'react'
-import { createPortal } from 'react-dom'
 import styled from '@emotion/styled'
 import { useTranslation } from 'react-i18next'
 import { useSseDisconnectNoticeStore } from '@/core/data/stores/sseDisconnectNoticeStore'
-import { Alert } from '@/ui/shadcn/alert/alert'
+import { Alert, AlertViewport } from '@/ui/shadcn/alert/alert'
+import { Z_NAVIGATION_SHEET } from '@/core/config/theme/cssVars'
 import { PAGE_HEADER_HEIGHT } from './PageHeader'
 
 const ChatSlotContext = createContext<RefCallback<HTMLDivElement> | null>(null)
@@ -31,67 +31,81 @@ const ContentWell = styled.div`
     min-height: 0;
 `
 
-const AlertGutter = styled.div`
-    padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
+const FloatingNotices = styled(AlertViewport)`
+    --notice-gutter-start: max(12px, env(safe-area-inset-left, 0px));
+    --notice-gutter-end: max(12px, env(safe-area-inset-right, 0px));
+    /* 页级提示在菜单和对话框之下；审批与短 Toast 保留自己的层级。 */
+    z-index: ${Z_NAVIGATION_SHEET - 1};
+    inset-inline-end: var(--notice-gutter-end);
+    width: min(420px, calc(100% - var(--notice-gutter-start) - var(--notice-gutter-end)));
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-2);
+    pointer-events: none;
+
+    @media (max-width: 767px) {
+        inset-inline-start: var(--notice-gutter-start);
+        margin-inline: auto;
+        align-items: center;
+    }
 `
 
-const FallbackAlert = styled(Alert)`
-    padding-top: calc(var(--space-4) + env(safe-area-inset-top, 0px));
+const AlertSlot = styled.div`
+    align-self: stretch;
+    &:empty { display: none; }
 `
 
-function DisconnectAlert({ fallback }: { fallback: boolean }) {
+function DisconnectAlert() {
     const { t } = useTranslation()
     const open = useSseDisconnectNoticeStore(s => s.notice === 'visible')
     const dismiss = useSseDisconnectNoticeStore(s => s.dismiss)
-    const Notice = fallback ? FallbackAlert : Alert
     return (
-        <AlertGutter>
-            <Notice open={open} tone="warning" title={t('notification.sseDisconnected')} dismissLabel={t('common.close')} onDismiss={dismiss}>
+        <AlertSlot>
+            <Alert open={open} tone="warning" title={t('notification.sseDisconnected')} dismissLabel={t('common.close')} onDismiss={dismiss}>
                 {t('notification.sseDisconnectedDesc')}
-            </Notice>
-        </AlertGutter>
+            </Alert>
+        </AlertSlot>
     )
 }
 
-/** 聊天页头与状态行同属正常布局；聊天栏被检查器挡住时，应用壳接管。 */
+/** 聊天页头只提供几何锚点，提示不渲染到页头内部。 */
 export function PageFeedbackHeader({ active, children }: { active: boolean; children: ReactNode }) {
     const setChatSlot = useContext(ChatSlotContext)
-    return (
-        <div style={{ flexShrink: 0 }}>
-            {children}
-            <div ref={active ? setChatSlot : null} />
-        </div>
-    )
+    return <div ref={active ? setChatSlot : null} style={{ flexShrink: 0 }}>{children}</div>
 }
 
 /**
- * 唯一断连行移到当前可见页头下方，无聊天页头时走应用壳。
- * 独立的浮层只消费几何值，不随锚点换位重挂（审批表单和焦点不丢）。
+ * 页头下方共用一条浮层，后续审批与 Toast 只消费它的几何值。
+ * 切换可见页头时只移动浮层，不重挂提示或审批表单。
  */
-export function PageFeedbackPlacement({ children }: { children: ReactNode }) {
+export function PageFeedbackPlacement({ readyNotice, children }: { readyNotice?: ReactNode; children: ReactNode }) {
     const [chatSlot, setChatSlot] = useState<HTMLDivElement | null>(null)
-    const [fallbackSlot, setFallbackSlot] = useState<HTMLDivElement | null>(null)
     const content = useRef<HTMLDivElement>(null)
-    const slot = chatSlot ?? fallbackSlot
+    const notices = useRef<HTMLDivElement>(null)
 
     useLayoutEffect(() => {
         const page = content.current
-        if (!page) return
+        const viewport = notices.current
+        if (!page || !viewport) return
         const root = document.documentElement
         const remeasure = () => {
-            // 有聊天页头时以真实行底为准，包含页头、断连行和窗口标题栏。
-            // 其它页没有统一页头，预留一行净空；内容容器的实际顶边已包含壳上的胶囊和断连行。
+            // 没有可见聊天页头时，按应用内容顶边预留一行头部净空。
             const top = chatSlot
                 ? `${Math.ceil(chatSlot.getBoundingClientRect().bottom) + 8}px`
                 : `calc(${Math.ceil(page.getBoundingClientRect().top) + PAGE_HEADER_HEIGHT + 16}px + env(safe-area-inset-top, 0px))`
-            if (root.style.getPropertyValue('--mobi-page-feedback-top') !== top) {
-                root.style.setProperty('--mobi-page-feedback-top', top)
+            if (viewport.style.top !== top) viewport.style.top = top
+            const height = Math.ceil(viewport.getBoundingClientRect().height)
+            const nextTop = height ? `calc(${top} + ${height + 8}px)` : top
+            if (root.style.getPropertyValue('--mobi-page-feedback-top') !== nextTop) {
+                root.style.setProperty('--mobi-page-feedback-top', nextTop)
             }
         }
         remeasure()
         const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(remeasure)
         observer?.observe(page)
-        if (chatSlot?.parentElement) observer?.observe(chatSlot.parentElement)
+        observer?.observe(viewport)
+        if (chatSlot) observer?.observe(chatSlot)
         window.addEventListener('resize', remeasure)
         return () => {
             observer?.disconnect()
@@ -102,9 +116,11 @@ export function PageFeedbackPlacement({ children }: { children: ReactNode }) {
 
     return (
         <ChatSlotContext.Provider value={setChatSlot}>
-            <div ref={setFallbackSlot} />
             <ContentWell ref={content}>{children}</ContentWell>
-            {slot && createPortal(<DisconnectAlert fallback={!chatSlot} />, slot)}
+            <FloatingNotices ref={notices}>
+                <DisconnectAlert />
+                {readyNotice}
+            </FloatingNotices>
         </ChatSlotContext.Provider>
     )
 }

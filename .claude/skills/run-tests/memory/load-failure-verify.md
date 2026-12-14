@@ -3,7 +3,7 @@ name: load-failure-verify
 description: 加载失败态 E2E — 消息首拉失败（整屏失败态 / 实时行上的提示条 / 手动重试 / 慢速续试）、会话详情「连不上」与「不存在」的区分、断连提示落页头之下；两个混沌开关（消息接口 503 / 会话详情 503）+ 杀代理断网 + 只读探针
 metadata:
   type: recipe
-  last_verified: 2026-12-09
+  last_verified: 2026-12-14
 ---
 
 # 加载失败态验证
@@ -21,7 +21,7 @@ metadata:
 | F5 断网进会话页 | 在线时开过一次菜单（列表有缓存）→ 杀代理 → 菜单里点一个**本文档没打开过**的会话 | 同文档 SPA 跳转，会话详情 ×3 `status=0` → 卡片「无法连接到服务器」+ 重试 + 返回首页 |
 | F6 服务端故障 | 开 `DETAIL_FAIL_FLAG` → 冷启动直进 | 同 F5 文案（5xx 归 unreachable） |
 | F7 会话不存在 | 直进不存在的会话 id | 「加载会话失败 / 会话不存在或已被删除 / 返回首页」，无重试 |
-| N1 断连提示落点 | 停在会话页 → 杀代理 | `.mobi-conn-notice` 矩形 top=64（页头 48 + 16）；手机居中、桌面靠右（右缘 24）；`elementFromPoint` 在菜单按钮中心与四角都命中按钮；受信点菜单能开，与菜单 sheet 不叠（sheet 顶 ~277） |
+| N1 断连浮层不占位 | 会话页先记录页头、`[data-perf-region=chat]`、`.tiptap` 的矩形 → 代理结束 SSE 并暂拒 `/api/events` | Alert 的 `role="status"` 落在页头下；逐帧比较三个矩形，差值必须全为 0。用 `elementFromPoint` 核对菜单按钮仍可点；有完成胶囊时两者不重叠。 |
 | 恢复 | 拉起代理 | SSE `onopen 重连` 后 ~0.4s 提示消失，卡片 / 失败态撤下，同文档（`__e2eMarker` 不变） |
 
 2026-12-09 实测（F4）：首拉 +0 / +0.2 / +3.5 / +7.9 / +18.6s 全 503 → +49.4 / +80.7（503）→ 关开关 → +111.1s 200、+111.5s 页面补齐；期间无重连、无 visibilitychange。恢复后与接口真相对照 `missing=0`（`extra=1` 是只走 SSE 的回合小结行，不落库，属正常）。
@@ -42,9 +42,12 @@ metadata:
   const mws = await import(url)
   ```
 
+- 验自选落点：在隔离 Web 服务下用临时夹具直接渲染真实 `Alert` 和 `FeedbackViewport`，用选择控件遍历六档。用浮层矩形对照视口边缘和中心，同时量夹具里的固定基准控件。底部短 Toast 加三条，受信 hover 展开后按新到旧核对 y 坐标递减；移动视口模拟 `--kb-inset: 250px`，底缘应精确抬升 250px 且首条仍可读。此方法只覆盖键盘腾出，不等同真机键盘测试。
 - XHR 计时（`initScript` 里 patch `open/send`，axios 走 XHR）：只记 `/messages` 与会话详情的 GET，时间取 `performance.now()`，读数时换算成「相对首拉发的毫秒」。
 - SSE 生命线：`initScript` 里包一层 `console.log` 收 `[SSE] …`（DEV 下客户端自己打）+ 包 `window.fetch` 记 `/api/events` 的发起与响应码，得到 `onerror → scheduleReconnect → onopen 重连` 的时间线。
-- 断连提示出现 / 消失：`MutationObserver` 数 `.ant-notification-notice`，变化时记时间。
+- 断连提示出现 / 消失：只匹配含断连文案的 `[role="status"]`，别数 Live Region 或旧 antd 类名。CDP Offline 不一定立即切断已经建立的 SSE；测试代理主动结束事件流并暂拒重连，页面与其它请求仍可观察，恢复后走真实重连。
+- 完成胶囊可经同一 SSE 代理注入两条 `kind: 'ready'` 的不同会话夹具。手机菜单打开时测标题、首个菜单项和抽屉矩形，验证胶囊出现前后完全一致、只出现一枚且可命中。
+- 验三个通知入口的浮动约束：登录页用错误测试令牌触发短 Toast，量表单/输入框/提交按钮；会话页用另一会话真实形状的待审批记录 + `kind: 'permission'` 夹具触发卡片，再切断同一 SSE。检查三个浮层的根节点均直接挂 `body` 且为 `fixed`；检查 Alert 和审批卡互不重叠，聊天页头、聊天区与输入框的逐帧矩形不变。
 
 ## 坑
 

@@ -17,14 +17,16 @@
 import { useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { feedbackQueue } from '@/core/feedback/feedback'
+import type { NotificationPlacement } from '@/ui/base/layout/NotificationViewport'
 import { ToastStack } from '@/ui/shadcn/toast-stack/toast-stack'
 
 /** 登录与已登录路由共用的短反馈视口；不承载连接状态、会话通知或系统通知。 */
-export function FeedbackViewport() {
+export function FeedbackViewport({ placement }: { placement?: NotificationPlacement } = {}) {
     const { t } = useTranslation()
     const items = useSyncExternalStore(feedbackQueue.subscribe, feedbackQueue.getSnapshot, feedbackQueue.getServerSnapshot)
     return (
         <ToastStack
+            placement={placement}
             items={items}
             label={t('notification.feedbackRegion')}
             closeLabel={t('common.close')}
