@@ -262,12 +262,18 @@ export class SessionGovernor {
      *   「准入墙」降级为「回收水位线」
      * - 'warm' 到顶 **yield**（预热不是承诺，放弃即止）
      *
-     * 判定与登记同一同步块——并发 acquire 不会双双穿过同一份额度。
+     * 冷新建可提供 yieldStandby：一次同步归还一个未认领的待命额度，预算不足时
+     * 优先让位，再逐出正式会话。判定、让位和登记同一同步块，补位不能抢回额度。
      */
-    acquireSlot(reason: GovernorAcquireReason): SlotAcquisition {
+    acquireSlot(reason: GovernorAcquireReason, yieldStandby?: () => boolean): SlotAcquisition {
         this.pruneSettledEvictions()
-        const effective = this.effective
         const cap = this.cap
+        if (reason === 'user' && yieldStandby) {
+            while (this.effective >= cap) {
+                if (!yieldStandby()) break
+            }
+        }
+        const effective = this.effective
         if (effective >= cap) {
             if (reason === 'user') {
                 // 逐出降级链：两档尝试（共用同一份候选快照），全失败则兜底放行（永不拒绝）

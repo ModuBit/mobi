@@ -934,6 +934,29 @@ describe('normalizeAgentRecord', () => {
         }
     })
 
+    it.each([
+        ['refusal', 'model_refusal'],
+        ['max_tokens', 'output_token_limit'],
+    ])('最终停止原因 %s 不被 success 外壳掩盖', (stopReason, category) => {
+        const result = normalizeAgentRecord(baseParams.messageId, baseParams.localId, baseParams.createdAt, {
+            type: 'output',
+            data: { type: 'result', subtype: 'success', is_error: false, stop_reason: stopReason, result: '已生成的正文' },
+        })
+        expect(result?.content).toMatchObject({
+            type: 'turn-result',
+            errorDetail: { category, message: stopReason, evidence: { matchedBy: 'stopReason', value: stopReason } },
+        })
+    })
+
+    it('用户中断优先于模型停止原因，不显示模型拒绝卡', () => {
+        const result = normalizeAgentRecord(baseParams.messageId, baseParams.localId, baseParams.createdAt, {
+            type: 'output',
+            data: { type: 'result', subtype: 'success', terminal_reason: 'aborted_streaming', stop_reason: 'refusal' },
+        })
+        expect(result?.content).toMatchObject({ type: 'aborted' })
+        expect(result?.content).not.toHaveProperty('errorDetail')
+    })
+
     it('turn-result：cache_read 为真实数值时算命中率（91 回归口径）', () => {
         const result = normalizeAgentRecord(
             baseParams.messageId, baseParams.localId, baseParams.createdAt,

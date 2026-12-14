@@ -277,6 +277,7 @@ export class SessionReviver {
             // sessionId：本行的查重键——目标行已有活 child（含在途启动中）时 already-running 零等待
             // 返回，恢复交给 CLI 重连 + 附着补投（onCliAttached，见 handleCliAttached）
             sessionId,
+            namespace: session.namespace,
             // 预算闸来源：intent 映射单源（activate→user 永不拒绝 / prewarm→warm yield）
             acquireReason: INTENT_TO_ACQUIRE_REASON[intent],
             model: session.runtimeState?.model ?? undefined,

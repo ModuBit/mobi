@@ -164,8 +164,8 @@ export function serializeSegments(segments: ComposerSegments): UserContentBlock[
  * 会话页（useSendMessage）与新会话页（spawn 后首条消息）都必须走本函数——
  * localId 前缀与服务端 echo 去重语义由此保持一处定义。
  */
-export function toMessagePayload(segments: ComposerSegments): { blocks: UserContentBlock[]; localId: string } {
-    return { blocks: serializeSegments(segments), localId: makeClientSideId('local') }
+export function toMessagePayload(blocks: UserContentBlock[]): { blocks: UserContentBlock[]; localId: string } {
+    return { blocks, localId: makeClientSideId('local') }
 }
 
 /**

@@ -866,10 +866,17 @@ describe('formatGroupActiveTitle', () => {
     expect(formatGroupActiveTitle([block], { t })).toBe('正在执行命令 cd /very/long/path/to...')
   })
 
-  it('超长目标内容截断', () => {
-    const block = makeToolCall({ id: 'r1', name: 'Read', state: 'running' })
-    block.tool.input = { file_path: 'a'.repeat(40) }
-    expect(formatGroupActiveTitle([block], { t })).toBe(`正在读取文件 ${'a'.repeat(21)}...`)
+  it.each([
+    ['Write', 'running', '/workspace/project/src/view.tsx', '正在写入文件', 'view.tsx'],
+    ['Edit', 'pending', 'C:\\workspace\\project\\src\\view.tsx', '等待确认', 'view.tsx'],
+    ['Read', 'running', 'extraordinary_component_name.test.ts', '正在读取文件', '.test.ts'],
+  ] as const)('%s %s 的文件目标从左侧截断，保留路径结尾', (name, state, filePath, action, suffix) => {
+    const block = makeToolCall({ name, state })
+    block.tool.input = { file_path: filePath }
+    const title = formatGroupActiveTitle([block], { t })
+    expect(title).toMatch(`${action} ...`)
+    expect(title?.endsWith(suffix)).toBe(true)
+    expect(title?.length).toBeLessThan(filePath.length + action.length + 1)
   })
 
   it('多个活跃块取时序最新的一个（数组序最后）', () => {

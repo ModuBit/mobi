@@ -40,6 +40,7 @@ export type ErrorCategory =
     | 'org_policy_denied'
     | 'org_disabled'
     | 'usage_policy'
+    | 'model_refusal'
     | 'image_dimension'
     | 'image_invalid'
     | 'request_too_large'
@@ -222,6 +223,7 @@ export function classifyError(input: ErrorInput): ClassifiedError {
         return hit('config_file_invalid', 'startupFailureReason', input.startupFailureReason)
     }
     if (resultSubtype === 'error_max_turns') return hit('max_turns', 'resultSubtype', resultSubtype)
+    if (stopReason === 'refusal') return hit('model_refusal', 'stopReason', stopReason)
     if (stopReason === 'max_tokens') return hit('output_token_limit', 'stopReason', stopReason)
     if (input.isNetworkDown === true) return hit('network', 'flag', 'isNetworkDown')
     if (status === 401) return hit('auth', 'status', '401')
@@ -266,6 +268,7 @@ const CATEGORY_ACTIONS: Record<ErrorCategory, ErrorAction[]> = {
     org_policy_denied: ['copyDetails'],
     org_disabled: ['copyDetails'],
     usage_policy: ['rewind', 'newSession', 'copyDetails'],
+    model_refusal: ['copyDetails'],
     image_dimension: ['rewind', 'newSession', 'copyDetails'],
     image_invalid: ['rewind', 'newSession', 'copyDetails'],
     request_too_large: ['rewind', 'newSession', 'copyDetails'],
@@ -334,8 +337,10 @@ function noteKey(category: ErrorCategory, context: ErrorContext): string | undef
 export function presentError(category: ErrorCategory, context: ErrorContext): ErrorPresentation {
     const base = CATEGORY_ACTIONS[category]
 
+    // 唤醒不能处理坏配置或已经发生的模型拒绝，不给历史卡补不相关的动作。
+    const diagnosticOnly = category === 'config_file_invalid' || category === 'model_refusal'
     let actions: ErrorAction[]
-    if (context.sessionState !== 'active' && category !== 'config_file_invalid') {
+    if (context.sessionState !== 'active' && !diagnosticOnly) {
         actions = ['resume', ...base.filter((action) => action === 'copyDetails')]
     } else {
         actions = base.filter((action) => {

@@ -3,7 +3,7 @@ name: switch-model
 description: E2E 会话切模型 — 模型下拉为空时改走 POST /api/sessions/:id/model；CC Switch 本地 proxy 前缀路由与模型 ID 取法
 metadata:
   type: recipe
-  last_verified: 2026-11-11
+  last_verified: 2026-12-10
 ---
 
 # E2E 切模型（模型不可用 / 429 配额耗尽时）
@@ -64,6 +64,11 @@ curl -s -X POST http://127.0.0.1:15721/v1/messages \
 ```
 
 返回正常 message 即前缀路由可用。
+
+## 真实模型测量（2026-12-10）
+
+- 用单条合成输入先证明真实模型身份：以模型响应 `message_start.message.model` 或 SDK `assistant.message.model` 为准。`init.model`、`modelUsage` 键和 SDK 估价可都按请求别名记，即使网关实际回了另一个模型。SDK 可从出站 model 去掉 `[1m]`，本机中转的许可名单应接受同一条已授权 route 的这两种形式，不应放开任意裸模型。
+- 缓存对照顺序：同一会话种事实 → 同模型续聊 → 休眠再恢复 → 换模型首轮 → 新模型续聊 → 切回。跨模型首次冷读不等于同模型休眠或切回也冷；同时对账事实续接和真实 `cache_read_input_tokens`，不要累计相加 `total_cost_usd`。
 
 ## 坑
 

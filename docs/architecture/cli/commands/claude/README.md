@@ -197,15 +197,17 @@ flowchart LR
 **文件**: `packages/session/src/agent/sessionFactory.ts`
 
 ```
-bootstrapSession({ flavor, startedBy, workingDirectory, workspaceId, ... })
+bootstrapSession({ flavor, startedBy, workingDirectory, workspaceId, initialConfig, ... })
     │
     ├── ApiClient.create()                    ← HTTP 客户端
     ├── buildSessionMetadata(workingDir, ...) ← 构建会话元数据
     ├── api.getOrCreateSession(...)           ← 创建/获取会话（新会话 mode 恒为 remote）
+    ├── ApiSessionClient.create(...)          ← Socket.IO 客户端
     ├── resolveAdditionalDirectories(workspace) ← 从 workspace.folders 派生附加目录并冻结进 metadata
-    ├── api.sessionSyncClient(sessionInfo)    ← Socket.IO 客户端
-    └── notifyRunnerSessionStarted()          ← 会话自报宿主通道
+    └── notifyRunnerSessionStarted()         ← 会话自报宿主通道
 ```
+
+`runClaude` 从启动选项组装 `initialConfig`。新会话建行时将模型、权限模式、推理档位，以及显式设置的快速模式和输出风格一起写入 `runtimeState`；首次详情和 `session-added` 无需等待心跳补齐。复用已有会话行不覆盖原有运行态。
 
 ### 关闭（cleanupAndExit）
 

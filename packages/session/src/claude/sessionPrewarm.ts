@@ -16,14 +16,15 @@
 
 import { prewarm, type ClaimOptions, type SDKUserMessage, type SpareProcess } from '@anthropic-ai/claude-agent-sdk'
 import { realpath } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import axios from 'axios'
 import { isPermissionModeAllowedForFlavor, isObject } from '@mobi/shared'
-import { SessionPrewarmCommandSchema, type SessionPrewarmEvent } from '@mobi/shared/hostProtocol'
+import { SESSION_CREATION_REVOKED, SessionPrewarmCommandSchema, type SessionPrewarmEvent } from '@mobi/shared/hostProtocol'
 import { resolveMobiDbPath } from '@mobi/node-core/dbPath'
 import { logger } from '@mobi/node-core/logger'
 import { PushableAsyncIterable } from '@mobi/node-core/utils/PushableAsyncIterable'
+import { resolveWorkspaceAdditionalDirectories } from '@mobi/node-core/utils/workspaceDirectories'
 import type { AgentSessionLocator } from '../agent/agentCapabilities'
 import type { ApiSessionClient } from '../api/apiSession'
 import { buildSessionMcpServers, INLINE_HOOK_SETTINGS, MOBI_PREAUTHORIZED_TOOLS } from '../mcp/sessionTransports'
@@ -179,6 +180,14 @@ async function prepareClaudeSpare(signal: AbortSignal) {
     }
 }
 
+/** 待命宿主还在备用目录；相对候选以未来宿主的 cwd 解析，不把相对路径留给 SDK 或恢复。 */
+function resolveClaimDirectoryCandidate(path: string, cwd: string, canonicalCwd: string): string {
+    if (isAbsolute(path)) return path
+    const absolute = resolve(canonicalCwd, path)
+    // 相对路径若回到工作目录（如 '.'），保留原始 cwd 供共用规则排除。
+    return absolute === canonicalCwd ? cwd : absolute
+}
+
 /** 一对宿主和 Claude 单次认领；正式移交后只通过原会话通道收发。 */
 export async function runSessionPrewarm(control: PrewarmControl, prepare = prepareClaudeSpare): Promise<void> {
     const lifetime = new AbortController()
@@ -237,16 +246,25 @@ export async function runSessionPrewarm(control: PrewarmControl, prepare = prepa
         // 直到正式 launcher 接上这条流，宿主完全不向 SDK 投任何消息（包括空字符串）。
         const messages = new PushableAsyncIterable<SDKUserMessage>()
         let claimed
+        let claimedAdditionalDirectories: string[] | undefined
         try {
             if (!isAbsolute(cwd)) {
                 control.publish({ type: 'claim_result', id, ok: false, reason: 'cwd_not_found' })
                 return
             }
             const canonical = await realpath(cwd)
+            // daemon 只在主目录上热认领；指令中的目录只是次要目录候选，由宿主按本机状态筛选。
+            claimedAdditionalDirectories = workspaceId
+                ? resolveWorkspaceAdditionalDirectories(
+                    additionalDirectories.map(path => ({ path: resolveClaimDirectoryCandidate(path, cwd, canonical), primary: false })),
+                    cwd,
+                    path => logger.warn(`[PREWARM] 工作区文件夹不存在，跳过 add-dir: ${path}`),
+                )
+                : undefined
             lifetime.signal.throwIfAborted()
             const query = spare.claim({ prompt: messages, options: {
                 cwd,
-                additionalDirectories: sdkAdditionalDirectories(cwd, additionalDirectories),
+                additionalDirectories: sdkAdditionalDirectories(cwd, claimedAdditionalDirectories),
                 model: normalizeClaudeSessionModel(config.model ?? undefined) ?? undefined,
                 permissionMode: config.permissionMode,
                 settings,
@@ -270,6 +288,7 @@ export async function runSessionPrewarm(control: PrewarmControl, prepare = prepa
         control.publish({ type: 'claim_result', id, ok: true })
         await runClaude(startOptions, {
             workingDirectory: cwd,
+            claimedAdditionalDirectories,
             tag: id,
             claimed,
             bridgeListener: prepared.bridgeListener,
@@ -282,8 +301,10 @@ export async function runSessionPrewarm(control: PrewarmControl, prepare = prepa
                         registered = await Promise.race([register(), cancelled.promise])
                     } catch (error) {
                         const fact = await readCommitFact(id)
-                        const status = axios.isAxiosError(error) ? error.response?.status : undefined
-                        if (fact === 'other_host' || (fact === 'not_committed' && (disconnected || (status !== undefined && status >= 400 && status < 500)))) {
+                        const response = axios.isAxiosError<unknown>(error) ? error.response : undefined
+                        const revoked = response?.status === SESSION_CREATION_REVOKED.status
+                            && isObject(response.data) && response.data.code === SESSION_CREATION_REVOKED.code
+                        if (fact === 'other_host' || (fact !== 'owned' && revoked) || (fact === 'not_committed' && disconnected)) {
                             throw new Error('Prewarm session was not committed by this host', { cause: error })
                         }
                         // 已提交但回执丢失、或无法读库：保留 Query，仅重取相同 tag 的注册回执。
@@ -292,18 +313,17 @@ export async function runSessionPrewarm(control: PrewarmControl, prepare = prepa
                     }
                     lifetime.signal.throwIfAborted()
                     if (!registered || registered.metadata?.hostPid !== process.pid) throw new Error('Prewarm session belongs to a different host')
+                    // 归属确认后先完成控制管道移交，再由 bootstrap 建立正式会话通道。
+                    committed = true
+                    try {
+                        control.publish({ type: 'committed', id, sessionId: registered.id })
+                    } catch {
+                        // 事务已提交；管道上报失败不能关掉已移交的 Query。
+                        logger.debug('[PREWARM] 无法在待命管道上报已提交会话')
+                    }
+                    release()
                     return registered
                 }
-            },
-            onSessionRegistered: (sessionId) => {
-                committed = true
-                try {
-                    control.publish({ type: 'committed', id, sessionId })
-                } catch {
-                    // 事务已提交，管道上报失败不能让启动链失败并关掉已移交的 Query。
-                    logger.debug('[PREWARM] 无法在待命管道上报已提交会话')
-                }
-                release()
             },
         })
     } catch (error) {

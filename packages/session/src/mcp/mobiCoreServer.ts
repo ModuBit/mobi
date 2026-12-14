@@ -49,21 +49,21 @@ type CoreClient = Pick<ApiSessionClient, 'sendClaudeSessionMessage'>
 const MOBI_CORE_TOOLS = [
     {
         name: CHANGE_TITLE_TOOL_NAME,
-        build: (client: CoreClient, getAgentLocator: () => AgentSessionLocator | null) =>
-            toSdkTool(createChangeTitleToolForSession(client, getAgentLocator)),
+        build: (getClient: () => CoreClient, getAgentLocator: () => AgentSessionLocator | null) =>
+            toSdkTool(createChangeTitleToolForSession(getClient, getAgentLocator)),
     },
     {
         name: webSearchTool.name,
-        build: (_client: CoreClient, _getAgentLocator: () => AgentSessionLocator | null) => webSearchTool,
+        build: (_getClient: () => CoreClient, _getAgentLocator: () => AgentSessionLocator | null) => webSearchTool,
     },
     {
         name: webFetchTool.name,
-        build: (_client: CoreClient, _getAgentLocator: () => AgentSessionLocator | null) => webFetchTool,
+        build: (_getClient: () => CoreClient, _getAgentLocator: () => AgentSessionLocator | null) => webFetchTool,
     },
     {
         // openui 组件签名按需检索（prompt 分层配套，见 openuiComponentsTool.ts 说明）
         name: OPENUI_COMPONENTS_TOOL_NAME,
-        build: (_client: CoreClient, _getAgentLocator: () => AgentSessionLocator | null) =>
+        build: (_getClient: () => CoreClient, _getAgentLocator: () => AgentSessionLocator | null) =>
             toSdkTool(openuiComponentsTool),
     },
 ]
@@ -72,13 +72,13 @@ const MOBI_CORE_TOOLS = [
 export const MOBI_CORE_TOOL_NAMES: readonly string[] = MOBI_CORE_TOOLS.map((row) => row.name)
 
 export function createMobiCoreServer(
-    client: CoreClient,
+    getClient: () => CoreClient,
     /** 取当前 agent 会话定位（flavor + sessionId + path），用于 change_title 回写 agent 侧标题 */
     getAgentLocator: () => AgentSessionLocator | null,
 ) {
     return createSdkMcpServer({
         name: MOBI_CORE_SERVER_NAME,
         version: '1.0.0',
-        tools: MOBI_CORE_TOOLS.map((row) => row.build(client, getAgentLocator)),
+        tools: MOBI_CORE_TOOLS.map((row) => row.build(getClient, getAgentLocator)),
     })
 }

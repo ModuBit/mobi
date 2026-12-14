@@ -145,22 +145,83 @@ describe('Sessions API spawn', () => {
     })
 })
 
-test('同一创建请求并发重试只启一个宿主，只接受正确命名空间的报到', async () => {
+test.each(['cold', 'hot'])('空 workspaceId 在 %s 宿主上按未指定处理，可用省略字段重试', async (launchPath) => {
+    const store = new Store(':memory:')
+    const directory = homedir()
+    let hostApp: Awaited<ReturnType<typeof setupTestApp>>['hostApp']
+    const launches: Array<{ path: string; workspaceId?: string }> = []
+    const register = async (tag: string, workspaceId?: string): Promise<string> => {
+        const response = await hostApp.request('/cli/sessions', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${testCliApiToken}` },
+            body: JSON.stringify({ tag, workspaceId, metadata: { path: directory, host: 'test' }, mode: 'remote' }),
+        })
+        if (!response.ok) throw new Error(`宿主报到失败：${response.status} ${await response.text()}`)
+        const { session } = await response.json() as { session: { id: string } }
+        return session.id
+    }
+    const bridge: ExecutorBridge = {
+        spawnSession: async (options) => {
+            launches.push({ path: 'cold', workspaceId: options.workspaceId })
+            // 冷启动用环境变量传输，原有行为是不传空串。
+            const sessionId = await register(options.creation!.tag, options.workspaceId || undefined)
+            return { type: 'success', sessionId }
+        },
+        takeSessionPrewarm: async () => launchPath === 'hot' ? {
+            isEligible: () => true,
+            claim: async (command) => {
+                launches.push({ path: 'hot', workspaceId: command.workspaceId })
+                await register(command.id, command.workspaceId)
+            },
+            handoff: () => {},
+            release: () => {},
+        } : null,
+        stopSession: () => true,
+        registerSessionTracking: () => {},
+    }
+    const io = { of: () => ({ sockets: new Map() }), emit: () => {} } as unknown as Server
+    const rpcRegistry = { getSocketIdForMethod: () => null } as unknown as RpcRegistry
+    const sse = { broadcast: () => {} } as unknown as SSEManager
+    const engine = new SyncEngine(store, io, rpcRegistry, sse, undefined, new LocalExecutor(() => bridge))
+    const setup = await setupTestApp(engine, { store })
+    hostApp = setup.hostApp
+    try {
+        const token = await getAuthToken(setup.app)
+        const submit = (workspaceId?: string) => setup.app.request('/api/sessions/spawn', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ directory, workspaceId, creationId: '43c9fb54-c363-4602-99be-703faf2238a1' }),
+        })
+        const response = await submit('')
+        expect(response.status).toBe(200)
+        const body = await response.json() as { type: string; sessionId: string }
+        expect(body).toEqual({ type: 'success', sessionId: expect.any(String) })
+        expect(store.sessions.getSession(body.sessionId)?.workspaceId).toBeNull()
+        const retry = await submit()
+        expect(retry.status).toBe(200)
+        expect(await retry.json()).toEqual(body)
+        expect(launches).toEqual([{ path: launchPath, workspaceId: undefined }])
+    } finally {
+        engine.stop()
+        setup.cleanup()
+    }
+})
+
+test('会话提交后删除工作区，网页与宿主重试仍返回原会话，不改绑定或重发首消息', async () => {
     const store = new Store(':memory:')
     const namespace = 'creation-test'
+    const workspace = store.workspaces.createWorkspace({ namespace, name: 'fixture', folders: [{ path: homedir(), primary: true }] })
     let attempts = 0
     let hostApp: Awaited<ReturnType<typeof setupTestApp>>['hostApp']
     const register = (tag: string, token: string) => hostApp.request('/cli/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ tag, metadata: { path: homedir(), host: 'test' }, mode: 'remote', runtimeState: { model: 'sonnet' } }),
+        body: JSON.stringify({ tag, workspaceId: workspace.id, metadata: { path: homedir(), host: 'test' }, mode: 'remote', runtimeState: { model: 'sonnet' } }),
     })
     const bridge: ExecutorBridge = {
         spawnSession: async (options) => {
             attempts++
             expect(options.creation?.namespace).toBe(namespace)
             const tag = options.creation!.tag
-            expect((await register(tag, testCliApiToken)).status).toBe(409)
+            expect((await register(tag, testCliApiToken)).status).toBe(404)
             expect(store.sessions.getSessionsByNamespace(namespace)).toEqual([])
             const res = await register(tag, `${testCliApiToken}:${namespace}`)
             expect(res.status).toBe(200)
@@ -182,11 +243,16 @@ test('同一创建请求并发重试只启一个宿主，只接受正确命名�
             body: JSON.stringify({ accessToken: `${testWebApiToken}:${namespace}` }),
         })
         const { token } = await auth.json() as { token: string }
-        const submit = (text: string) => setup.app.request('/api/sessions/spawn', {
-            method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-            body: JSON.stringify({ directory: homedir(), creationId: 'c6157774-f30d-43de-81ba-ff921335edeb',
+        const webHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
+        const submit = (text: string, creationId = 'c6157774-f30d-43de-81ba-ff921335edeb') => setup.app.request('/api/sessions/spawn', {
+            method: 'POST', headers: webHeaders,
+            body: JSON.stringify({ directory: homedir(), workspaceId: workspace.id, creationId,
                 firstMessage: { localId: 'first', content: [{ type: 'text', text }] } }),
         })
+        const invalid = await submit('')
+        expect(invalid.status).toBe(400)
+        expect(await invalid.json()).toEqual({ error: 'Message requires text or attachments' })
+        expect(attempts).toBe(0)
         const [first, second] = await Promise.all([submit('hello'), submit('hello')])
         const session = store.sessions.getSessionsByNamespace(namespace)[0]!
         const expected = { type: 'success', sessionId: session.id }
@@ -198,7 +264,19 @@ test('同一创建请求并发重试只启一个宿主，只接受正确命名�
         expect(store.sessions.getSessionsByNamespace('default')).toEqual([])
         expect(store.sessions.getSessionsByNamespace(namespace)).toHaveLength(1)
         expect(store.messages.getUnsubmittedLocalMessages(session.id)).toHaveLength(1)
-        expect((await register(session.tag!, `${testCliApiToken}:${namespace}`)).status).toBe(200)
+
+        const deleted = await setup.app.request(`/api/workspaces/${workspace.id}`, { method: 'DELETE', headers: webHeaders })
+        expect(deleted.ok).toBe(true)
+        const webRetry = await submit('hello')
+        const hostRetry = await register(session.tag!, `${testCliApiToken}:${namespace}`)
+        expect([webRetry.status, hostRetry.status]).toEqual([200, 200])
+        expect(await webRetry.json()).toEqual(expected)
+        expect(await hostRetry.json()).toMatchObject({ session: { id: session.id }, workspace: null })
+        expect(store.sessions.getSession(session.id)?.workspaceId).toBeNull()
+        expect((await submit('changed')).status).toBe(409)
+        expect((await submit('hello', '8810491a-8553-4447-9666-8e3af19972ac')).status).toBe(404)
+        expect(attempts).toBe(1)
+        expect(store.sessions.getSessionsByNamespace(namespace)).toHaveLength(1)
         expect(store.messages.getUnsubmittedLocalMessages(session.id)).toHaveLength(1)
     } finally {
         engine.stop()

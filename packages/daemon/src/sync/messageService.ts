@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { buildUiAnchorMeta, isMobiDelivered, normalizeUserContent, toCrossSessionMeta } from '@mobi/shared'
-import type { CrossSessionOrigin, UiMessageOrigin } from '@mobi/shared'
+import type { CrossSessionOrigin, UiMessageOrigin, UserContentBlock } from '@mobi/shared'
 import type { DecryptedMessage } from '@mobi/shared/types'
 import type { Server } from 'socket.io'
 import type { Store, StoredMessage } from '../store'
@@ -149,26 +149,17 @@ export class MessageService {
         return stored.map(MessageService.toDecrypted)
     }
 
-    async sendMessage(
-        sessionId: string,
-        payload: SendMessagePayload
-    ): Promise<void> {
+    /** 只写入消息和首句标题，可在创建事务内调用，不发布事件或投递。 */
+    persistUserMessage(sessionId: string, payload: Omit<SendMessagePayload, 'content'> & { content: UserContentBlock[] }): {
+        msg: StoredMessage
+        blocks: UserContentBlock[]
+        metadata: Record<string, unknown> | undefined
+    } {
         const sentFrom = payload.sentFrom ?? 'webapp'
         // 「没有来源」在这一层就归一成 null（写入投影与回灌判据都按它分支）
         const origin = payload.origin ?? null
 
-        // 写入侧格式单一化：三形态统一归一为 UserContentBlock[] 再落库（读取侧零分叉）
-        const blocks = normalizeUserContent(payload.content)
-        if (!blocks || blocks.length === 0) {
-            throw new Error('Invalid message content')
-        }
-
-        // reload 命令观测（fire-and-forget 语义，观测失败不阻塞受理）：text 块拼接为原文
-        const observedText = this.onUserMessageText
-        if (observedText) {
-            const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n')
-            if (text) observedText(sessionId, text)
-        }
+        const blocks = payload.content
 
         const content = {
             role: 'user',
@@ -190,17 +181,30 @@ export class MessageService {
         // （curl / agent）不带 localId 时若无兜底，该消息永不可 rewind。受理点是绑定语义的
         // 唯一所有者，不要求各调用方补传；web 前端恒带 localId，零感知
         const msg = this.store.messages.addMessage(sessionId, content, payload.localId ?? randomUUID())
+        const metadata = !origin && sentFrom === 'webapp' ? initializeSessionTitle(this.store, msg, blocks) : undefined
+        return { msg, blocks, metadata }
+    }
+
+    /** 提交后观测原文。调用方各自决定何时投递，重试和补投不再次观测。 */
+    observeAcceptedUserMessage(sessionId: string, blocks: UserContentBlock[]): void {
+        if (!this.onUserMessageText) return
+        const text = blocks.filter(b => b.type === 'text').map(b => b.text).join('\n')
+        if (text) this.onUserMessageText(sessionId, text)
+    }
+
+    async sendMessage(sessionId: string, payload: SendMessagePayload): Promise<void> {
+        const content = normalizeUserContent(payload.content)
+        if (!content?.length) throw new Error('Invalid message content')
+        const { msg, blocks, metadata } = this.persistUserMessage(sessionId, { ...payload, content })
+        this.observeAcceptedUserMessage(sessionId, blocks)
+        if (metadata) this.onSessionMetadataChanged?.(sessionId, metadata)
         const message = toDecryptedMessage(msg)
-        if (!origin && sentFrom === 'webapp') {
-            const metadata = initializeSessionTitle(this.store, msg, blocks)
-            if (metadata) this.onSessionMetadataChanged?.(sessionId, metadata)
-        }
 
         // 跨会话投递已经由 push-agent-message RPC 把消息推进目标 CLI 的 input stream，
         // 再回灌一次就是同一句话投两遍。判据与另两处出口同源（shared 的 isMobiDelivered：
         // 有 fromSessionId 才是 mobi 投递的那条路径），不再由调用方传一个布尔标志——
         // 那个标志只有一处调用点会传，却让「什么时候该省这次 emit」散成两个事实。
-        if (!isMobiDelivered(origin)) {
+        if (!isMobiDelivered(payload.origin ?? null)) {
             this.emitNewMessageToCli(sessionId, msg, message)
         }
 

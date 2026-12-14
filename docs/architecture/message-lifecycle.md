@@ -567,6 +567,8 @@ result 消息在整个管线中有三层处理：
 | **Web 标准化** | `normalizeAgent.ts` | 中断 → `aborted`；常规完成或错误 → `turn-result`（可附错误详情）；配置损坏 → 独立错误，不生造轮次 |
 | **Web 渲染** | `AgentEventBlock` / `ErrorEventCard` | 配置错误只展示结构化的损坏文件、是否查找备份及候选路径；不回显原始恢复命令 |
 
+最终 `result.stop_reason` 为 `refusal` 或 `max_tokens` 时，即使外层为 `success`，也分别展示模型拒绝或输出截断，不移除已生成的正文。宿主不根据中途停止原因判结束，也不替模型重试；模型拒绝卡只提供详情。
+
 普通恢复找不到旧记录时，`resume-history-unavailable` 是独立持久事件，不是 `result`，也不推进 `/clear` 或压缩的历史边界。
 
 ### normalizeUserRecord 处理

@@ -37,7 +37,7 @@ import { act, render, fireEvent, waitFor, cleanup, screen } from '@testing-libra
 import type { ReactNode } from 'react'
 import { ConfigProvider, App as AntdApp } from 'antd'
 import '@testing-library/jest-dom/vitest'
-import type { Workspace } from '@mobi/shared'
+import { DEFAULT_MODEL, type ModelInfo, type Workspace } from '@mobi/shared'
 import { NewSessionPage } from '@/pages/NewSessionPage'
 
 // jsdom 无 matchMedia：morph 动效打桩成立即达（尺寸 spring 不必真跑）
@@ -88,16 +88,18 @@ vi.mock('@/core/data/hooks/queries/useWorkspaces', () => ({
     useWorkspaces: () => ({ data: [TEST_WORKSPACE] }),
 }))
 
-// —— mock 目录能力 / 斜杠命令：稳定 no-op（页面渲染依赖，不触发真实请求）——
+// 只替换宿主返回的数据；模型校正、编辑器和附件上传流程均走真实页面接线。
 const noop = async () => ({ data: { success: false } })
+let hostModels: ModelInfo[] | null = null
+const uploadFile = async () => ({ data: { success: true, path: '.mobi/fixture.txt' } })
 vi.mock('@/core/data/hooks/queries/useDirectoryCapabilities', () => ({
     useDirectoryCapabilities: () => ({
-        metadata: null,
+        metadata: hostModels && { models: hostModels },
         metadataLoading: false,
         commands: [],
         searchFiles: noop,
         listDirectory: noop,
-        uploadFile: noop,
+        uploadFile,
         deleteUpload: noop,
     }),
 }))
@@ -137,6 +139,7 @@ vi.mock('@/ui/base/brand/Logo', () => ({ Logo: () => null }))
 vi.mock('@/ui/shared/WorkspaceFormModal', () => ({ WorkspaceFormModal: () => null }))
 
 beforeEach(() => {
+    hostModels = null
     spawnSpy.mockReset()
     sendSpy.mockClear()
     mockNavigate.mockClear()
@@ -308,6 +311,48 @@ describe('NewSessionPage 创建意图', () => {
             to: '/sessions/$sessionId', params: { sessionId: 'sess-1' },
         }))
         expect(sendSpy).not.toHaveBeenCalled()
+    })
+
+    it.each(['空白', '富文本与附件'])('结果未知后宿主模型清单到达，无修改重试仍重放%s的完整请求', async (draft) => {
+        localStorage.setItem('mobi:newSession:model', 'opus')
+        spawnSpy.mockResolvedValueOnce({ type: 'error', message: 'Connection lost' })
+        const { rerender } = renderPage()
+        if (draft !== '空白') {
+            const editor = await findEditor()
+            pasteInto(editor, 'first message', '<p><strong>first message</strong></p>')
+            fireEvent.paste(editor, {
+                clipboardData: {
+                    types: ['Files'],
+                    items: [{ kind: 'file', getAsFile: () => new File(['fixture'], 'fixture.txt', { type: 'text/plain' }) }],
+                    getData: () => '',
+                },
+            })
+            await screen.findByText('fixture.txt')
+            await waitFor(() => expect(submitButton()).not.toBeDisabled())
+        }
+        await submit()
+        const [firstInput] = spawnSpy.mock.calls[0]
+        expect(firstInput).toMatchObject({ model: 'opus', creationId: expect.stringMatching(UUID_V4) })
+        if (draft === '空白') {
+            expect(firstInput.firstMessage).toBeUndefined()
+        } else {
+            expect(firstInput.firstMessage).toMatchObject({ content: [
+                { type: 'document', filename: 'fixture.txt', source: { type: 'url', value: '.mobi/fixture.txt' } },
+                { type: 'text', text: '**first message**' },
+            ] })
+        }
+
+        hostModels = [{ value: 'new-model', displayName: 'New Model', description: 'host model' }]
+        rerender(<NewSessionPage />)
+        // 偏好与面板确实经过页面的自动校正，而不是让测试直接设置表单值。
+        await waitFor(() => expect(localStorage.getItem('mobi:newSession:model')).toBe(DEFAULT_MODEL))
+        expect(screen.getAllByRole('button', { name: 'newSession.model' })[0]).toHaveTextContent('Auto')
+        if (draft !== '空白') {
+            expect(screen.getByText('first message', { selector: 'strong' })).toBeInTheDocument()
+            expect(screen.getByText('fixture.txt')).toBeInTheDocument()
+        }
+        await submit(2)
+        expect(spawnSpy).toHaveBeenLastCalledWith(firstInput)
     })
 
     it.each(['正文', '配置'])('失败后修改%s再提交，生成新的创建及消息标识', async (changed) => {

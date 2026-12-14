@@ -41,15 +41,18 @@ test('成功认领与正式移交是两条独立状态；分段写入也可识�
     child.stdout.write('{"type":"rea')
     child.stdout.write('dy"}\n')
     await handle.ready
-    const result = claim()
+    let settled = false
+    const result = claim().then(() => { settled = true })
     const sent = child.stdin.read().toString()
     expect(JSON.parse(sent)).toMatchObject({ type: 'claim', id, cwd: '/work' })
     status({ type: 'claim_result', id, ok: true })
-    expect(child.stdin.destroyed).toBe(false)
     status({ type: 'committed', id: 'different', sessionId: 'wrong' })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(settled).toBe(false)
     expect(child.stdin.destroyed).toBe(false)
     status({ type: 'committed', id, sessionId: 'kept' })
-    expect(await result).toBe('kept')
+    await result
+    expect(settled).toBe(true)
     expect(child.stdin.destroyed).toBe(true)
     child.emit('exit', 0)
     await handle.exited
@@ -61,7 +64,7 @@ test('SDK 拒绝据实记录；管道中止先放行调用端，退出仍待宿�
     await handle.ready
     const result = claim()
     status({ type: 'claim_result', id, ok: false, reason: 'project_settings_not_claimable' })
-    expect(await result).toBeNull()
+    await result
     expect(fixture.warn).toHaveBeenCalledWith(expect.stringContaining('creation=43c9fb54-c363-4602-99be-703faf2238a1, reason=project_settings_not_claimable'))
     let exited = false
     void handle.exited.then(() => { exited = true })

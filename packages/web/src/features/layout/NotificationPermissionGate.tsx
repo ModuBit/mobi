@@ -27,7 +27,6 @@ const Prompt = styled.aside`
     flex-wrap: wrap;
     gap: 4px 12px;
     padding: 4px 8px;
-    margin: 0 8px;
     border-radius: var(--radius-control);
     background: var(--mobi-hover);
     color: var(--mobi-ink-secondary);

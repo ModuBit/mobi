@@ -3,7 +3,7 @@ name: create-session
 description: 创建会话 — 项目即环境（可搜索下拉选项目 / 下拉底部新建项目 / 发消息即建 / 权限模式显式选 auto）
 metadata:
   type: recipe
-  last_verified: 2026-11-25
+  last_verified: 2026-12-10
 ---
 
 # 创建会话（项目即环境）
@@ -17,7 +17,11 @@ metadata:
 2. 项目下拉（placeholder "Search and select a project"）可搜索按名称过滤
 3. 选中项目 → 下拉下方出现只读回显行（`机器名 · ~/主目录`），消息框从 disabled 变 enabled = gate 通过
 4. **检查权限模式下拉（Sender 左下角），非 auto 则显式切回 Auto**——见下方「权限模式残留」
-5. 消息框发首条消息即创建会话（无独立「创建」按钮）
+5. 有正文时发首条消息即创建；要验证空白创建，不输入正文，直接点右下角「创建会话」（`aria-label`）。
+
+## 空白创建的首屏配置
+
+选非默认模型、权限、推理档位和输出风格后直接创建，不发送消息。点击前订阅同源 `/api/events?all=true&visibility=visible`，等到 `connection-changed`；收集当前新会话的第一条 `session-added` 与首次详情响应，并在 rAF 记录详情页输入区首帧。三处与提交值对账，不能只等最终画面：模型 ID 和显示名指向同一模型即可；会话页权限、风格收起态仅显示图标（YOLO 为火箭，Concise 为左对齐文本），不能只断言文字。
 
 ## 权限模式残留（2026-09-06）
 

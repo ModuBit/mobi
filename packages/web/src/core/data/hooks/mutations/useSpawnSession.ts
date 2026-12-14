@@ -19,19 +19,11 @@ import { useTranslation } from 'react-i18next'
 import { useMobiApi, extractApiError, isNetworkError } from '@/core/data/api/client'
 import { queryKeys } from '@/core/lib/queryKeys'
 import type { SpawnRequest, SpawnResponse } from '@/core/data/api/types'
-import type { EffortLevel } from '@mobi/shared'
-import type { AgentType, SessionType } from '@/domain/session/types'
-
-export interface SpawnInput extends SpawnRequest {
-    agent?: AgentType
-    effort?: EffortLevel
-    sessionType?: SessionType
-}
 
 export type { SpawnResponse }
 
 export function useSpawnSession(): {
-    spawnSession: (input: SpawnInput) => Promise<SpawnResponse>
+    spawnSession: (input: SpawnRequest) => Promise<SpawnResponse>
     isPending: boolean
     error: string | null
 } {
@@ -40,7 +32,7 @@ export function useSpawnSession(): {
     const queryClient = useQueryClient()
 
     const mutation = useMutation({
-        mutationFn: async (input: SpawnInput): Promise<SpawnResponse> => {
+        mutationFn: async (input: SpawnRequest): Promise<SpawnResponse> => {
             try {
                 const res = await api.sessions.spawn(input)
 

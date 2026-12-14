@@ -3,7 +3,7 @@ name: chat-verify
 description: 对话交互 / 等待轮询 / 权限审批 / 排队消息 / 停止 abort / 渲染验证 / 触发工具折叠分组
 metadata:
   type: recipe
-  last_verified: 2026-12-07
+  last_verified: 2026-12-12
 ---
 
 # 对话与验证
@@ -14,6 +14,14 @@ metadata:
 2. 等待 Claude 思考回复：`take_snapshot` 每 2-3s 轮询
 3. 遇权限请求 → 浏览器点「允许」/「本次会话允许」
 4. 验证渲染：`take_snapshot`（优先，查组件存在与状态）/ `take_screenshot`（视觉效果）
+
+## 其他会话的完成胶囊
+
+在隔离库预置当前会话和三个目标，给目标会话连宿主 Socket `/cli`（端口 = daemon 主端口 + 10000，认证 `clientType: session-scoped` + `sessionId`）。先发 `session-alive`（`sid`、毫秒 `time`、`running:false`），再发 `session-message`，`message` 为 `{role:'agent',content:{id:<uuid>,type:'event',data:{type:'ready'}}}`。由真实 daemon 投递 SSE，不改浏览器状态；同会话冷却 60s，桌面单条和移动端聚合用不同目标 ID。确认胶囊位于 `header`、提示到达前后 `.composer-card` 的 rect 完全相同且桌面焦点仍在编辑器；桌面受信点击直达，390px 视口受信触摸打开聚合菜单后选目标也直达。
+
+## 通知授权条对齐
+
+浏览器用全新 profile（通知权限为 `default`、未点过「以后再说」）。隔离会话夹具保存用户消息、助手文本和一帧成功 `result`（`num_turns: 1`，`is_error: false`）；只有助手文本不会触发引导。分别量 `aside[aria-label="开启通知"]` 和 `.composer-card` 的 rect：桌面与 390px 视口左右边差均为 0，无任务等附加行时垂直间距为 8px。受信点击「以后再说」后引导消失。
 
 ## 下一轮建议胶囊
 
@@ -111,6 +119,8 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 实测产生 `[reasoning, Read×4]` 连续段 → 折叠成一组，标题 `Thought 1.0s, read 4 files`（thinking 时长求和 + tool 计数）。展开组：点 `.tool-call-think` 的 header，`.ant-think-body` 内含 reasoning（ReasoningBlock, `Thought · Xs`）+ 各 tool 卡片。
 
 **读组标题**（区分组 vs 单工具卡片）：组标题是 `span[style*="font-weight"]`，文本为 `Read N files` / `Thought Xs` 等聚合短语；单工具卡片标题是工具描述（如 `List files in current directory`）。两者都用 `.tool-call-think` class，要按标题文本区分。
+
+**路径省略离线核验**：隔离库预置用户消息和同一条 assistant 里的 `thinking` + `Write`（长 `file_path`，不带 `tool_result`）；只在测试浏览器的会话详情响应回放 `active: true, running: true`，否则能看到组头但没有运行尾行。桌面与 390px 视口断言组头及 `[role="status"]` 都显示 `正在写入文件 .../PreviewPage.test.tsx`，且文案未被布局二次裁掉。
 
 ## 三档停止与撤回（批次 A，2026-08-31）
 

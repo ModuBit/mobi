@@ -9,7 +9,8 @@
     ],
     "ignoreBinaries": [
         "uvx",
-        "loginctl"
+        "loginctl",
+        "vm_stat"
     ],
     "rules": {
         "files": "error",

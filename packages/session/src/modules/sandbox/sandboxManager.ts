@@ -27,8 +27,11 @@ import { loadSandboxConfig, type SandboxConfig } from './sandboxConfig'
 
 // ─── 状态（单例模式，仅支持单一 cwd） ───
 
-let available: boolean | null = null
-let initialized = false
+type SandboxState =
+    | { kind: 'pending' | 'disabled' | 'ready' }
+    | { kind: 'unavailable'; reason: string }
+
+let sandboxState: SandboxState = { kind: 'pending' }
 let initPromise: Promise<void> | null = null
 let bareGitScrubPaths: string[] = []
 
@@ -70,34 +73,9 @@ export interface ShellResult {
     timedOut: boolean
 }
 
-// ─── 可用性检查 ───
-
-export function isSandboxAvailable(): boolean {
-    if (available !== null) return available
-
-    const config = loadSandboxConfig()
-    if (!config.enabled) {
-        logger.debug('[sandbox] 沙箱已禁用（sandbox.json: enabled=false）')
-        available = false
-        return false
-    }
-
-    if (!BaseSandboxManager.isSupportedPlatform()) {
-        logger.debug('[sandbox] 平台不支持沙箱')
-        available = false
-        return false
-    }
-
-    const depCheck = BaseSandboxManager.checkDependencies()
-    if (depCheck.errors.length > 0) {
-        logger.warn(`[sandbox] 沙箱依赖缺失: ${depCheck.errors.join(', ')}`)
-        logger.warn('[sandbox] 降级到无沙箱模式，建议安装缺失依赖')
-        available = false
-        return false
-    }
-
-    available = true
-    return true
+function sandboxUnavailable(reason: string): { kind: 'unavailable'; reason: string } {
+    logger.warn(`[sandbox] ${reason}；已启用隔离的 Shell 命令将被拒绝`)
+    return { kind: 'unavailable', reason }
 }
 
 // ─── 配置转换 ───
@@ -183,22 +161,32 @@ function buildSubprocessEnv(): NodeJS.ProcessEnv {
 // ─── 初始化 ───
 
 export async function initializeSandbox(cwd: string): Promise<void> {
-    if (initialized) return
     if (initPromise) return initPromise
 
     initPromise = (async () => {
-        if (!isSandboxAvailable()) return
-
         try {
             const config = loadSandboxConfig()
+            if (config.enabled === false) {
+                logger.debug('[sandbox] 沙箱已禁用（sandbox.json: enabled=false）')
+                sandboxState = { kind: 'disabled' }
+                return
+            }
+            if (!BaseSandboxManager.isSupportedPlatform()) {
+                sandboxState = sandboxUnavailable('当前平台不支持沙箱')
+                return
+            }
+            const { errors } = BaseSandboxManager.checkDependencies()
+            if (errors.length > 0) {
+                sandboxState = sandboxUnavailable(`沙箱依赖缺失：${errors.join(', ')}`)
+                return
+            }
             const { runtimeConfig, scrubPaths } = convertToRuntimeConfig(cwd, config)
-            bareGitScrubPaths = scrubPaths
             await BaseSandboxManager.initialize(runtimeConfig)
-            initialized = true
+            bareGitScrubPaths = scrubPaths
+            sandboxState = { kind: 'ready' }
             logger.debug('[sandbox] 沙箱初始化成功')
         } catch (e) {
-            logger.warn(`[sandbox] 初始化失败，降级到无沙箱模式: ${e instanceof Error ? e.message : String(e)}`)
-            available = false
+            sandboxState = sandboxUnavailable(`沙箱初始化失败：${e instanceof Error ? e.message : String(e)}`)
         }
     })()
 
@@ -207,22 +195,28 @@ export async function initializeSandbox(cwd: string): Promise<void> {
 
 // ─── 命令包裹 ───
 
+/** 只有明确关闭隔离时才允许执行原命令；沙箱故障不能变成无隔离执行。 */
 export async function wrapCommand(command: string): Promise<string> {
-    if (!available || !initialized) return command
+    if (initPromise) await initPromise
+    if (sandboxState.kind === 'disabled') return command
+    if (sandboxState.kind !== 'ready') {
+        const reason = sandboxState.kind === 'unavailable' ? sandboxState.reason : '沙箱尚未初始化'
+        throw new Error(`${reason}，命令未执行`)
+    }
 
     try {
         const wrapped = await BaseSandboxManager.wrapWithSandbox(command)
+        if (wrapped === command) throw new Error('运行时没有应用隔离')
         return wrapped
     } catch (e) {
-        logger.debug(`[sandbox] wrapWithSandbox 失败: ${e instanceof Error ? e.message : String(e)}`)
-        return command
+        throw new Error(`沙箱包装失败，命令未执行：${e instanceof Error ? e.message : String(e)}`, { cause: e })
     }
 }
 
 // ─── 清理 ───
 
 export function cleanupSandbox(): void {
-    if (!available || !initialized) return
+    if (sandboxState.kind !== 'ready') return
     BaseSandboxManager.cleanupAfterCommand()
     scrubBareGitRepoFiles()
 }

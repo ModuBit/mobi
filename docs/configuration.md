@@ -90,6 +90,10 @@
 | `bashInjectContext` | boolean | `true` | `!bash` 本地执行后是否把命令+输出注入 SDK context（`false` = 模型不参与，不耗 token） |
 | `webTools` | object | - | Web 工具配置（provider 启停/凭据/当前选择），由 Web 端经 RPC 读写 |
 
+### `!bash` 本地 Shell 隔离
+
+Web 输入的 `!bash` 命令默认要求隔离。平台不支持、缺少依赖或沙箱初始化失败时，命令不会执行，普通对话不受影响。修复依赖或配置后，以新启动的会话验证；不会自动退回无隔离执行。只有在数据目录的 `sandbox.json` 中明确设置 `"enabled": false` 才会关闭这层隔离；这不改变模型发起的 `Bash` 工具的隔离设置或审批规则。
+
 ### 关闭 Claude 后续输入建议
 
 Mobi 默认允许 Claude 在一轮结束后预测下一条输入。**实际生成建议时**，Claude Code 会用会话当前模型发起独立的后台请求，计入用量；[并非每轮都会生成](https://code.claude.com/docs/en/interactive-mode.md#when-claude-code-skips-suggestions)。不使用这些建议时，可以只关闭生成，不改变主对话的模型、权限或提示词。

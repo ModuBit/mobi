@@ -1,11 +1,11 @@
 ---
 name: upgrade-deps
-description: 全面升级项目依赖到最新版本。当用户提到"升级依赖"、"升级包"、"update dependencies"、"upgrade packages"、"全面升级"、"依赖更新"时使用此 skill。也适用于用户想检查哪些包过时、批量更新 package.json 的场景。即使用户只说"升级一下包"这种模糊表述，也应触发此 skill。
+description: 盘点过时依赖，或按用户指定范围升级项目依赖。仅要求检查时只报告现状和风险，不修改依赖。
 ---
 
-# 依赖全面升级
+# 依赖盘点与升级
 
-在 monorepo 中系统性地将所有 package.json 的依赖升级到 npm 上的最新版本，同时确保兼容性。
+仅盘点时，执行前三步并报告结果。明确要求升级时，只处理用户授权的范围；全面升级才覆盖所有包，后续适用的审批与验证照常执行。
 
 ## 为什么需要这个 skill
 
@@ -93,7 +93,7 @@ bun run packages/session/scripts/generate-openui-prompt.ts
 
 - 运行 `bun outdated` 确认无遗漏
 - 展示最终升级汇总：更新数量、各验证项结果
-- 提交代码
+- 第七至九步的适用检查完成、最终验证通过后，只有用户明确要求提交时才提交。
 
 ### 第七步：维护 patchedDependencies（移除 / 迁移 / 重做）
 
@@ -112,8 +112,6 @@ bun run packages/session/scripts/generate-openui-prompt.ts
 5. 向用户汇报每个补丁的状态：(a) 已移除 / (b) 已迁移到新版本 / 仍不可移除（上游未修，补丁重做）
 
 **关键安全点**：`bun patch`（与 patch-package）应用时**校验 diff context**。上游若改了被 patch 的那段代码，补丁会**应用失败报错**（而非静默打错位置），所以补丁陈旧最坏导致 `bun install` 失败，**不会**因补丁逻辑错位而线上出 bug——失败显式，逼你重做。反过来，若 `bun install` 静默成功了（补丁仍绑定旧版本、你没升该包），说明补丁没被挑战，但**不代表上游没改那段代码**——仍需主动查 changelog 确认 bug 状态。
-
-**示例**（本项目）：`patches/@socket.io%2Fbun-engine@0.1.1.patch` 修复 bun-engine 发送二进制附件 bug（`Buffer.isBuffer`→`ArrayBuffer.isView`）。每次升级时若发现 `@socket.io/bun-engine` 有 0.1.2+，查其是否已修该 bug → 修复则移除补丁并升级。
 
 #### 机器本地覆盖型 patch（不走 `patches/`）
 
@@ -151,10 +149,10 @@ changelog 里涉及下表方向的变化必须重点评估（代码定位 → �
 | `includePartialMessages` + assistant partial 装配 | `packages/session/src/claude/claudeRemote.ts`（query options）、`packages/session/src/claude/utils/assistantPartialAssembler.ts` | partial 拆分语义、`message.id` 共享、block 累积 / flush 边界 |
 | claude 二进制 resolve（dev + 编译态） | `packages/node-core/src/claudeSdk/claudeExecutable.ts` | `pathToClaudeCodeExecutable`、平台子包结构、manifest、`extractFromBunfs` |
 | 工具协议注入与调度 | SDK 注入（plan 模式 / Write / Bash …） | 工具行为、入参/返回 schema、plan 模式流程 |
-| SDK hooks 回调 | `packages/session/src/claude/utils/sessionHookForwarder.ts`、`startHookServer.ts` | hooks 回调签名、可用事件、输入数据结构 |
+| SDK hooks 回调 | `packages/session/src/claude/`：从 `claudeRemote.ts` 的 SDK 选项追踪 hook 装配 | hooks 回调签名、可用事件、输入数据结构 |
 | 权限审批 | `packages/session/src/claude/utils/permissionHandler.ts` | `canUseTool` / 权限回调契约 |
 | session resume | `packages/session/src/claude/session.ts` | resume 语义、消息重放格式 |
-| MCP / system prompt | `utils/mcpConfig.ts`、`utils/systemPrompt.ts` | MCP 配置契约、prompt 注入点 |
+| MCP / system prompt | `packages/session/src/mcp/`、`packages/session/src/claude/utils/systemPrompt.ts` | MCP 配置契约、prompt 注入点 |
 | 环境变量 / 配置 | env-vars（见配置文档） | 新增 / 废弃 / 默认值变化的 env |
 
 > 查具体 API 细节：按 `docs/claude-agent-sdk/README.md` 索引找到对应官方文档（partial / hooks / sessions / streaming / permissions / env-vars 等）fetch 最新版对照，**不要凭训练数据猜 SDK 行为**。

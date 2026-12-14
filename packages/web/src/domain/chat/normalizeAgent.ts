@@ -706,24 +706,27 @@ const handleResultOutput: OutputHandler = (data, ctx) => {
         }, permissionDenials)
     }
 
-    // 提取错误信息
+    // SDK 的 result subtype 与模型停止原因是两个独立字段。
+    const stopReason = asString(getField(data, 'stop_reason'))
+    const stoppedWithoutCompleting = stopReason === 'refusal' || stopReason === 'max_tokens'
     let error: string | undefined
     let errorDetail: NormalizedErrorEvent | undefined
-    if (isError || subtype === 'error_during_execution' || subtype === 'error_max_turns') {
+    if (stoppedWithoutCompleting || isError || subtype === 'error_during_execution' || subtype === 'error_max_turns') {
         const errors = Array.isArray(data.errors)
             ? (data.errors as unknown[]).filter((e): e is string => typeof e === 'string')
             : []
-        // CLI 在 is_error 的 result 上把真正的错误文本放在 result 字段（如 429 额度耗尽），
-        // subtype 这时仍是 "success"，直接拿它当文案会丢掉全部信息
-        const resultText = asString(data.result)
-        error = errors.length > 0 ? errors.join(', ') : resultText ?? (subtype && subtype !== 'success' ? subtype : 'unknown error')
+        // 拒绝或截断时 result 可能仍是已生成的正文，不把正文当诊断；其他错误保留原文（如 429）。
+        const diagnostic = stoppedWithoutCompleting
+            ? stopReason
+            : asString(data.result) ?? (subtype && subtype !== 'success' ? subtype : 'unknown error')
+        error = errors.length > 0 ? errors.join(', ') : diagnostic
         // result 错误与 api_error 同一条分类/卡片路径（票 05）
         errorDetail = buildNormalizedError({
             input: {
                 resultSubtype: subtype,
                 status: asNumber(getField(data, 'api_error_status')),
                 message: error,
-                stopReason: asString(getField(data, 'stop_reason')),
+                stopReason,
             },
             attempt: 0,
             maxRetries: 0,

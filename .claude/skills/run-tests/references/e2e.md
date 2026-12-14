@@ -20,29 +20,11 @@
 
 ## 什么时候需要 E2E
 
-不是只有 UI 变更才需要 E2E。任何可能影响用户通过 Web 使用 Mobi 的改动，都应该跑 E2E 验证：
-
-- **Web 前端变更** → 需要 E2E
-- **daemon API/协议变更** → 需要 E2E（前端依赖这些接口）
-- **CLI/executor 变更** → 需要 E2E（会话创建和管理走 daemon executor）
-- **Shared 协议/Schema 变更** → 需要 E2E（影响前后端通信）
-- **仅内部工具/构建脚本变更** → 跳过 E2E
-- **用户明确要求 E2E** → 执行
-
-判断原则：改动的代码是否影响用户在浏览器中看到的页面行为或数据流？如果影响，就跑 E2E。
-
-## 页面走查（页面功能验收的硬性环节）
-
-**功能断言通过 ≠ 验收通过。** 页面功能（UI / 布局 / 交互）的 E2E 收尾必须做页面走查：
-
-- PC + 移动端两个视口各 `take_screenshot` 目检渲染（不要只看 DOM 快照——布局问题只有像素看得出来）
-- 检查：头部锚位、布局模式是否遵循项目既有页面、间距密度一致性、空态 / 加载态 / 长内容截断、hover 与触屏两端
-- 看到不协调当场修、当场复验；方法与判据见 `../memory/design-walkthrough.md`
-- 跳过走查 = 验收没做完
+由 [run-tests 验收档位与执行流程](../SKILL.md#验收档位)决定。轻量档只走一次相关主路径；标准档的页面走查和交互验收也以该处为准。本页只说明环境、操作与清理。
 
 ## 1. 环境准备
 
-先清理残留，再启动新环境（脚本会处理端口冲突、profile、进程管理，**禁止手动 `nohup bun run dev` / `kill`**）：
+可以复用本次验证可用、归属明确的隔离环境；不要复用生产或删掉其他会话的测试环境。没有可复用环境时，确认端口和数据目录归属后用脚本清理本轮残留并启动（**禁止手动 `nohup bun run dev` / `kill`**）：
 
 ```bash
 bash .claude/skills/run-tests/scripts/e2e-cleanup.sh
@@ -70,8 +52,8 @@ for i in $(seq 1 30); do test -f ~/.mobi-e2e/ready.flag && echo "READY" && break
 
 验证完成后：
 
-1. `list_pages` 找到测试页 → `close_page` 关闭
-2. 清理环境：`bash .claude/skills/run-tests/scripts/e2e-cleanup.sh`
+1. `list_pages` 找到本轮新开的测试页 → `close_page` 关闭；复用的页面按原用途留存。
+2. 只清理由本轮启动且确认归属的环境；默认 profile 用 `bash .claude/skills/run-tests/scripts/e2e-cleanup.sh`，复用或他人正在使用的环境不清。
 
 ## 自动化 E2E 脚本（无浏览器）
 

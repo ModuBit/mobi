@@ -221,6 +221,7 @@ export function createMcpRoutes(
             const status = outcome.step === 'validate' ? 400 : outcome.step === 'conflict' ? 409 : 502
             return c.json({ error: outcome.message, editRecovery: outcome.editRecovery }, status)
         }
+        if (target.scope === 'user' && !outcome.definitionUnchanged) deps.onUserMcpConfigChanged?.()
         const { servers } = scanInventoryWithWarnings(scanRoots(), view)
         return c.json({ servers })
     }

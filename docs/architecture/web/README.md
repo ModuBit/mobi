@@ -30,15 +30,17 @@ Web 是 Mobi 的浏览器前端，提供 Claude Code 会话的远程交互界面
 
 ### 术语表
 
-| 术语 | 含义 |
-|------|------|
-| **SSEProvider** | 全局 SSE 连接管理器（单例），接收实时事件并更新 React Query 缓存 |
-| **SSEClient** | SSE 传输层，封装 `@microsoft/fetch-event-source`，负责连接/重连/认证 |
-| **ChatContainer** | 聊天容器组件，消费 `useMessages` 数据并渲染消息列表；cancelled/discarded 的用户气泡 footer 加灰色终态小标注 |
-| **ToolCard** | 工具调用展示组件，根据工具名称选择对应的视图（Edit、Diff、Write 等） |
-| **ChatComposer** | 消息输入组件，支持文本输入、斜杠命令自动补全、文件附件。运行中允许发送（消息进入排队悬浮条）。发送时按分段状态（text/files/images/quotes）序列化为 `UserContentBlock[]` 数组直传。切换 session 时待发送的分段通过 `composerDrafts`（sessionStorage，含 images/quotes 桶）持久化；排队编辑/rewind 回填经 `applySegments` 还原完整分段 |
-| **Chat Reducer** | 消息归约器（`domain/chat/reducer.ts`），将原始消息事件归约为 ChatBlock 列表 |
-| **QueryKeys** | 集中定义的 React Query 缓存 key，确保缓存操作的一致性 |
+
+| 术语                | 含义                                                                                                                                                                                                                                |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **SSEProvider**   | 全局 SSE 连接管理器（单例），接收实时事件并更新 React Query 缓存                                                                                                                                                                                         |
+| **SSEClient**     | SSE 传输层，封装 `@microsoft/fetch-event-source`，负责连接/重连/认证                                                                                                                                                                             |
+| **ChatContainer** | 聊天容器组件，消费 `useMessages` 数据并渲染消息列表；cancelled/discarded 的用户气泡 footer 加灰色终态小标注                                                                                                                                                       |
+| **ToolCard**      | 工具调用展示组件，根据工具名称选择对应的视图（Edit、Diff、Write 等）                                                                                                                                                                                         |
+| **ChatComposer**  | 消息输入组件，支持文本输入、斜杠命令自动补全、文件附件。运行中允许发送（消息进入排队悬浮条）。发送时按分段状态（text/files/images/quotes）序列化为 `UserContentBlock[]` 数组直传。切换 session 时待发送的分段通过 `composerDrafts`（sessionStorage，含 images/quotes 桶）持久化；排队编辑/rewind 回填经 `applySegments` 还原完整分段 |
+| **Chat Reducer**  | 消息归约器（`domain/chat/reducer.ts`），将原始消息事件归约为 ChatBlock 列表                                                                                                                                                                           |
+| **QueryKeys**     | 集中定义的 React Query 缓存 key，确保缓存操作的一致性                                                                                                                                                                                               |
+
 
 ## 整体架构
 
@@ -360,20 +362,22 @@ graph TD
     Settings --> Debug["/settings/debug<br/>DebugSectionRoute"]
 ```
 
-| 路径 | 页面 | 说明 |
-|------|------|------|
-| `/login` | LoginPage | 登录页（无 MainLayout） |
-| `/sessions` | SessionsPage | 会话列表，左侧工作区分组 + 「最近」侧边栏，右侧列表 |
-| `/sessions/$sessionId` | SessionDetailPage | 会话详情，支持聊天/文件/终端三个视图 |
-| `/sessions/new` | NewSessionPage | 新建会话向导 |
-| `/settings` | SettingsPage（SettingsPage.tsx） | 设置 layout 路由：PC ≥992px 左侧 200px 分区导航，mobile 入口列表 + 子页返回 |
-| `/settings/` | SettingsIndex | 设置入口列表（mobile 首屏，含状态徽标） |
-| `/settings/notifications` | NotificationsSection | 通知分区（包 NotificationSettings） |
-| `/settings/web-tools` | WebToolsSection | Web 工具分区（路由卡 + provider 卡 + 凭据编辑器） |
-| `/settings/debug` | DebugSectionRoute | 调试分区（未解锁渲染空分区） |
-| `/settings/plugins` | PluginsSection / PluginDetail | 按系统、个人与工作区查插件安装；详情按 Skill 与 MCP 分组 |
-| `/settings/skills` | SkillsSection | 独立技能管理及只读插件技能 |
-| `/settings/mcp` | McpSection | 普通 MCP 管理、只读插件 MCP 与逐行拨测结果 |
+
+| 路径                        | 页面                             | 说明                                                      |
+| ------------------------- | ------------------------------ | ------------------------------------------------------- |
+| `/login`                  | LoginPage                      | 登录页（无 MainLayout）                                       |
+| `/sessions`               | SessionsPage                   | 会话列表，左侧工作区分组 + 「最近」侧边栏，右侧列表                             |
+| `/sessions/$sessionId`    | SessionDetailPage              | 会话详情，支持聊天/文件/终端三个视图                                     |
+| `/sessions/new`           | NewSessionPage                 | 新建会话向导                                                  |
+| `/settings`               | SettingsPage（SettingsPage.tsx） | 设置 layout 路由：PC ≥992px 左侧 200px 分区导航，mobile 入口列表 + 子页返回 |
+| `/settings/`              | SettingsIndex                  | 设置入口列表（mobile 首屏，含状态徽标）                                 |
+| `/settings/notifications` | NotificationsSection           | 通知分区（包 NotificationSettings）                            |
+| `/settings/web-tools`     | WebToolsSection                | Web 工具分区（路由卡 + provider 卡 + 凭据编辑器）                      |
+| `/settings/debug`         | DebugSectionRoute              | 调试分区（未解锁渲染空分区）                                          |
+| `/settings/plugins`       | PluginsSection / PluginDetail  | 按系统、个人与工作区查插件安装；详情按 Skill 与 MCP 分组                      |
+| `/settings/skills`        | SkillsSection                  | 独立技能管理及只读插件技能                                           |
+| `/settings/mcp`           | McpSection                     | 普通 MCP 管理、只读插件 MCP 与逐行拨测结果                              |
+
 
 设置搜索在 PC 侧栏和移动入口共用静态索引，同时匹配分区和具体设置项。具体结果用 URL hash 指向震动开关、指定服务商的 API Key 编辑区或当前 MCP 页头操作；控件就绪后仅在没有后续操作时滚动、聚焦，不触发写入或强制检查。继续输入、重聚焦、键盘操作、点击或滚动会取消尚未完成的定位；再次选择同一结果可以重新定位，不增历史记录。移动端返回设置列表保留本次搜索词，离开设置后清空。
 
@@ -439,18 +443,19 @@ sequenceDiagram
 
 daemon 的 broadcast 不重放断连期间的事件：`message-received` 错过一次就是窗口里的一段空洞，表现为「工具卡片只剩裸 `Tool` 行」（`tool_use` 行缺失，迟到的 `tool_result` 建了占位块）、「回到旧设备后中段消息缺失、刷新才恢复」。缺口欠账、补齐与失败重试编排都收在 `messageWindowStore`，`SSEProvider` 只上报连接事件：
 
-| 时机 | 动作 |
-|------|------|
+
+| 时机                                                             | 动作                                                                                                         |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `connection-changed { connected: false }`；`SSEProvider` 卸载（登出） | `noteConnectionGap()`：连接纪元 +1、订阅标记作废，给每个**已建立的窗口**记一笔欠账（`pendingGap`）。欠账归窗口而不归「当前路由的会话」——窗口离开会话页不清，缺口是连接级的 |
-| `connection-changed { data: { subscriptionId } }` | `noteSubscribed()` + `syncRenderedMessageGaps()`：只补**在场**（有 `useMessages` 订阅者）且欠补的窗口 |
-| 回前台，且订阅仍有效 | `syncRenderedMessageGaps()`：后台补拉失败 / 重试用尽的窗口再补一轮 |
-| 进入一个欠补的会话页 | `useMessages` 挂载时触发同一轮次（不重新首拉） |
-| 拉取落定时窗口仍欠账、而订阅已确认 | `syncIfStillOwing()`：不等下一次连接事件，立即补一轮（见下「拉取可能跨过订阅确认」） |
+| `connection-changed { data: { subscriptionId } }`              | `noteSubscribed()` + `syncRenderedMessageGaps()`：只补**在场**（有 `useMessages` 订阅者）且欠补的窗口                       |
+| 回前台，且订阅仍有效                                                     | `syncRenderedMessageGaps()`：后台补拉失败 / 重试用尽的窗口再补一轮                                                           |
+| 进入一个欠补的会话页                                                     | `useMessages` 挂载时触发同一轮次（不重新首拉）                                                                             |
+| 拉取落定时窗口仍欠账、而订阅已确认                                              | `syncIfStillOwing()`：不等下一次连接事件，立即补一轮（见下「拉取可能跨过订阅确认」）                                                       |
+
 
 - **窗口的服务端背书（`serverBacked`）决定「窗口里的行能不能信」**：`hasFetchedLatest` 只表示首拉已落定（失败也置位，用于防重入与页面占位），`serverBacked` 才表示窗口内容被一次成功拉取证实过，两者分工不同。`all=true` 订阅给**每个活跃会话**都建窗口——会话页从未打开，SSE 也已经往窗口里攒了行；这些行只在同一段已确认的订阅之内连续，其间断过连就有洞，而断连不给未建立的窗口记欠账。因此：
   - **首次成功拉取以服务端为准**：页底之前的落库行整体让位（不 merge、不向前翻页，只发 1 个请求），等同刷新后的首屏，更早历史回落为上滚按需加载；页底之后的实时行与未落库行（乐观消息 / 流式快照）保留。否则攒行会悬在最新页上方，上滚游标指向窗口最老一行，中间那段永远补不回来——「进入会话页，列表中段缺一段」，页面开得越久、断连越多洞越多
   - **无背书窗口的拉取失败不再什么都没发生**：失败 = 什么都没证实，补记一笔欠账（`anchorAt: null`，无前沿可衔接，补拉即按刷新语义重取最新页），交给补拉轮次按退避重试；有背书的窗口失败才沿用「窗口内容未变、此前的连续性结论仍成立」的旧规则
-
 - **锚在服务端的订阅确认，不在 `onopen`**：daemon 在 `manager.subscribe` 之后才写出带 `subscriptionId` 的 `connection-changed`（`routes/events.ts`）；`onopen` 只代表响应头到达，订阅登记之前发出的拉取，其快照与登记时刻之间落库的行两头都够不着。因此只有「发起于订阅确认之后、且期间未再断连」的拉取成功才销账；订阅确认之前建立的窗口（冷启动直进会话页）视同欠账，确认后补一次。
 - **拉取可能跨过订阅确认**：补拉的触发点一律按订阅确认结算，但拉取可能先于确认发出、却在确认之后才返回——确认事件到达那一刻窗口还不欠账，那一轮补拉空转，欠账记在确认之后就再没有连接事件来触发（订阅一直有效时首拉失败同理）。所以每次拉取落定后检查一次：仍欠账且订阅已确认 → `syncIfStillOwing` 立即补一轮；补拉自身的失败不从这里续排（走退避重试，否则失败即重排、退避形同虚设）。
 - **衔接锚点取 `positionAt`，在断连那一刻定格**：重连后实时行会先于补拉入窗，届时窗口尾部已越过缺口，不能现取。`positionAt` 是服务端分页的真实顺序；排队消息被消费时 `position_at` 跳到消费时刻而 `seq` 不变，按 `seq` 判衔接会被这类跳变行骗过。
@@ -498,7 +503,7 @@ flowchart LR
 **领域层**（`domain/chat/`）负责纯数据转换：
 
 1. `reducer.ts` — 将原始消息事件归约为 ChatBlock 列表
-2. `reducerTools.ts` — 隐藏/转换特定工具调用（如 change_title → title-changed 事件）
+2. `reducerTools.ts` — 隐藏/转换特定工具调用（如 change\_title → title-changed 事件）
 3. `reconcile.ts` — 消息去重、排序、合并
 4. `normalize.ts` / `normalizeAgent.ts` / `normalizeUser.ts` — 消息标准化
 5. `groupToolCalls.ts` — 连续可折叠工具调用分组
@@ -507,21 +512,23 @@ flowchart LR
 **UI 层**（`features/chat/`）负责渲染：
 
 1. `ChatContainer.tsx` — 编排容器，消费 useMessages 数据
-2. `buildBubbleItems.tsx` — 将 GroupedBlock[] 转为 Bubble 渲染项
+2. `buildBubbleItems.tsx` — 将 GroupedBlock\[\] 转为 Bubble 渲染项
 3. `blocks/` — 各类型 ChatBlock 的渲染器
 
 消息类型映射：
 
-| ChatBlock 类型 | 渲染方式 |
-|----------------|----------|
-| `text` | Markdown 文本气泡 |
-| `reasoning` | 可折叠思考过程 |
-| `tool-call` | ToolCard 组件（根据工具名选择视图） |
-| `tool-call-group` | 折叠的工具调用组（Think 组件，默认收起） |
-| `cli-output` | CLI 输出块 |
-| `summary` | 会话摘要 |
-| `event` | 系统事件（API 错误、耗时统计、无法加载旧记录时的继续提示） |
-| `system-notice` | 普通提示用无底色、无边框的说明行；执行被阻断时与 `ErrorEventCard` 共用中性细描边卡片 |
+
+| ChatBlock 类型      | 渲染方式                                                |
+| ----------------- | --------------------------------------------------- |
+| `text`            | Markdown 文本气泡                                       |
+| `reasoning`       | 可折叠思考过程                                             |
+| `tool-call`       | ToolCard 组件（根据工具名选择视图）                              |
+| `tool-call-group` | 折叠的工具调用组（Think 组件，默认收起）                             |
+| `cli-output`      | CLI 输出块                                             |
+| `summary`         | 会话摘要                                                |
+| `event`           | 系统事件（API 错误、耗时统计、无法加载旧记录时的继续提示）                     |
+| `system-notice`   | 普通提示用无底色、无边框的说明行；执行被阻断时与 `ErrorEventCard` 共用中性细描边卡片 |
+
 
 Claude Code 配置损坏时，`ErrorEventCard` 显示一张包含文件路径与备份线索的卡片，不生成轮次概要或自动修复。普通恢复找不到旧记录时，聊天时间线显示继续提示，刷新后仍可见；只切换原生对话，不替换 Mobi 会话或清历史。
 
@@ -573,11 +580,13 @@ MCP 工具按 server 分组计数，标题格式为 `"Called {server} N times"`�
 
 **分组规则**：
 
-| 状态 | 处理 |
-|------|------|
-| `completed`（≥ 2 条） | 合并为 `ToolCallGroup`，默认收起 |
-| `completed`（< 2 条） | 单独展示 |
-| `running` / `pending` / `error` | 在折叠组之后单独展示 |
+
+| 状态                              | 处理                       |
+| ------------------------------- | ------------------------ |
+| `completed`（≥ 2 条）              | 合并为 `ToolCallGroup`，默认收起 |
+| `completed`（&lt; 2 条）           | 单独展示                     |
+| `running` / `pending` / `error` | 在折叠组之后单独展示               |
+
 
 **渲染顺序**：`[Fold(completed)] + [non-completed 逐个展示]`，各自保持原始相对顺序。
 
@@ -593,12 +602,14 @@ ChatBlock[]
   → BubbleItemBase[]
 ```
 
-| 文件 | 职责 |
-|------|------|
-| `domain/chat/groupToolCalls.ts` | Zone 检测 + 分组算法 + 标题格式化 |
-| `domain/chat/reducerTools.ts` | `isHiddenTool()` 隐藏判断 |
-| `features/chat/blocks/toolCallGroupBlock.tsx` | 折叠组渲染（Think 组件，默认收起） |
-| `features/chat/buildBubbleItems.tsx` | 调用分组函数，分发到渲染器 |
+
+| 文件                                            | 职责                     |
+| --------------------------------------------- | ---------------------- |
+| `domain/chat/groupToolCalls.ts`               | Zone 检测 + 分组算法 + 标题格式化 |
+| `domain/chat/reducerTools.ts`                 | `isHiddenTool()` 隐藏判断  |
+| `features/chat/blocks/toolCallGroupBlock.tsx` | 折叠组渲染（Think 组件，默认收起）   |
+| `features/chat/buildBubbleItems.tsx`          | 调用分组函数，分发到渲染器          |
+
 
 ### API 交互
 
@@ -621,7 +632,7 @@ flowchart LR
     M --> Client --> REST
 ```
 
-API client 是一个工厂函数 `createMobiApi()`，返回类型化的 API 方法对象。
+API client 是一个工厂函数 `createMobiApi()`，返回类型化的 API 方法对象。\
 所有请求自动附加 JWT token，401 响应触发登出跳转。
 
 会话恢复通过 `core/data/sessionResume.ts` 的聚焦 interface 进入：module 负责调用恢复端点、返回 daemon 确认的权威会话 ID，并统一失效来源/结果会话详情、全局会话列表和工作区视图。`useSessionActions`、动作链接以及桌面/移动侧边栏只保留各自的路由、反馈和动作重放。
@@ -630,27 +641,31 @@ API client 是一个工厂函数 `createMobiApi()`，返回类型化的 API 方�
 
 Web 端区分三种状态，使用不同的管理方案：
 
-| 状态类型 | 管理方式 | 示例 |
-|----------|----------|------|
-| **服务端状态** | TanStack Query | 会话列表、消息、机器列表 |
-| **客户端 UI 状态** | Zustand store | 主题、语言、侧边栏开关、视图模式 |
-| **认证状态** | Zustand + localStorage | JWT token |
-| **URL 状态** | TanStack Router | 当前会话 ID（`$sessionId`） |
+
+| 状态类型          | 管理方式                   | 示例                    |
+| ------------- | ---------------------- | --------------------- |
+| **服务端状态**     | TanStack Query         | 会话列表、消息、机器列表          |
+| **客户端 UI 状态** | Zustand store          | 主题、语言、侧边栏开关、视图模式      |
+| **认证状态**      | Zustand + localStorage | JWT token             |
+| **URL 状态**    | TanStack Router        | 当前会话 ID（`$sessionId`） |
+
 
 **注意**：服务端状态不存入 Zustand，统一由 TanStack Query 管理。SSE 事件直接更新 Query 缓存，UI 自动响应。
 
 ### Zustand Store 列表
 
-| Store | 职责 |
-|-------|------|
-| `useAuthStore` | JWT token（localStorage 持久化） |
-| `useUiStore` | UI 状态（主题、语言、侧边栏、视图模式） |
-| `useChatBlocksByIdStore` | 会话级 ChatBlock 缓存（按 sessionId 索引） |
-| `useBackgroundTasksStore` | 后台任务状态 |
-| `useRunningAgentsStore` | 运行中 Agent 状态 |
-| `useTeamAgentsStore` | Team Agent 状态 |
-| `useNotificationBadgeStore` | 通知角标未读状态 |
-| `useWorkspaceStore` | Inspector 面板状态（按 sessionId 隔离：tabs、activeTabId、布局，及 tab 的视图状态 `viewState` 如 PDF 缩放/滚动比例） |
+
+| Store                       | 职责                                                                                       |
+| --------------------------- | ---------------------------------------------------------------------------------------- |
+| `useAuthStore`              | JWT token（localStorage 持久化）                                                              |
+| `useUiStore`                | UI 状态（主题、语言、侧边栏、视图模式）                                                                    |
+| `useChatBlocksByIdStore`    | 会话级 ChatBlock 缓存（按 sessionId 索引）                                                         |
+| `useBackgroundTasksStore`   | 后台任务状态                                                                                   |
+| `useRunningAgentsStore`     | 运行中 Agent 状态                                                                             |
+| `useTeamAgentsStore`        | Team Agent 状态                                                                            |
+| `useNotificationBadgeStore` | 通知角标未读状态                                                                                 |
+| `useWorkspaceStore`         | Inspector 面板状态（按 sessionId 隔离：tabs、activeTabId、布局，及 tab 的视图状态 `viewState` 如 PDF 缩放/滚动比例） |
+
 
 ## 布局体系
 
@@ -677,15 +692,16 @@ Web 端区分三种状态，使用不同的管理方案：
 
 ## 关键文件速查
 
-| 需求 | 文件 |
-|------|------|
-| 添加新页面 | `src/app/router.tsx` + `pages/` + `src/features/layout/navConfig.ts` |
-| 添加新 API 端点 | `core/data/api/client.ts` + `core/data/api/types.ts` |
-| 添加新数据查询 | `core/data/hooks/queries/` + `core/lib/queryKeys.ts` |
-| 添加新工具卡片视图 | `src/features/chat/tool-card/views/` + `src/features/chat/tool-card/knownTools.tsx` |
-| 修改消息归约 | `domain/chat/reducer.ts` + `domain/chat/reducerTools.ts` |
-| 修改消息渲染 | `features/chat/ChatContainer.tsx` + `features/chat/blocks/` |
-| 修改 SSE 事件处理 | `core/providers/SSEProvider.tsx` |
-| 修改主题 | `core/config/theme/tokens.ts` + `core/config/theme/components.ts` |
-| 添加新 UI 组件 | 基础件 → `src/ui/base/<组>/`；多域共享业务件 → `src/ui/shared/`；registry 组件 → `src/ui/shadcn/`（见 web.md「组件选型」章） |
-| 添加领域逻辑 | `domain/` 对应子目录（chat/command/session/tool） |
+
+| 需求          | 文件                                                                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------- |
+| 添加新页面       | `src/app/router.tsx` + `pages/` + `src/features/layout/navConfig.ts`                                |
+| 添加新 API 端点  | `core/data/api/client.ts` + `core/data/api/types.ts`                                                |
+| 添加新数据查询     | `core/data/hooks/queries/` + `core/lib/queryKeys.ts`                                                |
+| 添加新工具卡片视图   | `src/features/chat/tool-card/views/` + `src/features/chat/tool-card/knownTools.tsx`                 |
+| 修改消息归约      | `domain/chat/reducer.ts` + `domain/chat/reducerTools.ts`                                            |
+| 修改消息渲染      | `features/chat/ChatContainer.tsx` + `features/chat/blocks/`                                         |
+| 修改 SSE 事件处理 | `core/providers/SSEProvider.tsx`                                                                    |
+| 修改主题        | `core/config/theme/tokens.ts` + `core/config/theme/components.ts`                                   |
+| 添加新 UI 组件   | 基础件 → `src/ui/base/<组>/`；多域共享业务件 → `src/ui/shared/`；registry 组件 → `src/ui/shadcn/`（见 web.md「组件选型」章） |
+| 添加领域逻辑      | `domain/` 对应子目录（chat/command/session/tool）                                                          |

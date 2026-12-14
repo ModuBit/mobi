@@ -1238,23 +1238,32 @@ export async function claudeRemote(
         let stdout = ''
         let stderr: string
         let hasError = false
+        let canExecute = false
         try {
             const sandboxedCommand = await wrapCommand(command)
+            canExecute = true
             const result = await spawnWithTimeout(sandboxedCommand, {
                 cwd: params.path,
                 timeout: 30000,
             })
             stdout = result.stdout
             stderr = result.stderr
+            // stderr 可能只是警告；以进程的退出状态判断成败。
             if (result.timedOut) {
                 hasError = true
                 stderr += (stderr ? '\n' : '') + '命令执行超时（30s）'
+            } else if (result.code !== 0 || result.signal !== null) {
+                hasError = true
+                const reason = result.signal !== null
+                    ? `命令因信号 ${result.signal} 终止`
+                    : result.code === null ? '未取得命令退出状态' : `命令执行失败（退出码 ${result.code}）`
+                stderr += (stderr ? '\n' : '') + reason
             }
         } catch (error) {
             hasError = true
             stderr = error instanceof Error ? error.message : String(error)
         } finally {
-            cleanupSandbox()
+            if (canExecute) cleanupSandbox()
         }
 
         const output = stdout && stderr
@@ -1269,7 +1278,8 @@ export async function claudeRemote(
         // 注入文本不经 sanitizeUserMessage：它是 XML 标签包裹的结构化命令/输出（非用户自由文本），
         // LaTeX 化 $…$→\(…\) 会把 bash 输出里的货币/数学串（如 $5$）篡改成 \(5\)，让模型读到错误数据。
         // sink 返回 push 是否被接纳，据此判断注入是否真的会触发模型轮次。
-        const injected = configuration.bashInjectContext && Boolean(bashInjectSink)
+        // 沙箱拒绝的命令没有执行，不把它当已执行的命令交给模型。
+        const injected = canExecute && configuration.bashInjectContext && Boolean(bashInjectSink)
         const turnStarted = injected
             ? bashInjectSink!(buildBashInjectionText(command, stdout, stderr, hasError), localIds)
             : false
@@ -1500,7 +1510,6 @@ export async function claudeRemote(
     try {
         // rewind 截断由 startup 预热承载：sdkOptions 已带 resumeSessionAt（resume 时只加载到
         // 锚点 uuid 为止），startup 在 boot 时加载历史即完成截断。
-        let initial: { message: PromptPayload; mode: EnhancedMode; localIds: string[] };
         if (params.rewind) {
             // 截断轮：串行 startup 截断 → 回报 → 等用户消息。回报必须落在 nextMessage 之前——
             // 用户消息依赖 Web 回填（rewind-completed），回填依赖回报，若等 nextMessage 再回报会死锁。
@@ -1525,16 +1534,8 @@ export async function claudeRemote(
                 throw e
             }
             await params.rewind?.onTruncated?.()
-            const msg = await collectInitial()
-            if (!msg) {
-                return
-            }
-            initial = msg
         } else if (params.claimed) {
             await attachAndStart(params.claimed.query)
-            const msg = await collectInitial()
-            if (!msg) return
-            initial = msg
         } else {
             try {
                 try {
@@ -1556,12 +1557,9 @@ export async function claudeRemote(
                 // 首条消息等待窗口内的旁路流量（跨会话等 SDK 注入）被即时消费落库
                 await attachAndStart(warmRef.query(messages))
             }
-            const msg = await collectInitial()
-            if (!msg) {
-                return
-            }
-            initial = msg
         }
+        const initial = await collectInitial()
+        if (!initial) return
 
         // initial 获取后立即回填模型名（stream_event 缺 model 时的快照兜底，见
         // LoopContext.initialModel）：必须在 handleSpecialCommand 之前——首条即 !cmd 时

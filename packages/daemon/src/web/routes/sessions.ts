@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, normalizeUserContent, DiffTargetSchema, EFFORT_SESSION_LEVELS, PermissionModeSchema, StopBackgroundTaskRequestSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
+import { CLEARABLE_RUNTIME_STATE_FIELDS, decodeArchivedWorkspaceId, DEFAULT_STOP_KIND, STOP_KIND_VALUES, SESSION_CONFIG_FIELDS, DiffTargetSchema, StopBackgroundTaskRequestSchema, getPermissionModesForFlavor, isPermissionModeAllowedForFlavor, toSessionSummary, type SessionConfigFieldKey } from '@mobi/shared'
 import { validateHomeDirPath } from '@mobi/shared/pathSecurity'
-import { SessionCreationFieldsSchema } from '@mobi/shared/hostProtocol'
+import { WebSessionSpawnRequestSchema } from '@mobi/shared/hostProtocol'
 import { buildHostMetadata } from '@mobi/node-core/hostMetadata'
 import { MAX_UPLOAD_BYTES } from '@mobi/shared/upload'
 import { streamUpload, concatBytes } from '../utils/uploadStream'
@@ -217,20 +217,6 @@ export function createSessionsRoutes(
 
     // ── spawn（原 POST /machines/:id/spawn，机器维度删除后迁入 sessions 资源域）──
 
-    const spawnBodySchema = z.object({
-        directory: z.string().min(1),
-        agent: z.enum(['claude']).optional(),  // Mobi 当前仅支持 Claude
-        model: z.string().optional(),
-        effort: z.enum(EFFORT_SESSION_LEVELS).optional(),
-        fastMode: z.boolean().optional(),
-        outputStyle: z.string().optional(),
-        permissionMode: PermissionModeSchema.optional(),
-        sessionType: z.enum(['simple', 'worktree']).optional(),
-        worktreeName: z.string().optional(),
-        workspaceId: z.string().optional(),
-        ...SessionCreationFieldsSchema.shape,
-    }).refine(input => !input.firstMessage || input.creationId !== undefined)
-
     app.post('/sessions/spawn', async (c) => {
         const engine = getSyncEngine()
         if (!engine) {
@@ -238,19 +224,16 @@ export function createSessionsRoutes(
         }
 
         const body = await c.req.json().catch(() => null)
-        const parsed = spawnBodySchema.safeParse(body)
+        const parsed = WebSessionSpawnRequestSchema.safeParse(body)
         if (!parsed.success) {
             return c.json({ error: 'Invalid body' }, 400)
         }
 
-        // 归属校验前置：workspaceId 必须指向同 namespace 的现存工作区
-        // （404 存在性在前，与 POST /cli/sessions 约定一致），杜绝派生出绑定不存在工作区的幽灵会话
-        if (parsed.data.workspaceId) {
-            const namespace = c.get('namespace')
-            const assignable = checkWorkspaceAssignable(engine, parsed.data.workspaceId, namespace)
-            if (assignable === 'not_found') {
-                return c.json({ error: 'Workspace not found' }, 404)
-            }
+        const { creationId, workspaceId } = parsed.data
+        const namespace = c.get('namespace')
+        // 旧客户端没有创建标识，保持原有准入；带标识时由创建模块区分首次创建与重试。
+        if (!creationId && workspaceId && checkWorkspaceAssignable(engine, workspaceId, namespace) === 'not_found') {
+            return c.json({ error: 'Workspace not found' }, 404)
         }
 
         // 安全校验：directory 必须在本机 homeDir 内（单机后 homeDir 直源宿主静态身份，
@@ -261,11 +244,10 @@ export function createSessionsRoutes(
             return c.json({ error: validation.error }, 403)
         }
 
-        if (parsed.data.creationId) {
-            if (parsed.data.firstMessage && !normalizeUserContent(parsed.data.firstMessage.content)) {
-                return c.json({ error: 'Message requires text or attachments' }, 400)
-            }
-            const result = await engine.createWebSession(c.get('namespace'), { ...parsed.data, creationId: parsed.data.creationId })
+        if (creationId) {
+            const result = await engine.createWebSession(namespace, { ...parsed.data, creationId })
+            if (result.type === 'invalid-first-message') return c.json({ error: 'Message requires text or attachments' }, 400)
+            if (result.type === 'workspace-not-found') return c.json({ error: 'Workspace not found' }, 404)
             return result.type === 'conflict' ? c.json(result, 409) : c.json(result)
         }
 

@@ -348,6 +348,7 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
             // 返回是 webhookWait（子进程启动+回执，15s 上限）
             const preSpawnMs = Date.now() - spawnStartedAt;
             const spawnedAt = Date.now();
+            const namespace = options.creation?.namespace ?? options.namespace;
 
             MobiProcess = deps.spawn(args, {
                 cwd: spawnDirectory,
@@ -374,7 +375,7 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
                     // 遥测 env 同理覆盖继承值（用户 shell 自有的 OTEL_* 不得串入 mobi 会话）
                     ...telemetryEnv,
                     [SESSION_CREATION_TAG_ENV]: options.creation?.tag,
-                    ...(options.creation && { CLI_API_TOKEN: `${configuration.cliApiToken}:${options.creation.namespace}` }),
+                    ...(namespace !== undefined && { CLI_API_TOKEN: `${configuration.cliApiToken}:${namespace}` }),
                 }
             });
 

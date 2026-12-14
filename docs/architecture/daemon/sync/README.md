@@ -75,7 +75,7 @@ graph LR
 
 **HTTP 路径场景**：
 - 会话初始化：`POST /cli/sessions`、`GET /cli/sessions/by-claude-session/:id`
-  - 网页带 `creationId` 的新建由 `WebSessionCreation` 管在途合并与持久查重。`POST /cli/sessions` 只接受仍有资格的本次启动尝试；认领成功后，提交会话与可选首消息，然后复用既有消息补投。
+  - 网页带 `creationId` 的新建统一交给 `WebSessionCreation`：在途合并、持久查重、首次工作区准入、领取待命进程与撤销后冷回退均在此处理。`POST /cli/sessions` 对准确匹配的已提交尝试返回原会话，不重写首消息或恢复旧工作区绑定；未提交时只接受仍有资格且通过工作区校验的尝试。认领成功后，提交会话与可选首消息，再复用既有消息补投。
 - 消息回填：`GET /cli/sessions/:id/messages`（断线重连后获取缺失消息）
 
 **Socket.IO 路径场景**：

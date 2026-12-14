@@ -30,7 +30,7 @@ digraph sync_docs {
 
 ### 第 1 步：检测变更
 
-查看本次会话中修改的文件：
+以本次会话实际修改的文件为准。下面的工作区查询只用于核对候选；其他会话或接手前已有的改动不计入本次文档同步：
 
 - 使用 `git diff --name-only` 和 `git diff --name-only --cached` 获取变更文件列表
 - 使用 `git ls-files --others --exclude-standard` 获取新增文件
@@ -100,7 +100,7 @@ digraph sync_docs {
 | 代码变更 glob | 影响文档 |
 |---|---|
 | `packages/daemon/src/config/*` | `docs/architecture/daemon/config/README.md` |
-| `packages/daemon/src/notification/*` | `docs/architecture/daemon/notification/README.md` |
+| `packages/daemon/src/notifications/*` | `docs/architecture/daemon/notification/README.md` |
 | `packages/daemon/src/push/*` | `docs/architecture/daemon/push/README.md` |
 | `packages/daemon/src/visibility/*` | `docs/architecture/daemon/visibility/README.md` |
 | `packages/daemon/src/daemonEntry.ts`、`src/server.ts` | `docs/architecture/daemon/README.md` |
@@ -123,7 +123,7 @@ digraph sync_docs {
 | 代码变更 glob | 影响文档 |
 |---|---|
 | `packages/web/src/core/**` | `docs/architecture/web/README.md` |
-| `packages/web/src/domain/**` | `docs/architecture/web/README.md`、`message-lifecycle.md` |
+| `packages/web/src/domain/**` | `docs/architecture/web/README.md`、`docs/architecture/message-lifecycle.md` |
 | `packages/web/src/features/**` | `docs/architecture/web/README.md` |
 | `packages/web/src/app/router.tsx` | `docs/architecture/web/README.md` |
 | `packages/web/src/features/chat/tool-card/*` | `docs/architecture/web/agent-rendering.md` |

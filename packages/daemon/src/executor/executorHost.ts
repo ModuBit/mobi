@@ -49,6 +49,8 @@ export type { RpcFileMeta, RpcReadFileMetaResponse, RpcReadFileRangeResponse }
 export type SpawnRequest = SharedSpawnSessionOptions & {
     /** 预算闸来源分级（永不拒绝裁决）：user 缺省 / warm 内层防御位 */
     acquireReason?: GovernorAcquireReason
+    /** 既有会话恢复的归属；只影响宿主凭据，不参与创建或原生恢复身份。 */
+    namespace?: string
     /** Web 创建仅传本次报到标识；首消息留在 daemon，直到提交。 */
     creation?: { tag: string; namespace: string; isCommitted?: () => boolean }
 }

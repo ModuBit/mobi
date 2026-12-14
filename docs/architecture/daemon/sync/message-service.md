@@ -116,7 +116,7 @@ flowchart TB
 
 `initializeSessionTitle` 是首发命名的唯一规则：仅无名、没有更早用户消息的会话采用首条用户正文；取首个非空行的第一句话，最多 24 个可见字符，超出加 `…`。附件、引用和系统消息不生成标题；已撤销的历史首条仍算历史。
 
-初始标题在首条消息受理时写入 `metadata.name`，不等待模型。对于先创建再发送的路径，`MessageService` 写入后由 `SyncEngine` 刷新会话缓存并发布 `session-updated`。初始标题不写 `summary`；用户手动重命名或模型调用 `change_title` 仍走原有路径，后续普通消息不重命名。
+初始标题在首条消息受理时写入 `metadata.name`，不等待模型。普通发送和带首条消息创建各自在受理时用 shared `normalizeUserContent` 归一一次，再共用 `MessageService` 的消息写入、首句命名和 reload 命令观测。创建事务内只写入，提交后才观测 `/reload-skills`、`/reload-plugins`，重试和补投不重复观测；其首消息仍由宿主附着补投。先创建再发送则在写入标题后由 `SyncEngine` 刷新会话缓存并发布 `session-updated`。初始标题不写 `summary`；用户手动重命名或模型调用 `change_title` 仍走原有路径，后续普通消息不重命名。
 
 ## 分页查询
 

@@ -42,7 +42,7 @@ graph TB
 
 ## 网页新建事务
 
-`Store.commitSessionCreation()` 用一个 `BEGIN IMMEDIATE` 事务串行化创建查重、会话写入和可选首消息追加。创建标识、请求摘要和启动尝试标识复用 `sessions.tag`，消息标识复用 `messages.local_id`；预热进程状态不落库，也不引入新的表、字段或迁移。
+`Store.writeSessionTransaction()` 用 `BEGIN IMMEDIATE` 串行化创建查重、会话写入和可选首消息追加。创建标识、请求摘要和启动尝试标识复用 `sessions.tag`，消息标识复用 `messages.local_id`。恢复需要归并会话行时，消息迁移、转移创建标签、删除旧行在同一事务提交。预热进程状态不落库，也不引入新的表、字段或迁移。
 
 ## 数据库配置
 

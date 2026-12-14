@@ -44,16 +44,8 @@ export function buildSessionMcpServers(opts: {
 }): Record<string, McpServerConfig> {
     const { getClient, getAgentLocator } = opts
     return {
-        'mobi-apps': createMobiAppsServer({
-            sendUiCommand: (...args) => getClient().sendUiCommand(...args),
-            listSessionsForAgent: (...args) => getClient().listSessionsForAgent(...args),
-            listModelsForAgent: (...args) => getClient().listModelsForAgent(...args),
-            createSessionForAgent: (...args) => getClient().createSessionForAgent(...args),
-            sendMessageToSessionsForAgent: (...args) => getClient().sendMessageToSessionsForAgent(...args),
-        }),
-        'mobi-core': createMobiCoreServer({
-            sendClaudeSessionMessage: (...args) => getClient().sendClaudeSessionMessage(...args),
-        }, getAgentLocator),
+        'mobi-apps': createMobiAppsServer(getClient),
+        'mobi-core': createMobiCoreServer(getClient, getAgentLocator),
     }
 }
 

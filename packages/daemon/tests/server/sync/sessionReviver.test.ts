@@ -135,19 +135,23 @@ describe('SessionReviver — intent 到预算语义的单一映射', () => {
         expect(spawned[0].options.acquireReason).toBe('user')
     })
 
-    test('resume 参数组装：path/native token/model/effort/outputStyle 从会话行取', async () => {
-        const { reviver, spawned } = makeReviver({ session: makeSession() })
+    test.each(['native-1', undefined])('内部唤醒沿用会话 namespace，只传真实原生恢复号 %s', async (nativeSessionId) => {
+        const session = makeSession({ namespace: 'other', tag: 'web-create:existing' })
+        session.metadata!.nativeSessionId = nativeSessionId
+        const { reviver, spawned } = makeReviver({ session })
 
-        await reviver.revive('s1', { namespace: 'default' })
+        await reviver.revive('s1')
 
         expect(spawned[0].directory).toBe('/tmp/demo')
         expect(spawned[0].options).toMatchObject({
             sessionId: 's1',
-            resumeSessionId: 'native-1',
+            namespace: 'other',
+            resumeSessionId: nativeSessionId,
             model: 'model-x',
             effort: 'high',
             outputStyle: 'Concise',
         })
+        expect(spawned[0].options.creation).toBeUndefined()
     })
 })
 

@@ -168,7 +168,7 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
     }
 
     /** 以当前 fake runner 起一个新 app（每段用例独立装配，失败脚本可注入） */
-    async function startAppWith(runner: McpCliRunner): Promise<void> {
+    async function startAppWith(runner: McpCliRunner, onUserMcpConfigChanged?: () => void): Promise<void> {
         const store = new Store(':memory:')
         const io = { of() { return { sockets: new Map() } } } as unknown as Server
         const registry = { getSocketIdForMethod() { return null } } as unknown as RpcRegistry
@@ -181,6 +181,7 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
                 scanRoots: { claudeJsonPath, claudeConfigDir: claudeDir },
                 cliRunner: runner,
                 claudeExecutablePath: async () => '/fake/claude',
+                onUserMcpConfigChanged,
             },
         })
         app = setup.app
@@ -243,6 +244,47 @@ describe('MCP 写面路由（POST servers / remove / edit）', () => {
             projects: { [wsDir]: { mcpServers: {} } },
         })
     }
+
+    test('只在成功变更用户级定义后通知：新增、编辑、删除；局部写入、失败及同定义编辑不通知', async () => {
+        const changes: Array<Record<string, unknown> | undefined> = []
+        const { runner } = fakeClaudeMcp(readFixture, writeFixture, wsDir)
+        await startAppWith(runner, () => { changes.push(readFixture().mcpServers.subject) })
+        const original = { command: 'original' }
+        const changed = { command: 'changed' }
+        try {
+            expect((await post('/api/mcp/servers', {
+                name: 'subject', mode: 'json', scope: 'local', workspaceId, json: original,
+            })).status).toBe(200)
+            expect((await post('/api/mcp/servers/subject/edit', {
+                mode: 'json', scope: 'local', workspaceId, json: changed,
+            })).status).toBe(200)
+            expect((await post('/api/mcp/servers/subject/remove', { scope: 'local', workspaceId })).status).toBe(200)
+            expect((await post('/api/mcp/servers/subject/remove', { scope: 'user' })).status).toBe(502)
+            expect(changes).toEqual([])
+
+            expect((await post('/api/mcp/servers', {
+                name: 'subject', mode: 'json', scope: 'user', json: original,
+            })).status).toBe(200)
+            expect(changes).toEqual([original])
+            expect((await post('/api/mcp/servers/subject/edit', {
+                mode: 'json', scope: 'user', json: original,
+            })).status).toBe(200)
+            expect((await post('/api/mcp/servers/subject/edit', {
+                mode: 'json', scope: 'user', json: { type: 'http' },
+            })).status).toBe(400)
+            expect(changes).toEqual([original])
+
+            expect((await post('/api/mcp/servers/subject/edit', {
+                mode: 'json', scope: 'user', json: changed,
+            })).status).toBe(200)
+            expect(changes).toEqual([original, changed])
+            expect((await post('/api/mcp/servers/subject/remove', { scope: 'user' })).status).toBe(200)
+            expect(changes).toEqual([original, changed, undefined])
+        } finally {
+            cleanupApp()
+            resetFixture()
+        }
+    })
 
     test('新增 form http（user scope）：落盘生效 + 写后重扫清单随响应 + ${VAR} 原样', async () => {
         await startAppWith(fakeClaudeMcp(readFixture, writeFixture, wsDir).runner)

@@ -33,7 +33,7 @@ import type { EffortLevel, PermissionMode } from '@mobi/shared'
 import { DEFAULT_MODEL, OUTPUT_STYLE_FOLLOW_SETTING, reconcileModelChange } from '@mobi/shared'
 import { useDaemonStatus } from '@/core/data/hooks/queries/useDaemonStatus'
 import { useWorkspaces } from '@/core/data/hooks/queries/useWorkspaces'
-import { useSpawnSession, type SpawnInput } from '@/core/data/hooks/mutations/useSpawnSession'
+import { useSpawnSession } from '@/core/data/hooks/mutations/useSpawnSession'
 import { SessionCreating } from '@/pages/session/SessionCreating'
 import { WorkspaceFormModal } from '@/ui/shared/WorkspaceFormModal'
 import { type CapabilityTarget } from '@/core/data/hooks/queries/useDirectoryCapabilities'
@@ -46,7 +46,7 @@ import { ResponsiveActionBar, type ActionItem } from '@/features/composer/Respon
 import { ToolStrip, type ToolStripItem } from '@/features/composer/ToolStrip'
 import { ModelSettingsSelect } from '@/features/composer/ModelSettingsSelect'
 import { EnvironmentBar, extractWorkspaceName } from '@/features/composer/EnvironmentBar'
-import type { Workspace } from '@/core/data/api/types'
+import type { SpawnRequest, Workspace } from '@/core/data/api/types'
 import { type AgentType, type SessionType, AGENT_OPTIONS } from '@/domain/session/types'
 import { reconcileStoredModel } from '@/domain/session/modelSelectOptions'
 import {
@@ -72,10 +72,9 @@ import { useHasFinePointer } from '@/core/data/hooks/useMediaQuery'
 import { normalizeDirectoryPath } from '@/core/utils/path'
 import { resolveComposerSubmit } from '@/features/composer/resolveComposerSubmit'
 import { consumeDraftText } from '@/core/lib/draftText'
-import { makeClientSideId } from '@/core/lib/messages'
 import { uuid } from '@/core/lib/uuid'
 
-import { serializeSegments } from '@/domain/chat/composerSegments'
+import { serializeSegments, toMessagePayload } from '@/domain/chat/composerSegments'
 import { describeActionError } from '@/domain/chat/actionError'
 import { buildPermissionModeHoverOptions } from '@/features/composer/permissionModeOption'
 // 紧凑 Select 与 dropdown 全局样式均收口在共享模块（与 ChatComposer 同源，不再本地复制）
@@ -213,6 +212,14 @@ export function NewSessionPage() {
     // 新建工作区表单（下拉底部「+ 新建工作区」入口；完成创建后自动回填选中）
     const [workspaceModalOpen, setWorkspaceModalOpen] = useState(false)
 
+    // 结果未确认时，重试必须重放整份请求。模型探针等自动校正只更新表单，不撤销已提交意图。
+    const creationIntentRef = useRef<{ draftKey: string | undefined; request: SpawnRequest } | null>(null)
+    const changeCreationConfig = useCallback(<T,>(setter: (value: T) => void, current: T, next: T) => {
+        if (current === next) return
+        creationIntentRef.current = null
+        setter(next)
+    }, [])
+
     // 确认的目录：只有在用户明确选定（blur / 点击标签 / 初始化恢复）时才更新，
     // 用于 metadata 请求，避免输入过程中每字符触发
     const [confirmedDirectory, setConfirmedDirectory] = useState('')
@@ -266,8 +273,10 @@ export function NewSessionPage() {
     useEffect(() => {
         if (!initialWorkspace || appliedParamRef.current === initialWorkspace.id) return
         appliedParamRef.current = initialWorkspace.id
+        // 已有工作区时，侧栏「+」切到另一工作区是显式改选；首次预选或同步自己的 URL 不是。
+        if (selectedWorkspaceId && selectedWorkspaceId !== initialWorkspace.id) creationIntentRef.current = null
         applyWorkspace(initialWorkspace)
-    }, [initialWorkspace, applyWorkspace])
+    }, [initialWorkspace, selectedWorkspaceId, applyWorkspace])
 
     // 无 param 直接进入（顶栏「+ 新建会话」）：默认选中最近使用的工作区。
     // 工作区可能已被删，须在列表内命中才回选；命中失败保持未选（用户手动选择）
@@ -280,16 +289,19 @@ export function NewSessionPage() {
         if (workspace) applyWorkspace(workspace)
     }, [allWorkspaces, initialWorkspaceId, applyWorkspace])
 
-    // 手动选择工作区（可搜索下拉）：机器 + 目录从工作区派生
+    // 下拉改选与新建工作区完成后回填都来自用户；初始恢复则直接用 applyWorkspace。
+    const selectWorkspace = useCallback((workspace: Workspace) => {
+        const primaryPath = workspace.folders.find(f => f.primary)?.path
+        if (workspace.id !== selectedWorkspaceId || (primaryPath && primaryPath !== selectedDirectory)) {
+            creationIntentRef.current = null
+        }
+        applyWorkspace(workspace)
+    }, [applyWorkspace, selectedWorkspaceId, selectedDirectory])
+
     const handleWorkspaceChange = useCallback((workspaceId: string) => {
         const workspace = allWorkspaces.find(p => p.id === workspaceId)
-        if (workspace) applyWorkspace(workspace)
-    }, [allWorkspaces, applyWorkspace])
-
-    // 下拉底部「+ 新建工作区」完成创建：自动回填选中（机器/目录随工作区派生）
-    const handleWorkspaceCreated = useCallback((workspace: Workspace) => {
-        applyWorkspace(workspace)
-    }, [applyWorkspace])
+        if (workspace) selectWorkspace(workspace)
+    }, [allWorkspaces, selectWorkspace])
 
     // 能力目标：用 confirmedDirectory 避免输入过程触发 metadata
     const capTarget = useMemo<CapabilityTarget | null>(() => {
@@ -363,8 +375,6 @@ export function NewSessionPage() {
     attachmentsRef.current = attachments
     // 同步防重入标志（ref 即时生效，弥补 isPending setState 的异步窗口）(#13)
     const submittingRef = useRef(false)
-    // 仅在本页内记住最近一次显式提交，不把首条消息持久化为跨页草稿。
-    const creationIntentRef = useRef<{ key: string; creationId: string; localId?: string } | null>(null)
 
     // Gate：是否已选好环境（单机：目录即全部——机器维度已随 machine 概念移除）
     const gatePassed = !!selectedDirectory
@@ -458,43 +468,39 @@ export function NewSessionPage() {
         submittingRef.current = true
         setIsPending(true)
 
-        // 持久化配置
-        savePreferredAgent(agent)
-        savePreferredModel(model)
-        savePreferredEffort(effort)
-        savePreferredPermissionMode(permissionMode)
-
         try {
-            const config: Omit<SpawnInput, 'creationId' | 'firstMessage'> = {
-                directory: selectedDirectory || '/',
-                agent,
-                model: model === DEFAULT_MODEL ? undefined : model,
-                effort,
-                fastMode: fastMode || undefined,
-                // 空串哨兵 → 不携带字段：用户不主动选时 CC settings 默认 style 保持权威，
-                // 不被 flag 层静默覆盖（keep-alive 亦不报该字段，resume 不回放）
-                outputStyle: outputStyle || undefined,
-                permissionMode,
-                sessionType,
-                worktreeName: sessionType === 'worktree' ? (worktreeName.trim() || undefined) : undefined,
-                // 归属工作区（冻结快照：搜索参数预选或手动选择）；工作区被删则 daemon 报 404，不静默降级
-                workspaceId: selectedWorkspaceId ?? undefined,
-            }
-
             const content = resolution.ok ? serializeSegments(resolution.segments) : undefined
-            // 按实际请求比较，而不是按表单引用：恢复后的编辑器与附件可以是新对象。
-            const key = JSON.stringify({ ...config, content })
+            // 内容按实际消息块比较：恢复富文本与附件后仍是同一份草稿，不按表单引用判定。
+            const draftKey = JSON.stringify(content)
             let intent = creationIntentRef.current
-            if (intent?.key !== key) {
-                intent = { key, creationId: uuid(), localId: content ? makeClientSideId('local') : undefined }
+            if (!intent || intent.draftKey !== draftKey) {
+                const creationId = uuid()
+                const payload = content && toMessagePayload(content)
+                const request: SpawnRequest = {
+                    directory: selectedDirectory,
+                    agent: agent === 'claude' ? agent : undefined,
+                    model: model === DEFAULT_MODEL ? undefined : model,
+                    effort,
+                    fastMode: fastMode || undefined,
+                    // 空串哨兵不发：跟随宿主设置，不用启动参数覆盖默认风格。
+                    outputStyle: outputStyle || undefined,
+                    permissionMode,
+                    sessionType,
+                    worktreeName: sessionType === 'worktree' ? (worktreeName.trim() || undefined) : undefined,
+                    // 工作区被删则 daemon 报 404，不静默降级。
+                    workspaceId: selectedWorkspaceId ?? undefined,
+                    creationId,
+                    ...(payload ? { firstMessage: { localId: payload.localId, content: payload.blocks } } : {}),
+                }
+                intent = { draftKey, request }
                 creationIntentRef.current = intent
+                savePreferredAgent(agent)
+                savePreferredModel(model)
+                savePreferredEffort(effort)
+                savePreferredPermissionMode(permissionMode)
             }
 
-            const result = await spawnSession({
-                ...config,
-                creationId: intent.creationId,
-                ...(content && intent.localId ? { firstMessage: { localId: intent.localId, content } } : {}),
-            })
+            const result = await spawnSession(intent.request)
 
             if (result.type !== 'success' || !result.sessionId) {
                 feedback.error(result.type === 'error' ? (result.message || '创建会话失败') : '创建会话失败')
@@ -535,11 +541,12 @@ export function NewSessionPage() {
     // 越界值会原样进 spawn 请求体，所以这里必须自己收一次（规则与 daemon 同一函数；
     // 查不到目标模型时它不收敛——auto 与预设别名在目录里必然查不到）
     const handleModelChange = useCallback((value: string) => {
+        if (value === model) return
         const patch = reconcileModelChange(hostModels, value, { effort, fastMode })
-        setModel(value)
+        changeCreationConfig(setModel, model, value)
         if (patch.effort) setEffort(patch.effort)
         if (patch.fastMode !== undefined) setFastMode(patch.fastMode)
-    }, [hostModels, effort, fastMode])
+    }, [hostModels, model, effort, fastMode, changeCreationConfig])
 
     // permission mode 选项（带颜色 + 国际化，同 ChatComposer）：名称 + 描述双行，tone 色随选项图标
     const permissionSelectOptions = useMemo(
@@ -573,7 +580,7 @@ export function NewSessionPage() {
                 <CompactHoverSelect
                     label={t('newSession.permissionMode')}
                     value={permissionMode}
-                    onChange={v => setPermissionMode(v as PermissionMode)}
+                    onChange={v => changeCreationConfig(setPermissionMode, permissionMode, v as PermissionMode)}
                     disabled={inputDisabled}
                     options={permissionSelectOptions}
                 />
@@ -590,8 +597,8 @@ export function NewSessionPage() {
                     models={hostModels}
                     fastMode={fastMode}
                     onModelChange={handleModelChange}
-                    onEffortChange={setEffort}
-                    onFastModeChange={setFastMode}
+                    onEffortChange={v => changeCreationConfig(setEffort, effort, v)}
+                    onFastModeChange={v => changeCreationConfig(setFastMode, fastMode, v)}
                     disabled={inputDisabled}
                 />
             ),
@@ -604,7 +611,7 @@ export function NewSessionPage() {
                     value={outputStyle}
                     onChange={v => {
                         const style = String(v)
-                        setOutputStyle(style)
+                        changeCreationConfig(setOutputStyle, outputStyle, style)
                         savePreferredOutputStyle(style)
                     }}
                     disabled={inputDisabled}
@@ -616,7 +623,7 @@ export function NewSessionPage() {
     ], [
         t, inputDisabled, effort, model, fastMode, permissionMode,
         permissionSelectOptions, hostModels,
-        outputStyle, outputStyleOptions,
+        outputStyle, outputStyleOptions, changeCreationConfig, handleModelChange,
     ])
 
     // SubBar（Sender 下方抽屉）：次要配置项
@@ -630,7 +637,7 @@ export function NewSessionPage() {
                     label="Agent"
                     prefix={<Cpu size={12} style={{ opacity: 0.55 }} />}
                     value={agent}
-                    onChange={v => setAgent(v as AgentType)}
+                    onChange={v => changeCreationConfig(setAgent, agent, v as AgentType)}
                     disabled={inputDisabled}
                     options={AGENT_OPTIONS.map(a => ({ value: a.value, label: a.label, disabled: a.disabled }))}
                 />
@@ -643,14 +650,14 @@ export function NewSessionPage() {
             render: () => (
                 <Segmented
                     value={sessionType}
-                    onChange={v => setSessionType(v as SessionType)}
+                    onChange={v => changeCreationConfig(setSessionType, sessionType, v as SessionType)}
                     options={SESSION_TYPE_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
                     size="small"
                     disabled={inputDisabled}
                 />
             ),
         },
-    ].filter(Boolean) as ActionItem[], [token, t, inputDisabled, agent, sessionType, showAgentSelect])
+    ].filter(Boolean) as ActionItem[], [t, inputDisabled, agent, sessionType, showAgentSelect, changeCreationConfig])
 
     // ============ Sender header ============
     const headerNodes = [
@@ -804,7 +811,7 @@ export function NewSessionPage() {
                                         inputSize="sm"
                                         placeholder={t('newSession.worktreeNamePlaceholder')}
                                         value={worktreeName}
-                                        onChange={e => setWorktreeName(e.target.value)}
+                                        onChange={e => changeCreationConfig(setWorktreeName, worktreeName, e.target.value)}
                                         disabled={inputDisabled}
                                         style={{ flex: 1, minWidth: 0 }}
                                         inputStyle={{ fontSize: 12 }}
@@ -873,7 +880,7 @@ export function NewSessionPage() {
                 <WorkspaceFormModal
                     open={workspaceModalOpen}
                     onClose={() => setWorkspaceModalOpen(false)}
-                    onCreated={handleWorkspaceCreated}
+                    onCreated={selectWorkspace}
                 />
             </ContentWrapper>
         </PageContainer>

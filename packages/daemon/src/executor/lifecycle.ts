@@ -46,7 +46,7 @@ import { createWorktree } from './worktree';
 import { removeWorktreeIfClean } from '../worktree/cleanup';
 import { SessionTrackingTable } from './sessionTrackingTable';
 import { SessionGovernor } from './sessionGovernor';
-import { spawnSession as runSpawnSession, type SpawnOutcome } from './spawnSession';
+import { spawnSession as runSpawnSession, type SpawnOutcome, type SpawnSessionDeps } from './spawnSession';
 import type { SessionTrackingSignal } from './sessionTracking';
 import { ShutdownLatch } from './shutdownLatch';
 import { SessionPrewarmPool } from './sessionPrewarmPool';
@@ -56,7 +56,7 @@ import { daemonLogger } from '../logger';
 
 export interface SessionPrewarmClaim {
     isEligible(): boolean
-    claim(command: SessionPrewarmCommand): Promise<string | null>
+    claim(command: SessionPrewarmCommand): Promise<void>
     handoff(sessionId: string): void
     release(): void
 }
@@ -75,7 +75,7 @@ export interface ExecutorBridge {
     /** 追踪补登/刷新（Q8）：决策单源见 sessionTracking.applySessionTrackingSignal */
     registerSessionTracking: (signal: SessionTrackingSignal) => void
     takeSessionPrewarm?: (options: SpawnRequest) => Promise<SessionPrewarmClaim | null>
-    /** 后续用户级 Plugin／MCP 写操作成功后调用；同步撤销旧批次资格。 */
+    /** 用户级 Plugin／MCP 定义变更成功后调用；同步撤销旧批次资格。 */
     clearSessionPrewarm?: () => void
 }
 
@@ -284,7 +284,7 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
     },
   });
   const takeSessionPrewarm = async (options: SpawnRequest): Promise<SessionPrewarmClaim | null> => {
-    if (!config || !prewarmPool.hasReady() || options.creation?.namespace !== DEFAULT_NAMESPACE
+    if (!config || !prewarmPool.hasReady() || options.namespace !== DEFAULT_NAMESPACE
         || options.sessionType === 'worktree' || options.token || !isAbsolute(options.directory)) return null;
     // 这些模式需要 cold 注入启动期环境。不是逐项匹配，也不会因此淘汰待命批次。
     const current = await readSettings(config.settingsFile);
@@ -321,7 +321,7 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
   // 会话 spawn 编排（架构评审候选⑧票②）：主体提升为模块级 spawnSession
   // （executor/spawnSession.ts，依赖注入可假件驱动）；reportOutcome 闭包引用后置
   // 装配的 reportSpawnOutcomeToHub（controlServer 起来前可空）
-    const spawnDeps = {
+  const spawnDeps: SpawnSessionDeps = {
     trackingTable,
     governor: sessionGovernor,
     hostPort: resolveSpawnHostPort(),
@@ -334,7 +334,17 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
     disposeWorktree: removeWorktreeIfClean,
     isProcessAlive,
   };
-  const spawnSession = (options: SpawnRequest) => runSpawnSession(options, spawnDeps);
+  // 让位只用于走到冷启动的新建请求。Governor 在 spawn 查重后实际申请额度时同步转交，
+  // 池仍等旧进程退出才补位；之后任何补位仍要走 warm 预算闸。
+  const coldCreationDeps: SpawnSessionDeps = {
+    ...spawnDeps,
+    governor: {
+      acquireSlot: (reason) => sessionGovernor.acquireSlot(reason,
+        () => prewarmPool.yieldUnclaimed(resource => resource.releaseSlot())),
+    },
+  };
+  const spawnSession = (options: SpawnRequest) =>
+    runSpawnSession(options, options.sessionId || options.resumeSessionId ? spawnDeps : coldCreationDeps);
   // Stop a session by sessionId or PID fallback
   const stopSession = (sessionId: string): boolean => {
     logger.debug(`[EXECUTOR] Attempting to stop session ${sessionId}`);

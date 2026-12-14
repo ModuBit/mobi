@@ -126,6 +126,8 @@ interface ChatComposerProps {
     agentFlavor?: string | null
     mode?: Session['mode']
     workingDir?: string
+    /** 输入卡外、与输入卡同宽的页面提示；不参与 Dock 内容层判定。 */
+    noticeAbove?: React.ReactNode
     extraLeftButtons?: React.ReactNode
     extraItems?: ActionItem[]
     effort?: EffortLevel
@@ -168,21 +170,27 @@ interface ChatComposerProps {
     sketchDockMetrics?: { top: number; bottom: number; left: number; right: number } | null
 }
 
+// Dock 灰底从白卡左右各退 8px，白卡与上方独立提示共用外层的 16px 轨道。
+const COMPOSER_DOCK_INSET = 8
+
+const ComposerNotice = styled.div`
+    &:empty { display: none; }
+    margin-bottom: 8px;
+`
+
 // Dock 容器：包裹整个 Composer 区域，和 BubbleList 形成视觉分隔。
 // 白卡与圆钮样式来自 composerSurface.styles 共享片段（与新会话页 InputCard 同一套）
 const ComposerDock = styled.div`
+    margin-inline: ${COMPOSER_DOCK_INSET}px;
+
     /* 内容轨侧衬变量（桌面 20px / 移动端 16px）：白卡内各行与灰层 SubBar 共享 */
     ${composerRail}
 
-    /* 白卡容器（共享片段）：header 内容行 + 输入区 + 参数条共居同一白底圆角卡。
-       margin 三档几何本页自管（空态 / 有内容层见下），共享片段只给白底与圆角 */
+    /* 白卡越过 Dock 的边缘，回到外层轨道；有内容层时还要抵消 Dock 的内衬。 */
     ${composerCard}
 
-    /* 空态：白卡上下不留垂直空隙（内容层存在时见下条覆盖）；水平只悬 8px（-8）
-       而非共享片段的 -16——-16 里本有 8px 是「抵消 Dock 内衬」的部分，空态没有
-       Dock 内衬可抵，照抄会把白卡推到贴死屏幕边（外层 16px 内衬 − 16px = 0 缝） */
     && .composer-card {
-        margin: 0 -8px;
+        margin: 0 ${-COMPOSER_DOCK_INSET}px;
     }
 
     /* 背后有内容层（InfoPanel / GoalRow 渲染了非 null，⟺ 直接子元素不止 wrapper
@@ -194,11 +202,11 @@ const ComposerDock = styled.div`
         background: var(--ant-color-fill-quaternary);
         border-radius: var(--radius-panel) var(--radius-panel) 0 0;
         /* 下方不留内衬：有白卡 margin 8px + padding 8px 叠出的灰带会悬在卡片底下 */
-        padding: 8px 8px 0;
+        padding: 8px ${COMPOSER_DOCK_INSET}px 0;
     }
 
     &&:not(:has(> :only-child)) .composer-card {
-        margin: 8px -16px 0;
+        margin: 8px ${-2 * COMPOSER_DOCK_INSET}px 0;
     }
 
     /* SubBar 与白卡内容同轨：容器镜像白卡的水平悬挂量，再把 var(--composer-rail)
@@ -206,12 +214,12 @@ const ComposerDock = styled.div`
        没有内容层时白卡只悬 8px，有内容层时 Dock 内衬 8 + 白卡 -16，两种几何
        分别镜像；不镜像的话参数条会随 InfoPanel/GoalRow 的出现横跳 8px。 */
     && .composer-subbar {
-        margin-inline: -8px;
+        margin-inline: ${-COMPOSER_DOCK_INSET}px;
         padding: 6px var(--composer-rail, 20px) 4px;
     }
 
     &&:not(:has(> :only-child)) .composer-subbar {
-        margin-inline: -16px;
+        margin-inline: ${-2 * COMPOSER_DOCK_INSET}px;
     }
 
     /* bash 模式：橙色发光边框（输入 ! 空格 触发 wrapper 的 .bash-mode）。
@@ -703,10 +711,7 @@ export function ChatComposer(props: ChatComposerProps) {
     ].filter(Boolean)
 
     return (
-        // composer 永远不贴左右边缘：统一 24px 侧边距。不依赖 CHAT_MAX_WIDTH 居中兜底——
-        // 视口减去侧栏/面板不足 1200 时聊天列按 100% 宽渲染，无侧边距即贴边
-        // （24px 内衬 − 白卡悬挑 8px = 任何视口宽度下与屏幕边保底 16px 缝，与新会话页
-        // 的 16px 卡缘留白同一档；原先 16px 内衬只剩 8px 缝，贴着侧栏/窗口边）
+        // 提示条与白卡共用外层的 16px 侧边距；Dock 灰底单独向内收，聊天列变窄时仍不贴屏边。
         // 底衬 = safe-area 减去键盘 inset：键盘弹出（overlay 模式）时 inset 覆盖了 home
         // 指示条区域，safe-area 若照常生效会与 MainLayout 的 --kb-inset 叠出双缝——白卡
         // 直接落在键盘上沿，只保 12px 最小呼吸。无键盘时 inset=0，回落原值。
@@ -715,12 +720,13 @@ export function ChatComposer(props: ChatComposerProps) {
         // data-perf-region：dev-only layout-shift 归因观测器；位于 chat 区域内部，
         // 归因时内层标注优先（composer 内位移源归 composer 不归 chat）
         <div style={{
-            padding: '0 24px max(12px, calc(env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)))',
+            padding: '0 16px max(12px, calc(env(safe-area-inset-bottom, 0px) - var(--kb-inset, 0px)))',
             transition: 'padding-bottom var(--kb-anim)',
         }} data-perf-region="composer">
             <span className="sr-only" aria-live="polite" aria-atomic="true">
                 {fileApprovalPending ? t('common.awaitingConfirm') : ''}
             </span>
+            {props.noticeAbove && <ComposerNotice>{props.noticeAbove}</ComposerNotice>}
             {/* Dock 的进退场（ComposerDock 的 :has(> :only-child)）依赖此处的结构契约：
                 InfoPanel 与 goal 行空态必须渲染 null——直接子元素只剩 wrapper 一个时
                 Dock 背后无内容层，整体退场；多出任何一个非 null 孩子即现身 */}

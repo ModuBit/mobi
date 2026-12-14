@@ -131,7 +131,7 @@ export class Store {
     }
 
     /** 现有会话表和消息表共享同一连接；提交前不发布缓存、SSE 或宿主通知。 */
-    commitSessionCreation<T>(write: () => T): T {
+    writeSessionTransaction<T>(write: () => T): T {
         return this.db.transaction(write).immediate()
     }
 

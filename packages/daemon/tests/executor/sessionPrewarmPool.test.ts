@@ -16,6 +16,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionPrewarmPool } from '@/executor/sessionPrewarmPool'
+import { SessionGovernor } from '@/executor/sessionGovernor'
 
 const RETRY_MS = 100
 
@@ -108,6 +109,68 @@ describe('SessionPrewarmPool', () => {
         pool.stop()
         expect(resources[0].close).not.toHaveBeenCalled()
         expect(resources[1].close).toHaveBeenCalledTimes(1)
+    })
+
+    it('冷新建同步接管未认领额度；不逐出正式会话，不关闭已认领项，也不让补位抢回额度', async () => {
+        const resources: Array<ReturnType<typeof fakeResource>> = []
+        let activeCount = 2
+        const evictSession = vi.fn(async () => true)
+        const governor = new SessionGovernor({
+            getActiveCount: () => activeCount,
+            getCapOverride: () => 6,
+            onEvent: () => {},
+            getGovernedSessions: () => [{ sessionId: 'idle', state: 'idle', lastActivityAt: 0, gateBlockers: [] }],
+            evictSession,
+        })
+        const start = vi.fn(() => {
+            const slot = governor.acquireSlot('warm')
+            if (!slot.granted) return null
+            const handle = fakeResource()
+            resources.push(handle)
+            void handle.exited.then(slot.release)
+            return { ...handle, resource: { releaseSlot: slot.release } }
+        })
+        const pool = new SessionPrewarmPool({ capacity: 4, start, retryDelayMs: RETRY_MS })
+        const yieldStandby = () => pool.yieldUnclaimed(resource => resource.releaseSlot())
+        pool.start()
+        await tick()
+        resources[0].readiness.resolve()
+        resources[1].readiness.resolve()
+        resources[3].readiness.resolve()
+        await tick()
+        const committed = takeReady(pool)
+        expect(committed.commit()).toBe(true)
+        activeCount++
+        committed.resource.releaseSlot()
+        const leased = takeReady(pool)
+        // 比上限多一个：两个未认领额度都需要让位，包括仍在启动的项。
+        activeCount++
+        expect(governor.acquireSlot('warm', yieldStandby).granted).toBe(false)
+        expect(resources.every(item => item.close.mock.calls.length === 0)).toBe(true)
+        const slot = governor.acquireSlot('user', yieldStandby)
+        expect(slot.granted).toBe(true)
+        expect(governor.effective).toBe(6)
+        expect(evictSession).not.toHaveBeenCalled()
+        expect(resources[0].close).not.toHaveBeenCalled()
+        expect(resources[1].close).not.toHaveBeenCalled()
+        expect(resources[2].close).toHaveBeenCalledTimes(1)
+        expect(resources[3].close).toHaveBeenCalledTimes(1)
+        expect(leased.isEligible()).toBe(true)
+        expect(pool.take()).toBeNull()
+
+        // 重试发生在后台；不能因为让位提前退出记账，或把刚转交前台的额度拿回去。
+        await tick(RETRY_MS)
+        expect(resources).toHaveLength(4)
+        resources[2].termination.resolve()
+        resources[3].termination.resolve()
+        await tick(2 * RETRY_MS)
+        expect(resources).toHaveLength(4)
+        expect(governor.effective).toBe(6)
+
+        // 只剩租约，后续冷新建仍按原链条逐出正式会话。
+        expect(governor.acquireSlot('user', yieldStandby).granted).toBe(true)
+        expect(evictSession).toHaveBeenCalledWith('idle')
+        expect(leased.isEligible()).toBe(true)
     })
 
     it('放弃认领会关闭而非归还；仅确认退出才能补位', async () => {

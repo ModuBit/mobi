@@ -17,6 +17,7 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { PROTOCOL_VERSION } from '@mobi/shared'
+import { SESSION_CREATION_REVOKED } from '@mobi/shared/hostProtocol'
 import { configuration, getConfiguration } from '../../configuration'
 import { constantTimeEquals } from '../../utils/crypto'
 import { parseAccessToken } from '../../utils/accessToken'
@@ -123,21 +124,24 @@ export function createCliRoutes(getSyncEngine: () => SyncEngine | null): Hono<Cl
         }
 
         const namespace = c.get('namespace')
-        // 归属校验前置：workspaceId 必须指向同 namespace 的现存工作区（404 约定与 PATCH /sessions/:id 一致），
-        // 避免 store 层抛错被宽 catch 吞成 400、掩盖真实故障（DB 错误等应照常 500）。
-        // 单机语义（ticket-25）下工作区与会话恒同机，机器一致性判据已随多机分支收敛删除
-        if (parsed.data.workspaceId) {
-            const assignable = checkWorkspaceAssignable(engine, parsed.data.workspaceId, namespace)
-            if (assignable === 'not_found') {
-                return c.json({ error: 'Workspace not found' }, 404)
-            }
-        }
         const { tag, metadata, mode, runtimeState, workspaceId } = parsed.data
         const agentState = parsed.data.agentState ?? null
-        const session = isWebCreationTag(tag)
-            ? engine.registerWebSession(namespace, tag, { metadata, agentState, mode, runtimeState, workspaceId })
-            : engine.getOrCreateSession(tag, metadata, agentState, namespace, mode, runtimeState, workspaceId)
-        if (!session) return c.json({ error: 'Session creation is no longer pending' }, 409)
+        let session: Session
+        if (isWebCreationTag(tag)) {
+            const result = engine.registerWebSession(namespace, tag, { metadata, agentState, mode, runtimeState, workspaceId })
+            if (result.type === 'workspace-not-found') return c.json({ error: 'Workspace not found' }, 404)
+            if (result.type === 'not-pending') {
+                return c.json({ error: 'Session creation is no longer pending', code: SESSION_CREATION_REVOKED.code }, SESSION_CREATION_REVOKED.status)
+            }
+            if (result.type === 'registration-mismatch') return c.json({ error: 'Session registration did not match the pending creation' }, 409)
+            if (result.type === 'workspace-directory-unavailable') return c.json({ error: result.message }, 400)
+            session = result.session
+        } else {
+            if (workspaceId && checkWorkspaceAssignable(engine, workspaceId, namespace) === 'not_found') {
+                return c.json({ error: 'Workspace not found' }, 404)
+            }
+            session = engine.getOrCreateSession(tag, metadata, agentState, namespace, mode, runtimeState, workspaceId)
+        }
         // 响应带 workspace：CLI 创建会话时校验归属并冻结 folders（不存在 → null = 游离）
         const workspace = session.workspaceId
             ? engine.getWorkspace(session.workspaceId) ?? null

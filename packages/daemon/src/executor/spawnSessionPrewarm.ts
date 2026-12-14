@@ -26,8 +26,8 @@ const CLAIM_TIMEOUT_MS = 15_000
 
 export type PrewarmProcess = {
     readonly child: ChildProcess
-    /** 等待已提交通知，或在通信中断时返回 null；后者不代表事务未提交。 */
-    claim(command: SessionPrewarmCommand): Promise<string | null>
+    /** 等待提交通知或控制通道结束；正式会话身份由提交方提供。 */
+    claim(command: SessionPrewarmCommand): Promise<void>
 }
 
 /** daemon 只接触宿主的控制管道，不读写 SDK 与 Claude Code 之间的流。 */
@@ -35,7 +35,7 @@ export function spawnSessionPrewarm(cwd: string, env: NodeJS.ProcessEnv): Sessio
     const ready = Promise.withResolvers<void>()
     const exited = Promise.withResolvers<void>()
     const child = spawnMobiCli([SESSION_PREWARM_COMMAND], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true })
-    let pending: { id: string; resolve: (id: string | null) => void; claimed: boolean } | undefined
+    let pending: { id: string; resolve: () => void; claimed: boolean } | undefined
     let wasReady = false
     let closing = false
     const startupTimeout = setTimeout(() => ready.reject(new Error('Standby host did not become ready')), STARTUP_TIMEOUT_MS)
@@ -44,17 +44,17 @@ export function spawnSessionPrewarm(cwd: string, env: NodeJS.ProcessEnv): Sessio
         closing = true
         // EOF 由宿主判断是否已提交；不要用 kill 代替归属检查。
         child.stdin?.destroy()
-        pending?.resolve(null)
+        pending?.resolve()
     }
     const finish = () => {
         clearTimeout(startupTimeout)
         ready.reject(new Error('Standby host exited before becoming ready'))
-        pending?.resolve(null)
+        pending?.resolve()
         exited.resolve()
     }
     child.once('exit', finish)
     child.on('error', () => { if (!child.pid) finish() })
-    child.stdin?.on('error', () => pending?.resolve(null))
+    child.stdin?.on('error', () => pending?.resolve())
     // stdout 的协议不允许日志。持续读取两条管道，防进程因写满管道阻塞。
     child.stderr?.resume()
     if (!child.stdout) ready.reject(new Error('Standby host missing control stream'))
@@ -81,23 +81,22 @@ export function spawnSessionPrewarm(cwd: string, env: NodeJS.ProcessEnv): Sessio
             if (event.id !== pending?.id) return
             if (event.type === 'claim_result') {
                 if (event.ok) pending.claimed = true
-                else pending.resolve(null)
+                else pending.resolve()
             } else if (pending.claimed) {
-                pending.resolve(event.sessionId)
                 close()
             }
         })
-        reader.on('error', () => { ready.reject(new Error('Standby control stream failed')); pending?.resolve(null) })
+        reader.on('error', () => { ready.reject(new Error('Standby control stream failed')); pending?.resolve() })
     }
     return {
         resource: {
             child,
             async claim(command) {
-                if (!wasReady || closing || pending || !child.stdin?.writable) return null
-                const result = Promise.withResolvers<string | null>()
+                if (!wasReady || closing || pending || !child.stdin?.writable) return
+                const result = Promise.withResolvers<void>()
                 pending = { id: command.id, resolve: result.resolve, claimed: false }
-                const timer = setTimeout(() => result.resolve(null), CLAIM_TIMEOUT_MS)
-                child.stdin.write(`${JSON.stringify(command)}\n`, error => { if (error) result.resolve(null) })
+                const timer = setTimeout(() => result.resolve(), CLAIM_TIMEOUT_MS)
+                child.stdin.write(`${JSON.stringify(command)}\n`, error => { if (error) result.resolve() })
                 try { return await result.promise } finally { clearTimeout(timer); pending = undefined }
             },
         },

@@ -58,32 +58,32 @@ type AppsClient = Pick<ApiSessionClient,
 const MOBI_APPS_TOOLS = [
     {
         name: OPEN_IN_MOBI_TOOL_NAME,
-        build: (client: AppsClient) => createOpenInMobiTool({
-            sendUiCommand: (action) => client.sendUiCommand(action),
+        build: (getClient: () => AppsClient) => createOpenInMobiTool({
+            sendUiCommand: (action) => getClient().sendUiCommand(action),
         }),
     },
     {
         name: LIST_SESSIONS_TOOL_NAME,
-        build: (client: AppsClient) => createListSessionsTool({
-            listSessions: (query) => client.listSessionsForAgent(query),
+        build: (getClient: () => AppsClient) => createListSessionsTool({
+            listSessions: (query) => getClient().listSessionsForAgent(query),
         }),
     },
     {
         name: LIST_MODELS_TOOL_NAME,
-        build: (client: AppsClient) => createListModelsTool({
-            listModels: () => client.listModelsForAgent(),
+        build: (getClient: () => AppsClient) => createListModelsTool({
+            listModels: () => getClient().listModelsForAgent(),
         }),
     },
     {
         name: CREATE_SESSION_TOOL_NAME,
-        build: (client: AppsClient) => createCreateSessionTool({
-            createSession: (input) => client.createSessionForAgent(input),
+        build: (getClient: () => AppsClient) => createCreateSessionTool({
+            createSession: (input) => getClient().createSessionForAgent(input),
         }),
     },
     {
         name: SEND_MESSAGE_TOOL_NAME,
-        build: (client: AppsClient) => createSendMessageTool({
-            sendMessage: (input) => client.sendMessageToSessionsForAgent(input),
+        build: (getClient: () => AppsClient) => createSendMessageTool({
+            sendMessage: (input) => getClient().sendMessageToSessionsForAgent(input),
         }),
     },
 ]
@@ -92,11 +92,11 @@ const MOBI_APPS_TOOLS = [
 export const MOBI_APPS_TOOL_NAMES: readonly string[] = MOBI_APPS_TOOLS.map((row) => row.name)
 
 /** 把本 server 的工具族造出来（transport 无关的工具体，SDK 形状适配在 createMobiAppsServer） */
-export function buildMobiAppsTools(client: AppsClient) {
-    return MOBI_APPS_TOOLS.map((row) => row.build(client))
+export function buildMobiAppsTools(getClient: () => AppsClient) {
+    return MOBI_APPS_TOOLS.map((row) => row.build(getClient))
 }
 
-export function createMobiAppsServer(client: AppsClient) {
+export function createMobiAppsServer(getClient: () => AppsClient) {
     // 本 server 只挂进程内 SDK 壳（local transport 已随 tui-fork 票 06 退场）
     return createSdkMcpServer({
         name: MOBI_APPS_SERVER_NAME,
@@ -107,7 +107,7 @@ export function createMobiAppsServer(client: AppsClient) {
         instructions: 'Tools provided by the Mobi app.',
         // 工具表是异构 Shape 的联合，toSdkTool 的泛型 Shape 无法跨联合推断——
         // 收窄到约束实例化（AnyZodRawShape）逐个适配
-        tools: buildMobiAppsTools(client).map((definition) =>
+        tools: buildMobiAppsTools(getClient).map((definition) =>
             toSdkTool(definition as Parameters<typeof toSdkTool>[0])
         ),
     })

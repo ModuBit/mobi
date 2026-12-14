@@ -46,9 +46,11 @@ function makeClient() {
 describe('buildMobiAppsTools', () => {
     it('五个工具各自接上自己的会话通道，入参原样透传', async () => {
         const client = makeClient()
+        const getClient = vi.fn(() => client as unknown as ApiSessionClient)
         const byName = new Map(
-            buildMobiAppsTools(client as unknown as ApiSessionClient).map((tool) => [tool.name, tool])
+            buildMobiAppsTools(getClient).map((tool) => [tool.name, tool])
         )
+        expect(getClient).not.toHaveBeenCalled()
 
         await byName.get(OPEN_IN_MOBI_TOOL_NAME)!.execute({ target: { type: 'file', path: '/tmp/demo/a.ts' } })
         expect(client.sendUiCommand).toHaveBeenCalledWith({
@@ -79,7 +81,7 @@ describe('buildMobiAppsTools', () => {
     it('表里写的名字与它造出来的工具名一致（预授权清单从这张表派生）', () => {
         // 一行 = 名字 + 怎么造：两者可以各写各的，配错（把 A 的名字安在 B 的工位上）会让
         // 派生出去的预授权串指向一个不存在的工具——症状同上，静默失效
-        expect(buildMobiAppsTools(makeClient() as unknown as ApiSessionClient).map((tool) => tool.name))
+        expect(buildMobiAppsTools(() => makeClient() as unknown as ApiSessionClient).map((tool) => tool.name))
             .toEqual([...MOBI_APPS_TOOL_NAMES])
     })
 })

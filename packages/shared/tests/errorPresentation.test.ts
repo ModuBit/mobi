@@ -250,6 +250,11 @@ describe('classifyError', () => {
 })
 
 describe('presentError', () => {
+    it.each(['active', 'dormant'] as const)('模型拒绝时只提供详情（%s）', (sessionState) => {
+        const { category } = classifyError({ stopReason: 'refusal' })
+        expect(presentError(category, { ...OPEN_CONTEXT, sessionState }).actions).toEqual(['copyDetails'])
+    })
+
     it('额度耗尽：原文直接铺在卡片里', () => {
         expect(presentError('quota_exhausted', OPEN_CONTEXT).inlineRaw).toBe(true)
     })

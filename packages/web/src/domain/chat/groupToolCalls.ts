@@ -113,8 +113,15 @@ const CATEGORY_META: Record<ToolCategory, CategoryMeta> = {
   edit: { inputKey: null, countBy: 'unique-target' },
 }
 
-/** 运行态尾随目标内容的长度上限（经 truncate 截断） */
+/** 运行态尾随目标内容的长度上限 */
 const ACTIVE_TARGET_MAX = 24
+
+/** 文件名在路径末尾；从左省略目录，过长的文件名仍保留结尾和扩展名。 */
+function shortenActiveFilePath(path: string): string {
+  if (path.length <= ACTIVE_TARGET_MAX) return path
+  const chars = Array.from(path)
+  return chars.length <= ACTIVE_TARGET_MAX ? path : `...${chars.slice(3 - ACTIVE_TARGET_MAX).join('')}`
+}
 
 /** 提取类别目标内容原始值（不截断/不取首行）；拿不到（缺失/空串）返回 null */
 function targetOf(category: ToolCategory, input: unknown): string | null {
@@ -127,7 +134,7 @@ function targetOf(category: ToolCategory, input: unknown): string | null {
 /**
  * 提取运行中工具的尾随目标内容，拿不到返回空串（组头退回类别文案）。
  * 优先 CLI 生成的人话描述（description，如 Bash 的意图摘要），比原始命令/路径更可读；
- * 无描述再按类别从 input 提取（多行命令取首行，超长截断）。
+ * 无描述再按类别从 input 提取：文件目标从左省略，其余目标从右省略，多行命令仅取首行。
  */
 function extractActiveTarget(name: string, input: unknown, description: string | null): string {
   const category = TOOL_CATEGORY_MAP[name]
@@ -139,6 +146,7 @@ function extractActiveTarget(name: string, input: unknown, description: string |
   if (description) return truncate(description.split('\n')[0], ACTIVE_TARGET_MAX)
   const raw = targetOf(category, input)
   if (raw == null) return ''
+  if (CATEGORY_META[category].inputKey === null) return shortenActiveFilePath(raw)
   const display = category === 'shell' ? raw.split('\n')[0] : raw
   return truncate(display, ACTIVE_TARGET_MAX)
 }

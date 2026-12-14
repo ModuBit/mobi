@@ -90,6 +90,29 @@ describe('spawnSession dedup 与目录分支', () => {
         expect(spawnFn).not.toHaveBeenCalled()
     })
 
+    it.each([
+        { namespace: 'other', resumeSessionId: 'native' },
+        { namespace: 'default', resumeSessionId: 'native' },
+        { namespace: 'other', resumeSessionId: undefined },
+    ])('为 $namespace 构造恢复宿主凭据（原生恢复号 $resumeSessionId）', async ({ namespace, resumeSessionId }) => {
+        let childInput: { args: string[]; env: Record<string, string | undefined> } | undefined
+        const { deps } = makeDeps({ spawn: (args, { env }) => {
+            childInput = { args, env }
+            return new FakeProcess()
+        } })
+        await spawnSession({ ...simpleOptions, namespace, sessionId: 'existing', resumeSessionId }, deps)
+
+        expect(childInput?.env.CLI_API_TOKEN).toBe(`test-daemon-token:${namespace}`)
+        expect(childInput?.env.MOBI_SESSION_CREATION_TAG).toBeUndefined()
+        const args = childInput?.args ?? []
+        if (resumeSessionId) {
+            const resume = args.indexOf('--resume')
+            expect(args.slice(resume, resume + 2)).toEqual(['--resume', resumeSessionId])
+        } else {
+            expect(args).not.toContain('--resume')
+        }
+    })
+
     it('目录缺省 + 未批准 → requestToApproveDirectoryCreation（不 mkdir）', async () => {
         const { deps } = makeDeps()
         const result = await spawnSession({ ...simpleOptions, approvedNewDirectoryCreation: false } as SpawnSessionOptions, deps)

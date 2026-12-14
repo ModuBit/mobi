@@ -122,6 +122,8 @@ export type McpDeps = {
     cliRunner?: McpCliRunner
     /** 写面可执行路径桩（票 04；缺省 = getClaudeExecutablePath 语义） */
     claudeExecutablePath?: () => Promise<string | undefined>
+    /** 成功变更用户级 MCP 定义后，同步使待命批次失效。 */
+    onUserMcpConfigChanged?: () => void
     /** 拨测依赖（票 02；测试必须显式注入 fake，防 DI 断链时真 spawn claude 拨测） */
     status?: McpStatusDeps
     /** OAuth 授权流依赖（票 08；测试必须显式注入 fake probe/login 会话，防 DI 断链时真 spawn） */

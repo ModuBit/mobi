@@ -54,12 +54,32 @@ export { ExecutorStateSchema, type ExecutorState } from './schemas'
 /** 启动时只交给正式冷启动宿主；宿主取走后不得让 SDK 或工具继承。 */
 export const SESSION_CREATION_TAG_ENV = 'MOBI_SESSION_CREATION_TAG'
 
-/** Web 新建时的可选扩展，旧调用仍可只发送 spawn 参数。 */
-export const SessionCreationFieldsSchema = z.object({
+/** 宿主注册端点确认该尝试不能再提交。未知失败或普通冲突不得返回这个组合。 */
+export const SESSION_CREATION_REVOKED = { status: 409, code: 'session_creation_revoked' } as const
+
+/** 热认领与普通新建向宿主交付同一组会话配置。 */
+const newSessionConfig = {
+    model: z.string().optional(),
+    effort: z.enum(EFFORT_SESSION_LEVELS).optional(),
+    fastMode: z.boolean().optional(),
+    outputStyle: z.string().optional(),
+    permissionMode: PermissionModeSchema.optional(),
+}
+
+/** POST /api/sessions/spawn：网页新建请求，不包含执行器内部的唤醒或恢复选项。 */
+export const WebSessionSpawnRequestSchema = z.object({
+    directory: z.string().min(1),
+    agent: z.enum(['claude']).optional(),
+    ...newSessionConfig,
+    sessionType: z.enum(['simple', 'worktree']).optional(),
+    worktreeName: z.string().optional(),
+    // 冷启动不传空串；热启动和幂等比较也应把精确空串视为未指定，不改写非空 ID。
+    workspaceId: z.string().transform(id => id === '' ? undefined : id).optional(),
+    // 旧调用仍可不带创建标识；只有一并提交首消息时必须指定。
     creationId: z.uuid().transform(id => id.toLowerCase()).optional(),
     firstMessage: z.object({ localId: z.string().min(1).max(128), content: z.array(UserContentBlockSchema).min(1) }).optional(),
-})
-export type SessionCreationFields = z.infer<typeof SessionCreationFieldsSchema>
+}).refine(input => !input.firstMessage || input.creationId !== undefined)
+export type WebSessionSpawnRequest = z.infer<typeof WebSessionSpawnRequestSchema>
 
 /** 仅 daemon 与同机待命宿主使用：stdin / stdout 各自以 JSONL 传输。 */
 export const SESSION_PREWARM_COMMAND = '--internal-session-prewarm'
@@ -69,11 +89,7 @@ export const SessionPrewarmCommandSchema = z.object({
     cwd: z.string().min(1),
     workspaceId: z.string().optional(),
     additionalDirectories: z.array(z.string()),
-    model: z.string().optional(),
-    permissionMode: PermissionModeSchema.optional(),
-    effort: z.enum(EFFORT_SESSION_LEVELS).optional(),
-    fastMode: z.boolean().optional(),
-    outputStyle: z.string().optional(),
+    ...newSessionConfig,
 })
 export type SessionPrewarmCommand = z.infer<typeof SessionPrewarmCommandSchema>
 

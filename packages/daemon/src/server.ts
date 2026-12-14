@@ -226,13 +226,14 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // bridge 持有槽（ticket-18）：LocalExecutor 构造期 executor 尚未启动，
     // 惰性 getter 在 spawn 时解包——注入前为 null（spawn 报 bridge 未接线），daemon 编排注入后直调
     let executorBridge: ExecutorBridge | null = null
+    const localExecutor = new LocalExecutor(() => executorBridge, capabilityCatalog)
     syncEngine = new SyncEngine(
         store,
         socketServer.io,
         socketServer.rpcRegistry,
         sseManager,
         rewindDeleteBoundTracker,
-        new LocalExecutor(() => executorBridge, capabilityCatalog)
+        localExecutor
     )
 
     // daemon 主 namespace 盖章 + executor 初始态（401：machines 行自注册退场——
@@ -294,6 +295,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         socketEngine: socketServer.engine,
         corsOrigins: config.corsOrigins,
         backgroundTaskTracker,
+        mcp: { onUserMcpConfigChanged: () => localExecutor.clearSessionPrewarm() },
     })
 
     // 宿主通道 listener（ticket-21 Q10=a）：/cli/* HTTP + /cli namespace socket，

@@ -181,7 +181,7 @@ handler 不再直接维护 pending / in-flight 字段，也不自行编排清队
 
 `sessionPrewarm.ts` 使用 SDK `prewarm()` 启动 Claude，等 daemon 发来创建编号和实际目录后，以空的消息流调用 `spare.claim()`。`claim()` 同步返回 Query；等待 `spare.claimed` 成功并核对目录、原生会话编号后，才请求 daemon 保存。保存后复用这条 Query 和输入流，既不重启 Claude，也不改首消息处理路径。`system/init` 是 Claude 的输出事件，不是创建保存回执。
 
-Mobi 不为等待保存而阻塞 Claude 原生启动回调；会话未保存时只不向这条流交付 Web 首消息。Claude 自己的启动配置仍按原生行为执行。会话进程收到断连时用 SQLite 区分已提交与未提交，不能把查询失败等同于未提交。
+Mobi 不为等待保存而阻塞 Claude 原生启动回调；会话未保存时只不向这条流交付 Web 首消息。Claude 自己的启动配置仍按原生行为执行。会话进程收到断连时用 SQLite 区分已提交与未提交，不能把查询失败等同于未提交。daemon 在线且明确返回专用的创建撤销码时，未确认归属的待命宿主可以退出；普通 409 不作撤销证明。
 
 ### 提前激活（2026-08-28）
 
@@ -268,6 +268,8 @@ const sdkOptions: Options = {
 }
 ```
 
+热启动绑定工作区时，宿主在认领前沿用冷启动的附加目录筛选规则，把实际使用的工作区目录（包括空列表）随首次注册冻结到 `metadata.additionalDirectories`。恢复时同样使用这份列表；SDK 仍另外追加 Mobi 自身的目录。游离会话不因热启动而写入冻结列表。
+
 ### 消息流（PushableAsyncIterable）
 
 `claudeRemote` 使用 `PushableAsyncIterable` 实现消息推送。采用**双循环架构**：`sdkOutputLoop` 消费 SDK 输出，`userInputLoop` 拉取用户输入。`userInputLoop` 带 **gated pump（门控泵 C-2）**：agent 运行时不 pull 消息（`isRunning()` 为 true 时先 `waitForIdle`），等 result（running 翻 false）才拉取，消息始终停留在 MessageQueue 中排队：
@@ -292,6 +294,12 @@ const sdkOptions: Options = {
 **门控效果**：用户在 agent 运行期间发送的消息（status='queued'）会排队悬浮在 Web 端，等 agent idle（result 到达）后才被真正拉取并送给 SDK，此时 CLI 通过 `onBatchConsumed` → `emitMessagesSubmitted`（内部走 `emitFacts` 统一出口，`messages-facts` 事件 pushed fact）通知 daemon 将这批消息的 `lifecycle` 推进为 `'pushed'`（`lifecycleAt` 落库）。
 
 **command_lifecycle 帧拦截**：CC 对排队消息（push 时预设的 `command_uuid` = nativeId）发出 `command_lifecycle` 生命周期回执。`onMessage` 中纯函数 `commandLifecycleToFact`（`claudeRemote.ts`）把 started→processing、completed→done、cancelled/discarded/refused 直传（帧上可选 `terminal_reason` 原样透传进 fact），控制帧不 convert 不落库（分类层 discard 兜底），只取信号 `emitLifecycleFact`（`messages-facts` lifecycle fact）上报 daemon 终态推进。
+
+### 用户 `!bash`
+
+`!bash` 由会话宿主执行，不走模型 `Bash` 工具的审批通道。默认要求沙箱；依赖缺失、初始化或包装失败时，回报「命令未执行」，不启动子进程、不将命令转交模型。失败只影响该条命令，普通对话仍可继续。配置入口见 [会话侧配置](../../../../configuration.md#bash-本地-shell-隔离)。
+
+已交给 Shell 的命令以超时、非零退出码或终止信号判定失败；`stderr` 本身不表示失败。Web 工具回执和可选的 SDK 上下文注入共用这一结果。
 
 ## PermissionHandler — 工具权限审批
 

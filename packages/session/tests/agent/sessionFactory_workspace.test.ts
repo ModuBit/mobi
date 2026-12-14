@@ -78,9 +78,9 @@ vi.mock('@mobi/node-core/logger', () => ({
     logger: { debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn(), infoDeveloper: vi.fn(), debugLargeJson: vi.fn() }
 }))
 
-// mock fs.access：按 exists 集合判定路径存在性
-vi.mock('node:fs/promises', () => ({
-    access: h.access
+// mock fs.accessSync：按 exists 集合判定路径存在性
+vi.mock('node:fs', async (actual) => ({
+    ...await actual<typeof import('node:fs')>(), accessSync: h.access
 }))
 
 import { bootstrapSession } from '@/agent/sessionFactory'
@@ -126,14 +126,36 @@ function mockSession(overrides: Record<string, unknown> = {}) {
 /** 设定存在的路径集合（其余 fs.access 全部失败） */
 function stubExists(paths: string[]) {
     const set = new Set(paths)
-    h.access.mockImplementation((p: string) =>
-        set.has(p) ? Promise.resolve() : Promise.reject(new Error('ENOENT'))
-    )
+    h.access.mockImplementation((p: string) => {
+        if (!set.has(p)) throw new Error('ENOENT')
+    })
 }
 
 beforeEach(() => {
     vi.clearAllMocks()
     h.getSessionByClaudeSessionId.mockResolvedValue(null)
+})
+
+describe('bootstrapSession 首次发布会话配置', () => {
+    it.each([true, false])('建行时就带上显式选择，无需等待运行态上报（fastMode=%s）', async (fastMode) => {
+        h.getOrCreateSession.mockResolvedValue({ ...mockSession(), workspace: null })
+        const initialConfig = {
+            model: 'custom-model',
+            permissionMode: 'bypassPermissions',
+            effort: 'high',
+            outputStyle: 'Concise',
+            fastMode,
+        } as const
+
+        await bootstrapSession({
+            flavor: 'claude',
+            startedBy: 'daemon',
+            workingDirectory: '/a/mobi',
+            initialConfig,
+        })
+
+        expect(h.getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeState: initialConfig }))
+    })
 })
 
 describe('bootstrapSession 工作区归属', () => {

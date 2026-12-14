@@ -20,7 +20,6 @@ import { DEFAULT_STOP_KIND, isCancelQueued, reconcileModelChange, type SessionKi
 import type { RetainedWorktree } from '@mobi/shared'
 import type { Server } from 'socket.io'
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
 import type { Store } from '../store'
 import type { ForkCreationFailureReason } from '../store/sessionFork'
 import type { WorkspaceSessionsResult } from '../store/sessions'
@@ -39,7 +38,7 @@ import { AgentSessionService } from './agentSessionService'
 import { MessageService, type SendMessagePayload } from './messageService'
 import { SkillInventoryBus } from './skillInventoryBus'
 import { SdkMetadataRefresher } from './sdkMetadataRefresher'
-import { WorkspaceCache } from './workspaceCache'
+import { WorkspaceCache, checkWorkspaceAssignable } from './workspaceCache'
 import { RpcGateway, type ApprovePermissionParams } from './rpcGateway'
 import { SessionCache } from './sessionCache'
 import { WebSessionCreation, type WebCreationInput } from './webSessionCreation'
@@ -162,11 +161,6 @@ export class SyncEngine {
         worktreeLifecycle?: SessionWorktreeDisposal
     ) {        this.eventPublisher = new EventPublisher(sseManager, (event) => this.resolveNamespace(event))
         this.sessionCache = new SessionCache(store, this.eventPublisher)
-        this.webSessionCreation = new WebSessionCreation(store, (id) => {
-            const session = this.sessionCache.refreshSession(id)
-            if (!session) throw new Error('Failed to load committed session')
-            return session
-        })
         this.worktreeLifecycle = worktreeLifecycle ?? createWorktreeLifecycleService({ store, getSyncEngine: () => this })
         this.agentSessions = new AgentSessionService({
             getSessionsByNamespace: (namespace) => this.sessionCache.getSessionsByNamespace(namespace),
@@ -233,6 +227,11 @@ export class SyncEngine {
             (sessionId, text) => this.observeReloadCommandText(sessionId, text),
             (sessionId, metadata) => this.handleRealtimeEvent({ type: 'session-updated', sessionId, data: { metadata } }),
         )
+        this.webSessionCreation = new WebSessionCreation(store, (id) => {
+            const session = this.sessionCache.refreshSession(id)
+            if (!session) throw new Error('Failed to load committed session')
+            return session
+        }, this.messageService)
         // skill 清单事件总线：本引擎是统一消费方（订阅 → 按作用面刷新 sdkMetadata）；
         // 发布方（skills 路由 / reload 命令观测）只持 bus 引用，不感知消费逻辑
         this.skillInventory = new SkillInventoryBus()
@@ -1103,52 +1102,17 @@ export class SyncEngine {
         namespace: string,
         tag: string,
         registration: { metadata: unknown; agentState: unknown; runtimeState?: unknown; workspaceId?: string; mode?: 'local' | 'remote' },
-    ): Session | null {
-        if (this.webSessionCreation.isCommitted(namespace, tag)) {
-            // 恢复既有会话时按原路径合并宿主元数据，不重写首消息。
-            return this.getOrCreateSession(tag, registration.metadata, registration.agentState, namespace,
-                registration.mode, registration.runtimeState, registration.workspaceId)
-        }
-        const session = this.webSessionCreation.accept(namespace, tag, registration)
-        if (session && session.mode === undefined) session.mode = registration.mode
-        return session
+    ) {
+        const result = this.webSessionCreation.register(namespace, tag, registration)
+        if (result.type === 'registered' && result.session.mode === undefined) result.session.mode = registration.mode
+        return result
     }
 
     createWebSession(namespace: string, request: WebCreationInput) {
-        return this.webSessionCreation.run(namespace, request, async (tag, control) => {
-            const { creationId: _creationId, firstMessage: _firstMessage, directory, ...options } = request
-            const creation = { tag, namespace }
-            const workspace = options.workspaceId ? this.getWorkspace(options.workspaceId) : undefined
-            const primary = workspace?.folders.find(folder => folder.primary)
-            // 非工作区主目录的请求保留现有 cold 目录校验与额外目录规则。
-            const usesPrimaryDirectory = !options.workspaceId || (primary && resolve(primary.path) === resolve(directory))
-            const standby = usesPrimaryDirectory && await this.executor.takeSessionPrewarm(directory, { ...options, creation })
-            if (standby) {
-                let committed: string | undefined
-                control.guard(standby.isEligible, (id) => {
-                    committed = id
-                    standby.handoff(id)
-                })
-                const cwd = resolve(directory)
-                const additionalDirectories = workspace?.folders.map(folder => folder.path).filter(path => resolve(path) !== cwd) ?? []
-                try {
-                    await standby.claim({
-                        type: 'claim', id: tag, cwd: directory, additionalDirectories,
-                        workspaceId: options.workspaceId, model: options.model, permissionMode: options.permissionMode,
-                        effort: options.effort, fastMode: options.fastMode, outputStyle: options.outputStyle,
-                    })
-                } finally {
-                    // 归属只看事务。已提交但通知丢失也不能再启实例或送同一首消息。
-                    if (!committed) standby.release()
-                }
-                if (committed) return { type: 'success', sessionId: committed }
-                creation.tag = control.nextAttempt()
-            }
-            const coldTag = creation.tag
-            return this.spawnSession(directory, {
-                ...options,
-                creation: { tag: coldTag, namespace, isCommitted: () => this.webSessionCreation.isCommitted(namespace, coldTag) },
-            })
+        return this.webSessionCreation.create(namespace, request, {
+            getWorkspace: id => this.getWorkspace(id),
+            takeSessionPrewarm: (directory, options) => this.executor.takeSessionPrewarm(directory, options),
+            spawnSession: (directory, options) => this.spawnSession(directory, options),
         })
     }
 
@@ -1253,20 +1217,4 @@ export class SyncEngine {
     }
 }
 
-/**
- * 工作区归属校验（web/cli 路由共用判定，收口在 engine 层避免各路由内联漂移）：
- * - not_found：工作区不存在或跨 namespace（调用方一般映射 404）
- * - ok：可归属。单机语义（ticket-25）下 workspace 与会话/请求恒同机，机器匹配判据
- *   随多机分支收敛删除，这里只判存在性与 namespace。
- */
-export function checkWorkspaceAssignable(
-    engine: SyncEngine,
-    workspaceId: string,
-    namespace: string
-): 'ok' | 'not_found' {
-    const workspace = engine.getWorkspace(workspaceId)
-    if (!workspace || workspace.namespace !== namespace) {
-        return 'not_found'
-    }
-    return 'ok'
-}
+export { checkWorkspaceAssignable } from './workspaceCache'

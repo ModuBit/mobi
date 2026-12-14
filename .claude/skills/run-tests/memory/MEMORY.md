@@ -85,6 +85,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [加载态 skeleton 验证](loading-skeleton-verify.md) — react-query+axios 走 XHR 非.fetch；navigate_page initScript 注入 XHR 延迟抓骨架态（URL 写错静默不生效）；**会话历史两分支：空列表骨架 / SSE 先到顶部历史行**；缓存热态绕法（2026-11-17）
 - [prepend 滚动锚点](prepend-scroll-anchor.md) — 「加载完成后内容跳」五层根因：Chrome anchoring 与手算 delta 重复施加 / 视口外锚点不可信 / 快照平移二次计入 / **iOS 探测 true 但不 anchoring 致零补偿** / **读历史期间 turn 裁剪吞掉刚加载内容（修=setHistoryReading 暂停裁剪）**；修=多锚点快照（视口内→下方兜底）+ 加载前重拍 + 滚动停 80ms 重拍 + RO；验收必须双条件（overflow-anchor:none 模拟 iOS + 桌面原生），零容差；截图「加载中」需手动把加载行回拨进视口（2026-11-17）
 - [权限规则保存核验](permission-rule-save-verify.md) — 锁隔离设置文件及目录；跨轮与休眠唤醒对照；`permission_rule_not_saved` 无工具 ID，普通聊天提示刷新可回看
+- [会话终态与用户 Shell 验收](harness-terminal-verify.md) — 用户 Shell 回执和注入双出口；沙箱拒绝不执行不转交模型；中间 `refusal` 与最终 `result` 分开验（2026-12-10）
 - [Auto 审查结果核验](auto-review-verify.md) — 两个 Auto 会话对照明确拒绝与无结论；原生终态按工具 ID 对账；桌面宿主不把未审查标为整轮错误
 - [设置跳过与 Hook 无结论核验](settings-hook-warning-verify.md) — 桌面入口不发设置跳过诊断；Hook 超时按工具 ID 对账、刷新横幅消失、仅批准后复制；隔离 Bash 另设 `CLAUDE_CODE_TMPDIR`
 - [启动失败验证](startup-failure-verify.md) — 损坏全局配置、恢复记录在检查前后移开；旁录原始帧对账数据库和错误卡，区分静默新开与真正恢复拒绝

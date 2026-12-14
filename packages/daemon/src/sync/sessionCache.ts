@@ -24,6 +24,7 @@ import { applySessionEnd, projectSession } from './sessionProjection'
 import type { FastModeStatePayload, SessionAlivePayload, SessionEndPayload, WakeupPayload } from './sessionFacts'
 import { RuntimeStateStore } from './runtimeStateStore'
 import { applyTeamStateDelta, handleTeamSessionEnd } from './teams'
+import { isWebCreationTag } from './webSessionCreation'
 
 export class SessionCache {
     /** 会话缓存：sessionId -> Session */
@@ -698,54 +699,39 @@ export class SessionCache {
             return
         }
 
-        const oldStored = this.store.sessions.getSessionByNamespace(oldSessionId, namespace)
-        const newStored = this.store.sessions.getSessionByNamespace(newSessionId, namespace)
-        if (!oldStored || !newStored) {
-            throw new Error('Session not found for merge')
-        }
+        this.store.writeSessionTransaction(() => {
+            const oldStored = this.store.sessions.getSessionByNamespace(oldSessionId, namespace)
+            const newStored = this.store.sessions.getSessionByNamespace(newSessionId, namespace)
+            if (!oldStored || !newStored) throw new Error('Session not found for merge')
 
-        this.store.messages.mergeSessionMessages(oldSessionId, newSessionId)
-
-        const mergedMetadata = this.mergeSessionMetadata(oldStored.metadata, newStored.metadata)
-        if (mergedMetadata !== null && mergedMetadata !== newStored.metadata) {
-            for (let attempt = 0; attempt < 2; attempt += 1) {
-                const latest = this.store.sessions.getSessionByNamespace(newSessionId, namespace)
-                if (!latest) break
-                const result = this.store.sessions.updateSessionMetadata(
-                    newSessionId,
-                    mergedMetadata,
-                    latest.metadataVersion,
-                    namespace,
-                )
-                if (result.result === 'success') {
-                    break
-                }
-                if (result.result === 'error') {
-                    break
-                }
+            // 两条独立的创建记录不能归并为一条；正常恢复的接收行只有普通宿主标签。
+            const creationTag = oldStored.tag && isWebCreationTag(oldStored.tag) ? oldStored.tag : null
+            if (creationTag && newStored.tag && isWebCreationTag(newStored.tag) && newStored.tag !== creationTag) {
+                throw new Error('Cannot merge distinct session creations')
             }
-        }
+            this.store.messages.mergeSessionMessages(oldSessionId, newSessionId)
 
-        // 合并 runtimeState（包括 todos、teamState、model 等）
-        if (oldStored.runtimeState !== null && oldStored.runtimeStateUpdatedAt !== null) {
-            const oldRuntimeState = oldStored.runtimeState as RuntimeState
-            const newRuntimeState = (newStored.runtimeState as RuntimeState) ?? {}
-            const mergedRuntimeState = this.mergeRuntimeState(oldRuntimeState, newRuntimeState)
-
-            if (Object.keys(mergedRuntimeState).length > 0) {
-                this.store.sessions.setRuntimeState(
-                    newSessionId,
-                    mergedRuntimeState,
-                    Math.max(oldStored.runtimeStateUpdatedAt, newStored.runtimeStateUpdatedAt ?? 0),
-                    namespace
-                )
+            const mergedMetadata = this.mergeSessionMetadata(oldStored.metadata, newStored.metadata)
+            if (mergedMetadata !== null && mergedMetadata !== newStored.metadata) {
+                const result = this.store.sessions.updateSessionMetadata(newSessionId, mergedMetadata, newStored.metadataVersion, namespace)
+                if (result.result !== 'success') throw new Error('Failed to merge session metadata')
             }
-        }
 
-        const deleted = this.store.sessions.deleteSession(oldSessionId, namespace)
-        if (!deleted) {
-            throw new Error('Failed to delete old session during merge')
-        }
+            if (oldStored.runtimeState !== null && oldStored.runtimeStateUpdatedAt !== null) {
+                const oldRuntimeState = oldStored.runtimeState as RuntimeState
+                const newRuntimeState = (newStored.runtimeState as RuntimeState) ?? {}
+                const mergedRuntimeState = this.mergeRuntimeState(oldRuntimeState, newRuntimeState)
+                if (Object.keys(mergedRuntimeState).length > 0 && !this.store.sessions.setRuntimeState(
+                    newSessionId, mergedRuntimeState, Math.max(oldStored.runtimeStateUpdatedAt, newStored.runtimeStateUpdatedAt ?? 0), namespace,
+                )) throw new Error('Failed to merge session runtime state')
+            }
+
+            // 删除旧行与转移创建身份同提交：重试只会查到旧行或新行，不会再次创建。
+            if (!this.store.sessions.deleteSession(oldSessionId, namespace)) throw new Error('Failed to delete old session during merge')
+            if (creationTag && creationTag !== newStored.tag && !this.store.sessions.replaceSessionTag(newSessionId, namespace, creationTag)) {
+                throw new Error('Failed to preserve session creation identity')
+            }
+        })
 
         const existed = this.sessions.delete(oldSessionId)
         if (existed) {

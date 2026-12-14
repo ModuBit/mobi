@@ -82,7 +82,8 @@ export type McpWriteDeps = {
 export type McpWriteStep = 'validate' | 'prepare' | 'conflict' | 'add' | 'remove'
 
 type WriteFailure = { ok: false; step: McpWriteStep; message: string; editRecovery?: McpEditRecovery }
-export type McpWriteOutcome = { ok: true } | WriteFailure
+// 只有编辑能成功回写等价定义；CLI 的删除/重加仍可能影响独立的 OAuth 凭据。
+export type McpWriteOutcome = { ok: true; definitionUnchanged?: true } | WriteFailure
 
 /** add / edit 的写入内容（form 与 json 二选一；路由层 schema 已保证恰一侧在位） */
 export interface McpServerWriteInput {
@@ -368,7 +369,9 @@ export async function editMcpServer(deps: McpWriteDeps, input: McpServerEditInpu
                 if (!added.ok) return recoverEdit(readCurrent, original, restore, added)
                 if (isDeepStrictEqual(readCurrent(), candidate.definition)) {
                     daemonLogger.info(`[mcp] server edited: ${input.name} (${input.scope} scope)`)
-                    return { ok: true }
+                    return matchesOriginal(candidate.definition, original)
+                        ? { ok: true, definitionUnchanged: true }
+                        : { ok: true }
                 }
                 return recoverEdit(readCurrent, original, restore, {
                     ok: false, step: 'add', message: 'The new MCP definition was not found as written.',

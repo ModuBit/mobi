@@ -61,7 +61,7 @@ flowchart TB
 | `expireInactive` | 会话超时过期 | `session-updated` | 30s 无心跳 |
 | `applySessionConfig` | 应用会话配置 | `session-updated` | permissionMode/model |
 | `deleteSession` | 删除会话 | `session-removed` | 从数据库删除 |
-| `mergeSessions` | 合并会话 | `session-removed` | 删除旧会话 |
+| `mergeSessions` | 恢复后合并会话 | `session-removed` | 消息与旧行的创建标签一并迁移，提交后才移除旧会话的缓存 |
 
 ## 活跃状态管理
 

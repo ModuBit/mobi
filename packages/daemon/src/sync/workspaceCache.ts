@@ -18,6 +18,22 @@ import type { Workspace, WorkspaceFolder } from '@mobi/shared'
 import type { Store } from '../store'
 import { EventPublisher } from './eventPublisher'
 
+type WorkspaceLookup<T> = { getWorkspace(id: string): T | null | undefined }
+
+/** 不区分不存在与跨 namespace，避免向调用方暴露其他工作区。 */
+export function findAssignableWorkspace<T extends { namespace: string }>(lookup: WorkspaceLookup<T>, workspaceId: string, namespace: string): T | undefined {
+    const workspace = lookup.getWorkspace(workspaceId)
+    return workspace?.namespace === namespace ? workspace : undefined
+}
+
+export function checkWorkspaceAssignable(
+    lookup: WorkspaceLookup<{ namespace: string }>,
+    workspaceId: string,
+    namespace: string,
+): 'ok' | 'not_found' {
+    return findAssignableWorkspace(lookup, workspaceId, namespace) ? 'ok' : 'not_found'
+}
+
 /**
  * 工作区缓存：内存 Map + EventPublisher，镜像 sessionCache/machineCache 范式。
  *

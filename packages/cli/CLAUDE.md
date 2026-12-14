@@ -8,7 +8,7 @@
 
 ## 关键文件
 
-会话宿主代码（claude/ agent/ mcp/ terminal/ api/apiSession 等）已搬 `@mobi/session`（ticket-13），机器层 handlers / ripgrep / api 四件在 `@mobi/node-core`（11/12 票）。cli 只剩组合根：入口、命令路由、supervisor/setup/upgrader/auth UI、runtime 编译期资产。
+会话宿主入口见 `packages/session/CLAUDE.md`；机器层 handler、ripgrep 和 API 实现在 `@mobi/node-core`。CLI 负责装配和启动，不承载这些实现。
 
 | 文件 | 职责 |
 |------|------|
@@ -19,7 +19,7 @@
 | `src/commands/claudeArgs.ts` | claude 命令参数解析（`parseStartOptions`，含 `--workspace`） |
 | `src/supervisor/` | 进程托管：`supervisor.ts` 状态机、`control.ts` IPC、`index.ts` runSupervisor 编排、`desiredState.ts` 期望状态、`restartPolicy.ts` 退避策略、`ppidWatchdog.ts` 看门狗 |
 | `src/commands/serviceOps.ts` | service 命令族共用操作（ensure supervisor + IPC + 状态输出） |
-| `src/utils/httpHealth.ts` | waitForUrlOk HTTP 健康轮询 |
+| `packages/node-core/src/utils/httpHealth.ts`（仓库根相对路径） | waitForUrlOk HTTP 健康轮询 |
 
 ## 已知陷阱
 

@@ -40,6 +40,35 @@ function makeEngine(): { engine: SyncEngine; store: Store; cleanup: () => void }
 }
 
 describe('reload 命令观测 → skill-inventory-changed 事件', () => {
+    test('以 reload 创建：提交后只观察一次，重试和宿主重注册不重复观察', async () => {
+        const h = makeEngine()
+        try {
+            const events: SkillInventoryChangedEvent[] = []
+            h.engine.skillInventory.subscribe(event => {
+                if (event.target.kind !== 'session') return
+                expect(h.store.messages.getUnsubmittedLocalMessages(event.target.sessionId)).toHaveLength(1)
+                events.push(event)
+            })
+            const request = {
+                directory: '/tmp/proj', creationId: 'ff38b0fc-67d2-4a74-8100-efbeeef5f2b7',
+                firstMessage: { localId: 'first', content: [{ type: 'text' as const, text: '/reload-plugins' }] },
+            }
+            const registration = { metadata: { path: '/tmp/proj', host: 'h-1' }, agentState: null }
+            let attemptTag = ''
+            h.engine.spawnSession = async (_directory, opts) => {
+                attemptTag = opts?.creation?.tag ?? ''
+                const created = h.engine.registerWebSession('default', attemptTag, registration)
+                if (created.type !== 'registered') throw new Error(`创建未注册：${created.type}`)
+                return { type: 'success', sessionId: created.session.id }
+            }
+            const original = await h.engine.createWebSession('default', request)
+            if (original.type !== 'success') throw new Error(`创建失败：${original.type}`)
+            expect(await h.engine.createWebSession('default', request)).toEqual(original)
+            expect(h.engine.registerWebSession('default', attemptTag, registration).type).toBe('registered')
+            expect(events).toEqual([{ type: 'skill-inventory-changed', namespace: 'default', target: { kind: 'session', sessionId: original.sessionId } }])
+            expect(h.store.messages.getUnsubmittedLocalMessages(original.sessionId)).toHaveLength(1)
+        } finally { h.cleanup() }
+    })
     test('受理 /reload-skills → 立即发布事件（target 圈定发起会话自身）', () => {
         const h = makeEngine()
         try {

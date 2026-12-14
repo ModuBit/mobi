@@ -147,6 +147,11 @@ export class SessionStore {
         return getSessionsByNamespace(this.db, namespace)
     }
 
+    replaceSessionTag(id: string, namespace: string, tag: string): boolean {
+        return this.db.prepare('UPDATE sessions SET tag = ?, seq = seq + 1 WHERE id = ? AND namespace = ?')
+            .run(tag, id, namespace).changes === 1
+    }
+
     deleteSession(id: string, namespace: string): boolean {
         return deleteSession(this.db, id, namespace)
     }

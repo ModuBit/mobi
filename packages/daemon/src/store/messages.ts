@@ -795,11 +795,9 @@ export function mergeSessionMessages(
         return { moved: 0, oldMaxSeq: 0, newMaxSeq: 0 }
     }
 
-    const oldMaxSeq = getMaxSeq(db, fromSessionId)
-    const newMaxSeq = getMaxSeq(db, toSessionId)
-
-    try {
-        db.exec('BEGIN')
+    return db.transaction(() => {
+        const oldMaxSeq = getMaxSeq(db, fromSessionId)
+        const newMaxSeq = getMaxSeq(db, toSessionId)
 
         if (newMaxSeq > 0 && oldMaxSeq > 0) {
             db.prepare(
@@ -827,10 +825,6 @@ export function mergeSessionMessages(
             'UPDATE messages SET session_id = ? WHERE session_id = ?'
         ).run(toSessionId, fromSessionId)
 
-        db.exec('COMMIT')
         return { moved: result.changes, oldMaxSeq, newMaxSeq }
-    } catch (error) {
-        db.exec('ROLLBACK')
-        throw error
-    }
+    })()
 }

@@ -95,7 +95,7 @@ export function resolveUserMessageContent(content: unknown, localId?: string): R
     };
 }
 
-export interface ClaudeSessionHandoff extends Pick<SessionBootstrapOptions, 'tag' | 'registerSession' | 'onSessionRegistered'> {
+export interface ClaudeSessionHandoff extends Pick<SessionBootstrapOptions, 'tag' | 'claimedAdditionalDirectories' | 'registerSession'> {
     workingDirectory: string
     claimed: ClaimedRemoteQuery
     bridgeListener: BridgeListener | null
@@ -146,13 +146,11 @@ export async function runClaude(options: StartOptions = {}, handoff?: ClaudeSess
         workingDirectory,
         agentState: initialState,
         initialConfig,
-        model: initialConfig.model ?? undefined,
-        effort: options.effort,
         claudeArgs: options.claudeArgs,   // 用于 --resume 时复用 daemon session
         workspaceId: options.workspaceId,
         tag: handoff?.tag,
+        claimedAdditionalDirectories: handoff?.claimedAdditionalDirectories,
         registerSession: handoff?.registerSession,
-        onSessionRegistered: handoff?.onSessionRegistered,
     });
     logger.debug(`Session created: ${sessionInfo.id}`);
 
@@ -678,10 +676,10 @@ const MESSAGE_META_FIELDS: ReadonlyArray<{
             path: workingDirectory,
             claimed: handoff?.claimed,
             model: currentModel,
-            permissionMode: options.permissionMode,
+            permissionMode: initialConfig.permissionMode,
             effort: currentEffort,
             fastMode: currentFastMode,
-            outputStyle: options.outputStyle,
+            outputStyle: initialConfig.outputStyle,
             additionalDirectories,
             messageQueue,
             api,

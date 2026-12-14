@@ -104,6 +104,17 @@ export class SessionPrewarmPool<T> {
         return null
     }
 
+    /** 给正式冷启动让出一个未认领额度；仍占池内名额，直到确认退出。 */
+    yieldUnclaimed(onYield: (resource: T) => void): boolean {
+        for (const entry of this.entries) {
+            if ((entry.state === 'starting' || entry.state === 'ready') && this.isCurrent(entry) && this.closeEntry(entry)) {
+                onYield(entry.handle.resource)
+                return true
+            }
+        }
+        return false
+    }
+
     /** 先同步撤销整批的认领和移交资格，再发起关闭；退出后才回补。 */
     clear(): void {
         this.generation++
@@ -122,13 +133,15 @@ export class SessionPrewarmPool<T> {
         return this.lifecycle === 'running' && entry.generation === this.generation && this.entries.has(entry)
     }
 
-    private closeEntry(entry: Entry<T>): void {
-        if (entry.state === 'closing' || !this.entries.has(entry)) return
+    private closeEntry(entry: Entry<T>): boolean {
+        if (entry.state === 'closing' || !this.entries.has(entry)) return false
         entry.state = 'closing'
         try {
             entry.handle.close()
+            return true
         } catch {
             // 关闭请求失败不能冒充已退出；保留名额，也不阻断其他资源的关闭。
+            return false
         }
     }
 

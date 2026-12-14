@@ -26,6 +26,7 @@ import {
 } from '@/claude/claudeRemote'
 import type { EnhancedMode } from '@/claude/types'
 import { claudeCheckSession } from '@/claude/utils/claudeCheckSession'
+import { spawnWithTimeout, wrapCommand } from '@/modules/sandbox/sandboxManager'
 import { stubSnapshotSender } from './utils/splitRemoteArgs'
 
 /**
@@ -40,6 +41,11 @@ vi.mock('@anthropic-ai/claude-agent-sdk', () => ({
     startup: vi.fn(),
 }))
 vi.mock('@/claude/utils/claudeCheckSession', () => ({ claudeCheckSession: vi.fn() }))
+vi.mock('@/modules/sandbox/sandboxManager', () => ({
+    wrapCommand: vi.fn(),
+    spawnWithTimeout: vi.fn(),
+    cleanupSandbox: vi.fn(),
+}))
 vi.mock('@mobi/node-core/logger', () => ({
     logger: { debug: vi.fn(), warn: vi.fn(), error: vi.fn(), info: vi.fn(), debugLargeJson: vi.fn() },
 }))
@@ -132,6 +138,53 @@ beforeEach(() => {
     mockedQuery.mockReset()
     mockedStartup.mockReset()
     vi.mocked(claudeCheckSession).mockReset().mockReturnValue(false)
+    vi.mocked(wrapCommand).mockReset().mockResolvedValue('sandboxed')
+    vi.mocked(spawnWithTimeout).mockReset()
+})
+
+describe('用户发起的 !bash 回执', () => {
+    const cases = [
+        { code: 7, signal: null, stderr: '', timedOut: false, isError: true, detail: '命令执行失败（退出码 7）' },
+        { code: null, signal: 'SIGTERM', stderr: '', timedOut: false, isError: true, detail: '命令因信号 SIGTERM 终止' },
+        { code: 0, signal: null, stderr: 'warning', timedOut: false, isError: false, detail: 'warning' },
+        { code: null, signal: 'SIGTERM', stderr: '', timedOut: true, isError: true, detail: '命令执行超时' },
+    ]
+
+    it.each(cases)('退出状态 $code / $signal（超时：$timedOut）决定回执', async ({ isError, detail, ...result }) => {
+        vi.mocked(spawnWithTimeout).mockResolvedValueOnce({ stdout: 'stdout', ...result })
+        mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const promise = claudeRemote(makeRound(), source, events)
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message: '! true', mode: MODE, localIds: ['l1'] })
+        await promise
+        expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'user',
+            message: expect.objectContaining({ content: [expect.objectContaining({
+                type: 'tool_result', is_error: isError, content: expect.stringContaining(`stdout\n${detail}`),
+            })] }),
+        }))
+    })
+
+    it('沙箱拒绝时不启动子进程，回报失败并恢复空闲', async () => {
+        vi.mocked(wrapCommand).mockRejectedValueOnce(new Error('沙箱不可用，命令未执行'))
+        mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const promise = claudeRemote(makeRound(), source, events)
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message: '! true', mode: MODE, localIds: ['l1'] })
+        await promise
+        expect(spawnWithTimeout).not.toHaveBeenCalled()
+        expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            type: 'user',
+            message: expect.objectContaining({ content: [expect.objectContaining({
+                type: 'tool_result', is_error: true, content: '沙箱不可用，命令未执行',
+            })] }),
+        }))
+        expect(events.onRunningChange).toHaveBeenLastCalledWith(false)
+    })
 })
 
 describe('attach 编舞：预热成功 → 提前激活（spec 2026-08-28 ①）', () => {
