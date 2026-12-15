@@ -3,7 +3,7 @@ name: mermaid-render-verify
 description: mermaid 代码块渲染验证——seed 带 mermaid fence 的 assistant 消息、naturalWidth/renderedSize 双探针、2026-11-20 双 bug（裸 br XML 非法 + width=100% 气泡塌 0）诊断与修复
 metadata:
   type: recipe
-  last_verified: 2026-11-20
+  last_verified: 2026-12-15
 ---
 
 # mermaid 渲染验证
@@ -39,6 +39,11 @@ getBoundingClientRect 逐层父链查宽度从哪层塌（.ant-bubble-body flex 
 - 打开后对照缩略图与预览的 `img.src`，确认是同一份 SVG；用 `offsetWidth` 与 `getBoundingClientRect().width` 对照缩放前后，避免把宽幅图「能打开」误判为「能读」。390px 视口下，两次点击放大实测从 390px 到约 878px。
 - 拖动后读取预览图 `DOMMatrix` 的平移分量；关闭后检查预览消失、焦点回到原图，重开时缩放回 1。深浅两档都应保留图本身的浅色画布。
 - DevTools 元素拖动验证的是鼠标拖拽；触屏视口不等于已验证双指手势。
+
+## 聊天流式预览
+
+- 按 [[workflow-task-verify]] 的隔离 profile + 回环模型桩走真实 SDK、daemon 和浏览器；浏览器通过 UI 创建会话并发消息，别用静态历史消息代替流式。桩把回复切成「两节点合法图 + 换行 → 半截标签 `B --> C[Half` → 补齐标签并增加节点 + 换行 → 闭合围栏 + 后续正文」，每段停约 4 秒，给快照和逐字揭示留时间；围栏闭合后稍等再发 `message_stop`。负例省略补齐，直接闭合围栏。390px 手机视口中点「发送」，Enter 只会换行。
+- 提交前挂只读 `requestAnimationFrame` 探针，在该条模型回复内记录 `img.mermaid-diagram` 的 `naturalWidth` / 布局宽度、解码后的 SVG 节点标签、是否出现 `Parse error`、停止按钮是否仍在。桌面正例：首图可见后半截阶段无丢图帧、无报错，围栏闭合前已经新增节点。手机负例：旧图一直可见到错误围栏闭合，错误首次出现时回复仍在流，页面无 Mermaid 自己插入的错误 SVG。两个视口均截图核对；未闭合中断和最终消息先到但揭示尚未追上的边界由 `MarkdownMermaidStreaming.test.tsx` 覆盖。
 
 ## 2026-11-20 双 bug（已修，回归测试在 tests/components/MermaidDiagram.test.tsx）
 

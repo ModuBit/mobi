@@ -29,8 +29,8 @@ let mermaidPromise: Promise<typeof import('mermaid')['default']> | null = null
 export function loadMermaid(): Promise<typeof import('mermaid')['default']> {
     if (!mermaidPromise) {
         mermaidPromise = import('mermaid').then(({ default: mermaid }) => {
-            // 主题：default（深色 mermaid 对齐后续优化）
-            mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict' })
+            // 错误由调用方呈现；禁止 Mermaid 向页面临时插入错误图。
+            mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'strict', suppressErrorRendering: true })
             return mermaid
         })
     }

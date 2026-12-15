@@ -97,7 +97,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [建议面板验证](suggestion-panel-verify.md) — 斜杠面板需 CLI 连过的会话（dormant dev 会话无命令不弹）/ 追加字符会拼成 `/hand/hand` 不触发、先 Meta+A 重打 / label 截断用 scrollWidth vs clientWidth 断言、PC+390 双视口 / 生产 CSS module 类名可注 style 做前后对照（2026-11-18）
 - [composer slash 原子节点验证](composer-slash-atom-verify.md) — 空格/面板/粘贴触发原子化、代码块跳过、退格整删 / 发送 wire 用 XHR patch 逐字断言 / 消息侧 badge 须带 / / 紧邻双命令不原子化的已知边界（2026-11-18）
 - [Sender @ 文件引用验证](composer-file-mention-verify.md) — 目录下钻 / 点路径正文逐字删 / 原样 wire / 与消息比字体和下划线，浅色反色气泡不比 RGB（2026-11-18）
-- [mermaid 渲染验证](mermaid-render-verify.md) — seed mermaid fence 消息 + naturalWidth/父链宽双探针 / 2026-11-20 双 bug 已修：裸 br XML 非法 + width=100% 气泡塌 0（2026-11-20）
+- [mermaid 渲染验证](mermaid-render-verify.md) — 回环模型桩送半截标签，逐帧验出图后不空、不报错、围栏闭合时显示最终错误；静态图另验 naturalWidth 与父链宽
 - [浮层 mask 统一走查](mask-unify-verify.md) — mask.css 单源+六类浮层入口探针 / **antd css-injs 两级类 (0,2,0) 压不住裸 html 前缀，必须容器前缀 (0,2,1)** / ClearStateButton Drawer 仅移动端 / dormant seed 发消息复活成 spawn 新行 / 真实上传 user 消息 wire 是 blocks 直出非 CLI raw（2026-11-22）
 - [MCP 管理页验证](mcp-page-verify.md) — 假 needs-auth server 造法（自包含 OAuth 拓扑+/register 500）/ D→C 降级链路探针 / needs-auth vs failed 判定差异 / 行动作钮在展开详情区（兄弟节点）（2026-11-23）
 - [行定位验证](line-reveal-verify.md) — file/open 五形态（:N/:LN/&line=/#N/#LN）E2E：气泡链接点击 → .cm-activeLine 对账 sed 实际行（heredoc 漏行坑：注释标签≠实际位置）（2026-12-03）

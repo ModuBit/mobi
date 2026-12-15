@@ -18,10 +18,13 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AppImage } from '@/ui/base/display/AppImage'
 import { ensureRendered, readMermaid } from '@/ui/base/markdown/mermaidRender'
+import { useMermaidStreamPreview } from '@/ui/base/markdown/useMermaidStreamPreview'
 
 interface Props {
     /** mermaid 源码 */
     code: string
+    /** 流式期间已接收的完整行，允许为空。undefined 表示按原文渲染最终结果。 */
+    previewCode?: string
 }
 
 /**
@@ -30,23 +33,25 @@ interface Props {
  *
  * 缩略图和全屏预览共用同一份 SVG data URL，不在消息列表展开 SVG 节点。
  */
-export function MermaidDiagram({ code }: Props) {
+export function MermaidDiagram({ code, previewCode }: Props) {
     const { t } = useTranslation()
+    const preview = useMermaidStreamPreview(previewCode)
+    const finalCode = previewCode === undefined ? code : undefined
     // ensureRendered 异步完成后 bump tick 重渲染（读缓存已是 ready）
     const [, setTick] = useState(0)
     useEffect(() => {
+        if (finalCode === undefined || readMermaid(finalCode).status !== 'loading') return
         let cancelled = false
-        if (readMermaid(code).status === 'loading') {
-            void ensureRendered(code).then(() => { if (!cancelled) setTick((t) => t + 1) })
-        }
+        void ensureRendered(finalCode).then(() => { if (!cancelled) setTick((t) => t + 1) })
         return () => { cancelled = true }
-    }, [code])
+    }, [finalCode])
 
-    const r = readMermaid(code)
-    if (r.status === 'error') {
-        return <pre style={{ color: 'var(--ant-color-error, #ff4d4f)', margin: 0, fontSize: 12 }}>{r.error}</pre>
+    const final = finalCode === undefined ? undefined : readMermaid(finalCode)
+    if (final?.status === 'error') {
+        return <pre style={{ color: 'var(--ant-color-error, #ff4d4f)', margin: 0, fontSize: 12 }}>{final.error}</pre>
     }
-    if (r.status === 'loading') {
+    const dataUrl = final?.dataUrl ?? (preview && code.startsWith(preview.code) ? preview.dataUrl : undefined)
+    if (!dataUrl) {
         return <div style={{ padding: 16, color: 'var(--ant-color-text-tertiary, gray)', fontSize: 12 }}>渲染中…</div>
     }
     const previewLabel = t('mermaid.enlarge')
@@ -54,7 +59,7 @@ export function MermaidDiagram({ code }: Props) {
         <AppImage
             className="mermaid-diagram"
             classNames={{ root: 'mermaid-preview-trigger', popup: { body: 'mermaid-preview-canvas' } }}
-            src={r.dataUrl}
+            src={dataUrl}
             alt={t('mermaid.diagram')}
             aria-label={previewLabel}
             data-preview-label={previewLabel}

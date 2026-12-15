@@ -102,6 +102,10 @@ full message 到达时 `streaming` 变 false。用 `wasStreamingRef` 区分：
 
 `Markdown` 的 `finalContent = displayContent`（始终），不因 `streaming` 切换到 `content`。否则 full message（`streaming=false`）时 `finalContent=content` 全显，覆盖 display。
 
+#### Mermaid 预览
+
+围栏还没闭合、且当前可见源码仍可能增长时（包括最终消息已到、逐字揭示仍在追赶），`Markdown` 只把完整行交给 `useMermaidStreamPreview`。预览合并密集更新，在有限个行边界内向前找，先用 Mermaid 解析器校验再渲染。不补写语法；失败和等待时保留上一次成功的图。围栏闭合或可见源码不再增长时，用原文收尾：成功就更新图，失败才显示错误。预览和最终结果仍走同一套 SVG 图片缓存，不把 SVG 节点铺进消息列表。
+
 ### 6. abort 补全：与 assembler 互斥，流式内容不丢失
 
 snapshot 通道**不落库**（`snapshot:true` 仅 daemon 透传给前端即时显示）。只有完整 full（经 assembler 聚合）到达才落库。若 abort 时 SDK 没 emit 完整 assistant（assembler 未聚合输出），流式已显示的内容刷新后会丢失。

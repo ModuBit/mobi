@@ -52,6 +52,7 @@
 | `src/ui/openui/mobiLibrary.tsx` | OpenUI 组件装配；表单字段与内容适配见 [OpenUI 渲染层](../../docs/architecture/web/openui.md) |
 | `src/ui/openui/contentAdapters.tsx` | 页签、正文、代码、单图的基础件适配；只替换渲染器，不改签名 |
 | `src/ui/base/markdown/MarkdownSurface.tsx` | 聊天和嵌套正文共用的 XMarkdown 与样式入口；`MarkdownDocument.tsx` 不加载宿主扩展 |
+| `src/ui/base/markdown/useMermaidStreamPreview.ts` | Mermaid 流式预览：合并完整行候选，只发布成功的图；最终源码仍走共享渲染缓存 |
 | `src/ui/base/markdown/AutoDetectCodeBlock.tsx` | 共用代码块外壳；`codeHighlighterLanguages.ts` 同步注册常用语法、按需注册其余显式语言和别名 |
 | `src/core/lib/queryKeys.ts` | 查询缓存 Key |
 | `src/core/lib/fileAttachments.ts` | 文件附件类型与上传校验（分桶/MIME 投影单一来源 bucketCompletedAttachments） |

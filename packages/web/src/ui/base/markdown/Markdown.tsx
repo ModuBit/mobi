@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type FC } from 'react'
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type FC } from 'react'
 import { MentionDirectoryIcon } from '@/ui/shared/MentionDirectoryIcon'
 import type { Config as DOMPurifyConfig } from 'dompurify'
 import { MOBI_URI_SCHEME } from '@mobi/shared'
@@ -163,6 +163,20 @@ const MarkdownPre: FC<ComponentProps> = ({ children, domNode, className, streamS
     return <pre {...attributes} className={className || undefined} style={typeof style === 'object' ? style : undefined}>{children}</pre>
 }
 
+const MermaidStreamContext = createContext({ hasMoreContent: false, endsAtLineBreak: false })
+
+function MarkdownMermaid({ code, fenceOpen }: { code: string; fenceOpen: boolean }) {
+    const { hasMoreContent, endsAtLineBreak } = useContext(MermaidStreamContext)
+    let previewCode: string | undefined
+    if (fenceOpen && hasMoreContent) {
+        // XMarkdown 给 code 末尾补一个换行，即使源文本还在输出这一行。
+        // 围栏未闭合时只采真正结束的行，不把碰巧可解析的半截节点名画进去。
+        const unpadded = code.slice(0, -1)
+        previewCode = endsAtLineBreak ? code : unpadded.slice(0, unpadded.lastIndexOf('\n') + 1)
+    }
+    return <MermaidDiagram code={code} previewCode={previewCode} />
+}
+
 /** 默认的 code 渲染：块级走 CodeHighlighter（未指定 lang 时自动检测），行内保持原生 <code> */
 const DefaultCode: FC<ComponentProps> = ({ block, lang, className, children, streamStatus }) => {
     if (typeof children !== 'string') return null
@@ -175,7 +189,7 @@ const DefaultCode: FC<ComponentProps> = ({ block, lang, className, children, str
 
     // mermaid 图：渲染为 mermaid 图（而非代码高亮），与编辑器一致
     if (explicit === 'mermaid') {
-        return <MermaidDiagram code={children} />
+        return <MarkdownMermaid code={children} fenceOpen={streamStatus === 'loading'} />
     }
 
     // openui 交互 UI（Intelligent UI Native 层）：渲染为 react-ui 官方组件库，
@@ -336,6 +350,11 @@ export const Markdown = memo(function Markdown({
         }
     }, [config, enableSlashCommand, enableMention, katexReady, passive])
 
+    // Snapshot 结束后打字机仍可能没追上；以当前可见源码是否还能增长为准。
+    const hasMoreContent = !!streamingOption?.hasNextChunk || (typing && displayContent !== (content ?? ''))
+    const endsAtLineBreak = /[\r\n]$/.test(cleanContent)
+    const mermaidStream = useMemo(() => ({ hasMoreContent, endsAtLineBreak }), [hasMoreContent, endsAtLineBreak])
+
     return (
         <FootnoteContext.Provider value={footnotesMapRef.current}>
             {/* 单段渲染：XMarkdown 的流式管线（AnimationText 增量淡入 / 位置 key /
@@ -343,18 +362,20 @@ export const Markdown = memo(function Markdown({
                 原生形态——结构在流式全程恒定，不存在双段拆分/归一时的结构翻转
                 （结构翻转会触发整块重淡入 = 闪烁，也会引入跨容器间距断裂）。
                 全量 re-parse 的成本控制由 useStreamingContent 的长度自适应节流承担 */}
-            <MarkdownSurface
-                {...rest}
-                className={className}
-                style={style}
-                content={cleanContent}
-                streaming={streamingOption}
-                components={mergedComponents}
-                paragraphTag={paragraphTag}
-                config={mergedConfig}
-                dompurifyConfig={passive ? PASSIVE_DOMPURIFY_CONFIG : DOMPURIFY_CONFIG}
-                after={!passive && footnotes.length > 0 && <FootnoteSources footnotes={footnotes} />}
-            />
+            <MermaidStreamContext.Provider value={mermaidStream}>
+                <MarkdownSurface
+                    {...rest}
+                    className={className}
+                    style={style}
+                    content={cleanContent}
+                    streaming={streamingOption}
+                    components={mergedComponents}
+                    paragraphTag={paragraphTag}
+                    config={mergedConfig}
+                    dompurifyConfig={passive ? PASSIVE_DOMPURIFY_CONFIG : DOMPURIFY_CONFIG}
+                    after={!passive && footnotes.length > 0 && <FootnoteSources footnotes={footnotes} />}
+                />
+            </MermaidStreamContext.Provider>
         </FootnoteContext.Provider>
     )
 })
