@@ -126,16 +126,17 @@ describe('resolveRingTone', () => {
 })
 
 describe('ContextRing', () => {
-    it('渲染 role=button 且 aria-label 含百分比', () => {
+    it('从唯一原生按钮访问水位详情，圆环本身不增加焦点', () => {
         render(<ContextRing usage={makeUsage()} />)
-        const ring = screen.getByRole('button', { name: '13%' })
-        expect(ring).toBeTruthy()
-        expect(ring.tagName.toLowerCase()).toBe('svg')
+        const ring = screen.getByRole('button', { name: /13%/ })
+        expect(ring.tagName.toLowerCase()).toBe('button')
+        expect(ring.tabIndex).toBe(0)
+        expect(ring.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
     })
 
     it('点击后 Popover 展示已用/剩余/百分比（数字 k/m 归一）', async () => {
         render(<ContextRing usage={makeUsage()} />)
-        fireEvent.click(screen.getByRole('button', { name: '13%' }))
+        fireEvent.click(screen.getByRole('button', { name: /13%/ }))
         // Popover 内容 portal 到 body，异步挂载
         await waitFor(() => {
             expect(document.body.textContent).toContain('13k / 100k (13%)')
@@ -151,7 +152,7 @@ describe('ContextRing', () => {
             maxTokens: 350_000,
             modelContextTokens: 1_000_000,
         })} />)
-        fireEvent.click(screen.getByRole('button', { name: '13%' }))
+        fireEvent.click(screen.getByRole('button', { name: /13%/ }))
         await waitFor(() => {
             expect(document.body.textContent).toContain('模型上限')
         })
@@ -160,7 +161,7 @@ describe('ContextRing', () => {
         // 与分母一致（未设 autocompact）→ 省略该行
         cleanup()
         render(<ContextRing usage={makeUsage({ maxTokens: 100_000, modelContextTokens: 100_000 })} />)
-        fireEvent.click(screen.getByRole('button', { name: '13%' }))
+        fireEvent.click(screen.getByRole('button', { name: /13%/ }))
         await waitFor(() => {
             expect(document.body.textContent).toContain('剩余')
         })
@@ -188,7 +189,7 @@ describe('ContextRing', () => {
         // jsdom 的 cssstyle 不支持 animation 简写（style.animation 恒为空串），故断言弧色
         const arcStroke = (usage: ContextUsage) => {
             const { unmount } = render(<ContextRing usage={usage} />)
-            const stroke = document.querySelectorAll('svg[role="button"] circle')[1].getAttribute('stroke')
+            const stroke = document.querySelectorAll('button svg[aria-hidden="true"] circle')[1].getAttribute('stroke')
             unmount()
             return stroke
         }
@@ -201,14 +202,14 @@ describe('ContextRing', () => {
         const onCompact = vi.fn()
         // 13% → idle：不渲染
         render(<ContextRing usage={makeUsage()} onCompact={onCompact} />)
-        fireEvent.click(screen.getByRole('button', { name: '13%' }))
+        fireEvent.click(screen.getByRole('button', { name: /13%/ }))
         await waitFor(() => expect(document.body.textContent).toContain('剩余'))
         expect(screen.queryByRole('button', { name: '立即压缩' })).toBeNull()
         cleanup()
 
         // 60% → 按钮门槛（环身仍是 notice 石青）：出现；点击回调并收起
         render(<ContextRing usage={makeUsage({ totalTokens: 60_000, maxTokens: 100_000, percentage: 60 })} onCompact={onCompact} />)
-        fireEvent.click(screen.getByRole('button', { name: '60%' }))
+        fireEvent.click(screen.getByRole('button', { name: /60%/ }))
         fireEvent.click(await screen.findByRole('button', { name: '立即压缩' }))
         expect(onCompact).toHaveBeenCalledTimes(1)
         await waitFor(() => expect(screen.queryByText('剩余')).toBeNull())
@@ -216,14 +217,14 @@ describe('ContextRing', () => {
 
     it('压缩按钮：running 中置灰；未注入 onCompact 时不渲染', async () => {
         render(<ContextRing usage={makeUsage({ totalTokens: 60_000, maxTokens: 100_000, percentage: 60 })} onCompact={vi.fn()} compactDisabled />)
-        fireEvent.click(screen.getByRole('button', { name: '60%' }))
+        fireEvent.click(screen.getByRole('button', { name: /60%/ }))
         const btn = await screen.findByRole('button', { name: '立即压缩' })
         expect((btn as HTMLButtonElement).disabled).toBe(true)
         cleanup()
 
         // 未提供回调 → 即使高水位也没有动作可执行
         render(<ContextRing usage={makeUsage({ totalTokens: 60_000, maxTokens: 100_000, percentage: 60 })} />)
-        fireEvent.click(screen.getByRole('button', { name: '60%' }))
+        fireEvent.click(screen.getByRole('button', { name: /60%/ }))
         await waitFor(() => expect(document.body.textContent).toContain('剩余'))
         expect(screen.queryByRole('button', { name: '立即压缩' })).toBeNull()
     })
@@ -233,7 +234,7 @@ describe('ContextRing', () => {
             totalTokens: 128943, maxTokens: 1_000_000, percentage: 12.89,
             inputTokens: 1199, outputTokens: 744, cacheReadTokens: 127744, cacheCreationTokens: 256,
         })} />)
-        fireEvent.click(screen.getByRole('button', { name: '13%' }))
+        fireEvent.click(screen.getByRole('button', { name: /13%/ }))
         await waitFor(() => {
             expect(document.body.textContent).toContain('129k / 1.0m (13%)')
         })
@@ -249,7 +250,7 @@ describe('ContextRing', () => {
 
     it('hover 圆环 Tooltip 展示已用概要（143k / 1.0m (14%) 形态），点击行为不变', async () => {
         render(<ContextRing usage={makeUsage()} />)
-        fireEvent.pointerOver(screen.getByRole('button', { name: '13%' }), { pointerType: 'mouse', relatedTarget: document.body })
+        fireEvent.pointerOver(screen.getByRole('button', { name: /13%/ }), { pointerType: 'mouse', relatedTarget: document.body })
         // Tooltip 同样 portal 到 body，但 hover 不打开 Popover（触发分离：hover=tooltip / click=popover）
         await waitFor(() => {
             expect(document.querySelectorAll('[role="tooltip"][data-state$="open"]').length).toBe(1)
@@ -259,7 +260,7 @@ describe('ContextRing', () => {
 
     it('Popover 打开后 Tooltip 隐藏（两者同屏重叠）', async () => {
         render(<ContextRing usage={makeUsage()} />)
-        const ring = screen.getByRole('button', { name: '13%' })
+        const ring = screen.getByRole('button', { name: /13%/ })
         fireEvent.pointerOver(ring, { pointerType: 'mouse', relatedTarget: document.body })
         await waitFor(() => {
             expect(document.querySelectorAll('[role="tooltip"][data-state$="open"]').length).toBe(1)
@@ -276,7 +277,7 @@ describe('ContextRing', () => {
     it('移动端不渲染 Tooltip（无 hover，tap 直开 Popover）', async () => {
         mockedIsMobile.mockReturnValue(true)
         render(<ContextRing usage={makeUsage()} />)
-        fireEvent.pointerOver(screen.getByRole('button', { name: '13%' }), { pointerType: 'mouse', relatedTarget: document.body })
+        fireEvent.pointerOver(screen.getByRole('button', { name: /13%/ }), { pointerType: 'mouse', relatedTarget: document.body })
         await new Promise((r) => setTimeout(r, 300)) // 越过 mouseEnterDelay，确认永不弹出
         expect(document.querySelectorAll('[role="tooltip"]').length).toBe(0)
     })
@@ -289,12 +290,12 @@ describe('ContextRing', () => {
                 />,
             ),
         ).not.toThrow()
-        expect(screen.getByRole('button', { name: '0%' })).toBeTruthy()
+        expect(screen.getByRole('button', { name: /0%$/ })).toBeTruthy()
     })
 
     it('自动压缩刻度：阈值/窗口角度处画一根线（不再写死 200k/400k）', () => {
         render(<ContextRing usage={makeUsage({ maxTokens: 1_000_000, percentage: 13, autoCompactAtTokens: 350_000 })} />)
-        const lines = document.querySelectorAll('svg[role="button"] line')
+        const lines = document.querySelectorAll('button svg[aria-hidden="true"] line')
         expect(lines.length).toBe(1)
         // 35% 角度（顶部起顺时针 126°）：外端 x≈22.11, y≈19.35
         expect(Number(lines[0].getAttribute('x2'))).toBeCloseTo(22.11, 1)
@@ -303,10 +304,10 @@ describe('ContextRing', () => {
 
     it('自动压缩刻度缺省或越界（≥窗口）→ 不渲染线', () => {
         const { unmount } = render(<ContextRing usage={makeUsage({ maxTokens: 1_000_000 })} />)
-        expect(document.querySelector('svg[role="button"] line')).toBeNull()  // 无阈值：不猜 200k/400k
+        expect(document.querySelector('button svg[aria-hidden="true"] line')).toBeNull()  // 无阈值：不猜 200k/400k
         unmount()
         render(<ContextRing usage={makeUsage({ maxTokens: 1_000_000, autoCompactAtTokens: 1_000_000 })} />)
-        expect(document.querySelector('svg[role="button"] line')).toBeNull()
+        expect(document.querySelector('button svg[aria-hidden="true"] line')).toBeNull()
     })
 })
 

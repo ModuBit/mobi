@@ -45,16 +45,17 @@ const HeaderAction = styled.span`
 `
 
 /** 归档状态页也能查会话名片，不必为查看信息先取消归档。 */
-export function SessionPageHeader({ session, displayName, agentStatus, right, onCompact }: {
+export function SessionPageHeader({ session, displayName, agentStatus, right, onCompact, compactDisabled }: {
     session: Session
     displayName: string
     agentStatus: AgentStatus
     right?: ReactNode
     onCompact?: () => void
+    compactDisabled?: boolean
 }) {
     const isMobile = useIsMobile()
     const context = (
-        <SessionContextPopover key={session.id} session={session} displayName={displayName} compact={isMobile} onCompact={onCompact}>
+        <SessionContextPopover key={session.id} session={session} displayName={displayName} compact={isMobile} onCompact={onCompact} compactDisabled={compactDisabled}>
             <PixelAvatar name={session.id} status={agentStatus} size={18} />
         </SessionContextPopover>
     )

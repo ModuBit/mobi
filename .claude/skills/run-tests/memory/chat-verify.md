@@ -3,7 +3,7 @@ name: chat-verify
 description: 对话交互 / 等待轮询 / 权限审批 / 排队消息 / 停止 abort / 渲染验证 / 触发工具折叠分组
 metadata:
   type: recipe
-  last_verified: 2026-12-14
+  last_verified: 2026-12-15
 ---
 
 # 对话与验证
@@ -106,8 +106,11 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 - **停止按钮不独立** — 见上，是 composer 合并按钮的停止态，输入框空才出现
 - **i18n JSON 改动 HMR 不生效** — `navigate_page` 刷新页面（注意 reload 偶发丢 page，见 [[browser-connect]]）
 - **诊断数据缺失回到代码排查** — 不要用 `evaluate_script` 注入数据或绕过 UI；数据没出现说明代码有问题（`.click()` 点 UI 按钮不算绕过）
-- **会话名片** — 桌面点 `button[aria-label="会话信息"]`，上下文用量仍另点输入栏的环；手机点 `button[aria-label$=" · 会话信息"]` 的头像、标题、工作区名或小环，均只打开一张名片。归档后在原链接仍可打开，显示「已归档」、聊天区不挂载。320px 长标题／长工作区夹具断言两行截断、用量环仍宽 14px，三个胶囊各高 44px 且 `elementFromPoint` 分别命中；量面板两侧不得超出视口。用量夹具必须有 `costUsd`，否则整段 runtimeState 校验不过。复制可在隔离页用 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname；原按钮短暂显示「已复制」，全局短 Toast 不入队。工作树入口见 [[worktree-verify]]。
-- **手机 Sender 两态** — 390px 用受信点击聚焦空输入框，打开附件菜单时完整版仍在；离开后空输入栏收回，有文字草稿时点标题不收回。逐帧记录 `.composer-card` 高度和附件／发送按钮底边相对卡底的距离：空态展开实测 56→116px，两按钮偏差均为 0；减慢 CSS 过渡后，用受信点击在展开未落定时点标题，目标反转的首帧高度与前一帧相同（107.34px），落定到 56px，发送钮未跳位。减少动态效果时 `.chat-input` 的过渡时长为 0。真实软键盘和系统选取器不能用视口模拟代验。
+- **会话名片** — 桌面点 `button[aria-label="会话信息"]`，上下文用量仍另点输入栏的环；手机点 `button[aria-label$=" · 会话信息"]` 的头像、单行标题或尾部小环，均只打开一张名片；工作区名仅在名片内显示。归档后在原链接仍可打开，显示「已归档」、聊天区不挂载。用长标题夹具断言单行截断、14px 小环在行尾且中心与胶囊中心一致；量面板两侧不得超出视口。用量夹具必须有 `costUsd`，否则整段 runtimeState 校验不过。复制可在隔离页用 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname；原按钮短暂显示「已复制」，全局短 Toast 不入队。工作树入口见 [[worktree-verify]]。
+- **手机 Sender 两态** — 390px 用受信点击聚焦空输入框，打开附件菜单时完整版仍在；离开后空输入栏收回，有文字草稿时点标题不收回。逐帧记录 `.composer-card` 高度：空态展开实测 56→116px，折叠时逆向。简版权限项不可见；同时比较 `.composer-card`、`.ProseMirror`（占位符在其 50% 中线）、可见附件与发送钮四个垂直中心，差值必须全为 0。仅比三个子件会漏掉全部偏上 2px 的旧问题。简版动作中心距卡底 28px、完整版 30px；这 2px 由同一过渡内插。减少动态效果时检查 `.chat-input` 和 `.sender-controls` 的过渡都关闭。浅／深档对照时，移动聊天画布 `backgroundColor` 应与 `theme-color` 同值，两态输入卡均用不透明底色，浅档保留细边。
+- **软键盘和工具退场** — 隔离页 `initScript` 安装 `navigator.virtualKeyboard` 几何桩，受信点击聚焦后依次发 `geometrychange(240)` 和 `geometrychange(0)`；空输入失焦并收回 56px，有草稿只清焦点，保留内容和完整版。真实软键盘和系统选取器不能用视口模拟代验。390px 空栏聚焦后在模型钮捕获 `mousedown`，阻止默认聚焦并让编辑器 blur，以 Chrome `drag(uid, uid)` 受信按下、驻留、松手模拟 Safari 不转移焦点（实测 119ms，三事件按序、按钮宽度不变、模型打开）。点聊天区空白，逐帧采 `[data-mounted]` 与工具项 `hidden`/宽度；portal 全部退场帧锚点均可见，挂载标记撤下后输入栏才回 56px。
+- **渐变浮层与阅读边界** — 存 245 条编号消息，隔离 Chrome 1200×800 与 390×820 用受信 PageUp（先聚焦 scroll box）。`.ant-bubble-list-scroll-box` 顶边与页头玻璃顶边、底边与输入区玻璃底边吻合；两张玻璃之间才是 `.chat-scroll-container`。非贴底时检查消息实际进入两层背后，空白处 `elementFromPoint` 命中列表而非玻璃（避开手机左侧 20px 返回手势条）；菜单、输入栏和回到底部按钮仍能命中。用受信「回到底部」后 `scrollTop === scrollHeight - clientHeight`，无状态气泡时尾行距输入栏区域顶部 8px。分页锚点对照见 [[prepend-scroll-anchor]]。短视口名片 390×250：面板底边 240px、`scrollbarWidth` 为 `none` 且 `scrollHeight > clientHeight`；聚焦面板按 End，确认可滚到底并可受信点击复制。
+- **毛玻璃不能有硬边、输入卡不能透字** — 在隔离会话把 5px 间隔的黑白竖纹放进 `.chat-list-overlap`（绝对定位、`pointer-events:none`），纵向穿过两层玻璃和输入卡。桌面、390px 手机视口各验浅／深色。先截输入卡，卡内黑白两列应同 RGB；再只用 `visibility:hidden` 暂藏 `header` 和 `.composer-card`（保持尺寸），截玻璃并按 DPR 量像素。由屏幕边缘向阅读区对比度应逐步恢复到原条纹值，跨交界相邻像素在条纹两列不能突跳（同一场景实测各通道差为 0；旧版顶部对比度一像素内由 1 跳到 206）。只看 `mask-image` 或 `backdrop-filter` 计算值会放过旧问题。最后移除探针、还原可见性和滚动盒临时焦点，用实际消息目检。
 - **`prompt_suggestion` 首轮被 suppress** — SDK 文档明确「Suppressed on the first turn」；E2E 验证 suggestion chip 必须等**第二轮完整独立 turn**（首条消息 result 到达、running 复位后再发第二条）才出现。只发一条消息断言 chip 不存在是**误判**。同源坑：SDK 直接传 `promptSuggestions: true` 跑单轮也无 `prompt_suggestion`，别据此断定「SDK 没传参」
 ## 触发工具折叠分组（验证 groupToolCalls）
 

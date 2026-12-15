@@ -35,6 +35,7 @@ import { getAgentStatus } from '@/ui/pixel-avatar/types'
 import { MobiLogo } from '@/ui/base/brand/MobiLogo'
 import { getSessionDisplayName } from '@/core/utils/sessionUtils'
 import { useWakeLock } from '@/core/pwa/useWakeLock'
+import { useCompactAction } from './useCompactAction'
 
 interface SessionDetailProps {
     sessionId: string
@@ -112,6 +113,7 @@ export function SessionDetail({ sessionId }: SessionDetailProps) {
     const feedback = usePageFeedback()
     const { t } = useTranslation()
     const { data: session, isLoading, error, refetch } = useSession(sessionId)
+    const compactAction = useCompactAction(sessionId, session?.running ?? false)
     // 归档会话深链接状态页的原地取消归档（hooks 须在条件 return 之前）
     const { unarchive } = useSessionArchive()
 
@@ -185,6 +187,7 @@ export function SessionDetail({ sessionId }: SessionDetailProps) {
                     session={session}
                     displayName={displayName}
                     agentStatus={agentStatus}
+                    {...compactAction}
                 />
             }
             right={

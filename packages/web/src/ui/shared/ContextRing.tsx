@@ -80,25 +80,36 @@ interface ContextUsageProps {
 
 const COMPACT_SHOW_MIN = 60
 
+const RingTrigger = styled.button`
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    background: none;
+    border-radius: var(--radius-pill);
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+`
+
 const RingGraphic = styled.svg`
     display: block;
     flex: none;
-    &[role='button'] { cursor: pointer; }
     @media (prefers-reduced-motion: no-preference) {
         &[data-tone='danger'] { animation: ${pulse} 1.3s ease-in-out infinite; }
     }
 `
 
-/** 小环嵌入名片按钮时只是视觉指示，不产生独立交互。 */
-export function ContextRingGraphic({ usage, size, asButton = false }: { usage: ContextUsage; size: number; asButton?: boolean }) {
+/** 圆环只是视觉指示；焦点、名称和操作由所属按钮提供。 */
+export function ContextRingGraphic({ usage, size }: { usage: ContextUsage; size: number }) {
     const { token } = theme.useToken()
     const { pct, tone } = resolveRingTone(usage)
     const tick = compactTick(usage.maxTokens, usage.autoCompactAtTokens)
     return (
         <RingGraphic
-            role={asButton ? 'button' : undefined}
-            aria-label={asButton ? `${pct}%` : undefined}
-            aria-hidden={!asButton || undefined}
+            aria-hidden="true"
             data-tone={tone}
             width={size}
             height={size}
@@ -183,33 +194,34 @@ interface ContextRingProps extends ContextUsageProps {
 
 /** 独立用量入口：悬停查看概要，点击查看详情。 */
 export function ContextRing({ usage, size = 20, placement = 'top', onCompact, compactDisabled }: ContextRingProps) {
+    const { t } = useTranslation()
     const isMobile = useIsMobile()
     const [popoverOpen, setPopoverOpen] = useState(false)
-    const tooltipTitle = isMobile || popoverOpen ? undefined : usageSummary(usage, resolveRingTone(usage).pct)
+    const { pct } = resolveRingTone(usage)
+    const tooltipTitle = isMobile || popoverOpen ? undefined : usageSummary(usage, pct)
 
     return (
-        <Popover
-            trigger="click"
-            side={placement === 'top' ? 'top' : 'bottom'}
-            align={placement === 'bottomRight' ? 'end' : 'center'}
-            open={popoverOpen}
-            onOpenChange={setPopoverOpen}
-            panelStyle={{ width: 'min(300px, calc(100vw - 32px))' }}
-            content={(
-                <div className="hide-scrollbar" style={{ padding: '4px 2px', maxHeight: 'min(420px, 65dvh)', overflowY: 'auto' }}>
-                    <ContextUsageDetails usage={usage} compactDisabled={compactDisabled} onCompact={onCompact && (() => {
-                        setPopoverOpen(false)
-                        onCompact()
-                    })} />
-                </div>
-            )}
-        >
-            {/* Tooltip 使用 display:contents；外层 span 才是真实定位锚。 */}
-            <span style={{ display: 'inline-flex' }}>
-                <AppTooltip title={tooltipTitle} placement="top" mouseEnterDelay={0.15}>
-                    <ContextRingGraphic usage={usage} size={size} asButton />
-                </AppTooltip>
-            </span>
-        </Popover>
+        <AppTooltip title={tooltipTitle} placement="top" mouseEnterDelay={0.15}>
+            <Popover
+                trigger="click"
+                side={placement === 'top' ? 'top' : 'bottom'}
+                align={placement === 'bottomRight' ? 'end' : 'center'}
+                open={popoverOpen}
+                onOpenChange={setPopoverOpen}
+                panelStyle={{ width: 'min(300px, calc(100vw - 32px))' }}
+                content={(
+                    <div className="hide-scrollbar" style={{ padding: '4px 2px', maxHeight: 'min(420px, 65dvh)', overflowY: 'auto' }}>
+                        <ContextUsageDetails usage={usage} compactDisabled={compactDisabled} onCompact={onCompact && (() => {
+                            setPopoverOpen(false)
+                            onCompact()
+                        })} />
+                    </div>
+                )}
+            >
+                <RingTrigger type="button" aria-label={`${t('session.contextUsage.title')} · ${pct}%`}>
+                    <ContextRingGraphic usage={usage} size={size} />
+                </RingTrigger>
+            </Popover>
+        </AppTooltip>
     )
 }

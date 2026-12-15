@@ -36,12 +36,13 @@ function renderPopover(props: Partial<React.ComponentProps<typeof Popover>> = {}
 const panel = () => document.querySelector('[data-mobi-popover]')
 
 describe('Popover click 触发', () => {
-    it('点击 trigger 打开，再点关闭', () => {
+    it('点击 trigger 打开，aria-controls 指向实际面板，再点关闭', () => {
         renderPopover({ trigger: 'click' })
         const trigger = screen.getByRole('button', { name: '触发' })
 
         fireEvent.click(trigger)
         expect(screen.getByText('面板内容')).toBeInTheDocument()
+        expect(document.getElementById(trigger.getAttribute('aria-controls') ?? '')).toBe(screen.getByRole('dialog'))
 
         fireEvent.click(trigger)
         expect(screen.queryByText('面板内容')).not.toBeInTheDocument()

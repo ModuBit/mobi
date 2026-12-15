@@ -34,7 +34,8 @@
 | `src/features/layout/PageFeedbackPlacement.tsx` | 断连状态和完成提醒的页头相对锚位 |
 | `src/pages/session/SessionPageHeader.tsx` | 聊天页与归档状态页共用头像和会话标题入口 |
 | `src/pages/session/SessionContextPopover.tsx` | 会话名片：状态、配置、工作环境、工作树/合回、分叉来源、复制链接；手机同时呈现用量详情和压缩入口 |
-| `src/pages/session/useSenderFocus.ts` | 手机输入栏焦点归属：React 子树内的浮层也属于输入栏，焦点落定后才决定是否离开 |
+| `src/pages/session/useSenderFocus.ts` | 手机输入栏焦点归属：React 子树内的浮层也属于输入栏，按压落定或焦点控件卸载后核对焦点 |
+| `src/pages/session/useCompactAction.ts` | 会话页两端快捷压缩的共享提交闸，跟踪本次消息身份、压缩终态与撤回 |
 | `src/core/config/i18n/translate.ts` | 共享翻译函数契约与可选插值参数适配 |
 | `src/features/layout/ReadyNotificationHeader.tsx` | 前台完成提醒的页头胶囊；聚合后可选会话，复用菜单离场导航 |
 | `src/core/data/stores/readyNotificationStore.ts` | 按会话合并瞬时完成事件，与未读角标独立 |

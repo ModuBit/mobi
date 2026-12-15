@@ -29,6 +29,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, act, cleanup } from '@testing-library/react'
 import {
     useKeyboardViewportSelector,
+    subscribeKeyboardDismissal,
     resetKeyboardViewportForTests,
     ensureKeyboardViewportWatchers,
     isKeyboardOverlayMode,
@@ -139,6 +140,46 @@ describe('useKeyboardViewportSelector（vv 模式：无 VirtualKeyboard API）',
         expect(kb.result.current).toBe(400)
         setViewport(vv, 800, 800)
         expect(kb.result.current).toBe(0)
+    })
+})
+
+describe('确认收起通知', () => {
+    it('overlay 的预测归零不发通知，再次真实收起只通知原焦点一次', () => {
+        vi.useFakeTimers()
+        const vk = stubVirtualKeyboard()
+        const listener = vi.fn()
+        const unsubscribe = subscribeKeyboardDismissal(listener)
+        try {
+            const editor = focusInput()
+            fireGeometry(vk, 260)
+            fireGeometry(vk, 0)
+            expect(listener).toHaveBeenCalledExactlyOnceWith(editor)
+            listener.mockClear()
+
+            act(() => { editor.blur(); editor.focus() })
+            act(() => { vi.advanceTimersByTime(800) })
+            expect(listener).not.toHaveBeenCalled()
+            expect(editor).toBe(document.activeElement)
+        } finally {
+            unsubscribe()
+            vi.useRealTimers()
+        }
+    })
+
+    it('视觉视口恢复后，通知收起前的编辑器', () => {
+        const vv = stubVisualViewport()
+        setViewport(vv, 800)
+        const listener = vi.fn()
+        const unsubscribe = subscribeKeyboardDismissal(listener)
+        try {
+            const editor = focusInput()
+            setViewport(vv, 800, 530)
+            expect(listener).not.toHaveBeenCalled()
+            setViewport(vv, 800)
+            expect(listener).toHaveBeenCalledExactlyOnceWith(editor)
+        } finally {
+            unsubscribe()
+        }
     })
 })
 

@@ -63,12 +63,9 @@ BubbleListChat 加载更旧历史（fetch 分页 / window prepend / fill 补页 
 
 ## 截图验收的坑
 
-加载行（`__loading-more__`）在内容顶部，插入后锚点补偿会把它推出视口：
-`scrollTop` 0→44、行 top=-21，**50ms 内就看不见了**（真实用户触发阈值 st<200，
-行本来就在视口上方）。要截「加载中」必须手动回拨：触发后趁 loading 期间
-`box.scrollTop += rowTop - 8` 把行拉回视口顶部，再以视口内第一个稳定元素 key
-拍 before/after 的 `rect.top - boxRect.top`，零容差对比（本轮 120→120，diff 0）。
-不要拿 tool 行/合并组 key 当锚点——window 变化时 key 会重组消失。
+加载行（`__loading-more__`）在内容顶部，触发阈值仍是 `scrollTop < 200`，前插补偿可能很快将加载行推到阅读区上方。要查顶部实际停放位置，隔离页可暂扣 `beforeSeq` 的 XHR，触发后再用受信 Home 把滚动盒拉到 0。记录 `__loading-more__` 的位置和一条稳定消息，放行原 XHR 后用同一个消息 key 对账 `rect.top`，零容差。
+
+页头与输入栏浮在新增的绘制范围里，`boxRect.top` 不是原阅读区顶边。对照红框边界读 `.chat-scroll-container`，或 `boxRect.top + scrollPaddingTop`（含原 8px 内衬）。245 条编号消息夹具下，1200×800（原生锚定）和 390×820（`overflow-anchor:none`）都实测 100→200 条；滚到顶的加载行在原阅读区内，放行后该消息前后 `rect.top` 偏差均为 0。不要拿 tool 行／合并组 key 当锚点——window 变化时 key 会重组消失。
 
 ## 验收 recipe
 

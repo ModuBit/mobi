@@ -176,6 +176,16 @@ describe('ModelSettingsSelect', () => {
         }
     })
 
+    it('展开后变为禁用会关闭面板，不留下仍可编辑的模型设置', async () => {
+        const props = { label: '模型', model: 'opus', effort: 'medium' as const, models: MODELS }
+        const { rerender } = render(<ModelSettingsSelect {...props} />)
+        openPanel()
+        expect(screen.getByRole('dialog', { name: '模型' })).toBeInTheDocument()
+        rerender(<ModelSettingsSelect {...props} disabled />)
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: '模型' })).not.toBeInTheDocument())
+        await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toBeDisabled())
+    })
+
     it('模型行走 MorphSelect 弹层：点开列出分组，选中后收起并更新 pill', () => {
         render(<Harness />)
         openPanel()

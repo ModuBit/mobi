@@ -261,10 +261,14 @@ export function MorphSurface({ label, width, fullWidth = false, open, onOpenChan
     }, [open, measurePill, shapeLeft])
 
     const close = useCallback((instant = false) => {
-        if (disabled) return
         if (instant) instantClose.current = true
         onOpenChange(false)
-    }, [disabled, onOpenChange])
+    }, [onOpenChange])
+
+    // 禁用是操作闸，不是关闭闸。压缩／回退中不能继续留着可编辑的面板。
+    useEffect(() => {
+        if (open && disabled) close()
+    }, [close, disabled, open])
 
     // 点外面 / Esc 收起（不是模态：不锁页面，只收起自己）
     useEffect(() => {
@@ -354,8 +358,8 @@ export function MorphSurface({ label, width, fullWidth = false, open, onOpenChan
                         style={{ width: panelWidth(), bottom: anchor.lidH }}
                         role="dialog"
                         aria-label={label}
-                        aria-hidden={!expanded || undefined}
-                        inert={!expanded || undefined}
+                        aria-hidden={!open || !expanded || disabled || undefined}
+                        inert={!open || !expanded || disabled || undefined}
                     >
                         {content}
                     </div>

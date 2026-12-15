@@ -82,13 +82,23 @@ function indexBubbleEls(scrollBox: HTMLElement): Map<string, HTMLElement> {
     return byKey
 }
 
+/** 滚动绘制可以伸入页头和输入栏；锚点与原生滚入视野共用未被遮挡的区域。 */
+function readingBounds(scrollBox: HTMLElement) {
+    const style = getComputedStyle(scrollBox)
+    const top = scrollBox.getBoundingClientRect().top
+    return {
+        top: top + (parseFloat(style.scrollPaddingTop) || 0),
+        bottom: top + scrollBox.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0),
+    }
+}
+
 /**
  * 捕获视口锚点快照：视口内可见项（按视口顺序，最多 MAX_ANCHORS 个）+ 末尾渲染项。
  *
  * `fromEnd` = 贴底跟随时从末尾倒扫：可见项都在列表尾部，正扫要读完全部离屏 bubble 的
  * rect 才凑够；流式期间本函数每帧都跑，倒扫把帧成本压到可见项数量级。
  */
-function captureAnchors(scrollBox: HTMLElement, fromEnd = false): AnchorSnapshot {
+function captureAnchors(scrollBox: HTMLElement, fromEnd = false, bounds = readingBounds(scrollBox)): AnchorSnapshot {
     const snapshot: AnchorSnapshot = {
         anchors: [],
         tail: null,
@@ -97,8 +107,7 @@ function captureAnchors(scrollBox: HTMLElement, fromEnd = false): AnchorSnapshot
     }
     const els = Array.from(scrollBox.querySelectorAll<HTMLElement>('[data-bubble-key]'))
     if (els.length === 0) return snapshot
-    const boxTop = scrollBox.getBoundingClientRect().top
-    const boxBottom = boxTop + scrollBox.clientHeight
+    const { top: boxTop, bottom: boxBottom } = bounds
     for (let i = 0; i < els.length; i += 1) {
         const el = els[fromEnd ? els.length - 1 - i : i]
         const key = el.dataset.bubbleKey
@@ -148,7 +157,7 @@ function supportsScrollAnchoring(): boolean {
 
 export interface ReadingAnchor {
     key: string
-    /** 消息顶边相对滚动容器顶边的偏移；不跨布局复用整个列表的 scrollTop。 */
+    /** 消息顶边相对未被遮挡的阅读区顶边的偏移；不跨布局复用整个列表的 scrollTop。 */
     offset: number
 }
 
@@ -228,10 +237,10 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         if (!scroller || scroller.clientHeight === 0) return undefined
         if (isLatestWindow?.() !== false
             && (followingRef.current || scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1)) return null
-        const boxTop = scroller.getBoundingClientRect().top
-        const anchors = captureAnchors(scroller).anchors
+        const bounds = readingBounds(scroller)
+        const anchors = captureAnchors(scroller, false, bounds).anchors
             .filter(({ key }) => !key.startsWith('__'))
-            .map(({ key, top }) => ({ key, offset: top - boxTop }))
+            .map(({ key, top }) => ({ key, offset: top - bounds.top }))
         return anchors.length > 0 ? anchors : undefined
     }, [isLatestWindow])
 
@@ -245,8 +254,9 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
             const rect = el.getBoundingClientRect()
             // 换宽度后气泡可能变矮；至少让该气泡仍在视口可见。
             const target = Math.max(offset, 1 - rect.height)
-            scroller.scrollTop += rect.top - scroller.getBoundingClientRect().top - target
-            anchorSnapshotRef.current = captureAnchors(scroller)
+            const bounds = readingBounds(scroller)
+            scroller.scrollTop += rect.top - bounds.top - target
+            anchorSnapshotRef.current = captureAnchors(scroller, false, bounds)
             return true
         }
         return false
@@ -272,13 +282,13 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         const scrollBox = scrollerElRef.current
         if (!scrollBox) return
         const snapshot = anchorSnapshotRef.current
-        const boxTop = scrollBox.getBoundingClientRect().top
+        const bounds = readingBounds(scrollBox)
+        const { top: boxTop, bottom: boxBottom } = bounds
 
         // 锚点位移：按视口内锚点顺序找第一个存活的（个别 bubble 被裁/重组时退让下一个）。
         // 只认「此刻仍在视口内」的锚点——快照后用户滚动过、锚点已移出视口时，它的位移
         // 夹带了重排/懒加载等不可信因素，不能用来推视口。
         let shift: number | null = null
-        const boxBottom = boxTop + scrollBox.clientHeight
         const bubbleEls = indexBubbleEls(scrollBox)
         for (const anchor of snapshot?.anchors ?? []) {
             const el = bubbleEls.get(anchor.key)
@@ -318,7 +328,7 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         }
 
         // 重拍快照：本次内容变化已结算，后续再变化以当前视口状态为基准
-        anchorSnapshotRef.current = captureAnchors(scrollBox)
+        anchorSnapshotRef.current = captureAnchors(scrollBox, false, bounds)
 
         if (armPrefetch) {
             isRestoringScrollRef.current = true
@@ -410,7 +420,9 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
                 }
             })
         })
-        ro.observe(content)
+        // 收起／展开输入栏时，变化的是滚动内容两端的占位。键盘也可能单独改变视口高度。
+        ro.observe(content, { box: 'border-box' })
+        ro.observe(scroller)
         return () => {
             ro.disconnect()
             if (raf) cancelAnimationFrame(raf)

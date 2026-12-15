@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { renderHook, act, fireEvent } from '@testing-library/react'
 import { useAttachmentHandling } from '@/features/composer/useAttachmentHandling'
 import { validateFile } from '@/core/lib/fileAttachments'
 import type { DirectoryCapabilities } from '@/core/data/hooks/queries/useDirectoryCapabilities'
@@ -44,6 +44,30 @@ function makeCapabilities(uploadFile: ReturnType<typeof vi.fn>): DirectoryCapabi
 }
 
 describe('useAttachmentHandling', () => {
+    it('原生选择器没有终态事件时，后续页面操作解锁；迟到的文件仍上传一次', async () => {
+        let picker: HTMLInputElement | undefined
+        const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+            picker = this
+        })
+        const uploadFile = vi.fn().mockResolvedValue({ data: { success: true, path: '/late.txt' } })
+        const capabilities = makeCapabilities(uploadFile)
+        const { result, unmount } = renderHook(() => useAttachmentHandling('picker-test', capabilities))
+        try {
+            act(() => result.current.handleAttach())
+            expect(result.current.isPickingFile).toBe(true)
+            fireEvent.pointerDown(document.body)
+            expect(result.current.isPickingFile).toBe(false)
+            const file = new File(['data'], 'late.txt', { type: 'text/plain' })
+            await act(async () => { fireEvent.change(picker!, { target: { files: [file] } }) })
+            expect(uploadFile).toHaveBeenCalledTimes(1)
+            fireEvent.change(picker!, { target: { files: [file] } })
+            expect(uploadFile).toHaveBeenCalledTimes(1)
+        } finally {
+            unmount()
+            click.mockRestore()
+        }
+    })
+
     it('组件卸载时中止进行中的上传，避免孤立文件 (#6)', async () => {
         let capturedSignal: AbortSignal | undefined
         const uploadFile = vi.fn((_file: File, opts?: { signal?: AbortSignal }) => {

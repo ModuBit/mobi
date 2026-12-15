@@ -227,10 +227,12 @@ export function Popover({
         ...panelStyle,
     } as CSSProperties
 
+    const nativeTrigger = clickable && !hoverable
     const panel = (
         <PopoverPrimitive.Portal forceMount={keepMounted && everOpened ? true : undefined}>
             <PopoverPrimitive.Content
-                id={contentId}
+                // 纯点击时 Trigger / Content 都用 Radix 同一 ID；其余分支由 Anchor 自行关联。
+                {...(!nativeTrigger && { id: contentId })}
                 data-mobi-popover=""
                 forceMount={keepMounted && everOpened ? true : undefined}
                 inert={keepMounted && !isOpen ? true : undefined}
@@ -261,7 +263,7 @@ export function Popover({
     )
 
     // 纯 click：Radix Trigger 负责点击切换与键盘语义
-    if (clickable && !hoverable) {
+    if (nativeTrigger) {
         return (
             <PopoverPrimitive.Root open={isOpen} onOpenChange={handleOpenChange}>
                 <PopoverPrimitive.Trigger asChild {...anchorPointerHandlers} {...anchorKeyboardHandlers}>

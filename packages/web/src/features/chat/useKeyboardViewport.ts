@@ -131,6 +131,21 @@ function isVisuallyFocusable(el: Element): boolean {
 
 let storeState: KeyboardViewport = { keyboardInset: 0, layoutInset: 0 }
 const storeListeners = new Set<() => void>()
+const dismissalListeners = new Set<(target: Element | null) => void>()
+
+/** 只发布测得的键盘收起，不把预腾失败、focusout 或清理归零当作收起手势。 */
+export function subscribeKeyboardDismissal(listener: (target: Element | null) => void): () => void {
+    dismissalListeners.add(listener)
+    const releaseWatchers = storeSubscribe(() => {})
+    return () => {
+        dismissalListeners.delete(listener)
+        releaseWatchers()
+    }
+}
+
+function reportDismissal(target: Element | null) {
+    for (const listener of dismissalListeners) listener(target)
+}
 /** 当前事件监听的拆除器（watcher 启停单源；null = 未挂监听） */
 let stopWatchers: (() => void) | null = null
 let watcherRefs = 0
@@ -189,6 +204,14 @@ function clearOverlayTimers(): void {
 
 /** 装事件监听（首个订阅者时一次）；返回拆除器。双源判定见顶部说明 */
 function startWatchers(): () => void {
+    // 只从几何采样推进，布局预测可以独立归零。记录最后看到键盘时的焦点，
+    // 关闭晚到时不应误伤刚切换过去的另一个编辑器。
+    let measuredFocus: Element | null = null
+    const sampleDismissal = (height: number) => {
+        const previous = measuredFocus
+        measuredFocus = height > 0 ? document.activeElement : null
+        if (height === 0 && previous) reportDismissal(previous)
+    }
     // overlay 模式判定读真实 flag（与 index.html 早期脚本、布局变量消费同一权威值）：
     // 只判 API 存在会在「带 API 但未开 overlay」的浏览器上走 geometrychange 源、
     // 而浏览器仍在收缩视口——双源各错一半且无报错
@@ -204,6 +227,7 @@ function startWatchers(): () => void {
             }
             // 真值与预测一致时计算值不变、transition 不受扰动；不一致则从当前插值位重定向
             commitInset(height)
+            sampleDismissal(height)
         }
         const onFocusIn = (e: FocusEvent) => {
             const focused = e.target as Element
@@ -271,7 +295,14 @@ function startWatchers(): () => void {
     const vv = window.visualViewport
     if (!vv) return () => {}
     const baselineRef = { current: 0 }
+    let layoutWidth = window.innerWidth
     const update = () => {
+        // 旋转／改变窗口宽度不是键盘收起，不继承上一个视口的高度基线与键盘归属。
+        if (window.innerWidth !== layoutWidth) {
+            layoutWidth = window.innerWidth
+            baselineRef.current = 0
+            measuredFocus = null
+        }
         baselineRef.current = isEditableFocus()
             ? Math.max(baselineRef.current, window.innerHeight)
             : window.innerHeight
@@ -280,6 +311,7 @@ function startWatchers(): () => void {
         const keyboardInset = inset >= KEYBOARD_INSET_THRESHOLD ? inset : 0
         const layoutInset = keyboardInset > 0 ? Math.max(0, Math.round(window.innerHeight - visible)) : 0
         storeUpdate({ keyboardInset, layoutInset })
+        sampleDismissal(keyboardInset)
     }
     update()
     vv.addEventListener('resize', update)

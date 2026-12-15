@@ -45,6 +45,9 @@ import type { DecryptedMessage } from '@/core/data/api/types'
 /** 发送变量（mutation 内部词汇）：blocks + localId + 可选 UI 回灌来源与档③锚点 */
 type SendVars = { blocks: UserContentBlock[]; localId: string; sentFrom?: UiMessageOrigin; sourceBlock?: string; formState?: Record<string, unknown>; stateVar?: string }
 
+/** 需要跟踪命令终态的调用方可在提交前分配同一 localId。 */
+type SendOpts = Pick<SendVars, 'sentFrom' | 'sourceBlock' | 'formState' | 'stateVar'> & { localId?: string }
+
 export function useSendMessage(sessionId: string, isRunning: boolean) {
     const api = useMobiApi()
 
@@ -109,18 +112,13 @@ export function useSendMessage(sessionId: string, isRunning: boolean) {
         },
     })
 
-    // 对外暴露统一的 mutate(segments)/mutateAsync(segments) 接口（内部生成 localId 并把
-    // 分段序列化为 blocks，保证 onMutate 与 mutationFn 用同一份产物）。必须同时覆盖两者——
-    // 只覆盖 mutate 会让展开的 mutateAsync 仍按旧签名工作，调用方传参错位会丢 localId，
-    // 导致服务端 echo 无法按 localId 去重乐观气泡 → 重复消息。
-/** 发送选项（mutate / mutateAsync / send 三处共用，不再各写一遍匿名形状） */
-type SendOpts = Pick<SendVars, 'sentFrom' | 'sourceBlock' | 'formState' | 'stateVar'>
-
-    const send = (segments: ComposerSegments, opts?: SendOpts): SendVars => ({
-        ...toMessagePayload(serializeSegments(segments)),
-        // undefined 字段 JSON 序列化时被丢弃，等价于「未传」（与 client.ts send 同语义）
-        ...(opts ?? {}),
-    })
+    // mutate / mutateAsync 都经此处生成或复用 localId；乐观行与请求必须沿用同一身份，
+    // 否则服务端回显无法按 localId 合并。
+    const send = (segments: ComposerSegments, opts?: SendOpts): SendVars => {
+        const { localId, ...metadata } = opts ?? {}
+        const blocks = serializeSegments(segments)
+        return { ...(localId ? { blocks, localId } : toMessagePayload(blocks)), ...metadata }
+    }
     // mutate 稳定化：底层 mutation.mutate 引用由 useMutation 保证跨渲染不变（选项经
     // 内部 ref 更新），包装层用 useCallback 保持同一引用——消费方（ChatContainer 的
     // sendUiMessage → UiSendProvider value）依赖它做 memo，不稳定则流式期间每个 delta

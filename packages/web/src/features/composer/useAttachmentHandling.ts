@@ -79,7 +79,7 @@ export function useAttachmentHandling(
     const isMobile = useIsMobile()
     const [attachments, setAttachments] = useState<FileAttachment[]>([])
     const [isPickingFile, setIsPickingFile] = useState(false)
-    const pickerRef = useRef<HTMLInputElement | null>(null)
+    const pickerRef = useRef<{ dispose: () => void } | null>(null)
     const abortControllersRef = useRef<Map<string, AbortController>>(new Map())
 
     // 拖拽状态（计数器解决子元素间 dragenter/dragleave 频繁触发问题）
@@ -92,6 +92,7 @@ export function useAttachmentHandling(
     useEffect(() => {
         // 首次挂载：abortControllersRef 与 attachments 都已是初始空态，无需操作
         return () => {
+            pickerRef.current?.dispose()
             pickerRef.current = null
             setIsPickingFile(false)
             abortControllersRef.current.forEach(c => c.abort())
@@ -210,18 +211,42 @@ export function useAttachmentHandling(
         } else if (!isMobile) {
             input.accept = getAcceptExtensions()
         }
+        pickerRef.current?.dispose()
+        const selection = new AbortController()
+        const pageReturn = new AbortController()
+        const transaction = { dispose: () => { selection.abort(); pageReturn.abort() } }
+        pickerRef.current = transaction
+        setIsPickingFile(true)
+
+        // 有些宿主取消或拦截选择器时不派发 cancel。用户回到页面或开始下一次交互
+        // 就解除界面保持；不取消同一个选择事务，稍后到达的 change 仍能提交文件。
+        const releaseLayout = () => {
+            pageReturn.abort()
+            setIsPickingFile(false)
+        }
+        let leftPage = false
+        const onPageReturn = () => { if (leftPage) releaseLayout() }
+        const pageOptions = { capture: true, signal: pageReturn.signal }
+        window.addEventListener('blur', () => { leftPage = true }, { signal: pageReturn.signal })
+        window.addEventListener('focus', onPageReturn, { signal: pageReturn.signal })
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) leftPage = true
+            else onPageReturn()
+        }, pageOptions)
+        document.addEventListener('pointerdown', releaseLayout, pageOptions)
+        document.addEventListener('keydown', releaseLayout, pageOptions)
+
         const finish = () => {
-            if (pickerRef.current !== input) return false
+            if (pickerRef.current !== transaction) return false
             pickerRef.current = null
+            transaction.dispose()
             setIsPickingFile(false)
             return true
         }
-        input.addEventListener('cancel', finish, { once: true })
-        input.onchange = () => {
+        input.addEventListener('cancel', finish, { signal: selection.signal })
+        input.addEventListener('change', () => {
             if (finish() && input.files) processFiles(Array.from(input.files))
-        }
-        pickerRef.current = input
-        setIsPickingFile(true)
+        }, { signal: selection.signal })
         if (import.meta.env.DEV) console.log('[Upload] handleAttach → input.click()')
         try {
             input.click()

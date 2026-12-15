@@ -221,6 +221,24 @@ describe('useChatViewport — 内容增高的互斥分派', () => {
     })
 })
 
+describe('useChatViewport — 浮层后的阅读边界', () => {
+    it('保存红框内的锚点，并相对页头下缘恢复，而不是相对玻璃上缘', () => {
+        const { el, content } = makeScroller({ scrollHeight: 1200, clientHeight: 500, scrollTop: 200 })
+        el.style.scrollPaddingTop = '60px'
+        el.style.scrollPaddingBottom = '80px'
+        addBubbles(content, ['under-header', 'in-reading-area', 'under-composer'])
+        mockTops(new Map([['under-header', 10], ['in-reading-area', 100], ['under-composer', 430]]), 30)
+        const { ref } = renderViewport(el)
+        act(() => { ref.current?.stopFollow() })
+        const position = ref.current?.readPosition()
+        expect(position).toEqual([{ key: 'in-reading-area', offset: 40 }])
+
+        el.style.scrollPaddingTop = '80px'
+        expect(ref.current?.restorePosition(position!)).toBe(true)
+        expect(el.scrollTop).toBe(180)
+    })
+})
+
 describe('useChatViewport — 结算窗口', () => {
     it('notifyLayoutChanged 进入结算窗口，窗口结束回调 onSettled 交还判定权', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

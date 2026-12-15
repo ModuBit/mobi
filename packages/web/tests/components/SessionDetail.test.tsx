@@ -15,12 +15,25 @@
  */
 
 import { describe, it, expect, vi, beforeAll, afterEach, beforeEach } from 'vitest'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { ConfigProvider } from 'antd'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SessionDetail } from '@/pages/session/SessionDetail'
 import { useNotificationBadgeStore } from '@/core/data/stores/notificationBadgeStore'
+import { ingestIncomingMessages, withdrawFrom, _resetForTest } from '@/core/data/stores/messageWindowStore'
+import type { DecryptedMessage } from '@/core/data/api/types'
+import { CHROME_BG } from '@mobi/shared'
+import { useUiStore } from '@/core/data/stores/uiStore'
+
+const { mobile, send } = vi.hoisted(() => ({ mobile: { current: false }, send: vi.fn() }))
+vi.mock('@/core/data/hooks/useMediaQuery', async (original) => ({
+    ...await original<typeof import('@/core/data/hooks/useMediaQuery')>(),
+    useIsMobile: () => mobile.current,
+}))
+vi.mock('@/core/data/hooks/mutations/useSendMessage', () => ({
+    useSendMessage: () => ({ mutate: send, mutateAsync: send }),
+}))
 
 // mock 路由
 vi.mock('@tanstack/react-router', () => ({
@@ -45,7 +58,11 @@ vi.mock('@/core/data/hooks/queries/useSession', () => ({
 
 // mock 子组件，只关心是否被渲染
 vi.mock('@/pages/session/ChatContainer', () => ({
-    ChatContainer: () => <div data-testid="chat-container" />,
+    ChatContainer: ({ onCompact, compactDisabled }: { onCompact?: () => void; compactDisabled?: boolean }) => (
+        <div data-testid="chat-container">
+            <button type="button" disabled={compactDisabled} onClick={onCompact}>桌面压缩</button>
+        </div>
+    ),
 }))
 // PixelAvatar 内部使用 canvas（jsdom 无 getContext），stub 掉避免崩溃
 vi.mock('@/ui/pixel-avatar/PixelAvatar', () => ({
@@ -75,6 +92,90 @@ beforeAll(() => {
 afterEach(() => {
     cleanup()
     vi.clearAllMocks()
+    mobile.current = false
+    _resetForTest()
+})
+
+function renderMobileCompact() {
+    mobile.current = true
+    vi.mocked(useSession).mockReturnValue({
+        data: { id: 'compact-test', metadata: null, running: false,
+            runtimeState: { contextUsage: { totalTokens: 80000, maxTokens: 100000, percentage: 80, costUsd: 0 } },
+        },
+        isLoading: false,
+        error: null,
+    } as never)
+    return render(<SessionDetail sessionId="compact-test" />, { wrapper })
+}
+
+const openCompactCard = () => fireEvent.click(screen.getByRole('button', { name: /session\.details\.title$/ }))
+const mobileCompactButton = () => screen.getByRole('button', { name: 'session.contextUsage.compact' })
+
+function compactMessage(seq: number, content: unknown, localId: string | null = null): DecryptedMessage {
+    return { id: `compact-event-${seq}`, seq, localId, createdAt: seq, positionAt: seq, content }
+}
+
+const compactDone = { role: 'agent', content: { type: 'event', data: { type: 'compact-completed' } } }
+
+it.each(['light', 'dark'] as const)('移动聊天画布与 %s 系统栏同色', (theme) => {
+    const previousTheme = useUiStore.getState().theme
+    useUiStore.setState({ theme })
+    try {
+        renderMobileCompact()
+        const title = screen.getByRole('button', { name: /session\.details\.title$/ })
+        expect(title.closest('.ant-layout')).toHaveStyle({ backgroundColor: CHROME_BG[theme] })
+    } finally {
+        act(() => useUiStore.setState({ theme: previousTheme }))
+    }
+})
+
+describe('会话用量快捷压缩共享同一个提交闸', () => {
+    it('发送成功但未报告执行状态时，重开和切到桌面都不能再提交，到真实终态才解除', async () => {
+        send.mockResolvedValue(undefined)
+        const { rerender } = renderMobileCompact()
+        openCompactCard()
+        await act(async () => { fireEvent.click(mobileCompactButton()) })
+        expect(send).toHaveBeenCalledTimes(1)
+        openCompactCard()
+        expect(mobileCompactButton()).toBeDisabled()
+        mobile.current = false
+        rerender(<SessionDetail sessionId="compact-test" />)
+        const desktop = screen.getByRole('button', { name: '桌面压缩' })
+        expect(desktop).toBeDisabled()
+        const localId = send.mock.calls[0][1].localId
+        act(() => ingestIncomingMessages('compact-test', [compactMessage(1, compactDone), compactMessage(2, { role: 'user', content: [{ type: 'text', text: '/compact' }] }, localId)]))
+        expect(desktop).toBeDisabled()
+        act(() => ingestIncomingMessages('compact-test', [compactMessage(3, compactDone)]))
+        await waitFor(() => expect(desktop).toBeEnabled())
+        expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['withdrawn', 'discarded', 'cancelled', 'refused'] as const)('本次压缩被 %s 后可以重试，不必等压缩完成事件', async (terminal) => {
+        send.mockResolvedValue(undefined)
+        renderMobileCompact()
+        openCompactCard()
+        await act(async () => { fireEvent.click(mobileCompactButton()) })
+        openCompactCard()
+        expect(mobileCompactButton()).toBeDisabled()
+        const localId = send.mock.calls[0][1].localId
+        const request = compactMessage(1, { role: 'user', content: [{ type: 'text', text: '/compact' }] }, localId)
+        act(() => {
+            if (terminal === 'withdrawn') withdrawFrom('compact-test', localId)
+            else ingestIncomingMessages('compact-test', [{ ...request, lifecycle: terminal }])
+        })
+        await waitFor(() => expect(mobileCompactButton()).toBeEnabled())
+    })
+
+    it('发送失败后，重开名片可以重试', async () => {
+        send.mockRejectedValueOnce(new Error('发送失败')).mockResolvedValue(undefined)
+        renderMobileCompact()
+        openCompactCard()
+        await act(async () => { fireEvent.click(mobileCompactButton()) })
+        openCompactCard()
+        expect(mobileCompactButton()).toBeEnabled()
+        await act(async () => { fireEvent.click(mobileCompactButton()) })
+        expect(send).toHaveBeenCalledTimes(2)
+    })
 })
 
 describe('SessionDetail（特征化）', () => {

@@ -73,6 +73,7 @@ import type { ClearRuntimeStateField } from '@/ui/base/interactive/ClearStateBut
 import { usePromptSuggestion, usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
 import { SuggestionChip } from '@/features/composer/SuggestionChip'
 import { useSketchSession } from '@/features/composer/useSketchSession'
+import { subscribeKeyboardDismissal } from '@/features/chat/useKeyboardViewport'
 import { useSenderFocus } from './useSenderFocus'
 
 // 画板载体懒加载：excalidraw 重依赖只进画板异步 chunk，不进主 bundle
@@ -177,12 +178,14 @@ const COMPOSER_DOCK_INSET = 8
 const ComposerNotice = styled.div`
     &:empty { display: none; }
     margin-bottom: 8px;
+    pointer-events: auto;
 `
 
 // Dock 容器：包裹整个 Composer 区域，和 BubbleList 形成视觉分隔。
 // 白卡与圆钮样式来自 composerSurface.styles 共享片段（与新会话页 InputCard 同一套）
 const ComposerDock = styled.div`
     margin-inline: ${COMPOSER_DOCK_INSET}px;
+    pointer-events: auto;
 
     /* 内容轨侧衬变量（桌面 20px / 移动端 16px）：白卡内各行与灰层 SubBar 共享 */
     ${composerRail}
@@ -226,8 +229,17 @@ const ComposerDock = styled.div`
     /* 底下一排为共同锚点：简版只把同一个编辑区移入该行，不移动两端动作。 */
     && .composer-card[data-sender] {
         --sender-controls-height: 48px;
+        --sender-controls-bottom: 12px;
+        --sender-compact-height: max(56px, var(--sender-controls-height));
         --sender-motion: var(--duration-standard) var(--ease-enter);
         transition: border-radius var(--sender-motion);
+    }
+
+    /* 毛玻璃只在输入卡后方；浅色手机卡面保持实底和细描边，正文不能透进编辑区。 */
+    html[data-theme='light'] & .composer-card[data-sender] {
+        background: var(--surface-raised);
+        outline: 1px solid var(--border-subtle);
+        outline-offset: -1px;
     }
 
     && .composer-card[data-sender] .chat-input {
@@ -237,24 +249,31 @@ const ComposerDock = styled.div`
 
     && .composer-card[data-sender] .sender-controls {
         min-height: 48px;
+        transition: padding-block-start var(--sender-motion), padding-block-end var(--sender-motion);
     }
 
     && .composer-card[data-sender='compact'] {
+        /* 编辑区域的上下内衬相等；动作行重分配底衬而不改总高，三者都以整张卡的中线为准。 */
+        --sender-compact-inset: calc((var(--sender-compact-height) - var(--sender-controls-height) + var(--sender-controls-bottom)) / 2);
+        --sender-controls-top: calc(var(--sender-controls-bottom) - var(--sender-compact-inset));
         border-radius: var(--radius-pill);
     }
 
     && .composer-card[data-sender='compact'] .chat-input {
-        min-height: 56px;
-        max-height: 56px;
-        padding-block: 10px 16px;
+        min-height: var(--sender-compact-height);
+        max-height: var(--sender-compact-height);
+        padding-block: var(--sender-compact-inset);
         padding-inline: 0;
         margin-inline: var(--sender-leading, 0px) var(--sender-trailing, 0px);
         margin-block-end: calc(-1 * var(--sender-controls-height));
     }
 
-    && .composer-card[data-sender='compact'] .ProseMirror p.is-editor-empty:first-child::before {
+    && .composer-card[data-sender='compact'] .ProseMirror > p.is-editor-empty:first-of-type::before {
         position: absolute;
         inset-inline: 0;
+        inset-block-start: 50%;
+        transform: translateY(-50%);
+        float: none;
         height: auto;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -268,12 +287,13 @@ const ComposerDock = styled.div`
     && .composer-card[data-sender='compact'] .sender-controls {
         position: relative;
         pointer-events: none;
-        /* 保持两个动作和权限可点；中间的空轨不盖住编辑区。 */
+        /* 保持两端动作可点；中间的空轨不盖住编辑区。 */
         & button { pointer-events: auto; }
     }
 
     @media (prefers-reduced-motion: reduce) {
-        && .composer-card[data-sender], && .composer-card[data-sender] .chat-input { transition: none; }
+        && .composer-card[data-sender],
+        && .composer-card[data-sender] :is(.chat-input, .sender-controls) { transition: none; }
     }
 
     /* bash 模式：橙色发光边框（输入 ! 空格 触发 wrapper 的 .bash-mode）。
@@ -379,9 +399,16 @@ export function ChatComposer(props: ChatComposerProps) {
     const editorStateJsonRef = useRef<string | null>(null)
 
     const [attachMenuOpen, setAttachMenuOpen] = useState(false)
-    const [toolPanelOpen, setToolPanelOpen] = useState(false)
+    const [toolPanelPresent, setToolPanelPresent] = useState(false)
     const [styleConfirmationOpen, setStyleConfirmationOpen] = useState(false)
     const senderFocus = useSenderFocus(isMobile)
+    useEffect(() => {
+        if (!isMobile) return
+        return subscribeKeyboardDismissal(target => {
+            const editor = shellRef.current?.getEditor()?.view.dom
+            if (editor && target === editor && document.activeElement === editor) editor.blur()
+        })
+    }, [isMobile])
 
     // 结构化草稿同理：恢复的 rAF 早于编辑器就绪时先存这里，onReady 对账时再写入
     // （否则 setEditorStateJSON 因 shellRef 为 null 静默丢弃，只剩 text 降级文本）
@@ -621,7 +648,7 @@ export function ChatComposer(props: ChatComposerProps) {
     const hasAttachments = attachments.length > 0
     const hasQuotes = quotes.length > 0
     const hasDraft = hasText || hasAttachments || hasQuotes
-    const isUsingTool = attachMenuOpen || toolPanelOpen || styleConfirmationOpen || isPickingFile
+    const isUsingTool = attachMenuOpen || toolPanelPresent || styleConfirmationOpen || isPickingFile
         || sketch !== null || mention.isOpen || slash.isOpen
     const { reconcile: reconcileSenderFocus } = senderFocus
     useEffect(() => {
@@ -654,15 +681,14 @@ export function ChatComposer(props: ChatComposerProps) {
         const card = row?.parentElement
         const strip = row?.querySelector<HTMLElement>('[data-composer-tools]')
         if (!isMobile || !row || !card || !strip) return
-        const permission = strip.querySelector<HTMLElement>('[data-strip-item="permission"]')
         const submit = row.querySelector<HTMLElement>('[data-sender-submit]')
         const sync = () => {
             const bounds = row.getBoundingClientRect()
             const tools = strip.getBoundingClientRect()
             const end = submit?.getBoundingClientRect()
             const rtl = getComputedStyle(row).direction === 'rtl'
-            // 以底栏两个实际占位边缘为准。权限项是第一项，只取宽度，避免读到拖拽平移后的坐标。
-            const leading = (rtl ? bounds.right - tools.right : tools.left - bounds.left) + (permission?.offsetWidth ?? 0)
+            // 工具轨的开始位置就是附件动作之后；简版不再给隐藏的权限控件预留宽度。
+            const leading = rtl ? bounds.right - tools.right : tools.left - bounds.left
             const trailing = end ? (rtl ? end.right - bounds.left : bounds.right - end.left) : 0
             card.style.setProperty('--sender-leading', `${leading + 8}px`)
             card.style.setProperty('--sender-trailing', `${trailing + 8}px`)
@@ -670,9 +696,9 @@ export function ChatComposer(props: ChatComposerProps) {
         }
         sync()
         const observer = new ResizeObserver(sync)
-        for (const node of [row, strip, permission, submit]) if (node) observer.observe(node)
+        for (const node of [row, strip, submit]) if (node) observer.observe(node)
         return () => observer.disconnect()
-    }, [isMobile, showSettingsButton, showLocalModeCover])
+    }, [isMobile, showLocalModeCover])
 
     // 权限模式选项：名称 + 描述双行（morph description 槽），tone 色随选项图标；
     // 触发器 iconOnly（收起态仅当前模式图标），色不再依赖容器 tint
@@ -890,7 +916,12 @@ export function ChatComposer(props: ChatComposerProps) {
                    （ResponsiveActionBar 的溢出收纳在参数条上退役，见 ToolStrip 组件注释）
                    顶衬 0：与编辑器的隔缝由输入区 12px 底衬独供（曾 4px 叠成 16px，
                    白卡内组间距统一 12px 节奏，见 composerSurface.styles） */}
-                <div ref={controlsRef} className="sender-controls" style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '0 var(--composer-rail, 20px) 12px' }}>
+                <div ref={controlsRef} className="sender-controls" style={{
+                    display: 'flex', alignItems: 'center', gap: 4,
+                    paddingInline: 'var(--composer-rail, 20px)',
+                    paddingBlockStart: 'var(--sender-controls-top, 0px)',
+                    paddingBlockEnd: 'calc(var(--sender-controls-bottom, 12px) - var(--sender-controls-top, 0px))',
+                }}>
                     {/* 附件面板：文件/拍照（移动端）/画板聚合入口（Codex 风格富面板）——左端固定锚 */}
                     <AttachPanel
                         disabled={controlsDisabled || hasPendingPermission}
@@ -900,12 +931,13 @@ export function ChatComposer(props: ChatComposerProps) {
                     />
                     <ToolStrip
                         compact={compactSender}
-                        onPanelOpenChange={isMobile ? setToolPanelOpen : undefined}
+                        onPanelPresenceChange={isMobile ? setToolPanelPresent : undefined}
                         style={{ flex: 1, minWidth: 0 }}
                         items={[
                         // permissionmode
                         ...(showSettingsButton ? [{
                             key: 'permission',
+                            fullOnly: true,
                             content: (
                                 <CompactHoverSelect
                                     label={t('composer.permissionMode')}

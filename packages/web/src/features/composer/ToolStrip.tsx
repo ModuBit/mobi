@@ -28,7 +28,8 @@ export interface ToolStripItem {
 export interface ToolStripProps {
   items: ToolStripItem[]
   compact?: boolean
-  onPanelOpenChange?: (open: boolean) => void
+  /** 展开中或仍在退场：此时上层不能隐藏工具占位，面板还要缩回这个锚点。 */
+  onPanelPresenceChange?: (present: boolean) => void
   /** 布局占用透传（主栏里 flex:1 占满 + 与 send 之间的全部剩余空间） */
   style?: CSSProperties
 }
@@ -186,12 +187,16 @@ function itemFadeMask(left: number, width: number, view: number, band: number): 
   return `linear-gradient(to right, ${parts.join(', ')})`
 }
 
-export function ToolStrip({ items, style, compact = false, onPanelOpenChange }: ToolStripProps) {
+export function ToolStrip({ items, style, compact = false, onPanelPresenceChange }: ToolStripProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const [fade, setFade] = useState<FadeState>('none')
   const [dragging, setDragging] = useState(false)
   const [unclipped, setUnclipped] = useState(false)
+  const [surfaceMounted, setSurfaceMounted] = useState(false)
+  useEffect(() => {
+    onPanelPresenceChange?.(unclipped || surfaceMounted)
+  }, [onPanelPresenceChange, surfaceMounted, unclipped])
   const offsetRef = useRef(0)
   // 内容宽 − 视口宽，只在 ResizeObserver 回调里现测（避免拖拽/滚轮热路径强制布局）
   const maxRef = useRef(0)
@@ -320,13 +325,14 @@ export function ToolStrip({ items, style, compact = false, onPanelOpenChange }: 
     let timer: number | null = null
     const sync = () => {
       const expanded = root.querySelector(OPEN_PANEL_SELECTOR)
+      // MorphSurface 的 portal 退场以实际卸载为准；内联 MorphSelect 则复用裁切的延迟窗口。
+      setSurfaceMounted(Boolean(root.querySelector('[data-mounted]')))
       const open = expanded !== null
       const item = open ? expanded.closest('[data-strip-item]') : null
       // 展开项换了（首次展开 / 切换 / 收起）：上一项自此刻起进入退场，豁免它到动画播完
       if (item !== openItemRef.current) {
         if (openItemRef.current) exitingRef.current.add(openItemRef.current)
         openItemRef.current = item
-        onPanelOpenChange?.(open)
       }
       if (open) setUnclipped(true)
       if (timer !== null) { window.clearTimeout(timer); timer = null }
@@ -344,13 +350,13 @@ export function ToolStrip({ items, style, compact = false, onPanelOpenChange }: 
       decorateItems(open || unclippedRef.current)
     }
     const observer = new MutationObserver(sync)
-    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-open'] })
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-open', 'data-mounted'] })
     sync()
     return () => {
       observer.disconnect()
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [onPanelOpenChange, decorateItems])
+  }, [decorateItems])
 
   // 项增删（权限模式等条件渲染）或展开态切换时重算逐项裁剪；
   // 依赖用 key 序列而非数组身份（items 每渲染都是新数组）；

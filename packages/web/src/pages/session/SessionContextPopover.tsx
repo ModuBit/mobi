@@ -34,7 +34,7 @@ import { IconButton } from '@/ui/base/interactive/IconButton'
 import { Button } from '@/ui/base/interactive/button/Button'
 import { CopyButton } from '@/ui/base/interactive/copy-button/CopyButton'
 import { Popover } from '@/ui/base/interactive/popover/Popover'
-import { ContextRingGraphic, ContextUsageDetails } from '@/ui/shared/ContextRing'
+import { ContextRingGraphic, ContextUsageDetails, resolveRingTone } from '@/ui/shared/ContextRing'
 import { WorktreeMergeModal } from '@/ui/shared/WorktreeMergeModal'
 import { WorktreeStateTag } from '@/ui/shared/WorktreeStateTag'
 
@@ -75,33 +75,6 @@ const InlineAvatar = styled.span`
     place-items: center;
 `
 
-const HeaderIdentity = styled.span`
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    flex: 1;
-    min-width: 0;
-    line-height: 1.25;
-`
-
-const HeaderMeta = styled.span`
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    min-width: 0;
-    color: var(--text-secondary);
-    font-size: 11px;
-
-    & > svg { margin-inline-start: auto; }
-`
-
-const WorkspaceTitle = styled.span`
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-`
-
 const CompactTrigger = styled.button`
     display: flex;
     align-items: center;
@@ -131,8 +104,6 @@ const Panel = styled.div`
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     padding: 2px;
-    max-height: min(480px, 76dvh);
-    overflow-y: auto;
     font-size: 13px;
     line-height: 1.5;
 `
@@ -437,11 +408,12 @@ interface SessionContextPopoverProps {
     /** 紧凑页头将标题和头像合为一个触发器，以标题宽度补足触区。 */
     compact?: boolean
     onCompact?: () => void
+    compactDisabled?: boolean
     children: ReactNode
 }
 
 /** 页头打开会话名片，移动端同时在这里查看上下文用量。 */
-export function SessionContextPopover({ session, displayName, compact = false, onCompact, children }: SessionContextPopoverProps) {
+export function SessionContextPopover({ session, displayName, compact = false, onCompact, compactDisabled = session.running, children }: SessionContextPopoverProps) {
     const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     const [mergeOpen, setMergeOpen] = useState(false)
@@ -452,6 +424,7 @@ export function SessionContextPopover({ session, displayName, compact = false, o
     const { data: workspaces } = useWorkspaces()
     const workspaceName = workspaces?.find(workspace => workspace.id === session.workspaceId)?.name
     const usage = compact ? session.runtimeState?.contextUsage : undefined
+    const description = usage ? `${t('session.contextUsage.title')}: ${resolveRingTone(usage).pct}%` : undefined
     const compactAction = session.status !== 'archived' && onCompact ? () => {
         setOpen(false)
         onCompact()
@@ -467,14 +440,21 @@ export function SessionContextPopover({ session, displayName, compact = false, o
                 align="start"
                 sideOffset={compact ? 4 : AVATAR_TOUCH_OUTSET}
                 maxWidth="calc(100vw - 32px)"
-                panelStyle={{ width: 'min(340px, calc(100vw - 32px))' }}
+                panelStyle={{
+                    width: 'min(340px, calc(100vw - 32px))',
+                    // 整张面板卡进锚点所在侧的可用高度，边框与内衬也占用同一额度。
+                    maxHeight: 'min(480px, var(--radix-popover-content-available-height, 76dvh))',
+                    overflowY: 'auto',
+                    scrollbarWidth: 'none',
+                    overscrollBehaviorY: 'contain',
+                }}
                 content={(
                     <SessionCard
                         session={session}
                         displayName={displayName}
                         summary={summary}
                         workspaceName={workspaceName}
-                        usageDetails={usage && <ContextUsageDetails usage={usage} onCompact={compactAction} compactDisabled={session.running} />}
+                        usageDetails={usage && <ContextUsageDetails usage={usage} onCompact={compactAction} compactDisabled={compactDisabled} />}
                         onNavigate={() => setOpen(false)}
                         onMerge={() => {
                             setOpen(false)
@@ -484,17 +464,10 @@ export function SessionContextPopover({ session, displayName, compact = false, o
                 )}
             >
                 {compact ? (
-                    <CompactTrigger type="button" aria-label={`${displayName} · ${infoLabel}`}>
+                    <CompactTrigger type="button" aria-label={`${displayName} · ${infoLabel}`} aria-description={description}>
                         <InlineAvatar aria-hidden="true">{children}</InlineAvatar>
-                        <HeaderIdentity>
-                            <HeaderTitle>{displayName}</HeaderTitle>
-                            {(workspaceName || usage) && (
-                                <HeaderMeta>
-                                    {workspaceName && <WorkspaceTitle>{workspaceName}</WorkspaceTitle>}
-                                    {usage && <ContextRingGraphic usage={usage} size={14} />}
-                                </HeaderMeta>
-                            )}
-                        </HeaderIdentity>
+                        <HeaderTitle>{displayName}</HeaderTitle>
+                        {usage && <ContextRingGraphic usage={usage} size={14} />}
                     </CompactTrigger>
                 ) : (
                     <AvatarButton type="button" icon={children} size={28} aria-label={infoLabel} active={open} />

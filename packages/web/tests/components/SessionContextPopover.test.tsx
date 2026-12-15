@@ -80,6 +80,14 @@ function getPopover() {
 describe('SessionContextPopover 会话信息', () => {
     afterEach(cleanup)
 
+    it('名片可以纵向滚动，但不显示滚动条', () => {
+        renderContext(null)
+        openPopover()
+        const panel = getPopover()
+        expect(getComputedStyle(panel).overflowY).toBe('auto')
+        expect(getComputedStyle(panel).scrollbarWidth).toBe('none')
+    })
+
     it('没有目录元数据也可从头像查看会话身份并复制会话链接', async () => {
         renderContext(null)
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -114,17 +122,21 @@ describe('SessionContextPopover 会话信息', () => {
         expect(within(getPopover()).getByRole('heading', { name: '会话标题' })).toBeInTheDocument()
     })
 
-    it('工作区、用量指示和标题共用入口，压缩从同一名片执行', () => {
+    it('移动标题只展示标题和末尾用量环，工作区留在名片', () => {
         const onCompact = vi.fn()
         renderContext({ path: '/p', host: 'localhost', gitBranch: 'topic/demo' }, {
             workspaceId: 'w1', runtimeState: { contextUsage: { totalTokens: 65000, maxTokens: 100000, percentage: 65 } },
         }, true, onCompact)
         const trigger = screen.getByRole('button', { name: /会话标题.*session\.details\.title/ })
         expect(screen.getAllByRole('button')).toEqual([trigger])
-        expect(trigger).toContainElement(screen.getByText('研发工作区'))
+        expect(within(trigger).queryByText('研发工作区')).not.toBeInTheDocument()
+        expect(trigger).toHaveAccessibleDescription(/65%/)
         expect(screen.queryByText('topic/demo')).not.toBeInTheDocument()
-        fireEvent.click(screen.getByText('研发工作区'))
+        const ring = trigger.querySelector('svg[data-tone]')!
+        expect(trigger.lastElementChild).toBe(ring)
+        fireEvent.click(ring)
         const panel = within(getPopover())
+        expect(panel.getByText('研发工作区')).toBeInTheDocument()
         expect(panel.getByText('topic/demo')).toBeInTheDocument()
         expect(panel.getByText('session.contextUsage.used')).toBeInTheDocument()
         fireEvent.click(panel.getByRole('button', { name: 'session.contextUsage.compact' }))

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useRef, useEffect, useMemo, useState, useCallback } from 'react'
+import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { theme as antTheme } from 'antd'
 import { usePageFeedback } from '@/core/feedback/usePageFeedback'
@@ -199,16 +199,26 @@ const bubbleCopyStyles = css`
 
 /** 聊天滚动区禁止水平滚动：聊天列表只该垂直滚。
  *  宽内容（代码块等）已在自身 pre 内局部滚动，不该撑出整列表的水平滚动条
- *  （移动端表现为可左右滑到一片空白）。堵住外层容器 + Bubble.List 内部 scrollBox 两层，
- *  并让 scroll-content / 单个 bubble 可收缩，避免正常内容被裁剪 */
+ *  （移动端表现为可左右滑到一片空白）。在实际 scrollBox 裁掉横向溢出，
+ *  并让 scroll-content / 单个 bubble 可收缩，避免正常内容被裁剪。 */
 const chatScrollStyles = css`
-    .chat-scroll-container {
-        overflow-x: hidden;
+    .chat-list-overlap {
+        --chat-reading-top: calc(var(--chat-header-height, 0px) + ${CHAT_SCROLL_PADDING}px);
+        --chat-reading-bottom: calc(var(--chat-composer-height, 0px) + ${CHAT_SCROLL_PADDING}px);
+        position: absolute;
+        z-index: 0;
+        inset-inline: ${CHAT_SCROLL_PADDING}px;
+        inset-block: calc(-1 * var(--chat-header-height, 0px)) calc(-1 * var(--chat-composer-height, 0px));
     }
-    .chat-scroll-container .ant-bubble-list-scroll-box {
+    .chat-list-overlap .ant-bubble-list-scroll-box {
+        height: 100%;
         overflow-x: hidden;
+        scroll-padding-block: var(--chat-reading-top) var(--chat-reading-bottom);
     }
-    .chat-scroll-container .ant-bubble-list-scroll-content {
+    .chat-list-overlap .ant-bubble-list-scroll-content {
+        /* 可滚视口与内容同时扩展等量：起点/最大 scrollTop、填充、分页阈值不变。
+           占位是内衬而不是 Bubble 行，不进入消息窗口或锚点。 */
+        padding-block: var(--chat-reading-top) var(--chat-reading-bottom);
         min-width: 0;
         max-width: 100%;
     }
@@ -282,6 +292,8 @@ function precedingUserTextBlock(blocks: ChatBlock[], blockId: string): Extract<C
 
 interface ChatContainerProps {
     sessionId: string
+    onCompact: () => void
+    compactDisabled: boolean
     /** 传递给 ChatComposer 的额外按钮（已废弃，请使用 extraComposerItems） */
     extraComposerButtons?: React.ReactNode
     /** 传递给 ChatComposer 的额外操作项 */
@@ -299,7 +311,7 @@ interface ChatContainerProps {
  * 虚拟化路径（react-virtuoso）已废弃，代码留存于 tag `chat-list-virtualized`，
  * 踩坑记录见 memory（virtuoso-* 系列）。
  */
-export function ChatContainer({ sessionId, extraComposerButtons, extraComposerItems }: ChatContainerProps) {
+export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComposerButtons, extraComposerItems }: ChatContainerProps) {
     const feedback = usePageFeedback()
     const {
         data: messages = [],
@@ -332,6 +344,18 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
     // PC 全屏容器：聊天列受 CHAT_MAX_WIDTH 限宽居中，全屏浮层要撑满整个内容区，
     // 故挂载层是外层全宽节点（chatFullscreenEl）；聊天列根无独立挂载语义
     const [chatFullscreenEl, setChatFullscreenEl] = useState<HTMLElement | null>(null)
+    const composerRoot = useRef<HTMLDivElement>(null)
+    useLayoutEffect(() => {
+        const composer = composerRoot.current
+        if (!chatFullscreenEl || !composer) return
+        // 同一高度驱动底部毛玻璃和列表占位，包括草稿展开、安全区和输入卡上方的提示。
+        const measure = () => chatFullscreenEl.style.setProperty('--chat-composer-height', `${composer.getBoundingClientRect().height}px`)
+        measure()
+        const observer = new ResizeObserver(measure)
+        observer.observe(composer)
+        return () => observer.disconnect()
+    }, [chatFullscreenEl])
+
     // 画板停靠几何（px，相对全宽层，浮层定位用）：bottom = composer 区高度
     // （消息列表底边即 composer 顶边），top = 消息列表 70% 高度吊顶位，水平按
     // CHAT_MAX_WIDTH 居中。消息列表/composer 高度随内容与视口变化，RO 测量维护
@@ -1688,6 +1712,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
         // UI 回灌 provider：覆盖消息列表 + composer，fenced openui 块与 app bridge 深处的回灌经此发出
         <UiSendProvider sendMessage={sendUiMessage}>
         <div ref={setChatFullscreenEl} style={{ position: 'relative', height: '100%', width: '100%' }} data-perf-region="chat">
+            <div data-chat-glass="bottom" aria-hidden="true" />
             <div
                 style={{ display: 'flex', flexDirection: 'column', height: '100%', maxWidth: CHAT_MAX_WIDTH, width: '100%', margin: '0 auto', position: 'relative' }}
             >
@@ -1698,7 +1723,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
             <div
                 ref={setChatScrollEl}
                 className="chat-scroll-container"
-                style={{ flex: 1, overflow: 'hidden', padding: CHAT_SCROLL_PADDING, fontFamily: 'var(--font-chat)', position: 'relative' }}
+                style={{ flex: 1, minHeight: 0, padding: CHAT_SCROLL_PADDING, fontFamily: 'var(--font-chat)', position: 'relative' }}
                 onMouseUp={isMobile ? undefined : handleSelectionMouseUp}
             >
                 {/* 空会话但有尾行（运行指示 / 缓存过期 / 气泡让位）时也要挂列表：
@@ -1713,21 +1738,23 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                             ? <ChatLoadFailed retrying={messagesLoading} onRetry={() => { void retryLatest() }} />
                             : <ChatWelcome sessionId={sessionId} />
                 ) : (
-                    <QuoteAnnotationLookupContext.Provider value={quoteAnnotationLookup}>
-                        <BubbleListChat
-                            ref={chatListRef}
-                            historyLoading={!hasFetchedLatest}
-                            items={bubbleItems}
-                            hasNextPage={hasNextPage}
-                            isFetchingNextPage={isFetchingNextPage}
-                            oldestSeq={oldestSeq}
-                            onLoadMore={fetchNextPage}
-                            onReadingChange={handleReadingChange}
-                            initialPosition={sessionReadingPositions.get(sessionId)}
-                            onLeavePosition={rememberReadingPosition}
-                            wheelBackground={chatFullscreenEl}
-                        />
-                    </QuoteAnnotationLookupContext.Provider>
+                    <div className="chat-list-overlap">
+                        <QuoteAnnotationLookupContext.Provider value={quoteAnnotationLookup}>
+                            <BubbleListChat
+                                ref={chatListRef}
+                                historyLoading={!hasFetchedLatest}
+                                items={bubbleItems}
+                                hasNextPage={hasNextPage}
+                                isFetchingNextPage={isFetchingNextPage}
+                                oldestSeq={oldestSeq}
+                                onLoadMore={fetchNextPage}
+                                onReadingChange={handleReadingChange}
+                                initialPosition={sessionReadingPositions.get(sessionId)}
+                                onLeavePosition={rememberReadingPosition}
+                                wheelBackground={chatFullscreenEl}
+                            />
+                        </QuoteAnnotationLookupContext.Provider>
+                    </div>
                 )}
                 {/* 已有实时行但历史没加载出来：列表顶部浮一条失败提示与重试入口 */}
                 {latestLoadFailed && !listEmpty && (
@@ -1841,7 +1868,7 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
 
         {/* composer stacking（z 102）高于画板浮层（z 101）：开合为滑沉消隐（不发生
             穿越位移），z 序只为维持 stacking 阶梯（见 sketchLayout）；全屏形态浮层升 103 */}
-        <div style={{ position: 'relative', zIndex: SKETCH_Z_COMPOSER }}>
+        <div ref={composerRoot} style={{ position: 'relative', zIndex: SKETCH_Z_COMPOSER, pointerEvents: 'none' }}>
             <ChatComposer
                 ref={composerHandleRef}
                 noticeAbove={<NotificationPermissionGate messagesReady={hasFetchedLatest} hasCompletedReply={hasCompletedReply} />}
@@ -1877,8 +1904,8 @@ export function ChatContainer({ sessionId, extraComposerButtons, extraComposerIt
                 // 刚进会话尚未收到上报时才回落 metadata 里的启动快照
                 fastModeState={session?.runtimeState?.fastModeState ?? session?.metadata?.sdkMetadata?.fastModeState}
                 contextUsage={session?.runtimeState?.contextUsage ?? null}
-                onCompact={() => handleSend({ ...emptySegments(), text: COMPACT_COMMAND })}
-                compactDisabled={session?.running ?? false}
+                onCompact={onCompact}
+                compactDisabled={compactDisabled}
                 goal={session?.runtimeState?.goalStatus ?? null}
                 onEffortChange={handleEffortChange}
                 onFastModeChange={handleFastModeChange}

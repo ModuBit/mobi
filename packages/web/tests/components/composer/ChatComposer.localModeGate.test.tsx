@@ -176,6 +176,53 @@ describe('ChatComposer local 只读态附件闸', () => {
 describe('移动端输入栏', () => {
     const fullControl = () => screen.queryByRole('combobox', { name: 'composer.outputStyle' })
 
+    it('简版只保留附件和发送两端动作，聚焦后才出现权限模式', async () => {
+        screenSize.mobile = true
+        renderComposer({ sessionId: 'mobile-permission', onPermissionModeChange: vi.fn() })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        expect(screen.queryByRole('combobox', { name: 'composer.permissionMode' })).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'composer.attach' })).toBeVisible()
+        expect(screen.getByRole('button', { name: 'composer.send' })).toBeVisible()
+        act(() => editor.focus())
+        expect(screen.getByRole('combobox', { name: 'composer.permissionMode' })).toBeVisible()
+    })
+
+    it.each([false, true])('虚拟键盘确认收起后只清除输入焦点，草稿存在=%j', async (hasDraft) => {
+        screenSize.mobile = true
+        const vk = Object.assign(new EventTarget(), { overlaysContent: true, boundingRect: { height: 0 } })
+        const initial = Object.getOwnPropertyDescriptor(navigator, 'virtualKeyboard')
+        Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: vk })
+        const geometry = (height: number) => act(() => {
+            vk.boundingRect.height = height
+            vk.dispatchEvent(new Event('geometrychange'))
+        })
+        const getClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+        Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+        try {
+            const { unmount } = renderComposer({
+                sessionId: `mobile-keyboard-${hasDraft}`,
+                ...(hasDraft && { draftRequest: { nonce: 1, segments: { text: '草稿', files: [], images: [], quotes: [] } } }),
+            })
+            const editor = await screen.findByLabelText('composer.inputLabel')
+            if (hasDraft) await waitFor(() => expect(editor).toHaveTextContent('草稿'))
+            act(() => editor.focus())
+            geometry(0)
+            expect(editor).toHaveFocus()
+            geometry(260)
+            expect(editor).toHaveFocus()
+            geometry(0)
+            await waitFor(() => expect(editor).not.toHaveFocus())
+            await waitFor(() => expect(editor.closest('.composer-card')).toHaveAttribute('data-sender', hasDraft ? 'full' : 'compact'))
+            if (hasDraft) expect(editor).toHaveTextContent('草稿')
+            unmount()
+        } finally {
+            if (initial) Object.defineProperty(navigator, 'virtualKeyboard', initial)
+            else Reflect.deleteProperty(navigator, 'virtualKeyboard')
+            if (getClientRects) Object.defineProperty(Range.prototype, 'getClientRects', getClientRects)
+            else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+        }
+    })
+
     it('空输入框聚焦展开，打开附件菜单时不收起，点到外部才收起', async () => {
         screenSize.mobile = true
         // DropdownMenu 会拒绝尺寸为零的锚点；jsdom 没有布局。
@@ -199,6 +246,61 @@ describe('移动端输入栏', () => {
         fireEvent.pointerDown(document.body, { button: 0 })
         await waitFor(() => expect(fullControl()).not.toBeInTheDocument())
         expect(screen.getByLabelText('composer.inputLabel')).toBe(editor)
+    })
+
+    it('栏内按压后编辑器 blur，不在松手前隐藏未获焦的工具', async () => {
+        screenSize.mobile = true
+        renderComposer({ sessionId: 'mobile-unfocused-press', onModelChange: vi.fn() })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        act(() => editor.focus())
+        const model = screen.getByRole('button', { name: 'composer.model' })
+
+        const pressEvent = (type: 'pointerdown' | 'pointerup') => {
+            const event = new MouseEvent(type, { bubbles: true, button: 0 })
+            // jsdom 的 PointerEvent 桩不一定保留指针身份；这里要驱动真实的按压配对。
+            Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } })
+            return event
+        }
+        fireEvent(model, pressEvent('pointerdown'))
+        // Safari 指针点击按钮时，编辑器失焦但焦点不会转给按钮。
+        act(() => editor.blur())
+        await act(async () => { await new Promise(requestAnimationFrame) })
+        expect(model).toBeVisible()
+        fireEvent(model, pressEvent('pointerup'))
+        fireEvent.click(model, { detail: 1 })
+        expect(screen.getByRole('dialog', { name: 'composer.model' })).toBeInTheDocument()
+    })
+
+    it('外点收起模型后，让完整工具行保留到面板退场完成', async () => {
+        screenSize.mobile = true
+        renderComposer({ sessionId: 'mobile-retiring-model', onModelChange: vi.fn() })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        act(() => editor.focus())
+        fireEvent.click(screen.getByRole('button', { name: 'composer.model' }), { detail: 1 })
+        expect(screen.getByRole('dialog', { name: 'composer.model' })).toBeInTheDocument()
+
+        fireEvent.pointerDown(document.body)
+        act(() => editor.blur())
+        await act(async () => { await new Promise(requestAnimationFrame) })
+        expect(screen.queryByRole('dialog', { name: 'composer.model' })).not.toBeInTheDocument()
+        expect(fullControl()).toBeInTheDocument()
+        await waitFor(() => expect(fullControl()).not.toBeInTheDocument())
+    })
+
+    it('发送后原按钮被停止钮替换且不触发 blur，也会自动收回', async () => {
+        screenSize.mobile = true
+        const onSend = vi.fn()
+        renderComposer({ sessionId: 'mobile-running-submit', running: true, onSend,
+            draftRequest: { nonce: 1, segments: { text: '下一条', files: [], images: [], quotes: [] } },
+        })
+        await waitFor(() => expect(screen.getByRole('button', { name: 'composer.send' })).toBeEnabled())
+        const send = screen.getByRole('button', { name: 'composer.send' })
+        // 触屏的发送后焦点策略不重新聚焦编辑器。
+        act(() => send.focus())
+        fireEvent.click(send)
+        expect(onSend).toHaveBeenCalledWith(expect.objectContaining({ text: '下一条' }))
+        expect(send).not.toBeInTheDocument()
+        await waitFor(() => expect(fullControl()).not.toBeInTheDocument())
     })
 
     it.each([

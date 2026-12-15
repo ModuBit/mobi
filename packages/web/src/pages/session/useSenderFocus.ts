@@ -19,46 +19,81 @@ import { useCallback, useEffect, useRef, useState, type FocusEvent, type Pointer
 /** 用 React 事件归属识别 Sender 的焦点，包含其 portal；不拿键盘是否显示做代理。 */
 export function useSenderFocus(enabled: boolean) {
     const [focused, setFocused] = useState(false)
-    const focusedTarget = useRef<EventTarget | null>(null)
-    const lastInsidePointer = useRef<Event | null>(null)
+    const focusedTarget = useRef<Element | null>(null)
+    const insidePress = useRef<number | null>(null)
+    const focusObserver = useRef<MutationObserver | null>(null)
     const frame = useRef(0)
 
     const reconcile = useCallback(() => {
         if (!enabled) return
         cancelAnimationFrame(frame.current)
-        // 面板可能在 blur 之后归还焦点，等本次交互落定再判。
-        frame.current = requestAnimationFrame(() => setFocused(document.activeElement === focusedTarget.current))
+        frame.current = requestAnimationFrame(() => {
+            // Safari 点按钮不一定交出焦点：需要保住触发器直到松手后的 click 已派发。
+            if (insidePress.current !== null) return
+            const stillFocused = document.activeElement === focusedTarget.current
+            if (!stillFocused) {
+                focusObserver.current?.disconnect()
+                focusedTarget.current = null
+            }
+            setFocused(stillFocused)
+        })
     }, [enabled])
 
     useEffect(() => {
         if (!enabled) return
-        // 点在不可聚焦的页面区域时，浏览器不保证再发 focusin；在 React capture
-        // 标记事件后再判，不能用 DOM contains 把 portal 中的点击误作外部点击。
-        const onPointerDown = (event: globalThis.PointerEvent) => {
-            cancelAnimationFrame(frame.current)
-            frame.current = requestAnimationFrame(() => {
-                if (lastInsidePointer.current !== event) {
-                    setFocused(document.activeElement === focusedTarget.current)
-                }
-            })
+        const startPress = (event: globalThis.PointerEvent) => {
+            if (event.isPrimary === false) return
+            // 先复位上一轮；Sender 的 React capture 会给本次栏内按压（含 portal）认领。
+            insidePress.current = null
+            reconcile()
         }
-        document.addEventListener('pointerdown', onPointerDown, true)
+        const endPress = (event: globalThis.PointerEvent) => {
+            if (insidePress.current !== event.pointerId) return
+            insidePress.current = null
+            reconcile()
+        }
+        const abandonPress = () => {
+            insidePress.current = null
+            reconcile()
+        }
+        document.addEventListener('pointerdown', startPress, true)
+        window.addEventListener('pointerup', endPress, true)
+        window.addEventListener('pointercancel', endPress, true)
+        window.addEventListener('blur', abandonPress)
         return () => {
-            document.removeEventListener('pointerdown', onPointerDown, true)
+            document.removeEventListener('pointerdown', startPress, true)
+            window.removeEventListener('pointerup', endPress, true)
+            window.removeEventListener('pointercancel', endPress, true)
+            window.removeEventListener('blur', abandonPress)
             cancelAnimationFrame(frame.current)
+            insidePress.current = null
+            focusObserver.current?.disconnect()
         }
-    }, [enabled])
+    }, [enabled, reconcile])
 
     return {
         focused: enabled && focused,
         reconcile,
         focusHandlers: enabled ? {
             onFocusCapture: (event: FocusEvent) => {
-                focusedTarget.current = event.target
+                const target = event.target
+                focusedTarget.current = target
                 setFocused(true)
+                focusObserver.current?.disconnect()
+                // 卸载焦点节点（如发送切为停止）不一定派发 blur。只观察该节点的祖先链，
+                // 不订阅整个聊天树的流式变更；portal 内的焦点也按自己的祖先链跟踪。
+                const observer = new MutationObserver(() => {
+                    if (document.activeElement !== target) reconcile()
+                })
+                for (let parent = target.parentNode; parent; parent = parent.parentNode) {
+                    observer.observe(parent, { childList: true })
+                }
+                focusObserver.current = observer
             },
             onBlurCapture: reconcile,
-            onPointerDownCapture: (event: PointerEvent) => { lastInsidePointer.current = event.nativeEvent },
+            onPointerDownCapture: (event: PointerEvent) => {
+                if (event.isPrimary !== false) insidePress.current = event.pointerId
+            },
         } : undefined,
     }
 }

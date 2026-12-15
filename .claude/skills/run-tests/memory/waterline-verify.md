@@ -3,7 +3,7 @@ name: waterline-verify
 description: 上下文水位/usage E2E 验证——发消息→DB 断言 assistant usage 与 contextUsage→圆环 aria-label 双端断言
 metadata:
   type: recipe
-  last_verified: 2026-12-09
+  last_verified: 2026-12-15
 ---
 
 # 上下文水位验证（usage 注入 / contextUsage / ContextRing / ⚡命中率）
@@ -24,7 +24,8 @@ metadata:
      AND json_extract(content,'$.content.data.message.usage') IS NOT NULL ORDER BY position_at;"
    ```
    断言：in/cc/cr 非零、逐条单调递增；`sessions.runtime_state` 的 `contextUsage.totalTokens` = **最后一条主线 assistant 四项和**（in+cc+cr+out，瞬时水位），**绝不等于** result 累计（概要里更大的那个数）
-4. **圆环双端断言**：PC 在输入栏查 `svg[role="button"]`（20px、名称 `N%`）；手机在标题胶囊内查 `header button svg[data-tone]`（14px，仅展示），用受信点击标题打开用量详情。具体触区与窄屏走查见 [[chat-verify]]。
+4. **圆环双端断言**：PC 的 20px SVG 隶属原生按钮（名称含「上下文水位」与占比），用受信 Tab 聚焦、Enter 打开；手机的 14px SVG 仍只装饰，标题按钮的可访问描述含占比，工作区仅在名片内显示。两端打开后都对账按钮的 `aria-controls` 与浮层 ID。具体触区与窄屏走查见 [[chat-verify]]。
+5. **压缩防重（不用模型）**：只在隔离浏览器的 `initScript` 暂挂该夹具的 `POST /api/sessions/:id/messages` 中 `/compact` 请求（Axios 走 XHR），保持运行态未回报。在手机点一次压缩，重新打开名片，断言按钮禁用；用本地桩发 `loadend` 回 200，仍禁用且请求计数为 1。桌面独立用量入口走同一活动时序，回 500 后应重新可点。终态事件的解锁和同页切断点由会话详情回归测试覆盖；CDP 从触屏改为桌面会重载页面，不能用来验证同页共享锁。隔离库原会话若已被 daemon 缓存，改库后仅重载浏览器读不到新用量；换一个首次访问、入库时已自带 `contextUsage` 的夹具。
 
 ## 坑
 - e2e 走网关渠道（模型选择器 glm-5.2）时 result.modelUsage 的 key 仍是 CLI 请求名（claude-sonnet-4-6），窗口大小取自该模型（200k），非网关上游

@@ -224,6 +224,11 @@ function recordWithdrawnIds(sessionId: string, ids: Array<string | null | undefi
     }
 }
 
+/** 撤回事件可能先于命令回显；询问已知撤回事实，而不是由窗口里是否有行推测。 */
+export function isMessageWithdrawn(sessionId: string, localId: string): boolean {
+    return withdrawnTombstones.get(sessionId)?.has(localId) ?? false
+}
+
 /** 该行是否已被撤回（localId / id 任一命中墓碑即命中） */
 function isWithdrawn(sessionId: string, m: DecryptedMessage): boolean {
     const tombstone = withdrawnTombstones.get(sessionId)
@@ -1103,6 +1108,7 @@ export function rewindFrom(sessionId: string, deleteFromSeq: number): void {
  */
 export function withdrawFrom(sessionId: string, localId: string): boolean {
     const prev = _internal.getState(sessionId)
+    const alreadyWithdrawn = isMessageWithdrawn(sessionId, localId)
     recordWithdrawnIds(sessionId, [localId])
     const idx = prev.messages.findIndex(m => m.localId === localId || m.id === localId)
     if (idx !== -1) {
@@ -1110,7 +1116,9 @@ export function withdrawFrom(sessionId: string, localId: string): boolean {
             recordWithdrawnIds(sessionId, [m.localId, m.id])
         }
     }
-    return filterMessages(sessionId, m => !isWithdrawn(sessionId, m))
+    const removed = filterMessages(sessionId, m => !isWithdrawn(sessionId, m))
+    if (!removed && !alreadyWithdrawn) notify(sessionId)
+    return removed
 }
 
 /** 发送状态机（sending/sent/failed） */
