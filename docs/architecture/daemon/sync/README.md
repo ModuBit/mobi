@@ -211,7 +211,7 @@ flowchart LR
 | 方法 | 作用 |
 |------|------|
 | `spawnSession()` | 创建新会话 |
-| `resumeSession()` | 恢复会话 |
+| `reviveSession()` | 手动恢复、发消息唤醒和编辑提前启动共用；预热只用空余名额，绑定原 ID。已休眠但旧宿主仍在退场时做有界复查；正式发送接管同一轮预热，落空则立即按正常预算启动 |
 | `abortSession()` | 中止会话（`stopKind` 三档：`turn`/`turn-queue`/`turn-queue-tasks`，缺省 `turn`） |
 | `renameSession()` | 重命名会话（更新 daemon DB 后 best-effort 同步 CC customTitle） |
 | `deleteSession()` | 删除会话（编排收口：删前定位 → 删行 → transcript 处置 → worktree 处置 → 墓碑 → 快照清理） |

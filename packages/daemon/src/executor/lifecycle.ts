@@ -72,6 +72,8 @@ export type ExecutorShutdownSource = 'mobi-cli' | 'os-signal' | 'exception';
 export interface ExecutorBridge {
     spawnSession: (options: SpawnRequest) => Promise<SpawnSessionResult>
     stopSession: (sessionId: string) => boolean
+    /** 按会话行撤销未附着的启动；在线宿主仍须走休眠 RPC。 */
+    revokeSessionStartup?: (sessionId: string) => void
     /** 追踪补登/刷新（Q8）：决策单源见 sessionTracking.applySessionTrackingSignal */
     registerSessionTracking: (signal: SessionTrackingSignal) => void
     takeSessionPrewarm?: (options: SpawnRequest) => Promise<SessionPrewarmClaim | null>
@@ -484,6 +486,11 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
   const bridge: ExecutorBridge = {
     spawnSession,
     stopSession,
+    revokeSessionStartup: (sessionId) => {
+      for (const { childProcess } of trackingTable.revokeSessionStartup(sessionId)) {
+        if (childProcess) void killProcessByChildProcess(childProcess);
+      }
+    },
     takeSessionPrewarm,
     clearSessionPrewarm: () => prewarmPool.clear(),
     registerSessionTracking: (signal) => {

@@ -140,14 +140,13 @@ function registerSessionConfigRoute<K extends SessionConfigFieldKey>(
             return engine
         }
 
-        // 休眠会话放行（dormancy spec §C.9）：配置切换在休眠下只暂存 DB，活跃才推进程；
-        // 归档禁写（票 11 补挂）：归档是用户终态，静默改写配置是暗坑
+        const body = await c.req.json().catch(() => null)
+        // 读完请求体才确定当前归属与可写性：读体期间可能附着、归档或删除。
         const sessionResult = requireSessionFromParam(c, engine, { requireActive: false, requireWritable: true })
         if (sessionResult instanceof Response) {
             return sessionResult
         }
 
-        const body = await c.req.json().catch(() => null)
         const parsed = bodySchema.safeParse(body)
         if (!parsed.success) {
             return c.json({ error: 'Invalid body' }, 400)
@@ -161,14 +160,12 @@ function registerSessionConfigRoute<K extends SessionConfigFieldKey>(
             }
         }
 
-        // 休眠会话：只暂存 DB runtimeState（字段 key 与 runtimeState 同名），唤醒 spawn 时经
-        // spawn 选项带回；session-updated SSE 让 web 乐观显示。无 CLI 受理环节，直接 ok
-        if (!sessionResult.session.active) {
-            engine.applyDormantSessionConfig(sessionResult.sessionId, { [opts.field]: value } as Parameters<SyncEngine['applyDormantSessionConfig']>[1])
-            return c.json({ ok: true })
-        }
-
         try {
+            // 附着已经读走离线配置。即使首个心跳尚未到，也不能只写库再回成功；必须由活宿主受理。
+            if (!sessionResult.session.active && !engine.hasAttachedSession(sessionResult.sessionId)) {
+                engine.applyDormantSessionConfig(sessionResult.sessionId, { [opts.field]: value } as Parameters<SyncEngine['applyDormantSessionConfig']>[1])
+                return c.json({ ok: true })
+            }
             const outcome = await opts.apply(engine, sessionResult.sessionId, value)
             if (outcome && outcome.accepted === false) {
                 // 结构化分层（深化候选⑥）：confirmed 由 CLI 明确回答支撑，不再反解错误文案
@@ -430,6 +427,18 @@ export function createSessionsRoutes(
         }
 
         return c.json({ type: 'success', sessionId: result.sessionId })
+    })
+
+    // 编辑只提示 daemon 可以提前启动；不传草稿、不等待上线，也不改变正式发送的路径。
+    app.post('/sessions/:id/prewarm', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) return engine
+
+        const target = requireSessionFromParam(c, engine, { requireWritable: true })
+        if (target instanceof Response) return target
+
+        void engine.reviveSession(target.sessionId, { namespace: c.get('namespace'), intent: 'prewarm' })
+        return c.body(null, 202)
     })
 
     // 手动休眠（dormancy spec §D.11）：CLI gate 自查 → 通过即退出进程释放资源；
@@ -1001,12 +1010,9 @@ export function createSessionsRoutes(
             return sessionResult
         }
 
-        // 守卫单一来源 sessionDeleteGuard：fork 行未激活（forkFrom 在场且非 running）不算 active，可删。
-        // 常规 active 会话不再直接 409——删除是明确意图，先自动休眠（CLI gate 自查会挡住
-        // 运行中/审批待处理的会话，blockers 逐项透传给 web toast）；休眠成功即翻 inactive
-        // （休眠收尾经 handleSessionEnd 同步翻 inactive），随后删除自然过 sessionCache 的同源守卫。
-        // 阻塞/异常响应编排与 /dormant 路由共用 attemptDormancyOrRespond
-        if (!isSessionRowDeletable(sessionResult.session)) {
+        // 待激活且空闲的 fork 行仍可删，但行的删除准入不代表实际没有宿主。
+        // 凡有 socket 附着都先走休眠 gate；失败按 /dormant 的约定保留行并返回 blockers。
+        if (!isSessionRowDeletable(sessionResult.session) || engine.hasAttachedSession(sessionResult.sessionId)) {
             const blocked = await attemptDormancyOrRespond(c, engine, sessionResult.sessionId)
             if (blocked) {
                 return blocked

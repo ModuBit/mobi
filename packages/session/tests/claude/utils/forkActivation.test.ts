@@ -20,6 +20,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
     resolveForkActivation,
+    precheckWarmFork,
+    reuseWarmForkCheck,
     verifyForkAnchorExists,
     omitForkFrom,
     withForkError,
@@ -133,6 +135,13 @@ describe('verifyForkAnchorExists（激活前预检：活链存在性判定）', 
         ].join('\n') + '\n')
 
         await expect(verifyForkAnchorExists('parent-native-1', '/dir', 'anchor-uuid-1')).resolves.toBe('ok')
+        const checked = await precheckWarmFork({
+            path: '/dir', host: 'test', nativeSessionId: 'fork-native-1',
+            forkFrom: { parentSessionId: 'row-1', parentNativeId: 'parent-native-1', anchorNativeId: 'anchor-uuid-1' },
+        }, '/dir')
+        expect(reuseWarmForkCheck(plan, checked)).toEqual({ ...plan, prechecked: true })
+        const changed = { ...plan, anchorNativeId: 'new-anchor' }
+        expect(reuseWarmForkCheck(changed, checked)).toEqual(changed)
     })
 
     it('锚点不在链上（parent 已 rewind 深于锚点）→ anchor-invalidated', async () => {
@@ -145,6 +154,10 @@ describe('verifyForkAnchorExists（激活前预检：活链存在性判定）', 
         ].join('\n') + '\n')
 
         await expect(verifyForkAnchorExists('parent-native-1', '/dir', 'anchor-uuid-1')).resolves.toBe('anchor-invalidated')
+        await expect(precheckWarmFork({
+            path: '/dir', host: 'test', nativeSessionId: 'fork-native-1',
+            forkFrom: { parentSessionId: 'row-1', parentNativeId: 'parent-native-1', anchorNativeId: 'anchor-uuid-1' },
+        }, '/dir')).rejects.toThrow('anchor-invalidated')
     })
 
     it('transcript 文件不存在（parent transcript 丢失）→ parent-transcript-missing（重发消息可重试，与 anchor-invalidated 分开报）', async () => {

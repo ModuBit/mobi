@@ -3,7 +3,7 @@ name: fork-verify
 description: fork 分叉会话 E2E 验证 — fork API 直调 / 待激活观察 / 激活路径断言 / mobi URI 动作链接形态溯源消息（2026-09-07 动作链接版回归）
 metadata:
   type: recipe
-  last_verified: 2026-10-02
+  last_verified: 2026-12-15
 ---
 
 # fork 分叉会话验证
@@ -32,7 +32,14 @@ curl -s -b /tmp/jar -X POST http://localhost:2224/api/sessions/<parent-id>/fork 
 - 服务端边界守卫：对 `seq<=contextBoundarySeq` 的锚点 fork → HTTP 400 `anchor-before-boundary`
 - forkError 错误态行可直接 DELETE 换锚点重 fork（删除守卫放行未激活 fork 行）
 
-## CLI 侧接口（带 cliApiToken Bearer）
+## 编辑时提前启动（休眠和待激活分叉）
+
+- 用隔离回环模型桩和真实宿主（见 [Workflow 验收的环境](workflow-task-verify.md)）。浏览器创建父会话并发送一轮，侧栏「更多 → 休眠」后打开原页，只聚焦，确认日志无 `POST /api/sessions/:id/prewarm`；待激活分叉用父会话首个回复的「从此分叉」创建，同样先只聚焦。
+- 用受信输入编辑两次，先不发：一条 `POST /prewarm`（202），数据库原 Mobi 行转 online、宿主 PID 已就绪，但用户消息计数及模型桩计数都不增。分叉在发送前可从隔离 SDK 子进程参数对账 `--resume`、`--resume-session-at`、`--session-id`；此时 `forkFrom` 可能还在，不能单凭它判断提前启动失败。
+- 正式发送后，原行／宿主继续使用，只新增一条用户消息；分叉 `forkFrom` 清除而 `forkedFrom` 保留。原会话再休眠，用真实键入紧接 Enter：对照 `POST /prewarm`、`POST /messages` 均早于同一个 `spawn ok`，且数据库同一行只有一条新消息，确认发送复用在途启动而不是靠定时善后。
+- 坏锚点负例：创建待激活分叉后，只在隔离环境暂移父 transcript；编辑但不发，等 `Fork prewarm skipped`，对账原行生命周期、`forkError`、hostPid 与消息行数均不变。还原文件再点发送，同一分叉正式激活并回复。
+
+## 手动 CLI 恢复的查找接口（带 cliApiToken Bearer）
 
 `~/.mobi-e2e/settings.cli.json` 的 cliApiToken 作 Bearer 调 `/cli/sessions/by-claude-session/<nativeId>`——返回体含完整 metadata（forkFrom/forkedFrom），active=false。CLI bootstrapSession 靠响应里的 `tag` 复用会话行。
 

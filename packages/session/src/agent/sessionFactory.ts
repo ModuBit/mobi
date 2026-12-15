@@ -21,8 +21,8 @@ import { resolve } from 'node:path'
 import { ApiClient } from '@mobi/node-core/api/api'
 import { ApiSessionClient } from '../api/apiSession'
 import type { AgentState, Metadata, Workspace, Session } from '@mobi/node-core/api/types'
-import type { RuntimeState, SessionConfigFieldKey } from '@mobi/shared'
-import { SESSION_CREATION_TAG_ENV } from '@mobi/shared/hostProtocol'
+import type { RuntimeState, SessionAttachConfig, SessionConfigFieldKey } from '@mobi/shared'
+import { SESSION_CREATION_TAG_ENV, SESSION_EXISTING_ID_ENV, type SessionHostMetadata } from '@mobi/shared/hostProtocol'
 import { notifyRunnerSessionStarted } from './sessionWebhook'
 import { configuration } from '@mobi/node-core/configuration'
 import { logger } from '@mobi/node-core/logger'
@@ -50,12 +50,16 @@ export type SessionBootstrapOptions = {
     claimedAdditionalDirectories?: string[]
     /** 移交未拿到回执时，宿主可按持久化归属确认后重取同一注册结果。 */
     registerSession?: (register: () => SessionRegistration) => SessionRegistration
+    /** 编辑预启动可以先检查只读会话快照；拒绝时不报到、不接入，也不写宿主状态。 */
+    validatePrewarmSession?: (session: Session, cwd: string) => Promise<void>
 }
 
 export type SessionBootstrapResult = {
     api: ApiClient
     apiSession: ApiSessionClient
     sessionInfo: Session
+    /** 仅严格恢复提供：真实 socket 附着时的配置，不是 HTTP 注册回执。 */
+    attachedConfig?: SessionAttachConfig
     metadata: Metadata
     startedBy: SessionStartedBy
     workingDirectory: string
@@ -68,7 +72,7 @@ export function buildSessionMetadata(options: {
     startedBy: SessionStartedBy
     workingDirectory: string
     now?: number
-}): Metadata {
+}): SessionHostMetadata {
     const mobiLibDir = runtimePath()
     const worktreeInfo = readWorktreeEnv()
     const gitBranch = readGitBranch(options.workingDirectory)
@@ -157,17 +161,24 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
     const agentState = options.agentState === undefined ? {} : options.agentState
     const { claimedAdditionalDirectories } = options
 
+    // 热认领由控制管道显式交付 tag，不采信待命宿主继承的冷启动环境。
+    const existingSessionId = startedBy === 'daemon' && options.tag === undefined ? process.env[SESSION_EXISTING_ID_ENV] : undefined
     const creationTag = startedBy === 'daemon' ? options.tag ?? process.env[SESSION_CREATION_TAG_ENV] : undefined
+    delete process.env[SESSION_EXISTING_ID_ENV]
     delete process.env[SESSION_CREATION_TAG_ENV]
 
     // 与 daemon 通信的 API 客户端
     const api = await ApiClient.create()
+    if (existingSessionId !== undefined && options.validatePrewarmSession) {
+        const target = await api.getSessionById(existingSessionId)
+        await options.validatePrewarmSession(target, workingDirectory)
+    }
 
-    let sessionTag = creationTag ?? options.tag ?? randomUUID()
+    let sessionTag = creationTag ?? options.tag
 
-    // 若有 --resume <nativeSessionId>，尝试找到已有 daemon session 并复用其 tag
-    const resumeClaudeSessionId = extractResumeSessionId(options.claudeArgs)
-    if (!creationTag && resumeClaudeSessionId) {
+    // 只有旧注册路径才按原生 ID 尝试复用 tag；严格恢复的目标由 daemon 直接指定。
+    const resumeClaudeSessionId = existingSessionId === undefined && !creationTag ? extractResumeSessionId(options.claudeArgs) : null
+    if (resumeClaudeSessionId) {
         logger.debug(`[START] --resume 检测到 nativeSessionId: ${resumeClaudeSessionId}，尝试复用 daemon session`)
         try {
             const existingSession = await api.getSessionByClaudeSessionId(resumeClaudeSessionId)
@@ -192,30 +203,35 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
         }
     }
 
-    const metadata = buildSessionMetadata({
+    const hostMetadata = buildSessionMetadata({
         flavor: options.flavor,
         startedBy,
         workingDirectory
     })
-
     // 认领已经打开这些目录。随首次注册一次提交，不能等会话可见后才冻结。
-    if (claimedAdditionalDirectories !== undefined) metadata.additionalDirectories = claimedAdditionalDirectories
+    const metadata: Metadata = claimedAdditionalDirectories === undefined ? hostMetadata : {
+        ...hostMetadata,
+        additionalDirectories: claimedAdditionalDirectories,
+    }
 
-    // 创建或复用 session
-    const register = () => api.getOrCreateSession({
-        tag: sessionTag,
-        metadata,
-        state: agentState,
-        // local 模式已退场（tui-fork 票 06）：新会话恒为 daemon/Web 驱动的 remote
-        mode: 'remote',
-        // 创建回执早于运行心跳：首条会话记录必须带配置，Web 不必先显示默认值再等心跳补齐。
-        runtimeState: options.initialConfig,
-        workspaceId: options.workspaceId
-    })
+    const register = () => existingSessionId !== undefined
+        ? api.getOrCreateSession({ existingSessionId, metadata: hostMetadata })
+        : api.getOrCreateSession({
+            tag: sessionTag ?? randomUUID(),
+            metadata,
+            state: agentState,
+            // local 模式已退场（tui-fork 票 06）：新会话恒为 daemon/Web 驱动的 remote
+            mode: 'remote',
+            // 创建回执早于运行心跳：首条会话记录必须带配置，Web 不必先显示默认值再等心跳补齐。
+            runtimeState: options.initialConfig,
+            workspaceId: options.workspaceId
+        })
 
     const sessionInfo = await (options.registerSession ? options.registerSession(register) : register())
 
-    const apiSession = ApiSessionClient.create(api.token, sessionInfo)
+    const { apiSession, attachedConfig } = existingSessionId !== undefined
+        ? await ApiSessionClient.createAttached(api.token, sessionInfo)
+        : { apiSession: ApiSessionClient.create(api.token, sessionInfo), attachedConfig: undefined }
 
     // 热认领不能用响应中的工作区快照重算，否则已启动 Query 和后续 Query 会打开不同目录。
     const { dirs: additionalDirectories, freeze } = claimedAdditionalDirectories !== undefined
@@ -241,6 +257,7 @@ export async function bootstrapSession(options: SessionBootstrapOptions): Promis
         api,
         apiSession,
         sessionInfo,
+        attachedConfig,
         metadata,
         startedBy,
         workingDirectory,

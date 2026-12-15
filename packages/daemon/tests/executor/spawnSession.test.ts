@@ -113,6 +113,55 @@ describe('spawnSession dedup 与目录分支', () => {
         }
     })
 
+    it.each([
+        { bindExistingSession: true, resumeSessionId: 'native', expected: 'mobi-row' },
+        { bindExistingSession: true, resumeSessionId: undefined, expected: 'mobi-row' },
+        { bindExistingSession: false, resumeSessionId: 'native', expected: undefined },
+    ])('只有显式严格绑定才注入原行 id（原生恢复号 $resumeSessionId）', async ({ bindExistingSession, resumeSessionId, expected }) => {
+        vi.stubEnv('MOBI_EXISTING_SESSION_ID', 'inherited-wrong-row')
+        try {
+            let childEnv: Record<string, string | undefined> | undefined
+            const { deps } = makeDeps({ spawn: (_args, { env }) => {
+                childEnv = env
+                return new FakeProcess()
+            } })
+            await spawnSession({ ...simpleOptions, bindExistingSession, sessionId: 'mobi-row', resumeSessionId }, deps)
+            expect(childEnv?.MOBI_EXISTING_SESSION_ID).toBe(expected)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    it('严格绑定缺少原行 id 时不可降级启动', async () => {
+        const { deps, spawnFn } = makeDeps()
+        expect(await spawnSession({ ...simpleOptions, bindExistingSession: true }, deps)).toMatchObject({ type: 'error' })
+        expect(spawnFn.mock.calls.length).toBe(0)
+    })
+
+    it('会话在启动准备期间归档：只撤销该原行的预约，准备完成后不得 spawn', async () => {
+        const preparing = Promise.withResolvers<void>()
+        const prepared = Promise.withResolvers<Record<string, string>>()
+        const { deps, table, spawnFn } = makeDeps({
+            resolveMemoryEnv: () => {
+                preparing.resolve()
+                return prepared.promise
+            },
+        })
+        const pending = spawnSession({ ...simpleOptions, sessionId: 'archived-row', resumeSessionId: 'native', bindExistingSession: true }, deps)
+        await preparing.promise
+        // 同一 native id 上的其他行不应被归档动作撤销。
+        table.revokeSessionStartup('unrelated-row')
+        expect(table.claimSpawn({ resumeSessionId: 'native' })).toBeNull()
+        table.revokeSessionStartup('archived-row')
+        prepared.resolve({})
+
+        await expect(pending).resolves.toMatchObject({ type: 'error' })
+        expect(spawnFn.mock.calls.length).toBe(0)
+        const fresh = table.claimSpawn({ resumeSessionId: 'native', mobiSessionId: 'archived-row' })
+        expect(fresh).not.toBeNull()
+        fresh?.release()
+    })
+
     it('目录缺省 + 未批准 → requestToApproveDirectoryCreation（不 mkdir）', async () => {
         const { deps } = makeDeps()
         const result = await spawnSession({ ...simpleOptions, approvedNewDirectoryCreation: false } as SpawnSessionOptions, deps)

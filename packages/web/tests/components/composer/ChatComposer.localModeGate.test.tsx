@@ -35,6 +35,7 @@ import '@testing-library/jest-dom/vitest'
 import type { ChatInputHandle } from '@/ui/base/interactive/chat-input'
 import { ChatComposer } from '@/pages/session/ChatComposer'
 import { useComposerScaffold } from '@/features/composer/useComposerScaffold'
+import { usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
 
 // mock i18n：key 直通桩（断言 key 而非文案；占位符随机取数的 returnObjects 分支
 // 对字符串取 length 同样可用，不影响渲染）
@@ -173,8 +174,88 @@ describe('ChatComposer local 只读态附件闸', () => {
     })
 })
 
+describe('桌面输入框建议', () => {
+    it.each(['Tab', 'ArrowRight'])('空输入框显示迟到的建议，%s 只填入草稿', async (key) => {
+        const sessionId = `desktop-suggestion-${key}`
+        const suggestion = '请检查滚动效果'
+        const onSend = vi.fn()
+        const { unmount } = renderComposer({ sessionId, onSend })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        const getClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+        const getBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+        Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+        Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+        try {
+            act(() => editor.focus())
+            expect(fireEvent.keyDown(editor, { key: 'Tab' })).toBe(true)
+            act(() => usePromptSuggestionStore.getState().setSuggestion(sessionId, suggestion))
+            expect(editor).toHaveAccessibleDescription(/请检查滚动效果/)
+            expect(editor).not.toHaveTextContent(suggestion)
+            expect(screen.getByRole('button', { name: 'composer.send' })).toBeDisabled()
+            expect(fireEvent.keyDown(editor, { key: 'Tab', shiftKey: true })).toBe(true)
+            expect(fireEvent.keyDown(editor, { key: 'Tab', isComposing: true })).toBe(true)
+            expect(editor).not.toHaveTextContent(suggestion)
+
+            expect(fireEvent.keyDown(editor, { key })).toBe(false)
+            await waitFor(() => expect(editor).toHaveTextContent(suggestion))
+            expect(editor).toHaveFocus()
+            expect(screen.getByLabelText('composer.inputLabel')).toBe(editor)
+            expect(editor).not.toHaveAccessibleDescription()
+            expect(usePromptSuggestionStore.getState().bySession.has(sessionId)).toBe(false)
+            expect(fireEvent.keyDown(editor, { key: 'Tab' })).toBe(true)
+            expect(onSend).not.toHaveBeenCalled()
+        } finally {
+            unmount()
+            if (getClientRects) Object.defineProperty(Range.prototype, 'getClientRects', getClientRects)
+            else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+            if (getBoundingClientRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', getBoundingClientRect)
+            else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+            usePromptSuggestionStore.getState().clearSession(sessionId)
+        }
+    })
+})
+
 describe('移动端输入栏', () => {
     const fullControl = () => screen.queryByRole('combobox', { name: 'composer.outputStyle' })
+
+    it.each(['采纳', '关闭'] as const)('手机建议与输入卡分开，%s 不会直接发送或重挂编辑器', async (action) => {
+        screenSize.mobile = true
+        const sessionId = `mobile-suggestion-${action}`
+        const suggestion = '请检查手机上的滚动效果'
+        const onSend = vi.fn()
+        usePromptSuggestionStore.getState().setSuggestion(sessionId, suggestion)
+        // TipTap 等 DOM observer 处理完光标滚动前，需要 jsdom 缺失的 Range 几何。
+        const getClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+        const getBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+        Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+        Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+        const { unmount } = renderComposer({ sessionId, onSend })
+        try {
+            const editor = await screen.findByLabelText('composer.inputLabel')
+            const card = editor.closest('.composer-card')
+            expect(card).toHaveAttribute('data-sender', 'compact')
+            expect(card).not.toContainElement(screen.getByText(suggestion))
+            if (action === '采纳') {
+                fireEvent.click(screen.getByRole('button', { name: suggestion }))
+                await waitFor(() => expect(editor).toHaveTextContent(suggestion))
+                expect(card).toHaveAttribute('data-sender', 'full')
+            } else {
+                fireEvent.click(screen.getByRole('button', { name: 'common.close' }))
+                expect(editor).not.toHaveTextContent(suggestion)
+                expect(card).toHaveAttribute('data-sender', 'compact')
+            }
+            expect(screen.queryByRole('button', { name: suggestion })).not.toBeInTheDocument()
+            expect(screen.getByLabelText('composer.inputLabel')).toBe(editor)
+            expect(onSend).not.toHaveBeenCalled()
+        } finally {
+            unmount()
+            if (getClientRects) Object.defineProperty(Range.prototype, 'getClientRects', getClientRects)
+            else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+            if (getBoundingClientRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', getBoundingClientRect)
+            else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+            usePromptSuggestionStore.getState().clearSession(sessionId)
+        }
+    })
 
     it('简版只保留附件和发送两端动作，聚焦后才出现权限模式', async () => {
         screenSize.mobile = true

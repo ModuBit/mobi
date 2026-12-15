@@ -89,6 +89,7 @@ describe('归档禁写闸（票 11）', () => {
         ['DELETE', '/api/sessions/test-session-1/messages/msg-1'],
         ['POST', '/api/sessions/test-session-1/messages/msg-1/steer'],
         ['POST', '/api/sessions/test-session-1/resume'],
+        ['POST', '/api/sessions/test-session-1/prewarm'],
         ['POST', '/api/sessions/test-session-1/upload'],
         ['POST', '/api/sessions/test-session-1/save-file'],
         ['POST', '/api/sessions/test-session-1/upload/delete', { path: 'a.txt' }],
@@ -104,6 +105,41 @@ describe('归档禁写闸（票 11）', () => {
         ['POST', '/api/sessions/test-session-1/permission-mode'],
         ['PATCH', '/api/sessions/test-session-1/runtime-state', { clearFields: ['effort'] }],
     ]
+
+    test('提前启动只传会话 ID，不等待进程启动结果', async () => {
+        const calls: Array<[string, unknown]> = []
+        const engine = {
+            ...makeArchivedEngine(),
+            resolveSessionAccess: () => ({ ok: true, sessionId: 'test-session-1', session: { ...archivedSession, status: 'dormant' } }),
+            reviveSession: (id: string, options: unknown) => {
+                calls.push([id, options])
+                return new Promise(() => {})
+            },
+        } as unknown as SyncEngine
+        const setup = await setupTestApp(engine)
+        app = setup.app
+        cleanup = setup.cleanup
+        token = await getAuthToken(app)
+
+        const res = await request('POST', '/api/sessions/test-session-1/prewarm')
+        expect(res.status).toBe(202)
+        expect(await res.text()).toBe('')
+        expect(calls).toEqual([['test-session-1', { namespace: 'default', intent: 'prewarm' }]])
+    })
+
+    test.each([['access-denied', 403], ['not-found', 404]] as const)('提前启动遵守访问范围：%s', async (reason, status) => {
+        const engine = {
+            resolveSessionAccess: () => ({ ok: false, reason }),
+            reviveSession: () => { throw new Error('不能启动不可访问的会话') },
+        } as unknown as SyncEngine
+        const setup = await setupTestApp(engine)
+        app = setup.app
+        cleanup = setup.cleanup
+        token = await getAuthToken(app)
+
+        const res = await request('POST', '/api/sessions/test-session-1/prewarm')
+        expect(res.status).toBe(status)
+    })
 
     for (const [method, path, body] of endpoints) {
         test(`${method} ${path.replace('/api/sessions/test-session-1', '/:id')} → 409 session_archived`, async () => {

@@ -21,7 +21,11 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createElement } from 'react'
-import { render, screen, cleanup, fireEvent } from '@testing-library/react'
+import { act, render as renderReact, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { queryKeys } from '@/core/lib/queryKeys'
+import { requestComposerBackfill } from '@/core/data/stores/composerBackfillStore'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import '@testing-library/jest-dom/vitest'
 
 // ========== parseCliOutputText ==========
@@ -313,14 +317,27 @@ vi.mock('@/core/data/hooks/queries/useMessages', () => ({
     }),
 }))
 
-// 会话数据源：按真实 SSE 更新形状替换 session 快照。
-const sessionState = vi.hoisted(() => ({
-    running: false, active: true, metadata: null, runtimeState: null,
-    agentState: undefined as import('@/core/data/api/types').AgentState | undefined,
-}))
-vi.mock('@/core/data/hooks/queries/useSession', () => ({
-    useSession: () => ({ data: sessionState }),
-}))
+// 会话详情走真实查询；测试注入缓存快照，模拟详情/SSE 的状态更新。
+function sessionFixture(id: string, overrides: Partial<Session> = {}): Session {
+    return {
+        id, namespace: 'test', seq: 0, createdAt: 1, updatedAt: 1, activeAt: 1,
+        metadataVersion: 0, agentStateVersion: 0, running: false, runningAt: 1,
+        active: true, metadata: null, agentState: null, ...overrides,
+    }
+}
+
+function render(view: React.ReactElement, session?: Session | null, client = new QueryClient({
+    defaultOptions: { queries: { staleTime: Infinity, retry: false } },
+})) {
+    const { sessionId } = view.props as { sessionId: string }
+    if (session !== null && !client.getQueryData(queryKeys.session(sessionId))) {
+        client.setQueryData(queryKeys.session(sessionId), session ?? sessionFixture(sessionId))
+    }
+    return {
+        ...renderReact(view, { wrapper: ({ children }) => createElement(QueryClientProvider, { client, children }) }),
+        client,
+    }
+}
 
 // 错误卡片宿主读取模型清单：测试里无 API provider，直接喂空
 vi.mock('@/core/data/hooks/queries/useSDKMetadata', () => ({
@@ -351,11 +368,16 @@ vi.mock('@/core/data/hooks/mutations/useForkSession', () => ({
     }),
 }))
 
-// api client：rewind 预检/执行不会真实发起
-vi.mock('@/core/data/api/client', () => ({
-    useMobiApi: () => ({
-        sessions: { rewindDryRun: vi.fn(), rewind: vi.fn() },
-    }),
+// 保留真实 API client，拦截 HTTP 出口以断言请求没有携带正文。
+const { post } = vi.hoisted(() => ({ post: vi.fn() }))
+vi.mock('axios', () => ({
+    default: { create: () => ({ post, get: vi.fn(() => new Promise(() => {})), interceptors: { response: { use: vi.fn() } } }) },
+}))
+
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@tanstack/react-router')>(),
+    useNavigate: () => vi.fn(),
+    useParams: () => ({}),
 }))
 
 // jsdom 无 matchMedia —— 移动端判定恒 false（PC footer 路径）
@@ -367,9 +389,16 @@ vi.mock('@/core/data/hooks/useMediaQuery', () => ({
     useHasFinePointer: () => true,
 }))
 
-// composer 不在本次断言范围
-vi.mock('@/pages/session/ChatComposer', () => ({
-    ChatComposer: () => null,
+// 保留真实 Composer 和富文本编辑器，只替换无关的目录能力查询。
+const capabilitiesStub = vi.hoisted(() => ({
+    metadata: null, metadataLoading: false, commands: [],
+    searchFiles: null, listDirectory: null,
+}))
+vi.mock('@/core/data/hooks/queries/useDirectoryCapabilities', () => ({
+    useDirectoryCapabilities: () => capabilitiesStub,
+}))
+vi.mock('@/features/composer/useDirectoryCommands', () => ({
+    useDirectoryCommands: () => ({ data: undefined, isLoading: false }),
 }))
 
 // ChatWelcome 的像素头像用 canvas 2d（jsdom getContext 返回 null），替身掉
@@ -391,7 +420,7 @@ vi.mock('@/features/chat/BubbleListChat', () => ({
 }))
 
 import { ChatContainer } from '@/pages/session/ChatContainer'
-import type { DecryptedMessage } from '@/core/data/api/types'
+import type { DecryptedMessage, Session } from '@/core/data/api/types'
 
 /** 造最小用户消息（content 为 role-wrapped 信封 + text，能走通 normalize→user-text block） */
 function userMsg(id: string, text: string, lifecycle: string | null): DecryptedMessage {
@@ -412,8 +441,8 @@ beforeEach(() => {
     chatState.hasFetchedLatest = true
     chatState.latestLoadFailed = false
     chatState.retryLatest.mockClear()
-    sessionState.running = false
-    sessionState.agentState = undefined
+    post.mockReset().mockResolvedValue({ status: 202 })
+    sessionStorage.clear()
 })
 
 afterEach(() => {
@@ -474,32 +503,188 @@ describe('消息加载失败态（历史没到时不能看着像新对话）', (
 })
 
 describe('文件审批接力', () => {
-    it('有真实文件待批时只让出重复提示；审批前后沿用可见的本轮耗时', () => {
-        sessionState.running = true
+    it('有真实文件待批时只让出重复提示；审批前后沿用可见的本轮耗时', async () => {
         const view = createElement(ChatContainer, { sessionId: 'test-session' })
-        const { rerender } = render(view)
-        expect(screen.getByRole('status')).toHaveTextContent('chat.runStatus.responding')
+        const session = sessionFixture('test-session', { running: true })
+        const { client } = render(view, session)
+        expect(screen.getByText('chat.runStatus.responding')).toHaveAttribute('role', 'status')
         const elapsed = screen.getByText(/^\d+s$/)
         expect(elapsed).toBeVisible()
 
-        sessionState.agentState = { requests: { edit: {
+        act(() => { client.setQueryData(queryKeys.session(session.id), { ...session, agentState: { requests: { edit: {
             tool: 'Edit', arguments: { file_path: '/tmp/test.txt', old_string: 'a', new_string: 'b' }, createdAt: 1,
-        } } }
-        rerender(createElement(ChatContainer, { sessionId: 'test-session' }))
+        } } } }) })
+        await screen.findByText('common.awaitingConfirm', { selector: '[aria-live="polite"]' })
         expect(screen.queryByText('chat.tool.waitingForApproval')).not.toBeInTheDocument()
         expect(elapsed).toBeVisible()
 
-        sessionState.agentState = { requests: {} }
-        rerender(createElement(ChatContainer, { sessionId: 'test-session' }))
-        expect(screen.getByRole('status')).toHaveTextContent('chat.runStatus.responding')
+        act(() => { client.setQueryData(queryKeys.session(session.id), { ...session, agentState: { requests: {} } }) })
+        await waitFor(() => expect(screen.queryByText('common.awaitingConfirm', { selector: '[aria-live="polite"]' })).not.toBeInTheDocument())
+        expect(screen.getByText('chat.runStatus.responding')).toHaveAttribute('role', 'status')
         expect(elapsed).toBeVisible()
     })
 
     it('非文件请求维持原尾泡等待提示', () => {
-        sessionState.running = true
-        sessionState.agentState = { requests: { bash: { tool: 'Bash', arguments: { command: 'echo hello' }, createdAt: 1 } } }
-        render(createElement(ChatContainer, { sessionId: 'test-session' }))
-        expect(screen.getByRole('status')).toHaveTextContent('chat.tool.waitingForApproval')
+        const session = sessionFixture('test-session', {
+            running: true,
+            agentState: { requests: { bash: { tool: 'Bash', arguments: { command: 'echo hello' }, createdAt: 1 } } },
+        })
+        render(createElement(ChatContainer, { sessionId: session.id }), session)
+        expect(screen.getByText('chat.tool.waitingForApproval')).toHaveAttribute('role', 'status')
+    })
+})
+
+describe('正文编辑预热', () => {
+    const sessionId = 'prewarm-session'
+    const view = () => createElement(ChatContainer, { sessionId })
+    const endpoint = `/api/sessions/${sessionId}/prewarm`
+    const dormant = sessionFixture(sessionId, { active: false, status: 'dormant', endReason: 'pause' })
+    const editor = () => screen.findByRole('textbox', { name: 'composer.inputLabel' })
+
+    const getClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    const getBoundingClientRect = Object.getOwnPropertyDescriptor(Range.prototype, 'getBoundingClientRect')
+    beforeEach(() => {
+        useAuthStore.getState().setAuthenticated(true)
+        // jsdom 无排版，真实粘贴修改后的光标滚动需要空矩形替身。
+        Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+        Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+        vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+    })
+    afterEach(() => {
+        useAuthStore.getState().logout()
+        if (getClientRects) Object.defineProperty(Range.prototype, 'getClientRects', getClientRects)
+        else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+        if (getBoundingClientRect) Object.defineProperty(Range.prototype, 'getBoundingClientRect', getBoundingClientRect)
+        else Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect')
+        vi.restoreAllMocks()
+    })
+
+    function pasteText(target: HTMLElement, text: string) {
+        fireEvent.paste(target, {
+            clipboardData: { types: ['text/plain'], items: [], getData: (type: string) => type === 'text/plain' ? text : '' },
+        })
+    }
+
+    it('聚焦和自动回填不通知；首次正文改动立即发空 POST，失败及切回同一轮都不重试', async () => {
+        let rejectPost!: (error: Error) => void
+        post.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPost = reject }))
+        const { client, unmount } = render(view(), dormant)
+        const input = await editor()
+        act(() => input.focus())
+        act(() => requestComposerBackfill(sessionId, { localId: 'q1', segments: null, originalText: '回填的草稿' }))
+        await waitFor(() => expect(input).toHaveTextContent('回填的草稿'))
+        expect(post).not.toHaveBeenCalled()
+
+        pasteText(input, '未发送正文')
+        expect(input).toHaveTextContent('未发送正文')
+        expect(post).toHaveBeenCalledExactlyOnceWith(endpoint)
+        pasteText(input, '继续编辑')
+        expect(post).toHaveBeenCalledTimes(1)
+        await act(async () => { rejectPost(new Error('offline')) })
+        pasteText(input, '失败后继续')
+        expect(post).toHaveBeenCalledTimes(1)
+
+        unmount()
+        render(view(), dormant, client)
+        pasteText(await editor(), '切回后的编辑')
+        expect(post).toHaveBeenCalledTimes(1)
+    })
+
+    it('离开至会话详情缓存被回收，再进入同一休眠轮次且编辑时不重发', async () => {
+        const gcTime = 10 * 60_000
+        const client = new QueryClient({ defaultOptions: { queries: { gcTime, staleTime: Infinity, retry: false } } })
+        const sleeping = { ...dormant, endedAt: 100 }
+        const first = render(view(), sleeping, client)
+        pasteText(await editor(), '离开前的正文')
+        expect(post).toHaveBeenCalledExactlyOnceWith(endpoint)
+
+        vi.useFakeTimers()
+        try {
+            first.unmount()
+            vi.advanceTimersByTime(gcTime)
+            expect(client.getQueryData(queryKeys.session(sessionId))).toBeUndefined()
+        } finally {
+            vi.useRealTimers()
+        }
+
+        render(view(), sleeping, client)
+        const input = await editor()
+        pasteText(input, '回到会话后的正文')
+        expect(input).toHaveTextContent('回到会话后的正文')
+        expect(post).toHaveBeenCalledExactlyOnceWith(endpoint)
+    })
+
+    it('登出后再登录，即使详情仍在缓存，同一休眠轮次也能预热', async () => {
+        const first = render(view(), dormant)
+        pasteText(await editor(), '旧登录期间的正文')
+        expect(post).toHaveBeenCalledExactlyOnceWith(endpoint)
+        first.unmount()
+
+        useAuthStore.getState().logout()
+        useAuthStore.getState().setAuthenticated(true)
+        render(view(), dormant, first.client)
+        pasteText(await editor(), '重新登录后的正文')
+        expect(post.mock.calls).toEqual([[endpoint], [endpoint]])
+    })
+
+    it('登出瞬间同步作废还没触发的预热', async () => {
+        render(view(), dormant)
+        const input = await editor()
+        act(() => {
+            useAuthStore.getState().logout()
+            pasteText(input, '登出后的正文')
+        })
+        expect(input).toHaveTextContent('登出后的正文')
+        expect(post).not.toHaveBeenCalled()
+    })
+
+    it('会话上线时不预热，之后再次休眠才重新开闸', async () => {
+        const { client } = render(view(), dormant)
+        const input = await editor()
+        pasteText(input, '第一轮')
+        expect(post).toHaveBeenCalledExactlyOnceWith(endpoint)
+
+        act(() => { client.setQueryData(queryKeys.session(sessionId), sessionFixture(sessionId, { status: 'online', running: true })) })
+        await screen.findByText('chat.runStatus.responding')
+        pasteText(input, '在线编辑')
+        expect(post).toHaveBeenCalledTimes(1)
+
+        act(() => { client.setQueryData(queryKeys.session(sessionId), dormant) })
+        await waitFor(() => expect(screen.queryByText('chat.runStatus.responding')).not.toBeInTheDocument())
+        expect(post).toHaveBeenCalledTimes(1)
+        pasteText(input, '再次休眠后的第一笔')
+        pasteText(input, '再次休眠后的第二笔')
+        expect(post.mock.calls).toEqual([[endpoint], [endpoint]])
+    })
+
+    it('切页期间休眠时间改变，回到会话后的第一笔编辑可再次预热', async () => {
+        const { client, unmount } = render(view(), { ...dormant, endedAt: 100 })
+        pasteText(await editor(), '旧一轮')
+        unmount()
+        client.setQueryData(queryKeys.session(sessionId), { ...dormant, endedAt: 200 })
+        render(view(), dormant, client)
+        pasteText(await editor(), '新一轮')
+        expect(post.mock.calls).toEqual([[endpoint], [endpoint]])
+    })
+
+    it('未激活的 fork 首次修改正文也预热', async () => {
+        render(view(), sessionFixture(sessionId, {
+            active: false,
+            metadata: { path: '/work', host: 'local', forkFrom: { parentSessionId: 'parent', parentNativeId: 'native', anchorNativeId: 'anchor' } },
+        }))
+        pasteText(await editor(), '准备继续分叉')
+        expect(post).toHaveBeenCalledExactlyOnceWith(endpoint)
+    })
+
+    it.each([
+        ['未加载', null],
+        ['在线但未附着', sessionFixture(sessionId, { active: false, status: 'online' })],
+        ['归档', { ...dormant, status: 'archived' } satisfies Session],
+        ['进程崩溃终结', { ...dormant, endReason: 'crash' } satisfies Session],
+    ] as const)('%s 不预热', async (_label, session) => {
+        render(view(), session)
+        pasteText(await editor(), '尚未发送')
+        expect(post).not.toHaveBeenCalled()
     })
 })
 

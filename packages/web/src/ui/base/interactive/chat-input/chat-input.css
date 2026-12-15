@@ -77,6 +77,25 @@
     pointer-events: none;
 }
 
+.chat-input[data-empty-hint] {
+    position: relative;
+}
+
+.chat-input[data-empty-hint] .ProseMirror p.is-editor-empty:first-child::before {
+    visibility: hidden;
+}
+
+/* 与普通占位同轨，不占版面；点击文字仍然只是聚焦编辑器。 */
+.chat-input-empty-hint {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline: var(--composer-rail, 20px);
+    line-height: 22px;
+    color: var(--ant-color-text-tertiary, var(--text-muted));
+    pointer-events: none;
+    user-select: none;
+}
+
 /* ==================== 富文本内容样式 ==================== */
 /* composer 是输入区：块级间距比消息气泡更紧（消息 h1 上距 1.2em，输入区会平白吃空），
    其余 token（颜色/描边/底色）与 .x-markdown 同源，保证「所输即所发」 */

@@ -1465,6 +1465,7 @@
     "abort": "Abort",
     "send": "Send",
     "inputLabel": "Message input",
+    "acceptSuggestionKeys": "Press Tab or Right Arrow to accept the suggestion",
     "permissionMode": "Permission Mode",
     "model": "Model",
     "permissionModes": {

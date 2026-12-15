@@ -30,6 +30,25 @@ export interface ForkActivationPlan {
     anchorNativeId: string
     /** fork 预生成 native id（激活时作 sessionId，与 fork 行 metadata.nativeSessionId 同值） */
     forkNativeId: string
+    /** 编辑预启动在正式注册前验证了这个锚点；launcher 只跳过首次重复扫描。 */
+    prechecked?: boolean
+}
+
+/** 后台预检失败直接退出，既不报到，也不执行正式激活的错误上报。 */
+export async function precheckWarmFork(metadata: Metadata | null, cwd: string): Promise<ForkActivationPlan | null> {
+    if (!metadata?.forkFrom) return null
+    const plan = resolveForkActivation(metadata)
+    if (!plan) throw new Error('Fork prewarm skipped: missing fork native ID')
+    const result = await verifyForkAnchorExists(plan.parentNativeId, cwd, plan.anchorNativeId)
+    if (result !== 'ok') throw new Error(`Fork prewarm skipped: ${result}`)
+    return { ...plan, prechecked: true }
+}
+
+/** 同一份计划才复用预检；报到时的最新 fork 元数据优先。 */
+export function reuseWarmForkCheck(plan: ForkActivationPlan | null, checked: ForkActivationPlan | null): ForkActivationPlan | null {
+    if (plan && checked && plan.forkNativeId === checked.forkNativeId
+        && plan.parentNativeId === checked.parentNativeId && plan.anchorNativeId === checked.anchorNativeId) return checked
+    return plan
 }
 
 /** fork 激活失败原因（错误态上报的 reason 区分，spec §5.3） */

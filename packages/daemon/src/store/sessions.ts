@@ -17,7 +17,7 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 
-import { CLEARABLE_RUNTIME_STATE_FIELDS as CLEARABLE_FIELDS, isObject } from '@mobi/shared'
+import { CLEARABLE_RUNTIME_STATE_FIELDS as CLEARABLE_FIELDS, isObject, MetadataSchema } from '@mobi/shared'
 import type { ClearableRuntimeStateField, SessionStatus } from '@mobi/shared/types'
 
 import type { StoredSession, VersionedUpdateResult } from './types'
@@ -225,6 +225,22 @@ export function updateSessionMetadata(
     // 元数据写**永不**更新 updated_at（生产实锤：空闲多日的会话被 meta 写顶到「最近」
     // 最前）——真交互写（消息/运行态 setRuntimeState 等）各自显式设置 updated_at，
     // 本函数没有也不该有 touch 用户，故不设旗标、在收口点直接禁止
+    // 宿主和缓存经 Schema 投影，只能回写它们认识的字段。只补回旧行里 Schema 未声明的顶层字段，
+    // 已知字段仍是全量替换（例如 fork 激活通过省略 forkFrom 清除它）。
+    let value = metadata
+    if (isObject(metadata) && !Array.isArray(metadata)) {
+        try {
+            const row = db.prepare('SELECT metadata FROM sessions WHERE id = ? AND namespace = ? AND metadata_version = ?')
+                .get(id, namespace, expectedVersion) as { metadata: string | null } | undefined
+            const previous = safeJsonParse(row?.metadata ?? null)
+            if (isObject(previous) && !Array.isArray(previous)) {
+                const unknownFields = Object.entries(previous).filter(([key]) => !Object.hasOwn(MetadataSchema.shape, key))
+                value = { ...Object.fromEntries(unknownFields), ...metadata }
+            }
+        } catch {
+            return { result: 'error' }
+        }
+    }
     return updateVersionedField({
         db,
         table: 'sessions',
@@ -233,7 +249,7 @@ export function updateSessionMetadata(
         field: 'metadata',
         versionField: 'metadata_version',
         expectedVersion,
-        value: metadata,
+        value,
         encode: (value) => {
             const json = JSON.stringify(value)
             return json === undefined ? null : json

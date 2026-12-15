@@ -141,6 +141,8 @@ interface ChatComposerProps {
     onFastModeChange?: (enabled: boolean) => void
     onPermissionModeChange?: (mode: PermissionMode) => void
     onModelChange?: (model: string | null) => void
+    /** 每次真实编辑正文时通知调用方；不传正文，也不含程序化回填。 */
+    onUserEdit?: () => void
     /** 发送回调：入参为当前输入的完整分段（文本 + 附件双桶 + 引用），wire 格式由 useSendMessage 序列化 */
     onSend: (segments: ComposerSegments) => void
     /** 引用条目点击定位（跳转前停贴底跟随的收口在 ChatContainer；缺省直连 locateQuotedMessage） */
@@ -179,6 +181,29 @@ const ComposerNotice = styled.div`
     &:empty { display: none; }
     margin-bottom: 8px;
     pointer-events: auto;
+`
+
+const SuggestionPlaceholder = styled.span`
+    display: flex;
+    align-items: center;
+    gap: 8px;
+
+    & > span:first-of-type {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    & kbd {
+        flex: none;
+        padding-inline: 5px;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-control-sm);
+        font: inherit;
+        font-size: var(--text-xs);
+        line-height: 18px;
+    }
 `
 
 // Dock 容器：包裹整个 Composer 区域，和 BubbleList 形成视觉分隔。
@@ -358,6 +383,7 @@ export function ChatComposer(props: ChatComposerProps) {
         extraItems,
         onPermissionModeChange,
         onModelChange,
+        onUserEdit,
         onSend,
         onQuoteLocate,
         onAbort,
@@ -500,7 +526,8 @@ export function ChatComposer(props: ChatComposerProps) {
     const pausedEditRef = useRef(false)
     const markUserEdit = useCallback(() => {
         if (disabled) pausedEditRef.current = true
-    }, [disabled])
+        onUserEdit?.()
+    }, [disabled, onUserEdit])
 
     // 装配骨架（与新会话页共用单源）：能力探测 / 目录命令 / 附件 / 面板 /
     // 编辑器桥接 / 粘贴桥 / 光标恢复 / 点外关闭 / 建议列表 ARIA / placeholder
@@ -707,6 +734,17 @@ export function ChatComposer(props: ChatComposerProps) {
         [t, token],
     )
 
+    const suggestion = usePromptSuggestion(sessionId)
+    const dismissSuggestion = useCallback(() => usePromptSuggestionStore.getState().clearSession(sessionId), [sessionId])
+    const acceptSuggestion = useCallback(() => {
+        if (!suggestion) return
+        setDraft(suggestion)
+        dismissSuggestion()
+    }, [suggestion, setDraft, dismissSuggestion])
+    // 建议是空编辑框的占位，不覆盖已输入的空格或换行，也不与候选面板争键。
+    const desktopSuggestion = !isMobile && !controlsDisabled && text === '' && !mention.isOpen && !slash.isOpen
+        ? suggestion : undefined
+
     // 键盘导航（ChatInput 转发原生 KeyboardEvent；返回 true = 已消费，拦下内置 Enter 提交判定）
     const handleKeyDown = useCallback((e: KeyboardEvent): boolean => {
         // Ctrl+C：只拦 Ctrl 不拦 Cmd（Mac 上 Cmd+C 走原生复制）。
@@ -743,6 +781,16 @@ export function ChatComposer(props: ChatComposerProps) {
             return true
         }
 
+        // ChatInput 已先让输入法处理组合键。只消费无修饰键的 Tab / →，Shift+Tab 保留反向跳焦点。
+        if (desktopSuggestion && (e.key === 'Tab' || e.key === 'ArrowRight')
+            && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+            && shellRef.current?.getWireText() === '') {
+            e.preventDefault()
+            e.stopPropagation()
+            acceptSuggestion()
+            return true
+        }
+
         // Escape：面板都未消费 → running 时 abort
         if (e.key === 'Escape' && running && onAbort && !abortPending) {
             e.preventDefault()
@@ -750,7 +798,7 @@ export function ChatComposer(props: ChatComposerProps) {
             return true
         }
         return false
-    }, [running, onAbort, abortPending, mention, slash, bridge, clearQuotes])
+    }, [running, onAbort, abortPending, mention, slash, bridge, clearQuotes, desktopSuggestion, acceptSuggestion])
 
     const handleSubmit = useCallback(() => {
         // 正文用 getWireText（Markdown 序列化；纯段落文档退化为纯文本）；
@@ -784,9 +832,6 @@ export function ChatComposer(props: ChatComposerProps) {
 
     const isBashMode = text.startsWith('! ')
 
-    // 下一轮建议(SDK prompt_suggestion, 瞬时): 有值则渲染 chip, 无则省略
-    const suggestion = usePromptSuggestion(sessionId)
-
     // Sender header 区域内容（可组合，多条可共存）
     const headerNodes = [
         <CommandHintBar
@@ -795,19 +840,6 @@ export function ChatComposer(props: ChatComposerProps) {
             hint={slash.activeCommand?.hint}
             description={slash.activeCommand?.description}
         />,
-        suggestion && (
-            <SuggestionChip
-                key="suggestion"
-                text={suggestion}
-                hidden={hasText}  // 用户输入时丝滑隐藏, 清空 draft 重新显示(store 未清)
-                onAccept={() => {
-                    setDraft(suggestion)  // 回填草稿 + 聚焦
-                    // 采纳后即消失(建议已消费, 防止重复采纳)
-                    usePromptSuggestionStore.getState().clearSession(sessionId)
-                }}
-                onDismiss={() => usePromptSuggestionStore.getState().clearSession(sessionId)}
-            />
-        ),
         hasQuotes && (
             <div key="quotes" style={{ padding: COMPOSER_CARD_HEADER_INSET }}>
                 <QuoteChipBar
@@ -883,6 +915,10 @@ export function ChatComposer(props: ChatComposerProps) {
             >
                 {/* ChatInput + Dropdowns：position: relative 使下拉定位于输入卡上方 */}
                 <div style={{ position: 'relative' }}>
+                {/* 手机建议仍在输入卡上方，不改变胶囊的几何。 */}
+                {isMobile && suggestion && (
+                    <SuggestionChip text={suggestion} hidden={hasText} onAccept={acceptSuggestion} onDismiss={dismissSuggestion} />
+                )}
                 {/* 白卡容器：header 内容行 + 输入区 + 参数条共居同一白底圆角卡
                     （原 antd Sender 的 header/content/footer 白卡结构的平移） */}
                 <div
@@ -890,7 +926,7 @@ export function ChatComposer(props: ChatComposerProps) {
                     data-sender={isMobile ? (compactSender ? 'compact' : 'full') : undefined}
                     style={hasSubBar ? { position: 'relative', zIndex: 1 } : undefined}
                 >
-                {/* 原 Sender header：可组合内容行（提示条/建议 chip/引用条/附件列表） */}
+                {/* 原 Sender header：可组合内容行（提示条/引用条/附件列表） */}
                 {headerNodes.length > 0 && headerNodes}
 
                 <ChatInput
@@ -898,6 +934,14 @@ export function ChatComposer(props: ChatComposerProps) {
                     // slash 命令原子节点：业务语义由 features 注入，ChatInput 零感知
                     extraExtensions={COMPOSER_EXTRA_EXTENSIONS}
                     placeholder={isBashMode ? t('composer.bashPlaceholder') : placeholder}
+                    emptyHint={desktopSuggestion ? (
+                        <SuggestionPlaceholder>
+                            <span>{desktopSuggestion}</span>
+                            <kbd aria-hidden="true">Tab</kbd>
+                            <kbd aria-hidden="true">→</kbd>
+                            <span className="sr-only">{t('composer.acceptSuggestionKeys')}</span>
+                        </SuggestionPlaceholder>
+                    ) : undefined}
                     submitKey={hasFinePointer ? 'enter' : 'shiftEnter'}
                     disabled={resolveSenderDisabled({ inactiveCover, localModeCover: showLocalModeCover })}
                     onUpdate={(ctx) => {

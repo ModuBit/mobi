@@ -25,7 +25,7 @@
 
 import { z } from 'zod'
 import { EFFORT_SESSION_LEVELS, type EffortLevel, type PermissionMode } from './modes'
-import { PermissionModeSchema } from './schemas'
+import { MetadataSchema, PermissionModeSchema } from './schemas'
 import { UserContentBlockSchema } from './userContentSchema'
 
 // —— executor 状态上报协议 ——
@@ -53,6 +53,37 @@ export { ExecutorStateSchema, type ExecutorState } from './schemas'
 
 /** 启动时只交给正式冷启动宿主；宿主取走后不得让 SDK 或工具继承。 */
 export const SESSION_CREATION_TAG_ENV = 'MOBI_SESSION_CREATION_TAG'
+
+/** 严格恢复宿主的原 Mobi 行 ID；与原生恢复 ID、创建 tag 分离，启动后消费即清。 */
+export const SESSION_EXISTING_ID_ENV = 'MOBI_EXISTING_SESSION_ID'
+
+/** 恢复注册只能刷新宿主环境，不接受会话身份、内容或已冻结的附加目录。 */
+export const SessionHostMetadataSchema = MetadataSchema.pick({
+    path: true,
+    host: true,
+    version: true,
+    os: true,
+    homeDir: true,
+    mobiHomeDir: true,
+    mobiLibDir: true,
+    mobiToolsDir: true,
+    startedFromDaemon: true,
+    hostPid: true,
+    startedBy: true,
+    lifecycleState: true,
+    lifecycleStateSince: true,
+    flavor: true,
+    worktree: true,
+    gitBranch: true,
+})
+export type SessionHostMetadata = z.infer<typeof SessionHostMetadataSchema>
+
+/** POST /cli/sessions 严格注册：只绑定原行。客户端不发 tag，旧版 daemon 因缺少必填 tag 而拒绝。 */
+export const RegisterExistingSessionRequestSchema = z.object({
+    existingSessionId: z.string().min(1),
+    metadata: SessionHostMetadataSchema,
+})
+export type RegisterExistingSessionRequest = z.infer<typeof RegisterExistingSessionRequestSchema>
 
 /** 宿主注册端点确认该尝试不能再提交。未知失败或普通冲突不得返回这个组合。 */
 export const SESSION_CREATION_REVOKED = { status: 409, code: 'session_creation_revoked' } as const

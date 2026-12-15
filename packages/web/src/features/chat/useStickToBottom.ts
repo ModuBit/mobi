@@ -86,6 +86,8 @@ export interface StickToBottomController {
      * 「跟随追赶 vs 阅读锚点补偿」必须在同一个观测点互斥分派，避免两个 RO 各自争抢 scrollTop。
      */
     chaseIfFollowing: () => void
+    /** 阅读区边界本身在移动时直接贴底，不再叠加内容追赶动效。 */
+    pinIfFollowing: () => void
 }
 
 /**
@@ -223,25 +225,12 @@ export function useStickToBottom(enabled: boolean, initiallyFollowing = true, is
         chaseRafRef.current = requestAnimationFrame(chaseFrame)
     }, [chaseFrame])
 
-    /**
-     * 跟随中（且非 smooth 门闩期）则钉底。供 RO / totalListHeightChanged / 门闩释放共用。
-     *
-     * 单一入口的意义：所有「内容可能变化」的信号都走同一条「跟随则钉」逻辑，行为一致、
-     * 便于推理。RO 与 Virtuoso 的 totalListHeightChanged 是两路互补信号——前者观测 DOM 层，
-     * 后者是 Virtuoso 测量系统的权威通知（在其内部布局 settle 后触发，此时读 scrollHeight
-     * 才是最终值，能修 RO 时序差导致的「差几十 px」残留）。
-     */
     const pinIfFollowing = useCallback(() => {
-        if (!followRef.current) return
-        if (smoothScrollingRef.current) return
-        // 用户正在拖拽滚动条 / 按住内容拖动时让出 scrollTop 控制权——
-        // 拖拽起步常在底部 40px 区内（following 仍 true），此时若 RO / totalListHeightChanged
-        //（拖拽时顶部 item 进入视口触发 Virtuoso 实测微调）钉底，会与用户上滚争抢 → 列表反复震动。
-        // wheel / touch 上滚由 onWheelUp / onTouchMove 立即置 false，不在此路径；
-        // 此守卫专防「只产生 scroll + pointerdown、不产生 wheel/touch」的滚动条 / 鼠标拖动。
-        if (pointerDownRef.current) return
+        // 显式平滑滚动或拖拽期间不争抢 scrollTop；钉住时撤下在途的追赶。
+        if (!enabledRef.current || !followRef.current || smoothScrollingRef.current || pointerDownRef.current) return
+        stopChase()
         pinToBottom()
-    }, [pinToBottom])
+    }, [pinToBottom, stopChase])
 
     /**
      * 门闩解除时补钉：smooth 期间 RO/onScroll/totalListHeightChanged 均被门闩跳过，
@@ -424,5 +413,5 @@ export function useStickToBottom(enabled: boolean, initiallyFollowing = true, is
         setFollow(false)
     }, [setFollow, stopChase])
 
-    return { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing }
+    return { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing, pinIfFollowing }
 }

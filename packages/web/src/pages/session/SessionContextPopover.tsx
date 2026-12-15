@@ -92,7 +92,8 @@ const CompactTrigger = styled.button`
     text-align: start;
     cursor: pointer;
 
-    &[aria-expanded='true'], &:active { background: var(--ant-color-bg-text-active); }
+    /* 展开时标题仍在消息层之上，用不透明的按下色保持文字可读。 */
+    &[aria-expanded='true'], &:active { background: var(--ant-color-fill-secondary); }
     &:focus-visible {
         outline: 2px solid var(--ring);
         outline-offset: -2px;

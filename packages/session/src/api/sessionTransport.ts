@@ -16,7 +16,7 @@
 
 import { io, type Socket } from 'socket.io-client'
 import { logger } from '@mobi/node-core/logger'
-import type { ClientToServerEvents, EffortLevel, ServerToClientEvents, SessionGovernanceSnapshot, Update } from '@mobi/shared'
+import type { ClientToServerEvents, EffortLevel, ServerToClientEvents, SessionAttachConfig, SessionGovernanceSnapshot, Update } from '@mobi/shared'
 import type { SessionModel, SessionPermissionMode } from '@mobi/node-core/api/types'
 import { configuration } from '@mobi/node-core/configuration'
 
@@ -37,6 +37,8 @@ export type SessionTransportCallbacks = {
     onRpcRequest: (data: { method: string; params: unknown }) => unknown | Promise<unknown>
     /** 会话下行更新（new-message / update-session / 其他事件体） */
     onSessionUpdate: (update: Update) => void
+    /** 仅首次严格恢复建连需要配置快照。 */
+    onAttachConfig?: (config: SessionAttachConfig) => void
 }
 
 /**
@@ -67,12 +69,14 @@ export class SessionTransport {
         sessionId: string,
         private readonly callbacks: SessionTransportCallbacks,
     ) {
+        const auth = {
+            token,
+            clientType: 'session-scoped' as const,
+            sessionId,
+            ...(callbacks.onAttachConfig && { requestAttachConfig: true }),
+        }
         this.socket = io(`${configuration.apiUrl}/cli`, {
-            auth: {
-                token,
-                clientType: 'session-scoped' as const,
-                sessionId,
-            },
+            auth,
             path: '/socket.io/',
             reconnection: true,
             reconnectionAttempts: Infinity,
@@ -118,6 +122,15 @@ export class SessionTransport {
         this.socket.on('session-update', (data: Update) => {
             this.callbacks.onSessionUpdate(data)
         })
+
+        if (callbacks.onAttachConfig) {
+            this.socket.on('session-attach-config', (config) => {
+                if (!auth.requestAttachConfig) return
+                // 同一宿主后续的断线重连不是重新启动，不回放开机配置。
+                delete auth.requestAttachConfig
+                callbacks.onAttachConfig?.(config)
+            })
+        }
 
         this.socket.connect()
     }

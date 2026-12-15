@@ -80,6 +80,24 @@ describe('SessionTrackingTable 失败端与退场', () => {
         expect(table.get(400)).toBeUndefined()
     })
 
+    it('撤销只退场目标 Mobi 行的启动等待，不按 native id 误停其他行', async () => {
+        const table = new SessionTrackingTable()
+        const archived = { ...daemonRow(401), MobiSessionId: 'archived-row', resumeSessionId: 'native' }
+        const sibling = { ...daemonRow(402), MobiSessionId: 'other-row', resumeSessionId: 'native' }
+        table.registerDaemon(archived)
+        table.registerDaemon(sibling)
+        const waitForArchive = table.waitForWebhook(archived.pid, 100, () => 'timeout')
+        const waitForSibling = table.waitForWebhook(sibling.pid, 100, () => 'timeout')
+
+        expect(table.revokeSessionStartup('archived-row')).toEqual([archived])
+        // 迟到的 webhook 不能变成启动成功，也不能把同一 PID 重新登记为外部宿主。
+        table.applyWebhook('archived-row', webhookMetadata(archived.pid))
+        table.applyWebhook('other-row', webhookMetadata(sibling.pid))
+        await expect(waitForArchive).resolves.toMatchObject({ ok: false, errorMessage: 'Session startup was revoked' })
+        await expect(waitForSibling).resolves.toEqual({ ok: true, sessionId: 'other-row' })
+        expect(table.get(archived.pid)?.startedBy).toBe('daemon')
+    })
+
     it('remove 先于 waitForWebhook（exit 后挂等待端）→ 悬空等待端靠超时兜底（既有行为）', async () => {
         const table = new SessionTrackingTable()
         table.registerDaemon(daemonRow(500))

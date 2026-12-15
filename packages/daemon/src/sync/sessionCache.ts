@@ -15,6 +15,8 @@
  */
 
 import type { CacheStatus, ContextUsage, EffortLevel, PermissionMode, RuntimeState, SDKMetadata, Session, SessionEndReason, SessionStatus } from '@mobi/shared/types'
+import { isObject } from '@mobi/shared'
+import type { SessionHostMetadata } from '@mobi/shared/hostProtocol'
 import type { Store } from '../store'
 import { daemonLogger } from '../logger'
 import { clampAliveTime } from './aliveTime'
@@ -118,6 +120,29 @@ export class SessionCache {
         }
 
         return session
+    }
+
+    /** 严格注册只更新原行的宿主环境。以库内归档/在线状态和进程内活跃/附着事实共同裁决。 */
+    registerExistingSession(sessionId: string, namespace: string, hostMetadata: SessionHostMetadata, isCliAttached: (id: string) => boolean) {
+        const refusal = this.store.writeSessionTransaction(() => {
+            const stored = this.store.sessions.getSession(sessionId)
+            if (!stored) return 'not-found'
+            if (stored.namespace !== namespace) return 'access-denied'
+            if (stored.status === 'archived') return 'archived'
+            if (stored.status === 'online' || this.sessions.get(sessionId)?.active || isCliAttached(sessionId)) return 'occupied'
+
+            // 从原始库行合并，不经缓存投影裁掉旧/新版本暂不识别的 metadata。
+            const previous = isObject(stored.metadata) ? stored.metadata : {}
+            const merged = { ...previous, ...hostMetadata }
+            if (JSON.stringify(previous) !== JSON.stringify(merged)) {
+                const result = this.store.sessions.updateSessionMetadata(sessionId, merged, stored.metadataVersion, namespace)
+                if (result.result !== 'success') throw new Error('Failed to update the existing session host metadata')
+            }
+            return null
+        })
+        if (refusal !== null) return { ok: false, reason: refusal } as const
+        const session = this.refreshSession(sessionId)
+        return session ? { ok: true, session } as const : { ok: false, reason: 'not-found' } as const
     }
 
     getSessionByClaudeSessionId(nativeSessionId: string, namespace: string): Session | null {

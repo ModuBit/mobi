@@ -41,6 +41,7 @@ const HeaderAction = styled.span`
         border-radius: 50%;
         box-shadow: inset 0 0 0 1px var(--border-subtle);
         background: var(--surface-muted);
+        --icon-button-pressed-bg: var(--ant-color-fill-secondary);
     }
 `
 

@@ -39,6 +39,7 @@ import type { LocalExecutor } from '../executor/localExecutor'
 import { daemonLogger } from '../logger'
 import { isExitedLifecycleState } from './lifecycleState'
 import type { SessionCache } from './sessionCache'
+import { canPrewarmSession } from '@mobi/shared'
 import type { Session } from '@mobi/shared/types'
 
 /** 苏醒意图：预算分级的唯一来源（③ 的 intent 定型于此，不再走协议字段） */
@@ -103,6 +104,19 @@ type ResolvedSession =
     | { ok: true; session: Session; targetId: string }
     | { ok: false; result: ReviveResult }
 
+const PREWARM_RETIRE_CHECK_MS = 100
+const PREWARM_RETIRE_CHECKS = 20
+
+/** 休眠状态提交可以早于断开连接和子进程退出；附着本身不是还能收消息的证据。 */
+function isRetiringHost(session: Session): boolean {
+    return isExitedLifecycleState(session.metadata?.lifecycleState)
+        || (session.status === 'dormant' && session.endReason === 'pause')
+}
+
+function waitForRetirementCheck(): Promise<void> {
+    return new Promise(resolve => setTimeout(resolve, PREWARM_RETIRE_CHECK_MS))
+}
+
 export class SessionReviver {
     /**
      * 在途恢复闸：同一会话只允许一个 spawn 编排。手动恢复（`POST /resume`）、发消息唤醒、
@@ -141,23 +155,25 @@ export class SessionReviver {
      *
      * 在途去重 + 意图升级：
      * - 同 intent（或新来的是 prewarm）→ 复用在途 Promise
-     * - 在途 prewarm、新来 activate → 另起一次（预热到顶会被 governor yield，用户操作
-     *   不能继承这个结果）；已起的进程由 executor 同步预约拦成 already-running 零等待
+     * - 正式激活遇到在途预热 → 接管这一轮。预热占用的预约一释放就重新判活；若没起来，
+     *   立即按正式预算重试，不把这个已知启动误作幽灵宿主。
      */
     revive(sessionId: string, opts: ReviveOptions = {}): Promise<ReviveResult> {
         const intent: ReviveIntent = opts.intent ?? 'activate'
         const existing = this.inFlight.get(sessionId)
-        if (existing && !(existing.intent === 'prewarm' && intent === 'activate')) {
-            // 并入在途条目同样要回答「这次调用能不能碰这个会话」：reviveInner 的归属校验
-            // 只跑了**发起方**那一次，而发起方常常是内部预热/唤醒（无 namespace）。
-            // 并入方带 namespace 时自己补一次，否则 access_denied 在这条路径上永远不返回
+        if (existing) {
+            // 附带 namespace 的合流方也要独立校验归属，不能继承发起方权限。
             const denial = this.accessDenial(sessionId, opts.namespace)
-            return denial ? Promise.resolve(denial) : existing.promise
+            if (denial) return Promise.resolve(denial)
+            if (existing.intent !== 'prewarm' || intent !== 'activate') return existing.promise
         }
 
+        const start = () => this.reviveInner(sessionId, { ...opts, intent })
         const entry: InFlightRevive = {
             intent,
-            promise: this.reviveInner(sessionId, { ...opts, intent }),
+            // 已有条目走到这里必定是正式请求接管预热。落定后重查行和附着状态，
+            // 不继承预热的「名额不足」「不建目录」或其它失败。
+            promise: existing ? existing.promise.then(start) : start(),
         }
         this.inFlight.set(sessionId, entry)
         // 落定即释放（成败都放：失败不粘住去重，下次可重试）；升级场景下旧 entry 的
@@ -192,6 +208,13 @@ export class SessionReviver {
             const resolved = this.resolveSession(sessionId, opts.namespace)
             if (!resolved.ok) return resolved.result
             const { session, targetId } = resolved
+            if (opts.intent === 'prewarm' && !canPrewarmSession(session)) {
+                return { type: 'success', sessionId: targetId }
+            }
+            // 等待预热或退场期间可能已归档；任何唤醒来源均不可重新拉起已归档的行。
+            if (session.status === 'archived') {
+                return { type: 'error', message: 'Session is archived', code: 'resume_unavailable' }
+            }
             if (this.isLive(session)) {
                 // 正常态（CLI 在线收消息）不落 info 级噪音；但已退出（lifecycleState=exited，
                 // 存量行为 archived）的行仍然 active+附着是状态矛盾——CLI 退出前会写该事实，
@@ -265,11 +288,16 @@ export class SessionReviver {
         // 此时 fallback 为新会话而非 resume
         const resumeToken = metadata.nativeSessionId
 
+        // 提前启动落空不是正式激活失败；真正发送再沿原路径尝试和报错。
+        const prewarm = intent === 'prewarm'
+        const markActivationFailure = (detail: string) => {
+            if (!prewarm) this.deps.markActivationError(sessionId, 'activation-failed', detail)
+        }
+
         // 单机世界：executor（同进程 spawn 管线）就绪即可 resume——不再有「挑机器/
         // 匹配 metadata.machineId|host」这一层（machine 概念移除，ticket 201）
         if (!this.deps.isExecutorReady()) {
-            // fork 行：executor 未就绪也激活不了——daemon 侧落 forkError 错误态（spec §5.3）
-            this.deps.markActivationError(sessionId, 'activation-failed', 'executor not ready')
+            markActivationFailure('executor not ready')
             return { type: 'error', message: 'Executor not ready', code: 'executor_not_ready' }
         }
 
@@ -280,6 +308,8 @@ export class SessionReviver {
             namespace: session.namespace,
             // 预算闸来源：intent 映射单源（activate→user 永不拒绝 / prewarm→warm yield）
             acquireReason: INTENT_TO_ACQUIRE_REASON[intent],
+            // 编辑中的页面仍用这个 id：后台报到不允许新建替代行，也不替用户建目录。
+            ...(prewarm && { bindExistingSession: true, approvedNewDirectoryCreation: false }),
             model: session.runtimeState?.model ?? undefined,
             permissionMode: session.permissionMode,
             resumeSessionId: resumeToken,
@@ -290,12 +320,27 @@ export class SessionReviver {
         // 进入真正 spawn 编排（未附着才会到这里）：记录目标与行状态，唤醒失败时这行是
         // 与「有没有 spawn 过」唯一的事后证据（14:28 事故里 daemon 日志整段空白）
         daemonLogger.info(`[dormancy] reviving (session=${sessionId}, resume=${resumeToken ?? '<new>'}, intent=${intent}, lifecycle=${metadata.lifecycleState ?? '<unset>'})`)
-        let spawnResult = await this.deps.executor.spawnSession(metadata.path, spawnOptions)
+        const spawn = () => this.deps.executor.spawnSession(metadata.path, spawnOptions)
+        // 对低优先级启动，确知处在休眠退场期才会短等。连接和进程预约分先后消失，
+        // 任一个未释放都不能启动；等待只覆盖本次提示，不安排后台长轮询。
+        const tryPrewarm = (): ReturnType<typeof spawn> => this.deps.isCliAttached(sessionId)
+            ? Promise.resolve({ type: 'already-running' })
+            : spawn()
+        let spawnResult = await (prewarm ? tryPrewarm() : spawn())
+        if (prewarm && isRetiringHost(session)) {
+            for (let i = 0; i < PREWARM_RETIRE_CHECKS && spawnResult.type === 'already-running'; i++) {
+                await waitForRetirementCheck()
+                const resolved = this.resolveSession(sessionId, session.namespace)
+                if (!resolved.ok) return resolved.result
+                if (!canPrewarmSession(resolved.session) || !isRetiringHost(resolved.session)) break
+                spawnResult = await tryPrewarm()
+            }
+        }
 
         // 旧进程正在终结（CLI cleanup 先写 lifecycleState=exited 再退出）：此时 already-running
         // 的去重命中不是「重连中」而是「即将退场」，直接返回 success 会让入站消息滞留 queued。
         // 去重表行由 exit 事件清理，短轮询等它退场后重新 spawn（上限 ~10s，超时退回既有语义）。
-        if (spawnResult.type === 'already-running' && isExitedLifecycleState(session.metadata?.lifecycleState)) {
+        if (!prewarm && spawnResult.type === 'already-running' && isExitedLifecycleState(session.metadata?.lifecycleState)) {
             for (let i = 0; i < 20 && spawnResult.type === 'already-running'; i++) {
                 await new Promise((resolve) => { setTimeout(resolve, 500) })
                 spawnResult = await this.deps.executor.spawnSession(metadata.path, spawnOptions)
@@ -303,6 +348,7 @@ export class SessionReviver {
         }
 
         if (spawnResult.type === 'already-running') {
+            if (prewarm) return { type: 'success', sessionId }
             // 唤醒去重（.scratch/wake-dedup）：executor 报告已有活 child 在 resume 该目标，
             // 未 spawn 新进程。旧进程断连中正无限重连（≤5s 间隔），恢复交给其重连 +
             // 附着补投（onCliAttached）收敛——daemon 零等待：不得落到
@@ -330,14 +376,19 @@ export class SessionReviver {
             // 与 already-running 相对：这次真的没有进程在册。消息路由 fire-and-forget 调
             // revive，返回值无人消费——错误文案只在这里落盘才不会丢
             daemonLogger.warn(`[dormancy] revive spawn failed (session=${sessionId}, resume=${resumeToken ?? '<new>'}): ${spawnResult.message}`)
-            this.deps.markActivationError(sessionId, 'activation-failed', spawnResult.message)
+            markActivationFailure(spawnResult.message)
             return { type: 'error', message: spawnResult.message, code: 'resume_failed' }
+        }
+
+        if (prewarm && spawnResult.sessionId !== sessionId) {
+            daemonLogger.warn(`[dormancy] prewarm registered a different session (session=${sessionId}, spawned=${spawnResult.sessionId})`)
+            return { type: 'error', message: 'Prewarm did not register the requested session', code: 'resume_failed' }
         }
 
         const becameActive = await this.deps.waitForActive(spawnResult.sessionId)
         if (!becameActive) {
             daemonLogger.warn(`[dormancy] resumed session did not become active within timeout (session=${sessionId}, spawned=${spawnResult.sessionId})`)
-            this.deps.markActivationError(sessionId, 'activation-failed', 'session failed to become active')
+            markActivationFailure('session failed to become active')
             return { type: 'error', message: 'Session failed to become active', code: 'resume_failed' }
         }
 

@@ -16,7 +16,8 @@
 | GET | `/sessions/:id` | 获取会话详情 | - |
 | POST | `/sessions/spawn` | 新建会话，可在同一次创建中提交首条消息 | 工作区须属当前 namespace |
 | GET | `/sessions/archived` | 归档会话全量（归档页数据源，归档时间倒序） | - |
-| POST | `/sessions/:id/resume` | 恢复会话 | - |
+| POST | `/sessions/:id/resume` | 恢复会话 | 未归档 |
+| POST | `/sessions/:id/prewarm` | 提示 daemon 提前启动该会话 | 未归档 |
 | POST | `/sessions/:id/upload` | 上传文件 | 未归档 |
 | POST | `/sessions/:id/upload/delete` | 删除上传文件 | 未归档 |
 | POST | `/sessions/:id/upload/replace` | 替换上传文件 | 未归档 |
@@ -90,6 +91,10 @@
 同一 namespace 下，用相同 `creationId` 和请求重试，返回已提交的会话 ID；若原会话行已在恢复时归并，则返回归并后的 ID。已提交的首消息不重发，原工作区即使已删除也能找回会话，不恢复旧绑定。首次创建指定的工作区不存在或不在当前 namespace 中，仍返回 404；空字符串 `workspaceId` 等同于未指定。带工作区的冷创建在提交前解析并冻结附加目录，主目录不存在时返回启动失败，不留会话或首消息。同一个标识不能换配置或消息，否则返回 409。会话、标识和可选首消息在同一个 SQLite 事务提交，随后由现有的 CLI 附着补投消费消息。宿主报到通知不是提交依据。不修改 SQLite 表结构。
 
 带首条消息创建时，初始标题也随事务提交；空白创建则在第一条 Web 用户消息受理时命名。详见[首条 Web 消息与会话标题](../../sync/message-service.md#首条-web-消息与会话标题)。
+
+### POST /sessions/:id/prewarm — 提前启动已有会话
+
+无请求体，只通过路径传会话 ID。返回 `202` 空响应表示已收到提示，不表示进程已上线。daemon 重新核对会话状态；只尝试启动可接续的休眠会话或待激活的分叉。没有空余名额、工作目录不可用或宿主无法绑定原行时，不挤出其他会话、不创建目录或替代会话。正式发送仍独立先保存消息，再按原有路径唤醒或交给已启动的宿主。
 
 ### POST /sessions/:id/permission-mode — 设置权限模式
 
@@ -165,7 +170,7 @@
 
 ### POST /sessions/:id/archive — 归档会话
 
-在线会话先走休眠管线（dormancy gate 阻塞原样透出），再落 `archived`（同语句清置顶）。已归档幂等成功。
+已附着或在线的会话先走休眠管线（dormancy gate 阻塞原样透出），再落 `archived`（同语句清置顶）并撤销仍在启动的宿主。尚未正式附着的宿主即使先前已 HTTP 报到，接入时也会因归档被拒绝。已归档幂等成功。
 
 - `200 { ok: true }`
 - `404 { error: 'Session not found' }` — 会话不存在（engine 判别联合 `reason: 'not-found'`）

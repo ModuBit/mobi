@@ -199,6 +199,7 @@ describe('DELETE /api/sessions/:id fork 删除守卫（isSessionRowDeletable）'
                     ? Promise.resolve({ transcriptDeleted: true, ...deletePayload })
                     : Promise.reject(deleteResult),
             dormantSession: () => Promise.resolve(dormantResult),
+            hasAttachedSession: () => false,
         } as unknown as SyncEngine
         return setupTestApp(engine).then(s => {
             app = s.app

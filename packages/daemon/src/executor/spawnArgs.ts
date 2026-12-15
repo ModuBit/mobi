@@ -14,13 +14,13 @@
  * limitations under the License.
  */
 
-import type { SpawnSessionOptions } from '@mobi/shared/hostProtocol'
+import type { SpawnRequest } from './executorHost'
 
 /**
  * 构造 executor spawn 会话子进程（默认 claude 命令）的 CLI 参数。
  * 从 run.ts 抽出为纯函数，便于单元测试。
  */
-export function buildClaudeSpawnArgs(options: SpawnSessionOptions): string[] {
+export function buildClaudeSpawnArgs(options: SpawnRequest): string[] {
     // Mobi 当前仅支持 Claude
     const args = ['claude']
     if (options.resumeSessionId) {
@@ -28,24 +28,24 @@ export function buildClaudeSpawnArgs(options: SpawnSessionOptions): string[] {
     }
     // local 模式已退场（tui-fork 票 06）：会话恒由 daemon/Web 经进程内 SDK 驱动
     args.push('--started-by', 'daemon')
-    if (options.model) {
-        args.push('--model', options.model)
-    }
-    if (options.effort !== undefined) {
-        args.push('--effort', options.effort)
-    }
-    if (options.fastMode !== undefined) {
-        // mobi 自有 flag（CC 二进制无此参数）：子进程 parseStartOptions 消费，
-        // 经 Session opts → applyStartupFastMode（applyFlagSettings）注入
-        args.push('--fast-mode', options.fastMode ? 'true' : 'false')
-    }
-    if (options.outputStyle !== undefined) {
-        // mobi 自有 flag：CC 二进制无此 CLI 参数，子进程 parseStartOptions 消费，
-        // 经 Session opts → applyStartupOutputStyle（applyFlagSettings）注入
-        args.push('--output-style', options.outputStyle)
-    }
-    if (options.permissionMode) {
-        args.push('--permission-mode', options.permissionMode)
+    // 严格恢复在 socket 附着时读取配置，旧 --model/--effort 等不能再透传到原生启动层。
+    if (!options.bindExistingSession) {
+        if (options.model) {
+            args.push('--model', options.model)
+        }
+        if (options.effort !== undefined) {
+            args.push('--effort', options.effort)
+        }
+        if (options.fastMode !== undefined) {
+            // mobi 自有 flag：经 Session opts 注入，不透传原生命令行。
+            args.push('--fast-mode', options.fastMode ? 'true' : 'false')
+        }
+        if (options.outputStyle !== undefined) {
+            args.push('--output-style', options.outputStyle)
+        }
+        if (options.permissionMode) {
+            args.push('--permission-mode', options.permissionMode)
+        }
     }
     if (options.workspaceId) {
         args.push('--workspace', options.workspaceId)

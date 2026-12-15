@@ -36,35 +36,21 @@ describe('SuggestionChip', () => {
     it('点击关闭触发 onDismiss', () => {
         const onAccept = vi.fn()
         const onDismiss = vi.fn()
-        const { container } = render(<SuggestionChip text="建议" onAccept={onAccept} onDismiss={onDismiss} />)
-        // antd Tag 的关闭图标（closable）渲染为 .ant-tag-close-icon
-        const closeIcon = container.querySelector('.ant-tag-close-icon') as HTMLElement
-        expect(closeIcon).toBeTruthy()
-        fireEvent.click(closeIcon)
+        render(<SuggestionChip text="建议" onAccept={onAccept} onDismiss={onDismiss} />)
+        const closeButton = screen.getByRole('button', { name: /关闭|close|common\.close/i })
+        fireEvent.click(closeButton)
         expect(onDismiss).toHaveBeenCalledTimes(1)
-        // 关闭不应同时触发采纳（onClose 内 stopPropagation 防冒泡到 Tag onClick）
         expect(onAccept).not.toHaveBeenCalled()
     })
 
-    it('清空草稿让建议重新显示时，恢复卡片上沿的 12px 留白', () => {
+    it('有正文时隐藏操作，清空正文后恢复原建议', () => {
         const props = { text: '建议', onAccept: vi.fn(), onDismiss: vi.fn() }
-        const { container, rerender } = render(<SuggestionChip {...props} />)
-        const row = container.firstElementChild!
+        const { rerender } = render(<SuggestionChip {...props} />)
+        expect(screen.getByRole('button', { name: '建议' })).toBeTruthy()
         rerender(<SuggestionChip {...props} hidden />)
-        expect(getComputedStyle(row).paddingTop).toBe('0px')
+        expect(screen.queryByRole('button', { name: '建议' })).toBeNull()
         rerender(<SuggestionChip {...props} />)
-        expect(getComputedStyle(row).paddingTop).toBe('12px')
-    })
-
-    it('hidden 时彻底塌缩（max-height 与垂直 padding 同步归零，不残留空白）', () => {
-        const { container } = render(
-            <SuggestionChip text="建议" hidden onAccept={vi.fn()} onDismiss={vi.fn()} />,
-        )
-        const wrapper = container.firstElementChild as HTMLElement
-        expect(wrapper.style.maxHeight).toBe('0px')
-        // border-box 的 max-height:0 不会塌掉 padding（Chrome 实测残留 12px 顶衬，
-        // 即「有 suggestion 时输入后 header 留白」的根因），垂直 padding 必须随 hidden 归零
-        expect(wrapper.style.paddingTop).toBe('0px')
-        expect(wrapper.style.paddingBottom).toBe('0px')
+        fireEvent.click(screen.getByRole('button', { name: '建议' }))
+        expect(props.onAccept).toHaveBeenCalledTimes(1)
     })
 })

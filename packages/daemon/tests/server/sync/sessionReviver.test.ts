@@ -98,9 +98,9 @@ function makeReviver(options: {
         },
         executor: {
             spawnSession: async (directory, spawnOptions) => {
+                spawned.push({ directory, options: spawnOptions as unknown as Record<string, unknown> })
                 if (options.spawnGate) await options.spawnGate
                 if (options.spawnThrows) throw options.spawnThrows
-                spawned.push({ directory, options: spawnOptions as unknown as Record<string, unknown> })
                 const next = options.spawnResults?.shift()
                 return (next ?? options.spawnResult ?? { type: 'success', sessionId: 's1' }) as never
             },
@@ -111,7 +111,7 @@ function makeReviver(options: {
             waited += 1
             return options.waitForActive ? options.waitForActive() : true
         },
-        isCliAttached: options.isCliAttached ?? (() => true),
+        isCliAttached: options.isCliAttached ?? (() => options.session?.active === true),
         redeliverQueued: (sessionId: string) => { redelivered.push(sessionId) },
     })
     return { reviver, spawned, activationErrors, merges, redelivered, waited: () => waited }
@@ -125,6 +125,54 @@ describe('SessionReviver — intent 到预算语义的单一映射', () => {
 
         expect(result).toEqual({ type: 'success', sessionId: 's1' })
         expect(spawned[0].options.acquireReason).toBe('warm')
+    })
+
+    test('无原生历史也只启动原会话，且不允许后台创建目录', async () => {
+        const session = makeSession({ status: 'dormant', tag: null, metadata: { path: '/tmp/demo' } as Session['metadata'] })
+        const { reviver, spawned } = makeReviver({ session })
+
+        await reviver.revive('s1', { intent: 'prewarm' })
+
+        expect(spawned[0]?.options).toMatchObject({
+            sessionId: 's1', bindExistingSession: true, approvedNewDirectoryCreation: false,
+        })
+        expect(spawned[0]?.options.resumeSessionId).toBeUndefined()
+    })
+
+    test('待激活的分叉仍按预分配的原生身份恢复', async () => {
+        const session = makeSession({ status: 'dormant', endReason: 'stop' })
+        session.metadata!.forkFrom = { parentNativeId: 'parent', parentSessionId: 'p1', anchorNativeId: 'anchor' }
+        const { reviver, spawned } = makeReviver({ session })
+
+        await reviver.revive('s1', { intent: 'prewarm' })
+
+        expect(spawned[0]?.options).toMatchObject({ sessionId: 's1', resumeSessionId: 'native-1', bindExistingSession: true })
+    })
+
+    test.each([
+        { status: 'archived' }, { status: 'online' }, { active: true }, { endReason: 'stop' },
+    ] as Partial<Session>[])('不提前启动不可接续的会话：%j', async (state) => {
+        const { reviver, spawned } = makeReviver({ session: makeSession(state), isCliAttached: () => false })
+        await reviver.revive('s1', { intent: 'prewarm' })
+        expect(spawned).toHaveLength(0)
+    })
+
+    test('宿主已连接但心跳尚未来时也不提前启动', async () => {
+        const { reviver, spawned } = makeReviver({ session: makeSession(), isCliAttached: () => true })
+        await reviver.revive('s1', { intent: 'prewarm' })
+        expect(spawned).toHaveLength(0)
+    })
+
+    test.each([
+        { type: 'governor-yielded' }, { type: 'error', message: 'boom' },
+        { type: 'success', sessionId: 'wrong-id' },
+    ])('提前启动落空不标记激活失败，也不归并页面会话：%j', async (spawnResult) => {
+        const { reviver, activationErrors, merges, waited } = makeReviver({ session: makeSession(), spawnResult })
+        const result = await reviver.revive('s1', { intent: 'prewarm' })
+        expect(result.type).toBe('error')
+        expect(activationErrors).toEqual([])
+        expect(merges).toEqual([])
+        expect(waited()).toBe(0)
     })
 
     test('intent 缺省 = activate → acquireReason=user（永不拒绝）', async () => {
@@ -169,19 +217,63 @@ describe('SessionReviver — 单入口在途闸（手动恢复 / 发消息唤醒
         expect(b).toEqual(a)
     })
 
-    test('在途 prewarm 时用户 activate 到达 → 另起一次（不继承 governor yield 结果）', async () => {
+    test.each([
+        { type: 'governor-yielded' }, { type: 'error', message: '目录不可用' },
+    ])('正式恢复等本次预热落定，落空后立即正式启动：%j', async (failure) => {
         let releaseGate: () => void = () => {}
         const gate = new Promise<void>((resolve) => { releaseGate = resolve })
-        const { reviver, spawned } = makeReviver({ session: makeSession(), spawnGate: gate })
+        const { reviver, spawned } = makeReviver({
+            session: makeSession(), spawnGate: gate,
+            spawnResults: [failure, { type: 'success', sessionId: 's1' }],
+        })
 
         const warm = reviver.revive('s1', { namespace: 'default', intent: 'prewarm' })
         const activate = reviver.revive('s1', { namespace: 'default' })
+        const duplicate = reviver.revive('s1')
 
+        expect(spawned.map((s) => s.options.acquireReason)).toEqual(['warm'])
         releaseGate()
-        await Promise.all([warm, activate])
-
-        expect(spawned).toHaveLength(2)
+        expect((await warm).type).toBe('error')
+        expect(await activate).toEqual({ type: 'success', sessionId: 's1' })
+        expect(duplicate).toBe(activate)
         expect(spawned.map((s) => s.options.acquireReason)).toEqual(['warm', 'user'])
+    })
+
+    test('正式发送接管成功的预热，宿主附着后不再启动', async () => {
+        const session = makeSession()
+        const { reviver, spawned } = makeReviver({
+            session,
+            waitForActive: async () => {
+                session.active = true
+                return true
+            },
+        })
+        const warm = reviver.revive('s1', { intent: 'prewarm' })
+        const activate = reviver.revive('s1')
+        expect(await activate).toEqual(await warm)
+        expect(spawned.map(s => s.options.acquireReason)).toEqual(['warm'])
+    })
+
+    test('已确认休眠但旧宿主仍在退场，等断开后只提前启动一次', async () => {
+        const session = makeSession({ status: 'dormant' })
+        let attached = true
+        const { reviver, spawned } = makeReviver({ session, isCliAttached: () => attached })
+        const warm = reviver.revive('s1', { intent: 'prewarm' })
+        expect(spawned).toHaveLength(0)
+        attached = false
+        expect(await warm).toEqual({ type: 'success', sessionId: 's1' })
+        expect(spawned).toHaveLength(1)
+    })
+
+    test('等待旧宿主退出期间归档，不再提前启动', async () => {
+        const session = makeSession({ status: 'dormant' })
+        let attached = true
+        const { reviver, spawned } = makeReviver({ session, isCliAttached: () => attached })
+        const warm = reviver.revive('s1', { intent: 'prewarm' })
+        session.status = 'archived'
+        attached = false
+        await warm
+        expect(spawned).toHaveLength(0)
     })
 
     test('在途 activate 时 prewarm 到达 → 复用在途（不重复 spawn）', async () => {

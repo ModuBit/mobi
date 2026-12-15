@@ -77,6 +77,16 @@ export const SESSION_CONFIG_FIELDS = {
 
 export type SessionConfigFieldKey = keyof typeof SESSION_CONFIG_FIELDS
 
+/** 严格恢复在 socket 附着点读到的持久配置；缺字段表示仍用原生/会话默认值。 */
+export const SessionAttachConfigSchema = z.object({
+    permissionMode: SESSION_CONFIG_FIELDS.permissionMode.schema.optional(),
+    model: SESSION_CONFIG_FIELDS.model.schema.optional(),
+    effort: SESSION_CONFIG_FIELDS.effort.schema.optional(),
+    fastMode: SESSION_CONFIG_FIELDS.fastMode.schema.optional(),
+    outputStyle: SESSION_CONFIG_FIELDS.outputStyle.schema.optional(),
+})
+export type SessionAttachConfig = z.infer<typeof SessionAttachConfigSchema>
+
 /**
  * restart 语义配置切换的结构化受理结果（深化候选⑥，rewind 先例）：
  * CLI RPC handler 返回 `{accepted, reason?}`——业务拒绝不走 throw（RPC 错误通道只剩

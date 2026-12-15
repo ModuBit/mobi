@@ -58,6 +58,8 @@ const mockSocket = vi.hoisted(() => {
 vi.mock('socket.io-client', () => ({ io: vi.fn(() => mockSocket) }))
 
 import { SessionTransport } from '@/api/sessionTransport'
+import { ApiSessionClient } from '@/api/apiSession'
+import type { Session } from '@mobi/shared'
 
 type Callbacks = Parameters<typeof SessionTransport.prototype.constructor>[2]
 
@@ -77,6 +79,23 @@ beforeEach(() => {
     mockSocket.removeAllListeners()
     connectSpy.mockClear()
     warnMock.mockClear()
+})
+
+describe('ApiSessionClient：严格恢复', () => {
+    const registration = {
+        id: 's1', namespace: 'default', seq: 0, createdAt: 1, updatedAt: 1,
+        active: false, activeAt: 1, metadata: null, metadataVersion: 0, agentState: null, agentStateVersion: 0,
+        running: false, runningAt: 0, runtimeState: { permissionMode: 'bypassPermissions' },
+    } satisfies Session
+
+    it('缺少权威配置时退出，不回退到注册回执中的旧权限', async () => {
+        const startup = ApiSessionClient.createAttached('token', registration)
+        const failed = expect(startup).rejects.toThrow('Timed out waiting for session attach configuration')
+        mockSocket.fire('connect')
+        await vi.advanceTimersByTimeAsync(5_000)
+        await failed
+        expect(mockSocket.disconnect).toHaveBeenCalledTimes(1)
+    })
 })
 
 describe('SessionTransport：连接生命周期', () => {

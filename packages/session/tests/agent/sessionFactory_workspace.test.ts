@@ -31,6 +31,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
     getOrCreateSession: vi.fn(),
     getSessionByClaudeSessionId: vi.fn(),
+    getSessionById: vi.fn(),
     updateMetadata: vi.fn(),
     access: vi.fn()
 }))
@@ -40,6 +41,7 @@ vi.mock('@mobi/node-core/api/api', () => ({
         create: async () => ({
             getOrCreateSession: h.getOrCreateSession,
             getSessionByClaudeSessionId: h.getSessionByClaudeSessionId,
+            getSessionById: h.getSessionById,
             // token 供 ApiSessionClient.create（sessionSyncClient 工厂已拆分，ticket-12）
             token: 'test-token'
         })
@@ -48,7 +50,11 @@ vi.mock('@mobi/node-core/api/api', () => ({
 // 原 ApiClient.sessionSyncClient 工厂拆分（ticket-12）：mock 跟随新注入点
 vi.mock('@/api/apiSession', () => ({
     ApiSessionClient: {
-        create: () => ({ updateMetadata: h.updateMetadata })
+        create: () => ({ updateMetadata: h.updateMetadata }),
+        createAttached: async () => ({
+            apiSession: { updateMetadata: h.updateMetadata },
+            attachedConfig: { permissionMode: 'default', model: null, effort: 'high', fastMode: false, outputStyle: 'Concise' },
+        }),
     }
 }))
 
@@ -350,6 +356,81 @@ describe('bootstrapSession 工作区归属', () => {
             workingDirectory: '/a/mobi',
             workspaceId: 'p1'
         })).rejects.toThrow(/primary/i)
+    })
+})
+
+describe('bootstrapSession 严格绑定原会话', () => {
+    it.each([{ claudeArgs: undefined }, { claudeArgs: ['--resume', 'native-row'] }])('只按 Mobi id 注册并回放冻结目录（原生参数 $claudeArgs）', async ({ claudeArgs }) => {
+        vi.stubEnv('MOBI_EXISTING_SESSION_ID', 'mobi-row')
+        vi.stubEnv('MOBI_SESSION_CREATION_TAG', 'stale-creation-tag')
+        try {
+            h.getOrCreateSession.mockResolvedValue({
+                ...mockSession({ id: 'mobi-row', workspaceId: 'p1', metadata: { additionalDirectories: ['/frozen'] },
+                    runtimeState: { permissionMode: 'bypassPermissions', model: 'old', effort: 'low', fastMode: true, outputStyle: 'old' } }),
+                workspace: baseWorkspace(),
+            })
+
+            const result = await bootstrapSession({ flavor: 'claude', startedBy: 'daemon', claudeArgs, workingDirectory: '/a/mobi' })
+
+            expect(h.getSessionByClaudeSessionId).not.toHaveBeenCalled()
+            expect(h.getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ existingSessionId: 'mobi-row' }))
+            expect(h.getOrCreateSession.mock.calls[0]?.[0]).not.toHaveProperty('tag')
+            expect(result.attachedConfig).toEqual({ permissionMode: 'default', model: null, effort: 'high', fastMode: false, outputStyle: 'Concise' })
+            expect(result.additionalDirectories).toEqual(['/frozen'])
+            expect(h.updateMetadata).not.toHaveBeenCalled()
+            expect(process.env.MOBI_EXISTING_SESSION_ID).toBeUndefined()
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    it('后台预检失败时不注册宿主、不改原行，也不写启动终态', async () => {
+        vi.stubEnv('MOBI_EXISTING_SESSION_ID', 'mobi-row')
+        try {
+            const original = mockSession({ id: 'mobi-row', metadata: { forkFrom: { anchorNativeId: 'gone' } } })
+            h.getSessionById.mockResolvedValueOnce(original)
+            const validatePrewarmSession = vi.fn(async () => { throw new Error('fork anchor gone') })
+            await expect(bootstrapSession({ flavor: 'claude', startedBy: 'daemon', workingDirectory: '/a/mobi', validatePrewarmSession }))
+                .rejects.toThrow('fork anchor gone')
+            expect(h.getSessionById).toHaveBeenCalledExactlyOnceWith('mobi-row')
+            expect(validatePrewarmSession).toHaveBeenCalledExactlyOnceWith(original, '/a/mobi')
+            expect(h.getOrCreateSession).not.toHaveBeenCalled()
+            expect(h.updateMetadata).not.toHaveBeenCalled()
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    it('严格注册失败直接报错，不回退到查找或新建', async () => {
+        vi.stubEnv('MOBI_EXISTING_SESSION_ID', 'gone-row')
+        try {
+            h.getOrCreateSession.mockRejectedValueOnce(new Error('Session not found'))
+            await expect(bootstrapSession({ flavor: 'claude', startedBy: 'daemon', claudeArgs: ['--resume', 'native-row'] }))
+                .rejects.toThrow('Session not found')
+            expect(h.getSessionByClaudeSessionId).not.toHaveBeenCalled()
+            expect(h.getOrCreateSession).toHaveBeenCalledTimes(1)
+        } finally {
+            vi.unstubAllEnvs()
+        }
+    })
+
+    it.each([
+        { startedBy: 'terminal', tag: undefined, expectedTag: 'manual-resume' },
+        { startedBy: 'daemon', tag: 'prewarm-handoff', expectedTag: 'prewarm-handoff' },
+    ] as const)('$startedBy 的原有注册模式不受继承的严格绑定变量干扰', async ({ startedBy, tag, expectedTag }) => {
+        vi.stubEnv('MOBI_EXISTING_SESSION_ID', 'inherited-wrong-row')
+        try {
+            h.getSessionByClaudeSessionId.mockResolvedValue(mockSession({ active: false, tag: 'manual-resume' }))
+            h.getOrCreateSession.mockResolvedValue(mockSession())
+
+            await bootstrapSession({ flavor: 'claude', startedBy, tag, claudeArgs: ['--resume', 'native-row'] })
+
+            expect(h.getOrCreateSession).toHaveBeenCalledWith(expect.objectContaining({ tag: expectedTag }))
+            expect(h.getOrCreateSession.mock.calls[0]?.[0]).not.toHaveProperty('existingSessionId')
+            expect(process.env.MOBI_EXISTING_SESSION_ID).toBeUndefined()
+        } finally {
+            vi.unstubAllEnvs()
+        }
     })
 })
 

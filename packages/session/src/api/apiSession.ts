@@ -21,6 +21,7 @@ import { platform } from 'node:os'
 import { logger } from '@mobi/node-core/logger'
 import { configuration } from '@mobi/node-core/configuration'
 import type { RawJSONLines } from '../claude/types'
+import { SessionAttachConfigSchema, type SessionAttachConfig } from '@mobi/shared'
 import type {
     AgentCreateSessionAck,
     AgentCreateSessionRequest,
@@ -127,7 +128,29 @@ export class ApiSessionClient extends EventEmitter {
         return new ApiSessionClient(token, session)
     }
 
-    constructor(token: string, session: Session) {
+    /** 严格恢复不接受 HTTP 回执或启动参数兜底。尚未注册消息消费者，补投会先缓存在通道。 */
+    static async createAttached(token: string, session: Session): Promise<{
+        apiSession: ApiSessionClient
+        attachedConfig: SessionAttachConfig
+    }> {
+        const { promise, resolve, reject } = Promise.withResolvers<SessionAttachConfig>()
+        const apiSession = new ApiSessionClient(token, session, (config) => {
+            const parsed = SessionAttachConfigSchema.safeParse(config)
+            if (parsed.success) resolve(parsed.data)
+            else reject(new Error('Invalid session attach configuration'))
+        })
+        const timer = setTimeout(() => reject(new Error('Timed out waiting for session attach configuration')), 5_000)
+        try {
+            return { apiSession, attachedConfig: await promise }
+        } catch (error) {
+            apiSession.close()
+            throw error
+        } finally {
+            clearTimeout(timer)
+        }
+    }
+
+    constructor(token: string, session: Session, onAttachConfig?: (config: SessionAttachConfig) => void) {
         super()
         this.sessionId = session.id
 
@@ -179,6 +202,7 @@ export class ApiSessionClient extends EventEmitter {
             },
             onRpcRequest: (data) => rpcHandlerManager.handleRequest(data),
             onSessionUpdate: (update) => this.channel.handleSessionUpdate(update),
+            onAttachConfig,
         })
 
         this.channel = new SessionChannel({

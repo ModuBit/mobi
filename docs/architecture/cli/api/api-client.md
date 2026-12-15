@@ -29,6 +29,10 @@ GET /cli/sessions/by-claude-session/:claudeSessionId
 - **响应验证**: 使用 `CreateSessionResponseSchema` 校验，失败降级为 `null`
 - **元数据解析**: metadata / agentState 独立校验，任一失败不影响另一字段
 
+### `getSessionById(sessionId)`
+
+`GET /cli/sessions/:id`：后台预启动在正式报到前只读查询原行，用于分叉锚点预检。校验响应和请求 ID，不存在或失败直接放弃，不转新建。
+
 ### `getOrCreateSession(opts)`
 
 ```
@@ -44,6 +48,7 @@ Body: { tag, metadata, agentState, mode?, runtimeState?, workspaceId? }
   - `workspaceId`: 归属工作区 id（`--workspace` 透传）
 - **返回**: `Session & { workspace: Workspace | null }`——`workspace` 为归属工作区实体（游离时 `null`），CLI 据此派生并冻结 `metadata.additionalDirectories`
 - **错误处理**: 响应校验失败抛出 `apiValidationError`
+- **编辑提前启动的宿主**: 同一路由改传 `{ existingSessionId, metadata }`，不带 `tag`。daemon 只接受当前 namespace 内未归档、未在线且未附着的原行，只刷新宿主环境；拒绝时不创建替代行。客户端也校验返回的会话 ID 与请求一致。
 
 ## 响应解析模式
 

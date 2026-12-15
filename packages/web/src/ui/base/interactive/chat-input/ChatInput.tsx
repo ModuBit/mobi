@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties, type Ref } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
@@ -252,6 +252,8 @@ export interface ChatInputUpdateContext {
 
 export interface ChatInputProps {
     placeholder?: string
+    /** 空态占位的富内容替代；只作提示，不进入文档、不拦截点击。 */
+    emptyHint?: ReactNode
     /** 覆盖层语义禁用（editable=false + aria-disabled；不承诺 blur——真机焦点语义在票 02 验收） */
     disabled?: boolean
     /** 最小可见行数（CSS min-height 换算，含上下内衬），默认 2 */
@@ -334,6 +336,7 @@ export interface ChatInputHandle {
  */
 export function ChatInput({
     placeholder,
+    emptyHint,
     disabled,
     minRows = 2,
     maxRows = 10,
@@ -417,6 +420,9 @@ export function ChatInput({
         return true
     }, [])
 
+    const hintId = useId()
+    const describedBy = emptyHint == null ? undefined : hintId
+
     // editor options 引用稳定：useEditor 每次渲染都会比较 options，内联对象/数组会触发
     // setOptions → view.setProps + updateState（流式/逐键渲染下的额外 ProseMirror 遍历）
     const editorProps = useMemo(() => ({
@@ -425,6 +431,7 @@ export function ChatInput({
             'aria-multiline': 'true',
             spellcheck: 'false',
             ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
+            ...(describedBy ? { 'aria-describedby': describedBy } : {}),
         },
         handleKeyDown: (_view: unknown, event: KeyboardEvent) => handleKeyDown(event),
         /**
@@ -472,7 +479,7 @@ export function ChatInput({
                     : ''
             }))
         },
-    }), [ariaLabel, handleKeyDown])
+    }), [ariaLabel, describedBy, handleKeyDown])
 
     const editorOptions = useMemo(() => ({
         // SSR/水合安全（MarkdownEditorView 同款）：首帧不渲染编辑器，挂载后异步就绪
@@ -728,8 +735,10 @@ export function ChatInput({
             className={className ? `chat-input ${className}` : 'chat-input'}
             style={shellStyle}
             aria-disabled={disabled || undefined}
+            data-empty-hint={describedBy ? '' : undefined}
         >
             <EditorContent editor={editor} />
+            {describedBy && <span id={describedBy} className="chat-input-empty-hint">{emptyHint}</span>}
         </div>
     )
 }

@@ -24,13 +24,51 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+const { bootstrapSession, loop } = vi.hoisted(() => ({ bootstrapSession: vi.fn(), loop: vi.fn() }))
+vi.mock('@/agent/sessionFactory', () => ({ bootstrapSession }))
+vi.mock('@/claude/loop', () => ({ loop }))
+vi.mock('@/agent/sessionLifecycle', () => ({
+    createSessionLifecycle: () => ({ registerProcessHandlers: vi.fn(), cleanupAndExit: vi.fn(), markCrash: vi.fn(), cleanup: vi.fn() }),
+}))
+vi.mock('@/claude/bridge/bridgeListener', async (actual) => ({
+    ...await actual<typeof import('@/claude/bridge/bridgeListener')>(), startBridgeListener: async () => null,
+}))
+vi.mock('@/modules/sandbox/sandboxManager', async (actual) => ({
+    ...await actual<typeof import('@/modules/sandbox/sandboxManager')>(), initializeSandbox: vi.fn(),
+}))
 vi.mock('@mobi/node-core/logger', () => ({
-    logger: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() },
+    logger: { warn: vi.fn(), debug: vi.fn(), debugLargeJson: vi.fn(), infoDeveloper: vi.fn(), info: vi.fn(), error: vi.fn() },
 }))
 
-// vi.mock 之上再导入被测模块（vitest 会把 vi.mock 提升到文件顶部）
-import { resolveUserMessageContent } from '@/claude/runClaude'
-import { UserMessageSchema } from '@mobi/node-core/api/types'
+import { resolveUserMessageContent, runClaude } from '@/claude/runClaude'
+import { UserMessageSchema, type UserMessage } from '@mobi/node-core/api/types'
+
+describe('runClaude 首次附着', () => {
+    it('配置快照取代旧启动参数，再消费附着时已缓冲的首条消息', async () => {
+        const attachedConfig = { permissionMode: 'default', model: null, effort: 'high', fastMode: false, outputStyle: 'Concise' }
+        const oldConfig = { permissionMode: 'bypassPermissions', model: 'old', effort: 'low', fastMode: true, outputStyle: 'Old' } as const
+        bootstrapSession.mockResolvedValueOnce({
+            api: {}, sessionInfo: { id: 's1', metadata: null, runtimeState: oldConfig }, attachedConfig, additionalDirectories: [],
+            apiSession: {
+                rpcHandlerManager: { registerHandler: vi.fn() },
+                installDormancyDecide: vi.fn(), installGovernanceBlockers: vi.fn(), on: vi.fn(), emitMessagesSubmitted: vi.fn(),
+                // 与真实 SessionChannel 一样，在首次注册回调时同步清空已缓冲消息。
+                onUserMessage: (consume: (message: UserMessage) => void) =>
+                    consume({ role: 'user', content: [{ type: 'text', text: 'first' }], localId: 'first-id' }),
+            },
+        })
+        loop.mockImplementationOnce(async (opts: Parameters<typeof import('@/claude/loop').loop>[0]) => {
+            expect(opts).toMatchObject(attachedConfig)
+            expect(opts.messageQueue.size()).toBe(1)
+            const first = await opts.messageQueue.waitForMessagesAndGetAsString()
+            expect(first).toMatchObject({ message: 'first', localIds: ['first-id'], mode: { permissionMode: 'default' } })
+            expect(first?.mode.model).toBeUndefined()
+        })
+
+        await runClaude({ startedBy: 'daemon', ...oldConfig })
+        expect(loop).toHaveBeenCalledTimes(1)
+    })
+})
 
 let dir: string
 const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47])

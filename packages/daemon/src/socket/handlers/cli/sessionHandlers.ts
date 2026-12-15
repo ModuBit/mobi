@@ -285,19 +285,19 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
                 body: {
                     t: 'update-session' as const,
                     sid,
-                    metadata: { version: result.version, value: metadata },
+                    metadata: { version: result.version, value: result.value },
                     agentState: null
                 }
             }
             socket.to(`session:${sid}`).emit('session-update', update)
-            onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid, metadata } })
+            onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid, metadata: result.value } })
             // sdkMetadata 子对象有变（CLI update-metadata 路径：commands_changed 补投、outputStyle
             // 切换等）→ 补发 sdk-metadata-refreshed。web 只监听该事件失效 sdkMetadata query，
             // session-updated 不触发 refetch——缺此通知 / 面板将持续显示旧命令直到页面重开
             // （pending #99）。比较取写入前的 raw stored 行（sessionAccess 在写前解析），与
             // applyRefreshedSDKMetadata 的 raw 基准同理；等价闸防 refetch↔SSE 死循环
             const oldSdk = (sessionAccess.value.metadata as Record<string, unknown> | null)?.sdkMetadata as SDKMetadata | undefined
-            const newSdk = (metadata as Record<string, unknown> | null)?.sdkMetadata as SDKMetadata | undefined
+            const newSdk = (result.value as Record<string, unknown> | null)?.sdkMetadata as SDKMetadata | undefined
             if (sdkMetadataChanged(oldSdk, newSdk)) {
                 onWebappEvent?.({ type: 'sdk-metadata-refreshed', sessionId: sid })
             }

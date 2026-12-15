@@ -16,8 +16,8 @@
 
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { PROTOCOL_VERSION } from '@mobi/shared'
-import { SESSION_CREATION_REVOKED } from '@mobi/shared/hostProtocol'
+import { isObject, PROTOCOL_VERSION } from '@mobi/shared'
+import { RegisterExistingSessionRequestSchema, SESSION_CREATION_REVOKED } from '@mobi/shared/hostProtocol'
 import { configuration, getConfiguration } from '../../configuration'
 import { constantTimeEquals } from '../../utils/crypto'
 import { parseAccessToken } from '../../utils/accessToken'
@@ -117,30 +117,45 @@ export function createCliRoutes(getSyncEngine: () => SyncEngine | null): Hono<Cl
         if (!engine) {
             return c.json({ error: 'Not ready' }, 503)
         }
-        const json = await c.req.json().catch(() => null)
-        const parsed = createOrLoadSessionSchema.safeParse(json)
-        if (!parsed.success) {
-            return c.json({ error: 'Invalid body' }, 400)
-        }
+        const json: unknown = await c.req.json().catch(() => null)
+        // 原行 ID 是独立的注册模式：即使带创建 tag，请求不合法或注册失败也不能建行。
+        const parsed = isObject(json) && Object.hasOwn(json, 'existingSessionId')
+            ? RegisterExistingSessionRequestSchema.safeParse(json)
+            : createOrLoadSessionSchema.safeParse(json)
+        if (!parsed.success) return c.json({ error: 'Invalid body' }, 400)
 
         const namespace = c.get('namespace')
-        const { tag, metadata, mode, runtimeState, workspaceId } = parsed.data
-        const agentState = parsed.data.agentState ?? null
+        const registration = parsed.data
         let session: Session
-        if (isWebCreationTag(tag)) {
-            const result = engine.registerWebSession(namespace, tag, { metadata, agentState, mode, runtimeState, workspaceId })
-            if (result.type === 'workspace-not-found') return c.json({ error: 'Workspace not found' }, 404)
-            if (result.type === 'not-pending') {
-                return c.json({ error: 'Session creation is no longer pending', code: SESSION_CREATION_REVOKED.code }, SESSION_CREATION_REVOKED.status)
+        if ('existingSessionId' in registration) {
+            const result = engine.registerExistingSession(registration.existingSessionId, namespace, registration.metadata)
+            if (!result.ok) {
+                switch (result.reason) {
+                    case 'not-found': return c.json({ error: 'Session not found' }, 404)
+                    case 'access-denied': return c.json({ error: 'Session access denied' }, 403)
+                    case 'archived': return c.json({ error: 'Session is archived' }, 409)
+                    case 'occupied': return c.json({ error: 'Session already online or attached' }, 409)
+                }
             }
-            if (result.type === 'registration-mismatch') return c.json({ error: 'Session registration did not match the pending creation' }, 409)
-            if (result.type === 'workspace-directory-unavailable') return c.json({ error: result.message }, 400)
             session = result.session
         } else {
-            if (workspaceId && checkWorkspaceAssignable(engine, workspaceId, namespace) === 'not_found') {
-                return c.json({ error: 'Workspace not found' }, 404)
+            const { tag, metadata, mode, runtimeState, workspaceId } = registration
+            const agentState = registration.agentState ?? null
+            if (isWebCreationTag(tag)) {
+                const result = engine.registerWebSession(namespace, tag, { metadata, agentState, mode, runtimeState, workspaceId })
+                if (result.type === 'workspace-not-found') return c.json({ error: 'Workspace not found' }, 404)
+                if (result.type === 'not-pending') {
+                    return c.json({ error: 'Session creation is no longer pending', code: SESSION_CREATION_REVOKED.code }, SESSION_CREATION_REVOKED.status)
+                }
+                if (result.type === 'registration-mismatch') return c.json({ error: 'Session registration did not match the pending creation' }, 409)
+                if (result.type === 'workspace-directory-unavailable') return c.json({ error: result.message }, 400)
+                session = result.session
+            } else {
+                if (workspaceId && checkWorkspaceAssignable(engine, workspaceId, namespace) === 'not_found') {
+                    return c.json({ error: 'Workspace not found' }, 404)
+                }
+                session = engine.getOrCreateSession(tag, metadata, agentState, namespace, mode, runtimeState, workspaceId)
             }
-            session = engine.getOrCreateSession(tag, metadata, agentState, namespace, mode, runtimeState, workspaceId)
         }
         // 响应带 workspace：CLI 创建会话时校验归属并冻结 folders（不存在 → null = 游离）
         const workspace = session.workspaceId

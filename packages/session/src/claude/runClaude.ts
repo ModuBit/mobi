@@ -35,7 +35,7 @@ import type { ApiSessionClient } from '../api/apiSession';
 import type { AgentSessionLocator } from '../agent/agentCapabilities';
 import type { ClaimedRemoteQuery } from './claudeRemote';
 import { createSessionLifecycle } from '../agent/sessionLifecycle';
-import { SESSION_CONFIG_FIELDS, DEFAULT_MODEL, type EffortLevel, isPermissionModeAllowedForFlavor, normalizeUserContent, buildModelChangeLine, type SessionPauseTrigger, type UserContentBlock } from '@mobi/shared';
+import { SESSION_CONFIG_FIELDS, DEFAULT_MODEL, type EffortLevel, isPermissionModeAllowedForFlavor, normalizeUserContent, buildModelChangeLine, type SessionAttachConfig, type SessionPauseTrigger, type UserContentBlock } from '@mobi/shared';
 import { PermissionModeSchema } from '@mobi/shared/schemas';
 import { buildPromptFromBlocks, type PromptPayload } from '@mobi/node-core/utils/promptBuilder';
 import { normalizeClaudeSessionModel, toMobiSessionModel } from './model';
@@ -44,7 +44,7 @@ import { initializeSandbox } from '../modules/sandbox/sandboxManager';
 import { normalizeContinueArg } from './utils/normalizeContinueArg';
 import { registerRewindHandlers } from './utils/rewindHandlers';
 import { applyOutputStyleSwitch } from './utils/outputStyleSwitch';
-import { resolveForkActivation } from './utils/forkActivation';
+import { precheckWarmFork, resolveForkActivation, reuseWarmForkCheck, type ForkActivationPlan } from './utils/forkActivation';
 import { MOBI_BRIDGE_SOCK_ENV, startBridgeListener, type BridgeListener } from './bridge/bridgeListener';
 import { registerGoalTapSubscriber } from './bridge/goalTapSubscriber';
 import { registerWakeupTapSubscriber } from './bridge/wakeupTapSubscriber';
@@ -102,7 +102,7 @@ export interface ClaudeSessionHandoff extends Pick<SessionBootstrapOptions, 'tag
     bindMcpSession: (client: ApiSessionClient, getLocator: () => AgentSessionLocator | null) => void
 }
 
-export function resolveClaudeStartupConfig(options: StartOptions) {
+export function resolveClaudeStartupConfig(options: SessionAttachConfig) {
     return {
         // 会话态模型留在 mobi 空间，进 SDK 前才翻译成 CC 别名。
         model: options.model?.trim() || null,
@@ -136,27 +136,32 @@ export async function runClaude(options: StartOptions = {}, handoff?: ClaudeSess
     logger.debug(`[START] Options: startedBy=${startedBy}`);
 
     const initialState: AgentState = {};
-    const initialConfig = resolveClaudeStartupConfig(options);
+    const requestedConfig = resolveClaudeStartupConfig(options);
     // -c 规范化为显式 --resume（bootstrapSession 的 tag 复用依赖显式 --resume 形态；
     // 详见 normalizeContinueArg 的 docstring）
     options.claudeArgs = await normalizeContinueArg(options.claudeArgs, workingDirectory);
-    const { api, apiSession, sessionInfo, additionalDirectories } = await bootstrapSession({
+    const preflight: { fork: ForkActivationPlan | null } = { fork: null };
+    const { api, apiSession, sessionInfo, attachedConfig, additionalDirectories } = await bootstrapSession({
         flavor: 'claude',
         startedBy,
         workingDirectory,
         agentState: initialState,
-        initialConfig,
+        initialConfig: requestedConfig,
         claudeArgs: options.claudeArgs,   // 用于 --resume 时复用 daemon session
         workspaceId: options.workspaceId,
         tag: handoff?.tag,
         claimedAdditionalDirectories: handoff?.claimedAdditionalDirectories,
         registerSession: handoff?.registerSession,
+        validatePrewarmSession: async (target, cwd) => { preflight.fork = await precheckWarmFork(target.metadata, cwd) },
     });
+    // 附着快照（含空对象）取代启动参数，不能逐字段回退到启动前的旧值。
+    // 必须在注册用户消息回调前完成：缓冲中的首条消息在注册时同步进入队列。
+    const initialConfig = attachedConfig === undefined ? requestedConfig : resolveClaudeStartupConfig(attachedConfig);
     logger.debug(`Session created: ${sessionInfo.id}`);
 
     // fork 激活识别（fork-session spec §5.2 步骤 2）：fork 行 metadata.forkFrom 存在
     // → 本次进程生命周期内为 fork 激活模式，激活计划随 Session 传递给 launcher
-    const forkActivation = resolveForkActivation(sessionInfo.metadata);
+    const forkActivation = reuseWarmForkCheck(resolveForkActivation(sessionInfo.metadata), preflight.fork);
     if (forkActivation) {
         logger.debug(`[START] Fork activation pending: parent=${forkActivation.parentNativeId}, anchor=${forkActivation.anchorNativeId}, fork=${forkActivation.forkNativeId}`);
     }

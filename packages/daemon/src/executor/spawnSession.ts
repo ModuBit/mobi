@@ -24,7 +24,7 @@
  * SpawnSessionDeps 注入（accept dependencies, don't create them）。
  */
 
-import { SESSION_CREATION_TAG_ENV, type SpawnSessionResult } from '@mobi/shared/hostProtocol';
+import { SESSION_CREATION_TAG_ENV, SESSION_EXISTING_ID_ENV, type SpawnSessionResult } from '@mobi/shared/hostProtocol';
 import { configuration } from '../configuration';
 // 预算闸字段（acquireReason）只存在于 daemon 内部签名，不属跨进程协议（候选③）
 import type { SpawnRequest } from './executorHost';
@@ -148,9 +148,14 @@ export function buildWebhookFailureMessage(
 
 const MAX_TAIL_CHARS = 4000;
 
-/** Spawn a new session (sessionId reserved for future --resume functionality) */
+/** 启动会话宿主；严格恢复只允许以已有 Mobi 行身份启动。 */
 export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps): Promise<SpawnSessionResult> {
     logger.debugLargeJson('[EXECUTOR] Spawning session', options);
+
+    const existingSessionId = options.bindExistingSession ? options.sessionId : undefined;
+    if (options.bindExistingSession && (!existingSessionId?.trim() || options.creation)) {
+        return { type: 'error', errorMessage: 'Binding an existing session requires a session ID and no creation tag' };
+    }
 
     // 唤醒去重 + 在途预约（.scratch/wake-dedup + #108 双键 + 2026-10-21 竞态收口）：
     // 同机已有活 child 属于同一会话时不再 spawn 第二个进程——resume 目标相同，或 mobi
@@ -350,6 +355,11 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
             const spawnedAt = Date.now();
             const namespace = options.creation?.namespace ?? options.namespace;
 
+            if (claim.cancelled) {
+                await maybeCleanupWorktree('startup-revoked');
+                return { type: 'error', errorMessage: 'Session startup was revoked' };
+            }
+
             MobiProcess = deps.spawn(args, {
                 cwd: spawnDirectory,
                 detached: true,  // Sessions stay alive when the executor stops
@@ -375,6 +385,7 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
                     // 遥测 env 同理覆盖继承值（用户 shell 自有的 OTEL_* 不得串入 mobi 会话）
                     ...telemetryEnv,
                     [SESSION_CREATION_TAG_ENV]: options.creation?.tag,
+                    [SESSION_EXISTING_ID_ENV]: existingSessionId,
                     ...(namespace !== undefined && { CLI_API_TOKEN: `${configuration.cliApiToken}:${namespace}` }),
                 }
             });

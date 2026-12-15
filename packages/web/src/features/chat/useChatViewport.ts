@@ -82,14 +82,21 @@ function indexBubbleEls(scrollBox: HTMLElement): Map<string, HTMLElement> {
     return byKey
 }
 
+/** 滚动盒尺寸及它为固定页头、输入栏保留的阅读区内衬。 */
+function readingInsets(scrollBox: HTMLElement) {
+    const style = getComputedStyle(scrollBox)
+    return {
+        start: parseFloat(style.scrollPaddingTop) || 0,
+        end: parseFloat(style.scrollPaddingBottom) || 0,
+        height: scrollBox.clientHeight,
+    }
+}
+
 /** 滚动绘制可以伸入页头和输入栏；锚点与原生滚入视野共用未被遮挡的区域。 */
 function readingBounds(scrollBox: HTMLElement) {
-    const style = getComputedStyle(scrollBox)
+    const { start, end, height } = readingInsets(scrollBox)
     const top = scrollBox.getBoundingClientRect().top
-    return {
-        top: top + (parseFloat(style.scrollPaddingTop) || 0),
-        bottom: top + scrollBox.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0),
-    }
+    return { top: top + start, bottom: top + height - end }
 }
 
 /**
@@ -204,7 +211,7 @@ export interface ChatViewportOptions {
 
 export function useChatViewport(enabled: boolean, options: ChatViewportOptions = {}): ChatViewport {
     const { isLatestWindow } = options
-    const { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing } = useStickToBottom(enabled, !options.initiallyReading, isLatestWindow)
+    const { handleScrollerRef, following, stickToBottom, stopFollow, chaseIfFollowing, pinIfFollowing } = useStickToBottom(enabled, !options.initiallyReading, isLatestWindow)
     // following 同步到 ref：RO 分派回调读最新值，不重建 observer
     const followingRef = useRef(following)
     followingRef.current = following
@@ -395,25 +402,39 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         }
     }, [enabled])
 
-    // 内容层高度变化（流式增量、tool 卡 / 图片 / 高亮延迟撑高）不改 items 长度但同样
-    // 会推挤视口：RO 观测内容层，rAF 合并后**按阅读状态互斥分派**——
-    // - 跟随中：钉底归平滑追赶（锚点补偿在贴底时无意义），顺带刷新快照基线；
-    // - 阅读中：走锚点残差补偿（不设结算窗口）。
-    // 单一观测点是本模块的核心不变量：两路滚动控制不得由两个 RO 各自触发。
+    // 单一 RO 互斥分派：阅读历史只补偿锚点；贴底时只对消息内容增高做平滑追赶。
+    // 页头/输入栏占位与键盘改变的是阅读区边界，边界本身已经在运动，不该再追一遍。
     useEffect(() => {
         const scroller = scrollerElRef.current
         if (!enabled || !scroller) return
         const content = scroller.querySelector(ITEM_LIST_SELECTOR)
         if (!content) return
         let raf = 0
-        const ro = new ResizeObserver(() => {
+        let lastInsets = readingInsets(scroller)
+        let lastContentHeight: number | undefined
+        let chasePending = false
+        const ro = new ResizeObserver((entries) => {
+            const next = readingInsets(scroller)
+            const viewportChanged = next.start !== lastInsets.start || next.end !== lastInsets.end || next.height !== lastInsets.height
+            lastInsets = next
+            // 观察 border-box 才收得到占位变化；用不含 padding 的 content-box 区分消息真实增高。
+            const height = entries.find(entry => entry.target === content)?.contentBoxSize?.[0]?.blockSize
+            const contentChanged = height !== undefined && lastContentHeight !== undefined && height !== lastContentHeight
+            lastContentHeight = height ?? lastContentHeight
+            if (viewportChanged && !contentChanged) {
+                // RO 在绘制前，末行必须与新占位同帧就位。真正的手势/平滑滚动由控制器让行。
+                pinIfFollowing()
+            } else {
+                chasePending = true
+            }
             if (raf) return
             raf = requestAnimationFrame(() => {
                 raf = 0
+                const shouldChase = chasePending
+                chasePending = false
                 if (followingRef.current) {
-                    chaseIfFollowing()
-                    // 刷新基线：补偿计算不用，但用户随即上滚时要有一份与当前内容一致的快照
-                    //（贴底时可见项在尾部，倒扫免读全部离屏 rect——RO 每帧都会走到这里）
+                    if (shouldChase) chaseIfFollowing()
+                    // 用户随即上滚时，用已结算的可见项作为阅读锚点基线。
                     anchorSnapshotRef.current = captureAnchors(scroller, true)
                 } else {
                     reconcileAnchors(false)
@@ -427,7 +448,7 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
             ro.disconnect()
             if (raf) cancelAnimationFrame(raf)
         }
-    }, [enabled, chaseIfFollowing, reconcileAnchors])
+    }, [enabled, chaseIfFollowing, pinIfFollowing, reconcileAnchors])
 
     // 卸载清孤儿定时器
     useEffect(() => () => {

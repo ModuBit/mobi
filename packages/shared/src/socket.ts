@@ -21,6 +21,7 @@ import type { MessageFact } from './messages'
 import type { CrossSessionOrigin } from './inboundOrigin'
 import type { CacheStatus, ContextUsage, FastModeDisabledReason, FastModeState, ModelInfo, SnapshotDeltaFrame, UiCommandAction, WakeupSource } from './schemas'
 import type { UserContentBlock, UserMessageContent } from './userContentSchema'
+import type { SessionAttachConfig } from './sessionConfig'
 
 export type SocketErrorReason = 'namespace-missing' | 'access-denied' | 'not-found'
 
@@ -343,6 +344,8 @@ export const UpdateSchema = z.object({
 export type Update = z.infer<typeof UpdateSchema>
 
 export interface ServerToClientEvents {
+    /** 严格恢复：在附着补投之前交付该时刻的权威配置。 */
+    'session-attach-config': (config: SessionAttachConfig) => void
     /** daemon→CLI 会话推送（session room）：new-message / update-session 两种 body，按 body.t 判别 */
     'session-update': (data: Update) => void
     'rpc-request': (data: { method: string; params: unknown }, callback: (response: unknown) => void) => void

@@ -16,7 +16,7 @@
 
 import { z } from 'zod'
 import { PERMISSION_MODES, EFFORT_SESSION_LEVELS } from './modes'
-import { SessionEndReasonSchema, SessionPauseTriggerSchema } from './sessionEnd'
+import { isResumableEndReason, SessionEndReasonSchema, SessionPauseTriggerSchema } from './sessionEnd'
 
 // —— executor 状态上报（运行时状态机；hostProtocol re-export 保持协议入口）——
 
@@ -960,6 +960,12 @@ export const SessionSchema = z.object({
 })
 
 export type Session = z.infer<typeof SessionSchema>
+
+/** 提前启动只面向休眠和待激活分叉；不接管掉线但仍在线的会话。 */
+export function canPrewarmSession(session: Pick<Session, 'active' | 'status' | 'endReason' | 'metadata'>): boolean {
+    if (session.active !== false || (session.status !== undefined && session.status !== 'dormant')) return false
+    return session.metadata?.forkFrom != null || isResumableEndReason(session.endReason ?? null)
+}
 
 const SessionEventBaseSchema = z.object({
     namespace: z.string().optional()

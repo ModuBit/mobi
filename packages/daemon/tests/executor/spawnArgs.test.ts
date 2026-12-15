@@ -57,6 +57,13 @@ describe('buildClaudeSpawnArgs --fast-mode', () => {
 })
 
 describe('buildClaudeSpawnArgs 驱动模式（tui-fork 票 05/06）', () => {
+    it('严格恢复只传恢复身份，不把旧会话配置变成原生启动 flags', () => {
+        const args = buildClaudeSpawnArgs({
+            directory: '/a/mobi', bindExistingSession: true, resumeSessionId: 'native-id',
+            model: 'old', permissionMode: 'bypassPermissions', effort: 'low', fastMode: true, outputStyle: 'Old',
+        })
+        expect(args).toEqual(['claude', '--resume', 'native-id', '--started-by', 'daemon'])
+    })
     it('daemon spawn 标注 started-by daemon', () => {
         const args = buildClaudeSpawnArgs({ directory: '/a/mobi' })
         const startedByIndex = args.indexOf('--started-by')

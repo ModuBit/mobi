@@ -59,6 +59,7 @@ describe('Sessions API（dormancy：休眠会话配置暂存与手动休眠）',
                 sessionId: 'test-session-1',
                 session: dormantSession,
             }),
+            hasAttachedSession: () => false,
             applyDormantSessionConfig: (_id: string, config: unknown) => {
                 dormantCalls.push(config)
             },
@@ -74,6 +75,29 @@ describe('Sessions API（dormancy：休眠会话配置暂存与手动休眠）',
             })
             expect(res.status).toBe(200)
             expect(dormantCalls).toEqual([{ outputStyle: 'Concise' }])
+        } finally {
+            setup.cleanup()
+        }
+    })
+
+    test('已附着但首个心跳未到时，配置必须经宿主受理，不能再确认离线写入', async () => {
+        const calls: string[] = []
+        const engine = {
+            resolveSessionAccess: () => ({ ok: true, sessionId: dormantSession.id, session: dormantSession }),
+            hasAttachedSession: () => true,
+            applyDormantSessionConfig: () => { calls.push('stored') },
+            applySessionConfig: async () => { calls.push('sent to host') },
+        } as unknown as SyncEngine
+        const setup = await setupTestApp(engine)
+        try {
+            const token = await getAuthToken(setup.app)
+            const res = await setup.app.request(`/api/sessions/${dormantSession.id}/permission-mode`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ mode: 'default' }),
+            })
+            expect(res.status).toBe(200)
+            expect(calls).toEqual(['sent to host'])
         } finally {
             setup.cleanup()
         }

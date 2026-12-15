@@ -83,7 +83,7 @@ export function findRunningDuplicate(
  * 等多个 await，并发的两个激活请求（手动 resume + 消息唤醒）都能通过查重又都去 spawn，
  * 最终得到两个 `--resume <同一 native id>` 的进程互相抢 socket（2026-10-21 分叉闪烁）。
  */
-export type SpawnClaim = { release: () => void }
+export type SpawnClaim = { readonly cancelled: boolean; release: () => void }
 
 /**
  * spawn 入口的去重闸（查重 + 结果构造收口于此，run.ts 只做早退）：命中返回

@@ -186,6 +186,8 @@ export function createMobiApi() {
             // 会话操作
             // 手动休眠（dormancy）：gate 阻塞时 409 携带逐项 blocker
             dormant: (sessionId: string) => client.post(`/api/sessions/${sessionId}/dormant`),
+            // 输入意图只通知会话 ID；正文仍留在编辑器，发送时才提交。
+            prewarm: (sessionId: string) => client.post<void>(`/api/sessions/${sessionId}/prewarm`),
             // 中断会话：stopKind 三档停止（缺省 'turn' 只停本轮，daemon 侧同款缺省语义）
             abort: (sessionId: string, stopKind?: StopKind) =>
                 client.post(`/api/sessions/${sessionId}/abort`, { stopKind }),

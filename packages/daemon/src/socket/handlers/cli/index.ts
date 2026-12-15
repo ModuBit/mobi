@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { SessionAttachConfigSchema } from '@mobi/shared'
 import type { Store, StoredSession } from '../../../store'
 import type { RpcRegistry } from '../../rpcRegistry'
 import type { SessionSocketOwners } from '../../sessionSocketOwners'
@@ -67,9 +68,23 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
 
     const auth = socket.handshake.auth as Record<string, unknown> | undefined
     const sessionId = typeof auth?.sessionId === 'string' ? auth.sessionId : null
-    const sessionSlotClaimed = Boolean(sessionId && resolveSessionAccess(sessionId).ok)
     let snapshotLease: SnapshotCliLease | null = null
-    if (sessionId && sessionSlotClaimed) {
+    if (sessionId !== null) {
+        // HTTP 注册与 socket 回连之间可能已归档、删除或改配置；入房、接管和补投前以当前库行为准。
+        const access = resolveSessionAccess(sessionId)
+        if (!access.ok || access.value.status === 'archived') {
+            socket.disconnect(true)
+            return
+        }
+        if (auth?.requestAttachConfig === true) {
+            // 在同一条连接上先交付配置，再开放补投；中间不让出执行权。
+            const config = SessionAttachConfigSchema.safeParse(access.value.runtimeState ?? {})
+            if (!config.success) {
+                socket.disconnect(true)
+                return
+            }
+            socket.emit('session-attach-config', config.data)
+        }
         socket.join(`session:${sessionId}`)
         snapshotLease = snapshotSync.attachCli(sessionId)
         // 同 session 新连接接管、踢掉旧连接（类注释写明为什么要仲裁）：没有这一步，
@@ -118,7 +133,7 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
     })
 
     socket.on('disconnect', () => {
-        if (sessionId && sessionSlotClaimed) {
+        if (sessionId !== null) {
             sessionSocketOwners?.release(sessionId, socket.id)
         }
         rpcRegistry.unregisterAll(socket)

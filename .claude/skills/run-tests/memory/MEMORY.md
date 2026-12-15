@@ -44,7 +44,7 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [运行中任务转后台验证](background-task-handoff-verify.md) — Bash / Agent 都经原生控制探针验证；仅在隔离子进程关闭 fork 子代理模式造前台 Agent，原生 `task_started` 判前态；浏览器先续聊再放行并对账同一任务终态；**造数全走 spawn / messages API（目录要 `/private/tmp` 规范路径、权限选 default）**；「后台运行中」只认落库的交接标记 `fromForeground`，默认后台子代理是负例；桩的工具 ID 固定，复跑换会话（2026-12-09）
 - [Workflow 任务面板验收](workflow-task-verify.md) — 回环模型桩控子代理流 + 真实 SDK / 浏览器；审批走请求批准；刷新仍有层级，按实际 cancel 与 SDK 终态验单停/整停
 - [Agent drawer 验证](agent-drawer-verify.md) — 运行中/已完成两种 drawer 入口 / 实时增长采样 / 后台任务 runtime_state DB 断言 / fill 不触发 React 状态坑
-- [fork 分叉会话验证](fork-verify.md) — fork API 直调 / 复制完整性 SQL 断言 / 激活探针 / 溯源消息动作链接形态（ADR 0003）+ DOMPurify 剥 href P0 与激活补投 P1 / 锚点须选 transcript 内 uuid 的坑
+- [fork 分叉会话验证](fork-verify.md) — 分叉复制 / 原生锚点和归属断言 / 溯源消息；编辑提前启动（休眠与待激活）、只聚焦不发、发送抢在附着前的对账法
 - [TUI 接续 fork + 历史 local 只读验证](fork-tui-verify.md) — MOBI_CLAUDE_PATH 假 claude 抓 --resume/--fork-session 与 cwd / 真实 claude 分叉前后 transcript 对比 / legacy local 心跳模拟（宿主端口 12224 注册 mode=local + session-alive）
 - [tool 字段渲染适配点](tool-field-render-adapters.md) — 新增 block.tool 字段须适配 ToolInfo/adaptedBlock/chatBlockToToolCardBlock 三处 + structuredPatch diff 行号验证 recipe
 - [缓存过期 + goal 状态行验证](cache-status-verify.md) — socket 注入（**宿主端口 12224**，2224 报 Invalid namespace）/ 缓存→列表尾行、goal→独占整行 / 空会话看不到尾行 / result 清空时序坑

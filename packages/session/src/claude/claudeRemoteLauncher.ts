@@ -908,7 +908,9 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 // launcher 循环——首条消息不消费（daemon 侧保持 queued），forkFrom 保留（badge 不解除，
                 // 会话可删除），下次发消息重新 spawn 预检即重试
                 const forkActivation = session.forkActivation;
-                if (forkActivation) {
+                if (forkActivation?.prechecked) {
+                    forkActivation.prechecked = false;
+                } else if (forkActivation) {
                     const precheck = await verifyForkAnchorExists(
                         forkActivation.parentNativeId,
                         session.path,

@@ -77,6 +77,11 @@ export class LocalExecutor {
         }
     }
 
+    /** 撤销指定会话行尚未完成的进程启动，不使用 native id 寻址。 */
+    revokeSessionStartup(sessionId: string): void {
+        this.executorBridge()?.revokeSessionStartup?.(sessionId)
+    }
+
     takeSessionPrewarm(directory: string, options: SpawnSessionOptions) {
         return this.executorBridge()?.takeSessionPrewarm?.({ ...options, directory }) ?? Promise.resolve(null)
     }

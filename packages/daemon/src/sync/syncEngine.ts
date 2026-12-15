@@ -16,6 +16,7 @@
 
 import type { DecryptedMessage, EffortLevel, PermissionMode, RuntimeState, SDKMetadata, Session, StopBackgroundTaskRequest, SyncEvent } from '@mobi/shared/types'
 import type { ExecutorState } from '@mobi/node-core/api/types'
+import type { SessionHostMetadata } from '@mobi/shared/hostProtocol'
 import { DEFAULT_STOP_KIND, isCancelQueued, reconcileModelChange, type SessionKillRequest, type Workspace, type WorkspaceFolder, type StopKind } from '@mobi/shared'
 import type { RetainedWorktree } from '@mobi/shared'
 import type { Server } from 'socket.io'
@@ -99,6 +100,7 @@ export type OutputStyleSwitchOutcome =
  * 这段时间足够它们刷新 status_updated_at；宽限期后仍是旧时间戳的 online 行才判定为崩溃遗留。
  */
 const STARTUP_STATUS_GRACE_MS = 15_000
+const MANUAL_DORMANCY: SessionKillRequest = { endReason: 'pause', pauseTrigger: 'manual' }
 
 export class SyncEngine {
     private readonly eventPublisher: EventPublisher
@@ -257,7 +259,7 @@ export class SyncEngine {
             markActivationError: (sessionId, code, detail) => this.markForkActivationErrorIfPending(sessionId, code, detail),
             waitForActive: (sessionId, timeoutMs) => this.waitForSessionActive(sessionId, timeoutMs),
             // 连接事实由 socket 层经 setCliAttachedProbe 注入（未接线前按「挂着」处理）
-            isCliAttached: (sessionId) => this.cliAttachedProbe(sessionId),
+            isCliAttached: (sessionId) => this.cliAttachedProbe?.(sessionId) ?? true,
             // 会话 id 归并后补投：附着补投先于归并，搬过来的排队消息需再触发一次
             redeliverQueued: (sessionId) => this.messageService.redeliverQueued(sessionId),
         })
@@ -539,14 +541,15 @@ export class SyncEngine {
         this.sessionTrackingSync = fn
     }
 
-    /**
-     * CLI socket 附着探针（由组装层注入 socket 层的持有者表）。默认「挂着」= 旧语义
-     * （缓存 active 即视为可用），只在组装层接线前成立。
-     */
-    private cliAttachedProbe: (sessionId: string) => boolean = () => true
+    /** CLI socket 附着事实由组装层的持有者表提供。未装配时无可验证的连接证据。 */
+    private cliAttachedProbe?: (sessionId: string) => boolean
 
     setCliAttachedProbe(fn: (sessionId: string) => boolean): void {
         this.cliAttachedProbe = fn
+    }
+
+    hasAttachedSession(sessionId: string): boolean {
+        return this.cliAttachedProbe?.(sessionId) ?? false
     }
 
     /**
@@ -652,6 +655,10 @@ export class SyncEngine {
 
     getOrCreateSession(tag: string, metadata: unknown, agentState: unknown, namespace: string, mode?: 'local' | 'remote', runtimeState?: unknown, workspaceId?: string | null): Session {
         return this.sessionCache.getOrCreateSession(tag, metadata, agentState, namespace, mode, runtimeState, workspaceId)
+    }
+
+    registerExistingSession(sessionId: string, namespace: string, hostMetadata: SessionHostMetadata) {
+        return this.sessionCache.registerExistingSession(sessionId, namespace, hostMetadata, id => this.cliAttachedProbe?.(id) ?? true)
     }
 
     getSessionByClaudeSessionId(nativeSessionId: string, namespace: string): Session | null {
@@ -792,18 +799,11 @@ export class SyncEngine {
      * blocker 给 web toast。RPC 失败（超时/断连）按阻塞处理——不确定状态下宁可不休眠
      */
     async dormantSession(sessionId: string): Promise<{ ok: boolean; blockers?: string[] }> {
-        // 幂等：会话已休眠（web 点击与 CLI 退出竞态窗口）直接成功，不问 gate 也
-        // 不报「RPC handler not registered」这类与语义无关的错
         const session = this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId)
-        if (!session || !session.active) return { ok: true }
-        // DB 终态已退出（CLI 自行退出但 session-end 丢失）→ 幂等成功：再走 RPC
-        // 必然 unreachable，还会把传输故障伪装成 "work in progress"（2026-09-30 事故）。
-        // 悬挂的 active 在此一并翻掉（killAndEndSession 的 isExitedInDb 分支只补
-        // handleSessionEnd 收尾、不走 RPC）——归档等下游动作依赖 active 反映真实
-        if (this.isExitedInDb(sessionId)) {
-            if (session.active) {
-                await this.killAndEndSession(sessionId, { endReason: 'pause', pauseTrigger: 'manual' })
-            }
+        if (!session || (!session.active && !this.hasAttachedSession(sessionId))) return { ok: true }
+        // 上一代的 exited 标记不能覆盖新一代的实时 socket。只有确实未附着时才补收尾。
+        if (this.isDetachedAndExited(session)) {
+            this.finishSessionEnd(sessionId, MANUAL_DORMANCY)
             return { ok: true }
         }
         let check: { ok: boolean; blockers: string[] }
@@ -817,14 +817,13 @@ export class SyncEngine {
         if (!check.ok) return check
         // 手动休眠是「可唤醒」语义：必须落 pause/manual，否则默认 stop 会让 warm-on-open
         // 永远识别不到 pause 态（人工休眠是最主要的预热入口）
-        await this.killAndEndSession(sessionId, { endReason: 'pause', pauseTrigger: 'manual' })
+        await this.killAndEndSession(sessionId, MANUAL_DORMANCY)
         return { ok: true }
     }
 
-    /** DB 里的退出终态：CLI 退出后 metadata 落 exited（存量行为 archived），缓存可能仍悬挂 active */
-    private isExitedInDb(sessionId: string): boolean {
-        const session = this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId)
-        return isExitedLifecycleState(session?.metadata?.lifecycleState)
+    /** 未附着且仍保留退出标记：仅补心跳缓存的收尾，不走必然不可达的 RPC。 */
+    private isDetachedAndExited(session: Session): boolean {
+        return !this.hasAttachedSession(session.id) && isExitedLifecycleState(session.metadata?.lifecycleState)
     }
 
     /**
@@ -843,9 +842,11 @@ export class SyncEngine {
         if (!session) return { ok: false, reason: 'not-found' }
         if (session.status === 'archived') return { ok: true }
 
-        // 前置休眠：归档必须是 dormant。在线会话走既有休眠管线（gate 自查 + RPC kill）；
-        // 阻塞时原样透出，不做任何强制路径（close 语义已作废）
-        if (session.active) {
+        const attached = this.hasAttachedSession(sessionId)
+        if (session.active && this.isDetachedAndExited(session)) {
+            // 不因旧一代悬挂的 active 引入 await，否则新一代可在退出收尾与归档之间附着。
+            this.finishSessionEnd(sessionId, MANUAL_DORMANCY)
+        } else if (attached || session.active) {
             const dormant = await this.dormantSession(sessionId)
             if (!dormant.ok) return { ok: false, reason: 'blocked', blockers: dormant.blockers ?? [] }
         }
@@ -854,6 +855,8 @@ export class SyncEngine {
             // 否则写库故障被伪装成会话不存在，用户永远拿不到可操作的错误
             return { ok: false, reason: 'write-failed' }
         }
+        // 没有已附着的宿主收取休眠 RPC：归档落库后同步撤销同一行的在途启动。
+        if (!attached) this.executor.revokeSessionStartup(sessionId)
         return { ok: true }
     }
 
@@ -864,13 +867,17 @@ export class SyncEngine {
 
     /**
      * 终止会话并合成 session-end 事实（手动休眠 / Governor 逐出共用同一收尾口径）。
-     * DB 终态已退出 → 跳过必然 unreachable 的 killSession，只补收尾
-     * （handleSessionEnd 翻掉悬挂的 active）；RPC 失败由调用方收口，这里不吞。
+     * 只有确实未附着且库内已退出才跳过 killSession；RPC 失败由调用方收口。
      */
     private async killAndEndSession(sessionId: string, end?: SessionKillRequest): Promise<void> {
-        if (!this.isExitedInDb(sessionId)) {
+        const session = this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId)
+        if (!session || !this.isDetachedAndExited(session)) {
             await this.rpcGateway.killSession(sessionId, end)
         }
+        this.finishSessionEnd(sessionId, end)
+    }
+
+    private finishSessionEnd(sessionId: string, end?: SessionKillRequest): void {
         this.factsSink.handleSessionEnd?.({ sid: sessionId, time: Date.now(), ...end })
     }
 
@@ -912,9 +919,9 @@ export class SyncEngine {
         const cwd = this.executionAccess.tryResolveCwd(sessionId)
         const located = cwd !== null ? { cwd } : null
         const session = this.sessionCache.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId)
-        // CLI 已退出 = 连接事实（active 心跳）或退出事实（lifecycleState，读旧写新）任一成立。
-        // 走到这里路由已先自动休眠成功，active 恒 false；lifecycleState 是防呆双保险
-        const cliExited = !session?.active || isExitedLifecycleState(session?.metadata?.lifecycleState)
+        const attached = this.hasAttachedSession(sessionId)
+        // 在线删除到此已收到休眠 RPC 回执；未附着删除仍可能撞上尚未完成的启动。
+        const cliExited = !session?.active || this.isDetachedAndExited(session)
         const nativeSessionId = session?.metadata?.nativeSessionId ?? null
         // 候选链 id 必须在删行前取（删除会级联清消息）：当前 id + 该会话消息上出现过的
         // 历史链 id（/clear 换链前的 jsonl 仍是本会话记录）。排除被其它存活会话绑定的
@@ -925,6 +932,7 @@ export class SyncEngine {
         ])].filter(id => !this.store.sessions.isNativeSessionIdBoundElsewhere(id, sessionId))
 
         await this.sessionCache.deleteSession(sessionId)
+        if (!attached) this.executor.revokeSessionStartup(sessionId)
 
         // transcript 处置（票 07）：逐链处置，任一保留即如实带回原因（诚实告知）
         const dispositions = nativeIds.length > 0

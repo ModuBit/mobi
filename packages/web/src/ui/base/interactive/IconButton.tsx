@@ -67,7 +67,10 @@ const StyledButton = styled.button<{
     }
 
     &:active:not(:disabled):not([aria-disabled='true']):not([aria-busy='true']) {
-        background-color: ${props => props.$token.colorBgTextActive};
+        /* 实底悬浮按钮不能替换为半透明反馈色。自带实底的外壳也可提供对应的按下色。 */
+        background-color: var(--icon-button-pressed-bg, ${props => props.$active || props.$variant === 'default'
+            ? props.$token.colorFillSecondary
+            : props.$token.colorBgTextActive});
         transition: none;
     }
 

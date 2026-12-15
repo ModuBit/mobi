@@ -47,6 +47,7 @@ import { reconcileBubbleItems, type BubbleItemsCache } from '@/features/chat/rec
 import { filterBlocksForPagination } from '@/features/chat/filterBlocksForPagination'
 import { NotificationPermissionGate } from '@/features/layout/NotificationPermissionGate'
 import { ChatComposer, type ChatComposerHandle } from '@/pages/session/ChatComposer'
+import { useDraftPrewarm } from './useDraftPrewarm'
 import { UiSendProvider } from '@/ui/openui/actionContext'
 import { useOpenUIActionLifecycle } from '@/ui/openui/useOpenUIActionLifecycle'
 import { CommandProgressBubble } from '@/features/chat/CommandProgressBubble'
@@ -313,6 +314,7 @@ interface ChatContainerProps {
  */
 export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComposerButtons, extraComposerItems }: ChatContainerProps) {
     const feedback = usePageFeedback()
+    const isMobile = useIsMobile()
     const {
         data: messages = [],
         hasFetchedLatest,
@@ -366,7 +368,8 @@ export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComp
     // 同值 bail：高频回调（拖拽输入框、气泡增删）下避免相同几何反复触发
     // ChatContainer 整体重渲染
     useEffect(() => {
-        if (!chatFullscreenEl || !chatScrollEl) return
+        // 手机画板是独立底部面板，不读取停靠几何；输入栏动画不必逐帧重渲染聊天容器。
+        if (isMobile || !chatFullscreenEl || !chatScrollEl) return
         const measure = () => {
             const layer = chatFullscreenEl.getBoundingClientRect()
             const scroll = chatScrollEl.getBoundingClientRect()
@@ -393,7 +396,7 @@ export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComp
         ro.observe(chatScrollEl)
         ro.observe(chatFullscreenEl)
         return () => ro.disconnect()
-    }, [chatFullscreenEl, chatScrollEl])
+    }, [isMobile, chatFullscreenEl, chatScrollEl])
     // reconcile 结构化共享：维护前一帧 byId，让未变化的 block 保持引用稳定。
     // 无需按 sessionId 重置——本组件由 ChatPane 以 key={sessionId} 挂载，切会话即重建实例。
     const prevByIdRef = useRef<ChatBlocksById>(new Map())
@@ -402,6 +405,7 @@ export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComp
     const { token } = useToken()
     const { t } = useTranslation()
     const api = useMobiApi()
+    const onUserEdit = useDraftPrewarm(sessionId, session, api.sessions.prewarm)
 
     const metadata = (session?.metadata ?? null) as SessionMetadataSummary | null
 
@@ -832,7 +836,6 @@ export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComp
     // 移动端消息操作菜单（原长按入口，spec 移动端手势仲裁后迁到气泡 footer「⋯」）：
     // actionsTarget 只由 MessageActionsTrigger 点击置位（见 decoratedItems footer）
     // ──────────────────────────────────────────────────────────────
-    const isMobile = useIsMobile()
     // 虚拟键盘是否弹出（inset>0 布尔）：ghost 隐藏判据（QuoteCommentInput 同源做键盘跟随）。
     // 订布尔切片而非数值——overlay 模式 inset 逐帧变化，整页组件不能跟着键盘动画逐帧重渲染
     const kbInsetOpen = useKeyboardViewportSelector(s => s.keyboardInset > 0)
@@ -1911,6 +1914,7 @@ export function ChatContainer({ sessionId, onCompact, compactDisabled, extraComp
                 onFastModeChange={handleFastModeChange}
                 onPermissionModeChange={handlePermissionModeChange}
                 onModelChange={handleModelChange}
+                onUserEdit={onUserEdit}
                 onSend={handleSend}
                 onAbort={handleAbort}
                 abortPending={sessionActions.isAbortPending}

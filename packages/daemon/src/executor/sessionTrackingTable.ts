@@ -40,10 +40,14 @@ export type WebhookWaitResult =
     | { ok: true; sessionId: string }
     | { ok: false; errorMessage: string };
 
+type PendingSpawnClaim = SpawnClaim & { cancel: () => void };
+
+const STARTUP_REVOKED = 'Session startup was revoked';
+
 export class SessionTrackingTable {
     private readonly sessions = new Map<number, TrackedSession>();
-    /** 在途 spawn 的会话键预约（dedupKeys 编码 → 占用令牌）；登记表行后释放 */
-    private readonly pendingSpawnClaims = new Map<string, symbol>();
+    /** 在途 spawn 的会话键预约（dedupKeys 编码 → 同一预约）；登记表行后释放 */
+    private readonly pendingSpawnClaims = new Map<string, PendingSpawnClaim>();
     /** spawn 等待端（webhook 到达 resolve）与失败端（exit/error/timeout resolve），与表行同生共死 */
     private readonly successAwaiters = new Map<number, (session: TrackedSession) => void>();
     private readonly errorAwaiters = new Map<number, (errorMessage: string) => void>();
@@ -99,19 +103,37 @@ export class SessionTrackingTable {
             return null;
         }
 
-        const token = Symbol('spawn-claim');
-        for (const k of keys) this.pendingSpawnClaims.set(k, token);
-
         let released = false;
-        return {
+        let cancelled = false;
+        const claim: PendingSpawnClaim = {
+            get cancelled() { return cancelled; },
             release: () => {
                 if (released) return;
                 released = true;
                 for (const k of keys) {
-                    if (this.pendingSpawnClaims.get(k) === token) this.pendingSpawnClaims.delete(k);
+                    if (this.pendingSpawnClaims.get(k) === claim) this.pendingSpawnClaims.delete(k);
                 }
             },
+            cancel: () => {
+                cancelled = true;
+                claim.release();
+            },
         };
+        for (const k of keys) this.pendingSpawnClaims.set(k, claim);
+        return claim;
+    }
+
+    /**
+     * 按 Mobi 行撤销启动：拿到 PID 前取消预约；有 PID 则结束等待并交执行层终止。
+     * 不删进程追踪行，直至真实退出，避免迟到 webhook 把同一 PID 当成外部宿主补登。
+     */
+    revokeSessionStartup(sessionId: string): TrackedSession[] {
+        const [key] = dedupKeys({ mobiSessionId: sessionId });
+        if (!key) return [];
+        this.pendingSpawnClaims.get(key)?.cancel();
+        const pending = this.all().filter(row => row.MobiSessionId === sessionId && row.startedBy === 'daemon');
+        for (const { pid } of pending) this.failAwaiter(pid, STARTUP_REVOKED);
+        return pending;
     }
 
     /**

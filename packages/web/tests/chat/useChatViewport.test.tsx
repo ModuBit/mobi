@@ -32,7 +32,7 @@ class FakeResizeObserver {
     observe() { /* 不依赖真实布局 */ }
     unobserve() { /* noop */ }
     disconnect() { /* noop */ }
-    trigger() { this.cb([], this as unknown as ResizeObserver) }
+    trigger(entries: ResizeObserverEntry[] = []) { this.cb(entries, this as unknown as ResizeObserver) }
 }
 
 /**
@@ -156,6 +156,57 @@ describe('useChatViewport — 内容增高的互斥分派', () => {
 
         stepFrames(60)
         expect(el.scrollTop).toBe(2500)
+    })
+
+    it('贴底时，输入栏占位改变与末行在同一帧移动，而不是启动内容追赶', () => {
+        const { el, setScrollHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+        el.style.scrollPaddingBottom = '56px'
+        renderViewport(el)
+        const observer = FakeResizeObserver.instances[0]
+
+        for (const inset of [70, 92, 116]) {
+            el.style.scrollPaddingBottom = `${inset}px`
+            setScrollHeight(1000 + inset - 56)
+            act(() => observer.trigger())
+            expect(el.scrollTop).toBe(el.scrollHeight - el.clientHeight)
+            stepFrames(1)
+        }
+    })
+
+    it('输入栏和真实消息同帧增高时，仍保留内容增长的平滑跟随', () => {
+        const { el, content, setScrollHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+        el.style.scrollPaddingBottom = '56px'
+        renderViewport(el)
+        const observer = FakeResizeObserver.instances[0]
+        const resize = (blockSize: number) => act(() => observer.trigger([{
+            target: content, contentBoxSize: [{ blockSize, inlineSize: 300 }],
+            borderBoxSize: [], devicePixelContentBoxSize: [], contentRect: new DOMRect(0, 0, 300, blockSize),
+        }]))
+        resize(944)
+        stepFrames(3)
+
+        el.style.scrollPaddingBottom = '116px'
+        setScrollHeight(1260)
+        resize(1144)
+        expect(el.scrollTop).toBe(500)
+        stepFrames(2)
+        expect(el.scrollTop).toBeGreaterThan(500)
+        expect(el.scrollTop).toBeLessThan(760)
+        stepFrames(60)
+        expect(el.scrollTop).toBe(760)
+    })
+
+    it('在阅读历史时，输入栏展开不把视口拉回底部', () => {
+        const { el, setScrollHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 200 })
+        el.style.scrollPaddingBottom = '56px'
+        const { ref } = renderViewport(el)
+        act(() => { ref.current?.stopFollow() })
+        el.style.scrollPaddingBottom = '116px'
+        setScrollHeight(1060)
+        act(() => FakeResizeObserver.instances[0].trigger())
+        stepFrames(3)
+        expect(el.scrollTop).toBe(200)
+        expect(ref.current?.reading).toBe(true)
     })
 
     it('阅读中：内容增高走锚点补偿，锚点视口位置保持不动（不追赶）', () => {

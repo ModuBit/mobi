@@ -14,21 +14,49 @@
  * limitations under the License.
  */
 
-import { Tag } from 'antd'
-import { BulbOutlined, CloseOutlined } from '@ant-design/icons'
-import type { CSSProperties } from 'react'
-import { COMPOSER_CARD_HEADER_INLINE_INSET, COMPOSER_CARD_HEADER_TOP_INSET } from './composerSurface.styles'
+import styled from '@emotion/styled'
+import { Lightbulb, X } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
 
-// Tag 本体样式：紧凑、单行省略；margin:0 抹掉默认外边距，由外层 div 统一控制留白
-const TAG_STYLE: CSSProperties = {
-    margin: 0,
-    padding: '2px 8px',
-    cursor: 'pointer',
-    maxWidth: '100%',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-}
+const SuggestionRail = styled.div`
+    max-height: 48px;
+    overflow: hidden;
+    opacity: 1;
+    transition: max-height var(--duration-standard) var(--ease-enter), opacity var(--duration-fast) var(--ease-enter);
+
+    &[inert] { max-height: 0; opacity: 0; }
+    @media (prefers-reduced-motion: reduce) { transition: none; }
+`
+
+const SuggestionRow = styled.div`
+    display: flex;
+    align-items: stretch;
+    min-height: 44px;
+    margin-block-end: 4px;
+    border-radius: var(--radius-control);
+    background: var(--surface-muted);
+    color: var(--text-muted);
+    font-size: var(--text-sm);
+
+    & button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: inherit;
+        background: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+    }
+    & button:active { background: var(--ant-color-fill-secondary); color: var(--foreground); }
+    & button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+    & svg { flex: none; }
+    & button:first-of-type { flex: 1; min-width: 0; text-align: start; color: var(--foreground); }
+    & button:last-of-type { flex: none; width: 44px; justify-content: center; }
+    & span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+`
 
 interface SuggestionChipProps {
     text: string
@@ -38,45 +66,20 @@ interface SuggestionChipProps {
     onDismiss: () => void
 }
 
-/**
- * 下一轮建议 chip, 显示在 Sender header 中, 用 antd Tag 呈现。
- * 点击 chip → 回填草稿(onAccept); 点击 ✕ → 关闭(onDismiss)。
- * 外层沿用输入卡头部行的共享内衬。
- * hidden=true 时丝滑收起（opacity + 上移 + max-height 塌缩），清空 draft 即恢复。
- * 纯受控组件, 生命周期由父级(ChatComposer)通过 store 管理。
- */
+/** 手机输入卡上方的建议条：点击回填，单独关闭；用户输入时隐藏，清空草稿后可恢复。 */
 export function SuggestionChip({ text, hidden, onAccept, onDismiss }: SuggestionChipProps) {
+    const { t } = useTranslation()
     return (
-        <div
-            style={{
-                // 收起时顶部内衬必须一并归零；两态始终设置同一个属性，避免混用
-                // padding 简写导致展开时清掉 paddingTop 却没有恢复原值。
-                paddingTop: hidden ? 0 : COMPOSER_CARD_HEADER_TOP_INSET,
-                paddingInline: COMPOSER_CARD_HEADER_INLINE_INSET,
-                paddingBottom: 0,
-                boxSizing: 'border-box',
-                opacity: hidden ? 0 : 1,
-                transform: hidden ? 'translateY(-4px)' : 'translateY(0)',
-                maxHeight: hidden ? 0 : 60,
-                overflow: 'hidden',
-                transition: 'opacity .2s ease, transform .2s ease, max-height .2s ease, padding .2s ease',
-            }}
-        >
-            <Tag
-                icon={<BulbOutlined />}
-                closable
-                closeIcon={<CloseOutlined style={{ fontSize: 10 }} />}
-                onClick={() => onAccept()}
-                onClose={(e) => {
-                    // 阻止冒泡到 Tag 的 onClick：关闭不应同时触发采纳
-                    e.preventDefault()
-                    e.stopPropagation()
-                    onDismiss()
-                }}
-                style={TAG_STYLE}
-            >
-                {text}
-            </Tag>
-        </div>
+        <SuggestionRail inert={hidden || undefined} aria-hidden={hidden || undefined}>
+            <SuggestionRow>
+                <button type="button" onClick={onAccept}>
+                    <Lightbulb size={15} aria-hidden="true" />
+                    <span>{text}</span>
+                </button>
+                <button type="button" aria-label={t('common.close')} onClick={onDismiss}>
+                    <X size={15} aria-hidden="true" />
+                </button>
+            </SuggestionRow>
+        </SuggestionRail>
     )
 }
