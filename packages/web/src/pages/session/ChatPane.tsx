@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useId, useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { Layout } from 'antd'
 import { AppTooltip } from '@/ui/base/interactive/AppTooltip'
 import { IconButton } from '@/ui/base/interactive/IconButton'
@@ -33,40 +33,23 @@ import { useWorkspaceStore } from '@/core/data/stores/workspaceStore'
 import type { Session } from '@/core/data/api/types'
 import type { AgentStatus } from '@/ui/pixel-avatar/types'
 
-const CHAT_GLASS_EDGES = ['top', 'bottom'] as const
-// 从阅读区侧到屏幕边缘。内侧留一小段零贡献区，让模糊和底色在裁边前都已完全退出。
-const CHAT_GLASS_RAMP = [[0, 0], [18, 0], [36, 18], [65, 74], [90, 100]] as const
-const chatGlassTint = CHAT_GLASS_RAMP.map(([at, strength]) =>
-    `color-mix(in srgb, var(--chat-glass-color, var(--ant-color-bg-layout)) ${strength * 0.82}%, transparent) ${at}%`,
-).join(', ')
+// 只描述装饰层，不参与消息列表的首尾留白或贴底计算。
+const CHAT_GLASS_FADE = {
+    top: {
+        inward: 14, outward: 22,
+        ramp: [[0, 0], [8, 0], [20, 5], [36, 18], [52, 39], [68, 63], [84, 85], [95, 98], [100, 100]],
+    },
+    bottom: {
+        inward: 38, outward: 28,
+        // 输入卡会遮住中间的装饰层：在卡边前仅凭底色就减弱正文，不能把主要过渡藏在卡后。
+        ramp: [[0, 0], [8, 0], [18, 19], [30, 43], [42, 69], [56, 81], [73, 91], [90, 98], [100, 100]],
+    },
+} as const
 
-function encodeGlassRamp(edge: typeof CHAT_GLASS_EDGES[number]) {
-    const stops = CHAT_GLASS_RAMP.map(([at, strength]) => `<stop offset="${at}%" stop-opacity="${strength / 100}"/>`).join('')
-    const [start, end] = edge === 'top' ? [1, 0] : [0, 1]
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><linearGradient id="ramp" x1="0" x2="0" y1="${start}" y2="${end}">${stops}</linearGradient></defs><path d="M0 0h100v100H0z" fill="url(#ramp)"/></svg>`
-    return `data:image/svg+xml,${encodeURIComponent(svg)}`
-}
-
-const chatGlassRamps = { top: encodeGlassRamp('top'), bottom: encodeGlassRamp('bottom') }
-
-function ChatGlassFilters({ id }: { id: string }) {
-    return (
-        <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
-            <defs>
-                {CHAT_GLASS_EDGES.map(edge => (
-                    // 直接对滤镜的输出衰减。不能用 CSS mask-image 给 backdrop 收尾：
-                    // 在实际会话的叠层里 Chromium 仍把模糊画满矩形，直到边界才一刀切。
-                    <filter key={edge} id={`${id}-${edge}`} x="0" y="0" width="1" height="1"
-                        filterUnits="objectBoundingBox" primitiveUnits="objectBoundingBox" colorInterpolationFilters="sRGB">
-                        <feImage href={chatGlassRamps[edge]} x="0" y="0" width="1" height="1"
-                            preserveAspectRatio="none" result="ramp" />
-                        <feGaussianBlur in="SourceGraphic" stdDeviation=".014 .13" edgeMode="duplicate" result="frost" />
-                        <feComposite in="frost" in2="ramp" operator="in" />
-                    </filter>
-                ))}
-            </defs>
-        </svg>
-    )
+function glassTint(edge: keyof typeof CHAT_GLASS_FADE) {
+    return CHAT_GLASS_FADE[edge].ramp.map(([at, strength]) =>
+        `color-mix(in srgb, var(--chat-glass-color, var(--ant-color-bg-layout)) ${strength}%, transparent) ${at}%`,
+    ).join(', ')
 }
 
 const ChatLayout = styled(Layout)`
@@ -74,30 +57,52 @@ const ChatLayout = styled(Layout)`
     height: 100%;
     overflow: hidden;
 
-    /* 磨砂只在装饰层上做：不改变输入框、浮层的定位坐标，也不拦截下面的滚动。 */
+    /* 实底和渐隐带在控件区内接合：只铺装饰层，不动输入卡或列表的布局。 */
     & [data-chat-glass] {
         position: absolute;
         inset-inline: 0;
         pointer-events: none;
-        /* 不实现 SVG backdrop 滤镜的浏览器仍可用连续的渐变底色，不回退成矩形模糊。 */
-        background: linear-gradient(var(--chat-glass-direction), ${chatGlassTint});
-        -webkit-backdrop-filter: var(--chat-glass-filter);
-        backdrop-filter: var(--chat-glass-filter);
+
+        &::before, &::after {
+            content: '';
+            position: absolute;
+            inset-inline: 0;
+        }
+
+        &::before {
+            height: calc(var(--chat-glass-inward) + var(--chat-glass-outward));
+            /* 背景只用色彩渐隐，滚动时不对消息成像做模糊。 */
+            background: linear-gradient(var(--chat-glass-direction), var(--chat-glass-tint));
+        }
+
+        &::after {
+            background-color: var(--chat-glass-color, var(--ant-color-bg-layout));
+        }
     }
 
     & [data-chat-glass='top'] {
         --chat-glass-direction: to top;
-        --chat-glass-filter: var(--chat-glass-top-filter);
+        --chat-glass-tint: ${glassTint('top')};
+        --chat-glass-inward: ${CHAT_GLASS_FADE.top.inward}px;
+        --chat-glass-outward: ${CHAT_GLASS_FADE.top.outward}px;
         inset-block: 0;
         z-index: -1;
+
+        &::before { inset-block-start: calc(100% - var(--chat-glass-inward)); }
+        &::after { inset-block: 0 var(--chat-glass-inward); }
     }
 
     & [data-chat-glass='bottom'] {
         --chat-glass-direction: to bottom;
-        --chat-glass-filter: var(--chat-glass-bottom-filter);
+        --chat-glass-tint: ${glassTint('bottom')};
+        --chat-glass-inward: min(${CHAT_GLASS_FADE.bottom.inward}px, var(--chat-composer-height, 0px));
+        --chat-glass-outward: ${CHAT_GLASS_FADE.bottom.outward}px;
         inset-block-end: 0;
         height: var(--chat-composer-height, 0px);
         z-index: 1;
+
+        &::before { inset-block-end: calc(100% - var(--chat-glass-inward)); }
+        &::after { inset-block: var(--chat-glass-inward) 0; }
     }
 `
 
@@ -143,7 +148,6 @@ export function ChatPane({ sessionId, session, displayName, agentStatus, onCompa
     const expanded = useWorkspaceStore((s) => s.getSession(sessionId).expanded)
     const chatHidden = useWorkspaceStore((s) => s.getSession(sessionId).chatHidden)
     const setExpanded = useWorkspaceStore((s) => s.setExpanded)
-    const glassId = useId()
     const headerRef = useRef<HTMLDivElement>(null)
     const chatRef = useRef<HTMLDivElement>(null)
 
@@ -182,15 +186,12 @@ export function ChatPane({ sessionId, session, displayName, agentStatus, onCompa
     // 用 key 交给 React 统一重置，胜过逐个字段手写 reset effect。
     const chatContainer = <ChatContainer key={sessionId} sessionId={sessionId} onCompact={onCompact} compactDisabled={compactDisabled} />
 
-    const canvasStyle = {
-        '--chat-glass-top-filter': `url("#${glassId}-top")`,
-        '--chat-glass-bottom-filter': `url("#${glassId}-bottom")`,
-        ...(isMobile && { backgroundColor: chromeBackground, '--chat-glass-color': chromeBackground }),
-    } as CSSProperties
+    const canvasStyle = isMobile
+        ? { backgroundColor: chromeBackground, '--chat-glass-color': chromeBackground } as CSSProperties
+        : undefined
 
     return (
         <ChatLayout style={canvasStyle}>
-            <ChatGlassFilters id={glassId} />
             <HeaderChrome ref={headerRef}>
                 <div data-chat-glass="top" aria-hidden="true" />
                 <PageFeedbackHeader active={showHeaderNotices}>
