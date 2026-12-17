@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useRef, useState, type FocusEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent } from 'react'
 
-/** 用 React 事件归属识别 Sender 的焦点，包含其 portal；不拿键盘是否显示做代理。 */
-export function useSenderFocus(enabled: boolean) {
+/** 编辑器发起编辑；已开始编辑后，栏内控件（含 portal）可暂借焦点。 */
+export function useSenderFocus(enabled: boolean, getEditorElement: () => HTMLElement | undefined) {
     const [focused, setFocused] = useState(false)
     const focusedTarget = useRef<Element | null>(null)
     const insidePress = useRef<number | null>(null)
@@ -71,12 +71,28 @@ export function useSenderFocus(enabled: boolean) {
         }
     }, [enabled, reconcile])
 
+    const retainsEditingFocus = useCallback(() => {
+        const editor = getEditorElement()
+        return enabled && editor !== undefined && document.activeElement === editor
+    }, [enabled, getEditorElement])
+
+    const endEditing = useCallback(() => {
+        const target = focusedTarget.current
+        focusedTarget.current = null
+        focusObserver.current?.disconnect()
+        setFocused(false)
+        if (target instanceof HTMLElement && document.activeElement === target) target.blur()
+    }, [])
+
     return {
         focused: enabled && focused,
-        reconcile,
+        endEditing,
+        retainsEditingFocus,
         focusHandlers: enabled ? {
             onFocusCapture: (event: FocusEvent) => {
                 const target = event.target
+                // 简版的附件钮和菜单可以正常接焦、用键盘选取，但不能单独开启编辑。
+                if (target !== getEditorElement() && !focusedTarget.current) return
                 focusedTarget.current = target
                 setFocused(true)
                 focusObserver.current?.disconnect()
@@ -91,6 +107,13 @@ export function useSenderFocus(enabled: boolean) {
                 focusObserver.current = observer
             },
             onBlurCapture: reconcile,
+            onMouseDownCapture: (event: MouseEvent) => {
+                // 只取消鼠标兼容事件的默认聚焦；不影响触摸滚动、按钮点击或菜单的 pointerdown 开关。
+                if (event.button === 0 && retainsEditingFocus() && event.target instanceof Element
+                    && event.target.closest('button, [role="option"], [role="menuitem"], [role="slider"]')) {
+                    event.preventDefault()
+                }
+            },
             onPointerDownCapture: (event: PointerEvent) => {
                 if (event.isPrimary !== false) insidePress.current = event.pointerId
             },

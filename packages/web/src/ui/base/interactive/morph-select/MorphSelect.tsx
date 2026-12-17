@@ -30,6 +30,7 @@ import type { Variants } from "motion/react";
 import { useTranslation } from "react-i18next";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { motionTokens } from "../../motion/motionTokens";
+import { useEditingTool } from "../retainEditingFocus";
 import { EDGE_MARGIN, OPEN_RADIUS, measureTriggerWidth, useReducedFlag } from "./morphGeometry";
 import { GLIDE, GROW, NARROW, SHRINK, WIDTH } from "./morphTiming";
 import styles from "./morph-select.module.css";
@@ -285,6 +286,7 @@ export function MorphSelect({ label, hideLabel = false, iconOnly = false, showCh
   }, [current, hh, ho, hy, open, reduced, visibleSections]);
 
   /* Focus lands in the lid: the search field when there is one, otherwise the trigger that keeps the active option. */
+  const retainsEditingFocus = useEditingTool(open, () => close(false));
   const pendingFocus = useRef<"trigger" | "input" | null>(null);
   useLayoutEffect(() => {
     const target = pendingFocus.current;
@@ -331,22 +333,22 @@ export function MorphSelect({ label, hideLabel = false, iconOnly = false, showCh
     pendingShift.current = clampedLeft - rect.left;
   };
 
-  const openList = (focus?: string | null, seed = "") => {
+  const openList = (focus?: string | null, seed = "", pointer = false) => {
     if (disabled || open) return;
     resolveViewportFit();
     setQuery(seed);
     setActive(focus !== undefined ? focus : selected);
     scrollIntent.current = true;
-    pendingFocus.current = canSearch ? "input" : "trigger";
+    pendingFocus.current = canSearch ? "input" : pointer && retainsEditingFocus?.() ? null : "trigger";
     setAnnouncement("");
     setOpen(true);
   };
 
   const close = useCallback((restoreFocus: boolean) => {
     typeahead.current.buffer = "";
-    if (restoreFocus) pendingFocus.current = "trigger";
+    if (restoreFocus && !retainsEditingFocus?.()) pendingFocus.current = "trigger";
     setOpen(false);
-  }, []);
+  }, [retainsEditingFocus]);
 
   const commit = (option: MorphSelectOption | undefined) => {
     if (!option || option.disabled) return;
@@ -462,7 +464,7 @@ export function MorphSelect({ label, hideLabel = false, iconOnly = false, showCh
           <button ref={triggerRef} type="button" className={styles.trigger} role="combobox" aria-labelledby={labelId} aria-haspopup="listbox" aria-expanded={open} aria-controls={listId}
             aria-activedescendant={open && !canSearch && current !== null ? optionId(indexOf.get(current) ?? 0) : undefined}
             disabled={disabled} inert={showSearch || undefined} tabIndex={showSearch ? -1 : 0}
-            onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } if (open) close(true); else openList(); }}
+            onClick={event => { if (suppressClick.current) { suppressClick.current = false; return; } if (open) close(true); else openList(undefined, "", event.detail > 0); }}
             onKeyDown={event => onKey(event, false)} onKeyUp={event => { if (event.key === " ") window.setTimeout(() => { suppressClick.current = false; }); }}>
             {/* prefix 在 button 的 flex 行内占位（slot 内会被绝对定位的 value 层覆盖）；measure 同构保宽度测量一致。
                 搜索行展开时覆盖整个 lid，prefix 一并隐藏（否则圆点叠在搜索图标上） */}

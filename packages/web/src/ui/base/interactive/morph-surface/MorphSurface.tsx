@@ -33,6 +33,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEditingTool } from '../retainEditingFocus'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { animate, motion, useMotionValue } from 'motion/react'
@@ -270,6 +271,27 @@ export function MorphSurface({ label, width, fullWidth = false, open, onOpenChan
         if (open && disabled) close()
     }, [close, disabled, open])
 
+    useEditingTool(open, reason => close(reason === 'submit'))
+
+    // 键盘退出时，等占位钮真正回到交互树再归还焦点；期间用户另有操作则让行。
+    const returnFocus = useRef(false)
+    useLayoutEffect(() => {
+        if (open) returnFocus.current = false
+        if (open || mounted || !returnFocus.current) return
+        returnFocus.current = false
+        if (document.activeElement === document.body) pillRef.current?.focus({ preventScroll: true })
+    }, [open, mounted])
+    useEffect(() => {
+        if (!mounted) return
+        const abandonReturn = () => { returnFocus.current = false }
+        document.addEventListener('focusin', abandonReturn, true)
+        document.addEventListener('pointerdown', abandonReturn, true)
+        return () => {
+            document.removeEventListener('focusin', abandonReturn, true)
+            document.removeEventListener('pointerdown', abandonReturn, true)
+        }
+    }, [mounted])
+
     // 点外面 / Esc 收起（不是模态：不锁页面，只收起自己）
     useEffect(() => {
         if (!open) return
@@ -283,12 +305,12 @@ export function MorphSurface({ label, width, fullWidth = false, open, onOpenChan
             close(yields)
         }
         const onKeyDown = (event: KeyboardEvent) => {
-            if (event.key !== 'Escape') return
+            if (event.key !== 'Escape' || event.defaultPrevented) return
             // preventDefault 与 morph-select 对齐：Esc 不再触发父层的默认关闭行为
             event.preventDefault()
             event.stopPropagation()
+            returnFocus.current = faceRef.current?.parentElement?.contains(document.activeElement) === true
             close()
-            pillRef.current?.focus({ preventScroll: true })
         }
         document.addEventListener('pointerdown', onPointerDown)
         document.addEventListener('keydown', onKeyDown)

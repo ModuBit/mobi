@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import styled from '@emotion/styled'
 import { CLOSE_SETTLE_MS } from '@/ui/base/interactive/morph-select/morphTiming'
 
@@ -85,9 +85,25 @@ const Root = styled.div<{ 'data-fade'?: 'none' | 'start' | 'end' | 'both' }>`
      撤裁剪的同时逐项做「窗口修饰」（decorateItems：裁到可视窗口 + 逐项渐隐），
      否则滚出条外的项会一起漏出来、而条级渐隐又跟着丢了 */
   clip-path: inset(0);
-  &[data-compact] {
+  /* 简版及淡入前不让中间的空轨挡住编辑区；常驻项照常可点。 */
+  &[data-full-tools-unavailable] {
     pointer-events: none;
-    & [data-strip-item]:not([hidden]) { pointer-events: auto; }
+    & [data-strip-item]:not([data-full-only]) { pointer-events: auto; }
+  }
+  /* 工具只淡入淡出：保留原位，退场期间也不会挤动相邻项。 */
+  & [data-full-only] {
+    transition: opacity var(--sender-tool-fade, 100ms) ease-out, visibility 0s;
+    transition-delay: var(--sender-tool-enter-delay, 0s);
+  }
+  & [data-faded] {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition-duration: var(--sender-tool-exit, 100ms), 0s;
+    transition-delay: 0s, var(--sender-tool-exit, 100ms);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    & [data-full-only] { transition: none; }
   }
   &[data-panel='open'] {
     clip-path: inset(-9999px);
@@ -193,10 +209,34 @@ export function ToolStrip({ items, style, compact = false, onPanelPresenceChange
   const [fade, setFade] = useState<FadeState>('none')
   const [dragging, setDragging] = useState(false)
   const [unclipped, setUnclipped] = useState(false)
-  const [surfaceMounted, setSurfaceMounted] = useState(false)
-  useEffect(() => {
-    onPanelPresenceChange?.(unclipped || surfaceMounted)
-  }, [onPanelPresenceChange, surfaceMounted, unclipped])
+  const [fullToolsRevealed, setFullToolsRevealed] = useState(!compact)
+  const fullToolsUnavailable = compact || !fullToolsRevealed
+
+  useLayoutEffect(() => {
+    if (compact) {
+      setFullToolsRevealed(false)
+      return
+    }
+    if (fullToolsRevealed) return
+
+    // CSS 仍拥有淡入的时序。反转时当前透明度可能不是 0；减弱动态效果则首帧可用。
+    // 只在等待显形时逐帧读样式，不另定交互延时，也不改工具位的布局。
+    let frame: number | undefined
+    const waitForReveal = () => {
+      const slots = rowRef.current?.querySelectorAll(':scope > [data-full-only]')
+      const invisible = slots && Array.from(slots).some(slot => {
+        const { opacity, visibility } = window.getComputedStyle(slot)
+        return opacity === '0' || visibility === 'hidden'
+      })
+      if (invisible) frame = window.requestAnimationFrame(waitForReveal)
+      else setFullToolsRevealed(true)
+    }
+    waitForReveal()
+    return () => {
+      if (frame !== undefined) window.cancelAnimationFrame(frame)
+    }
+  }, [compact, fullToolsRevealed])
+
   const offsetRef = useRef(0)
   // 内容宽 − 视口宽，只在 ResizeObserver 回调里现测（避免拖拽/滚轮热路径强制布局）
   const maxRef = useRef(0)
@@ -325,9 +365,10 @@ export function ToolStrip({ items, style, compact = false, onPanelPresenceChange
     let timer: number | null = null
     const sync = () => {
       const expanded = root.querySelector(OPEN_PANEL_SELECTOR)
-      // MorphSurface 的 portal 退场以实际卸载为准；内联 MorphSelect 则复用裁切的延迟窗口。
-      setSurfaceMounted(Boolean(root.querySelector('[data-mounted]')))
+      // 直接从挂载观察上报，不等另一轮 effect（那时外点失焦已可能把锚点折掉）。
+      // MorphSurface 以实际卸载为准；内联 MorphSelect 则复用裁切的延迟窗口。
       const open = expanded !== null
+      onPanelPresenceChange?.(open || unclippedRef.current || Boolean(root.querySelector('[data-mounted]')))
       const item = open ? expanded.closest('[data-strip-item]') : null
       // 展开项换了（首次展开 / 切换 / 收起）：上一项自此刻起进入退场，豁免它到动画播完
       if (item !== openItemRef.current) {
@@ -342,7 +383,10 @@ export function ToolStrip({ items, style, compact = false, onPanelPresenceChange
         timer = null
         exitingRef.current.clear()
         if (open) decorateItems(unclippedRef.current)
-        else setUnclipped(false)
+        else {
+          setUnclipped(false)
+          onPanelPresenceChange?.(Boolean(root.querySelector('[data-mounted]')))
+        }
       }, UNCLIP_HOLDOVER_MS)
       // 展开项切换（如模型 → 权限）时 unclipped 仍是 true、项数也没变，下面那条按
       // [unclipped, itemKeys] 的重算不会跑；但「哪个项展开」变了，逐项修饰必须重算，
@@ -356,7 +400,7 @@ export function ToolStrip({ items, style, compact = false, onPanelPresenceChange
       observer.disconnect()
       if (timer !== null) window.clearTimeout(timer)
     }
-  }, [decorateItems])
+  }, [decorateItems, onPanelPresenceChange])
 
   // 项增删（权限模式等条件渲染）或展开态切换时重算逐项裁剪；
   // 依赖用 key 序列而非数组身份（items 每渲染都是新数组）；
@@ -451,17 +495,18 @@ export function ToolStrip({ items, style, compact = false, onPanelPresenceChange
 
   return (
     <Root ref={rootRef} data-composer-tools data-fade={fade} data-dragging={dragging} data-panel={unclipped ? 'open' : undefined}
-      data-compact={compact || undefined} style={style}
+      data-full-tools-unavailable={fullToolsUnavailable || undefined} style={style}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove}
       onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onClickCapture={onClickCapture} onFocusCapture={onFocusCapture}
     >
       <Row ref={rowRef}>
         {items.map(item => {
-          const hidden = compact && item.fullOnly
+          const unavailable = item.fullOnly && fullToolsUnavailable
           return (
-            <span key={item.key} data-strip-item={item.key} hidden={hidden} inert={hidden}
-              style={{ display: hidden ? 'none' : 'flex', alignItems: 'center', flex: 'none' }}>
+            <span key={item.key} data-strip-item={item.key} data-full-only={item.fullOnly ? '' : undefined}
+              data-faded={compact && item.fullOnly ? '' : undefined} inert={unavailable} aria-hidden={unavailable || undefined}
+              style={{ display: 'flex', alignItems: 'center', flex: 'none' }}>
               {item.content}
             </span>
           )

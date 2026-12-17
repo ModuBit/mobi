@@ -67,6 +67,10 @@ BubbleListChat 加载更旧历史（fetch 分页 / window prepend / fill 补页 
 
 页头与输入栏浮在新增的绘制范围里，`boxRect.top` 不是原阅读区顶边。对照红框边界读 `.chat-scroll-container`，或 `boxRect.top + scrollPaddingTop`（含原 8px 内衬）。245 条编号消息夹具下，1200×800（原生锚定）和 390×820（`overflow-anchor:none`）都实测 100→200 条；滚到顶的加载行在原阅读区内，放行后该消息前后 `rect.top` 偏差均为 0。不要拿 tool 行／合并组 key 当锚点——window 变化时 key 会重组消失。
 
+## 分页请求刚发出时继续上滚
+
+停手等历史返回的验法会漏掉这一类回弹。用 245 条编号消息，隔离页在 `beforeSeq` XHR 发出时暂扣，第一次受信滚轮落在 `scrollTop` 约 140px；加载行入场后立即用第二次受信滚轮上滚 95px。**等第二段滚动已经反映在 `scrollTop` 上**，在结算窗口内记录同一条可见编号消息的 `rect.top`，再放行原请求并逐帧比较；不要按第一次滚动的位置对账。桌面原生锚定、手机视口关闭原生锚定均复现旧版 `−95px`、修后逐帧 `0px`（100→200 条）。分页结算窗口只挡再次触发加载，不挡锚点更新；补偿写入后已重拍，迟到的 `scroll` 事件没有剩余位移时无需再记。回归见 `useChatViewport.test.tsx`，浏览器探针见 `.scratch/prepend-reading-repro.mjs` 的 `PREPEND_MOTION=quick`。
+
 ## 验收 recipe
 
 **必须两种条件都测**（只测桌面 Chrome 会漏掉 iOS 的真实行为——Chrome 有原生 anchoring，

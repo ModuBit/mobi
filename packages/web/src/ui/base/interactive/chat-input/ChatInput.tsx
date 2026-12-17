@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, type CSSProperties, type ReactNode, type Ref } from 'react'
-import { useEditor, EditorContent, type Editor } from '@tiptap/react'
+import { useEditor, useEditorState, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Placeholder from '@tiptap/extension-placeholder'
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight'
@@ -102,6 +102,11 @@ function isPlainParagraphDoc(doc: PMNode): boolean {
         })
     })
     return plain
+}
+
+/** 提示只属于默认空段落：空代码块、标题、引用、列表等仍是用户的文档结构。 */
+function isEmptyHintParagraph(doc: PMNode | undefined): boolean {
+    return doc?.childCount === 1 && doc.firstChild?.type.name === 'paragraph' && doc.firstChild.childCount === 0
 }
 
 /** 命令语义消息（`! cmd` / `/cmd`）：即使带格式也必须原文送达，否则 session 侧前缀判定失效 */
@@ -254,6 +259,8 @@ export interface ChatInputProps {
     placeholder?: string
     /** 空态占位的富内容替代；只作提示，不进入文档、不拦截点击。 */
     emptyHint?: ReactNode
+    /** 可见的空态提示可由无修饰键 Tab / → 采纳；不影响真实富文本文档。 */
+    onAcceptEmptyHint?: () => void
     /** 覆盖层语义禁用（editable=false + aria-disabled；不承诺 blur——真机焦点语义在票 02 验收） */
     disabled?: boolean
     /** 最小可见行数（CSS min-height 换算，含上下内衬），默认 2 */
@@ -337,6 +344,7 @@ export interface ChatInputHandle {
 export function ChatInput({
     placeholder,
     emptyHint,
+    onAcceptEmptyHint,
     disabled,
     minRows = 2,
     maxRows = 10,
@@ -354,8 +362,10 @@ export function ChatInput({
 }: ChatInputProps & { ref?: Ref<ChatInputHandle> }) {
     // 回调与动态 props 走 ref 持有：editor options 只求值一次，回调读 ref 保证始终最新
     // （MarkdownEditorView 的 onChangeRef 同款）；placeholderRef 供 Placeholder 扩展函数读取
-    const propsRef = useRef({ onSubmit, onKeyDown, onUpdate, onPaste, placeholder, submitKey })
-    propsRef.current = { onSubmit, onKeyDown, onUpdate, onPaste, placeholder, submitKey }
+    const hasEmptyHint = emptyHint != null && !disabled
+    const acceptEmptyHint = hasEmptyHint ? onAcceptEmptyHint : undefined
+    const propsRef = useRef({ onSubmit, onKeyDown, onUpdate, onPaste, placeholder, submitKey, acceptEmptyHint })
+    propsRef.current = { onSubmit, onKeyDown, onUpdate, onPaste, placeholder, submitKey, acceptEmptyHint }
     const onReadyRef = useRef(onReady)
     onReadyRef.current = onReady
 
@@ -378,6 +388,15 @@ export function ChatInput({
         if (isComposingEvent({ nativeEvent: event })) return false
         // 2. 消费方接管（面板导航/快捷键等）
         if (propsRef.current.onKeyDown?.(event) === true) return true
+        const acceptHint = propsRef.current.acceptEmptyHint
+        if (acceptHint && (event.key === 'Tab' || event.key === 'ArrowRight')
+            && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+            && isEmptyHintParagraph(editorRef.current?.state.doc)) {
+            event.preventDefault()
+            event.stopPropagation()
+            acceptHint()
+            return true
+        }
         if (event.key !== 'Enter') return false
         // 3. 修饰键组合不放行提交（Ctrl+Enter 等留给消费方）
         if (event.ctrlKey || event.altKey || event.metaKey) return false
@@ -421,18 +440,17 @@ export function ChatInput({
     }, [])
 
     const hintId = useId()
-    const describedBy = emptyHint == null ? undefined : hintId
 
     // editor options 引用稳定：useEditor 每次渲染都会比较 options，内联对象/数组会触发
     // setOptions → view.setProps + updateState（流式/逐键渲染下的额外 ProseMirror 遍历）
     const editorProps = useMemo(() => ({
-        attributes: {
+        attributes: (state: Editor['state']): Record<string, string> => ({
             role: 'textbox',
             'aria-multiline': 'true',
             spellcheck: 'false',
             ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
-            ...(describedBy ? { 'aria-describedby': describedBy } : {}),
-        },
+            ...(hasEmptyHint && isEmptyHintParagraph(state.doc) ? { 'aria-describedby': hintId } : {}),
+        }),
         handleKeyDown: (_view: unknown, event: KeyboardEvent) => handleKeyDown(event),
         /**
          * 粘贴管线（顺序固定，见 spec「粘贴优先级」）：
@@ -479,7 +497,7 @@ export function ChatInput({
                     : ''
             }))
         },
-    }), [ariaLabel, describedBy, handleKeyDown])
+    }), [ariaLabel, hasEmptyHint, hintId, handleKeyDown])
 
     const editorOptions = useMemo(() => ({
         // SSR/水合安全（MarkdownEditorView 同款）：首帧不渲染编辑器，挂载后异步就绪
@@ -550,6 +568,11 @@ export function ChatInput({
     }), [editorProps, disabled, extraExtensions])
 
     const editor = useEditor(editorOptions)
+    const showEmptyHint = useEditorState({
+        editor: hasEmptyHint ? editor : null,
+        // 建议可以晚到；订阅刚切到此实例时，库内快照还要等下一次事务才交接。
+        selector: () => hasEmptyHint && isEmptyHintParagraph(editor?.state.doc),
+    }) === true
     // 每渲染同步（挂载后 editor 由 null → 实例触发重渲染，ref 随之就位）
     editorRef.current = editor
 
@@ -735,10 +758,10 @@ export function ChatInput({
             className={className ? `chat-input ${className}` : 'chat-input'}
             style={shellStyle}
             aria-disabled={disabled || undefined}
-            data-empty-hint={describedBy ? '' : undefined}
+            data-empty-hint={showEmptyHint ? '' : undefined}
         >
             <EditorContent editor={editor} />
-            {describedBy && <span id={describedBy} className="chat-input-empty-hint">{emptyHint}</span>}
+            {showEmptyHint && <span id={hintId} className="chat-input-empty-hint">{emptyHint}</span>}
         </div>
     )
 }

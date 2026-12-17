@@ -34,7 +34,8 @@
 | `src/features/layout/PageFeedbackPlacement.tsx` | 断连状态和完成提醒的页头相对锚位 |
 | `src/pages/session/SessionPageHeader.tsx` | 聊天页与归档状态页共用头像和会话标题入口 |
 | `src/pages/session/SessionContextPopover.tsx` | 会话名片：状态、配置、工作环境、工作树/合回、分叉来源、复制链接；手机同时呈现用量详情和压缩入口 |
-| `src/pages/session/useSenderFocus.ts` | 手机输入栏焦点归属：React 子树内的浮层也属于输入栏，按压落定或焦点控件卸载后核对焦点 |
+| `src/pages/session/useSenderFocus.ts` | 手机输入栏编辑焦点：仅编辑器开启编辑，栏内控件可暂借；按压落定或焦点控件卸载后对账 |
+| `src/ui/base/interactive/retainEditingFocus.ts` | 通用编辑工具作用域：指针操作可保留编辑器焦点；登记已打开工具，支持 Esc 关闭最上层与提交时统一关闭 |
 | `src/pages/session/useCompactAction.ts` | 会话页两端快捷压缩的共享提交闸，跟踪本次消息身份、压缩终态与撤回 |
 | `src/pages/session/useDraftPrewarm.ts` | 休眠及待激活分叉的首次编辑提前启动；仅发会话 ID，与正式发送独立 |
 | `src/core/config/i18n/translate.ts` | 共享翻译函数契约与可选插值参数适配 |

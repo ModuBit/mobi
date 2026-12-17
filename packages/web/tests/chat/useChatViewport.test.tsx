@@ -36,22 +36,23 @@ class FakeResizeObserver {
 }
 
 /**
- * 伪造滚动容器：可写 scrollHeight/scrollTop、scrollTop 赋值同步派发 scroll（对齐浏览器），
+ * 伪造滚动容器：可写 scrollHeight/scrollTop，默认同步派发 scroll，也可由用例模拟迟到事件；
  * 内含内容层 `.ant-bubble-list-scroll-content`（模块 RO 观测目标）。
  */
-function makeScroller(opts: { scrollHeight: number; clientHeight: number; scrollTop: number }) {
+function makeScroller(opts: { scrollHeight: number; clientHeight: number; scrollTop: number; deferScroll?: boolean }) {
     const el = document.createElement('div')
     let scrollTop = opts.scrollTop
     let scrollHeight = opts.scrollHeight
+    let clientHeight = opts.clientHeight
     Object.defineProperties(el, {
-        clientHeight: { get: () => opts.clientHeight },
+        clientHeight: { get: () => clientHeight },
         scrollHeight: { get: () => scrollHeight, set: (v: number) => { scrollHeight = v } },
         scrollTop: {
             get: () => scrollTop,
             set: (v: number) => {
                 if (v === scrollTop) return
                 scrollTop = v
-                el.dispatchEvent(new Event('scroll'))
+                if (!opts.deferScroll) el.dispatchEvent(new Event('scroll'))
             },
         },
     })
@@ -60,7 +61,7 @@ function makeScroller(opts: { scrollHeight: number; clientHeight: number; scroll
     content.className = 'ant-bubble-list-scroll-content'
     el.appendChild(content)
     document.body.appendChild(el)
-    return { el, content, setScrollHeight: (v: number) => { scrollHeight = v } }
+    return { el, content, setScrollHeight: (v: number) => { scrollHeight = v }, setClientHeight: (v: number) => { clientHeight = v } }
 }
 
 /** 在内容层挂真实可查找的 bubble 节点（锚点采集用 data-bubble-key 定位） */
@@ -196,6 +197,29 @@ describe('useChatViewport — 内容增高的互斥分派', () => {
         expect(el.scrollTop).toBe(760)
     })
 
+    it('浏览器缩放滚动盒时，即使内容同批变化也在绘制前贴底', () => {
+        const { el, content, setClientHeight, setScrollHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+        renderViewport(el)
+        const resize = (blockSize: number) => act(() => FakeResizeObserver.instances[0].trigger([{
+            target: content, contentBoxSize: [{ blockSize, inlineSize: 300 }],
+            borderBoxSize: [], devicePixelContentBoxSize: [], contentRect: new DOMRect(0, 0, 300, blockSize),
+        }]))
+        resize(1000)
+        stepFrames(1)
+        setClientHeight(322)
+        setScrollHeight(1010)
+        resize(1010)
+        expect(el.scrollTop).toBe(688)
+    })
+
+    it('浏览器已缩放滚动盒但 ResizeObserver 尚未送达时，视口 resize 就按新高度贴底', () => {
+        const { el, setClientHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 500 })
+        renderViewport(el)
+        setClientHeight(322)
+        act(() => window.dispatchEvent(new Event('resize')))
+        expect(el.scrollTop).toBe(678)
+    })
+
     it('在阅读历史时，输入栏展开不把视口拉回底部', () => {
         const { el, setScrollHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 200 })
         el.style.scrollPaddingBottom = '56px'
@@ -291,6 +315,66 @@ describe('useChatViewport — 浮层后的阅读边界', () => {
 })
 
 describe('useChatViewport — 结算窗口', () => {
+    it('分页等待期间继续上滚，历史到达后保留停手时读到的消息位置', () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        const { el, content, setScrollHeight } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 140 })
+        addBubbles(content, ['reading'])
+        // rect 随真实视口移动，不把固定的 mock top 当作滚动后的可见位置。
+        let rowStart = 260
+        Element.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            return new DOMRect(0, this.dataset.bubbleKey === 'reading' ? rowStart - el.scrollTop : 0, 600, 100)
+        }
+        const { ref } = renderViewport(el)
+        const viewport = ref.current!
+        act(() => viewport.stopFollow())
+        viewport.captureViewportNow()
+
+        // 请求开始：列表顶部出现 44px 加载行，视觉锚点仍在原处。
+        rowStart += 44
+        setScrollHeight(1044)
+        act(() => viewport.notifyLayoutChanged())
+
+        // 加载行触发的分页冷却未结束，但用户的 95px 上滚已经显示在屏幕上。
+        act(() => { el.scrollTop -= 95 })
+        const beforePage = viewport.readPosition()
+        expect(beforePage).toEqual([{ key: 'reading', offset: 215 }])
+
+        // 不依赖浏览器原生锚定：44px 加载行换成 700px 新历史。
+        rowStart += 700 - 44
+        setScrollHeight(1700)
+        act(() => viewport.notifyLayoutChanged())
+        expect(viewport.readPosition()).toEqual(beforePage)
+    })
+
+    it('前插补偿的迟到 scroll 不吃掉随后图片增高的锚点位移', () => {
+        const { el, content, setScrollHeight } = makeScroller({
+            scrollHeight: 1000, clientHeight: 500, scrollTop: 140, deferScroll: true,
+        })
+        const [row] = addBubbles(content, ['reading'])
+        let rowStart = 260
+        row.getBoundingClientRect = () => new DOMRect(0, rowStart - el.scrollTop, 600, 100)
+        const { ref } = renderViewport(el)
+        const viewport = ref.current!
+        act(() => viewport.stopFollow())
+        viewport.captureViewportNow()
+        const beforePage = viewport.readPosition()
+        expect(beforePage).toEqual([{ key: 'reading', offset: 120 }])
+
+        // 先结算前插；这次 scrollTop 写入的 scroll 事件还没送达。
+        rowStart += 200
+        setScrollHeight(1200)
+        act(() => viewport.notifyLayoutChanged())
+        expect(el.scrollTop).toBe(340)
+
+        // 上方图片的增高才是未补偿的位移；迟到的 scroll 事件没有新增 scrollTop 位移。
+        rowStart += 60
+        setScrollHeight(1260)
+        act(() => el.dispatchEvent(new Event('scroll')))
+        act(() => FakeResizeObserver.instances[0].trigger())
+        stepFrames(1)
+        expect(viewport.readPosition()).toEqual(beforePage)
+    })
+
     it('notifyLayoutChanged 进入结算窗口，窗口结束回调 onSettled 交还判定权', () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
         const { el } = makeScroller({ scrollHeight: 1000, clientHeight: 500, scrollTop: 0 })

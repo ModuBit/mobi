@@ -3,7 +3,7 @@ name: chat-verify
 description: 对话交互 / 等待轮询 / 权限审批 / 排队消息 / 停止 abort / 渲染验证 / 触发工具折叠分组
 metadata:
   type: recipe
-  last_verified: 2026-12-15
+  last_verified: 2026-12-17
 ---
 
 # 对话与验证
@@ -23,9 +23,12 @@ metadata:
 
 浏览器用全新 profile（通知权限为 `default`、未点过「以后再说」）。隔离会话夹具保存用户消息、助手文本和一帧成功 `result`（`num_turns: 1`，`is_error: false`）；只有助手文本不会触发引导。分别量 `aside[aria-label="开启通知"]` 和 `.composer-card` 的 rect：桌面与 390px 视口左右边差均为 0，无任务等附加行时垂直间距为 8px。受信点击「以后再说」后引导消失。
 
-## 下一轮建议胶囊
+## 下一轮建议
 
-在隔离会话页通过 `/api/events` 回放一条 `message-received`，`message.content` 给 `{role:'agent', content:{type:'output', data:{type:'prompt_suggestion', suggestion:'测试建议'}}}`；建议是瞬时事件，单独 seed 历史库不会显示。用浏览器键入草稿，再全选删除：有草稿时建议行高度为 0，清空后 `.composer-card .ant-tag` 与 `.composer-card` 的上缘差必须回到 12px；左衬桌面 20px、390px 视口 16px。等过渡结束后量，不只看首次挂载。
+建议是瞬时事件，单独 seed 历史库不会显示。只验浏览器呈现与操作时，在隔离 Vite 会话页动态导入 `/src/core/data/stores/promptSuggestionStore.ts`，用 `usePromptSuggestionStore.getState().setSuggestion(当前会话 ID, 测试文案)`，无需发消息或等模型。验事件链时在隔离环境回放 SSE `message-received`，`message.content` 为 `{role:'agent', content:{type:'output', data:{type:'prompt_suggestion', suggestion:'测试建议'}}}`。
+
+- **桌面**：`.chat-input-empty-hint` 替代普通占位，与编辑器首段左上角差值为 0，卡高不变、正文空、发送不可用；长文案单行省略且两个键位提示可见。依次用受信 Tab 和 ArrowRight（中间清空并重投建议）确认只回填、焦点不离开编辑器、建议消失，消息接口最新行不变。清空且无建议后，Tab 应照常移动焦点。
+- **手机**：建议仍在卡外上方，长文案单行省略，关闭钮可独立命中；390px 视口中，简版出现建议前后卡高均为 56px。关掉不改正文；点建议回填并聚焦同一个编辑器，切到完整版且不发送。
 
 ## 触发 AskUserQuestion（验证聊一聊 / 选项 UI）
 
@@ -107,14 +110,18 @@ running 中发消息 → 进 QueuedMessagesBar 悬浮条（`Queued (N)`），不
 - **i18n JSON 改动 HMR 不生效** — `navigate_page` 刷新页面（注意 reload 偶发丢 page，见 [[browser-connect]]）
 - **诊断数据缺失回到代码排查** — 不要用 `evaluate_script` 注入数据或绕过 UI；数据没出现说明代码有问题（`.click()` 点 UI 按钮不算绕过）
 - **会话名片** — 桌面点 `button[aria-label="会话信息"]`，上下文用量仍另点输入栏的环；手机点 `button[aria-label$=" · 会话信息"]` 的头像、单行标题或尾部小环，均只打开一张名片；工作区名仅在名片内显示。归档后在原链接仍可打开，显示「已归档」、聊天区不挂载。用长标题夹具断言单行截断、14px 小环在行尾且中心与胶囊中心一致；量面板两侧不得超出视口。用量夹具必须有 `costUsd`，否则整段 runtimeState 校验不过。复制可在隔离页用 `initScript` 桩住 `navigator.clipboard.writeText`，受信点击后对照 origin + pathname；原按钮短暂显示「已复制」，全局短 Toast 不入队。工作树入口见 [[worktree-verify]]。
-- **手机 Sender 两态** — 390px 用受信点击聚焦空输入框，打开附件菜单时完整版仍在；离开后空输入栏收回，有文字草稿时点标题不收回。逐帧记录 `.composer-card` 高度：空态展开实测 56→116px，折叠时逆向。简版权限项不可见；同时比较 `.composer-card`、`.ProseMirror`（占位符在其 50% 中线）、可见附件与发送钮四个垂直中心，差值必须全为 0。仅比三个子件会漏掉全部偏上 2px 的旧问题。简版动作中心距卡底 28px、完整版 30px；这 2px 由同一过渡内插。减少动态效果时检查 `.chat-input` 和 `.sender-controls` 的过渡都关闭。浅／深档对照时，移动聊天画布 `backgroundColor` 应与 `theme-color` 同值，两态输入卡均用不透明底色，浅档保留细边。
-- **附件菜单的贴底跟随** — 390×820、长会话、无草稿且贴底，受信点「＋」，再点聊天区空白收回。逐帧读输入卡顶边、同一末行底边和 `scrollTop`；在 rAF 后的下一任务读数，避开本帧 ResizeObserver 结算前的几何。空态 56↔116px 时，末行和卡顶始终保留原 8px 间隙（滚动亚像素取整允许 0.5px，终点差为 0），而不是卡片到位后末行继续滚。PageUp 进入阅读态再开合，当前消息位置不变。做帧率对照时不要并行跑全量单测；手机视口几何不代表真机帧率。
+- **手机 Sender 两态** — 390px 用受信点击聚焦空输入框，打开附件菜单时完整版仍在；离开后空输入栏收回，有文字草稿时点标题不收回。逐帧记录 `.composer-card` 高度：空态展开实测 56→116px，折叠时逆向。简版权限项不可见；同时比较 `.composer-card`、`.ProseMirror`（占位符在其 50% 中线）、可见附件与发送钮四个垂直中心，差值必须全为 0。仅比三个子件会漏掉全部偏上 2px 的旧问题。两态动作中心距卡底均为 28px；逐帧量权限／模型的卡底相对坐标和横向坐标，必须不随形态移动，工具淡出时仍保留位置但已不可交互。减少动态效果时检查输入区形态切换和工具淡入淡出均关闭。浅／深档对照时，移动聊天画布 `backgroundColor` 应与 `theme-color` 同值，两态输入卡均用不透明底色，浅档保留细边。
+- **附件菜单与贴底跟随** — 390×820、长会话、无草稿且贴底，受信点「＋」再取消，输入卡全程 56px；用受信点击聚焦编辑器、再点聊天区空白驱动 56↔116px。逐帧读卡顶、同一末行底边和 `scrollTop`；在 rAF 后的下一任务读数，避开本帧 ResizeObserver 结算前的几何。形变时末行和卡顶保留原 8px 间隙（滚动亚像素取整允许 0.5px，终点差为 0）。PageUp 进入阅读态再开合，当前消息位置不变。做帧率对照时不要并行跑全量单测；手机视口几何不代表真机帧率。
+- **手机工具保焦与文件选取** — 390×820 用受信 `Input.dispatchTouchEvent` 点「＋」；用 `Page.setInterceptFileChooserDialog` 捕获动态 input 的 `backendNodeId`，`DOM.setFileInputFiles` 分别传 `[]` 和真实文件。取消前后逐帧都是 56px；实际选中才显示附件、展开但不聚焦。空输入聚焦后点模型，选择当前目录中可命中的未选项（目录异步到达，固定 Sonnet/Opus 会误判），不重戳输入区直接键入 `AB`，再把光标移到中间，切权限并取消附件，输入 `x` 得 `AxB`。捕获 `focusout` 核对中途无失焦；主动点聊天区才失焦，草稿仍在。受信点发送后立即收回，可用 CDP 拦住消息 POST 核对正文、不调用外部模型。浏览器文件选择事件不等于 Android/iOS 原生选择器，不能据此确认真实软键盘行为。
 - **软键盘和工具退场** — 隔离页 `initScript` 安装 `navigator.virtualKeyboard` 几何桩，受信点击聚焦后依次发 `geometrychange(240)` 和 `geometrychange(0)`；空输入失焦并收回 56px，有草稿只清焦点，保留内容和完整版。真实软键盘和系统选取器不能用视口模拟代验。390px 空栏聚焦后在模型钮捕获 `mousedown`，阻止默认聚焦并让编辑器 blur，以 Chrome `drag(uid, uid)` 受信按下、驻留、松手模拟 Safari 不转移焦点（实测 119ms，三事件按序、按钮宽度不变、模型打开）。点聊天区空白，逐帧采 `[data-mounted]` 与工具项 `hidden`/宽度；portal 全部退场帧锚点均可见，挂载标记撤下后输入栏才回 56px。
+- **会话输入栏的键盘与工具** — 用隔离 Chrome 的受信键盘／触摸（探针 `.scratch/composer-review-verify.mjs`）。700px 保持 `(pointer:fine)`，Enter 发送后直接输入下一段。390×820 触屏在编辑器保焦时依次打开模型设置和内层选择器，Esc 逐层关，Shift+Enter 发送时连同工具一起退出、空栏回简版。逐帧对照展开期 `opacity===0` 的工具中心与 `elementFromPoint`，以及实际 Tab 后的焦点；工具变得可命中时，横坐标与距卡底的坐标不变。键盘打开模型面板可用原生 Enter（CDP 带 `text:'\r'`），Esc 后等实占位钮重新可见再查归焦；面板退场途中点编辑器则不抢。桌面建议用干净空段落夹具验采纳；代码块用真实快捷键建立，Tab 只缩进、右方向键不覆写；把空代码块转换回来有可能留下两个空段落，不能把无字误当成默认空段落。发送 POST 在浏览器截获，不调用模型。
+- **Android 真机键盘让位 A/B** — USB 用 `adb reverse` 接隔离 Web，转发 `chrome_devtools_remote`，只控制新开的测试标签（登录跳转会丢 query，以新标签 ID 续接）。B 在文档执行前仅阻止该页设置 `overlaysContent=true`，保留原 `interactive-widget=resizes-content`，校验实际 flag；两档各预热一次再用受信触摸展开、系统返回键收起。同步采 `innerHeight`、`visualViewport`、键盘事件、卡边/页头/末行，以及 Android 实际屏幕录像：浏览器数值不能代替动画中的键盘上沿像素。Android 17 / Chrome 159 深色会话实测，B 只报告 `633↔455 CSS px` 两个布局高度，展开后间距约 `12 CSS px`（A 约 `66 CSS px`），但开时先挡住卡再跳位、关时仍有空档；只测一档键盘高度。生产入口采用 B 后，探针用 `IME_PRODUCT=1` 不改键盘 API，只对测试 origin 切主题并校验真实主题；以视口缩放后的第一帧 `scrollHeight-clientHeight-scrollTop` 核对即时贴底。2026-12-17 深浅均验：首次缩小距底 0px，缩回约 0.33px；卡高 56→116→56px，工具轴距卡底 28px 不变，仍只有键盘起止布局高度。探针 `.scratch/keyboard-ab-device.mjs`；结束只关闭本轮标签、撤本轮转发、删本轮手机临时录屏。
 - **渐变浮层与阅读边界** — 存 245 条编号消息，隔离 Chrome 1200×800 与 390×820 用受信 PageUp（先聚焦 scroll box）。`.ant-bubble-list-scroll-box` 顶边与页头玻璃顶边、底边与输入区玻璃底边吻合；两张玻璃之间才是 `.chat-scroll-container`。非贴底时检查消息实际进入两层背后，空白处 `elementFromPoint` 命中列表而非玻璃（避开手机左侧 20px 返回手势条）；菜单、输入栏和回到底部按钮仍能命中。用受信「回到底部」后 `scrollTop === scrollHeight - clientHeight`，无状态气泡时尾行距输入栏区域顶部 8px。分页锚点对照见 [[prepend-scroll-anchor]]。短视口名片 390×250：面板底边 240px、`scrollbarWidth` 为 `none` 且 `scrollHeight > clientHeight`；聚焦面板按 End，确认可滚到底并可受信点击复制。
+- **桌面滚动掉帧** — 用已构建二进制的 `--profile e2e daemon start-sync` 在 2224 服务发布资源；向隔离库 seed 编号消息，不发模型请求。用独立可见的桌面 Chrome，在消息区中部用 CDP `Input.synthesizeScrollGesture`（`gestureSourceType:'mouse'`，每段 1700px、900px/s），核对 `wheel.isTrusted` 和实际滚动距离。前台窗口被 macOS 判遮挡时 `document.visibilityState` 可为 `hidden`，即使 `hasFocus()` 为真；不要用 hidden 页面采样。时间线以手势窗口内的 `ScrollJankV4` 与 `Display::FrameDisplayed` 交叉核对，不能把 `requestAnimationFrame` 间隔当已显示帧。交错跑普通原生列表对照并关追踪复测；只有聊天与对照稳定分开才可归因给聊天，单轮最坏值只证明出现过。探针见 `.scratch/desktop-scroll-perf/`。
+- **Android 已安装 PWA 惯性滚动** — 前台必须是 `WebappActivity` 且页面 `display-mode: standalone`、可见并有焦点，普通 Chrome 标签页不能代验。用 `adb shell input touchscreen swipe` 在列表中段双向甩动，按受信 `touchend` 划开手势和惯性，确认松手后还有足够位移、行数和可滚高度未变，排除撞边与分页。用轻量 `Display::FrameDisplayed` trace 和 Android `dumpsys SurfaceFlinger --latency` 的 PWA 内容层实际呈现时间互证，并用页内 `performance.mark` 对齐时钟。120Hz 时 127 帧的系统环缓冲只覆盖约 1 秒，约每半秒取快照并去重，确认重叠；否则拼接断口会伪造约 200ms 的卡顿。页内 `scroll` / rAF 约 60Hz 不等于屏幕只呈现 60fps，呈现时间也不证明每帧有不同的内容。只保存时间和几何，不保存原始 trace、页面内容或网络数据；不重载页面，完成后恢复滚动位置并撤掉本轮转发。
 - **无模糊回归与拔线 A/B** — 桌面和手机均读取两层 `[data-chat-glass]::before` 的计算样式：`backdropFilter` 必须为 `none`，渐变和原首尾留白仍在。带 SVG 滤镜的旧版本才有 `--chat-glass-filter` 可用于当页对照。真机性能勿只测插 USB 时：用独立设备端记录，按 USB 断开状态及受信松手区间筛帧；同会话两档只切滤镜，保留原渐变，固定起点并排除撞边或列表结构变化。拔线后实际错过的呈现间隔增加，连线改善不等于 ADB 自身提速。
 - **渐隐带要够厚、不叠读也不透卡** — 桌面和手机视口各验浅／深色。在隔离会话预置助手 Markdown 正文，用受信滚动让同一行正文跨过输入卡上沿，**保持卡片可见**截图、目检，再只隐藏底部渐隐带取同位置对照。`.scratch/chat-glass-coverage.mjs` 的 `GLASS_TEXT=1` 模式在卡边上方测字形对比度，旧版仍有原字形对比度的 85%，修后为 46–47%；卡片遮住的部分不算可见渐隐。黑白条纹只用于确认渐变跨控件边、无硬接缝、标题和卡内不透字、阅读边缘仍可辨；不能用隐藏控件后的整条跨度替代正文验收。卡内采样避开占位文字；改前后滚动盒、阅读区、末行及卡片的位置差值为 0。
 - **会话页头按下及展开** — 手机视口让消息滚到页头后，`drag(uid, uid)` 受信按压。在 `pointerdown` 后下一帧同时核对 `isTrusted`、`:active` 和底色，松手打开名片后再核对 `[aria-expanded=true]` 的底色；浅／深都必须不透明，旧浅色展开为 `rgba(23,23,27,.15)`。菜单、检查器和桌面的回到底部按钮分别覆盖实底外壳和原生实底两条路径。
-- **手机建议行** — 只验布局时可在隔离 Vite 页向现有 `promptSuggestionStore` 写该会话夹具，不必等模型。长建议在输入卡上方单行省略，关闭钮可独立命中；建议出现前后 `.composer-card` 都是 56px，卡中心与附件、编辑器、发送钮中心误差为 0（旧版带建议时卡高 100px）。受信点关闭不改正文；点建议回填并聚焦同一个编辑器，不发送。桌面仍在卡内。
 - **`prompt_suggestion` 首轮被 suppress** — SDK 文档明确「Suppressed on the first turn」；E2E 验证 suggestion chip 必须等**第二轮完整独立 turn**（首条消息 result 到达、running 复位后再发第二条）才出现。只发一条消息断言 chip 不存在是**误判**。同源坑：SDK 直接传 `promptSuggestions: true` 跑单轮也无 `prompt_suggestion`，别据此断定「SDK 没传参」。
 ## 触发工具折叠分组（验证 groupToolCalls）
 

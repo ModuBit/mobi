@@ -51,13 +51,14 @@
 //      拦下呼出键，不漏给浏览器再盖一层自带的右键菜单）。同批新增 caption 说明行（非菜单项）。
 "use client";
 
-import { Fragment, forwardRef, useCallback, useEffect, useLayoutEffect, useRef, useState, cloneElement, isValidElement } from "react";
+import { Fragment, forwardRef, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, cloneElement, isValidElement } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties, FocusEvent, KeyboardEventHandler, ReactNode, ReactElement, Ref, RefCallback } from "react";
+import type { CSSProperties, FocusEvent, KeyboardEventHandler, PointerEventHandler, ReactNode, ReactElement, Ref, RefCallback } from "react";
 import * as DropdownPrimitive from "@radix-ui/react-dropdown-menu";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { motionTokens } from "../../motion/motionTokens";
+import { RetainEditingFocusContext, useEditingTool } from "../retainEditingFocus";
 import styles from "./dropdown-menu.module.css";
 
 export interface DropdownItem {
@@ -175,6 +176,7 @@ const AnchorProxy = forwardRef<HTMLButtonElement, { style: CSSProperties }>(func
 interface RootMenuProps {
   "aria-label"?: string;
   "aria-labelledby"?: string;
+  onOpenAutoFocus?: (event: Event) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onInteractOutside?: () => void;
   onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
@@ -379,6 +381,11 @@ function MenuLevel({ variant, items, side, align, sideOffset, alignOffset, ancho
   const reduced = useReducedMotion();
   const [highlight, setHighlight] = useState<Highlight | null>(null);
   const pointer = useRef(false);
+  const retainsEditingFocus = useContext(RetainEditingFocusContext)?.retainsFocus;
+  // Radix 的鼠标漫游会主动聚焦条目（移开则聚焦面板）。有编辑器持焦时，普通选项只响应点击。
+  const keepEditorOnHover: PointerEventHandler<HTMLDivElement> = event => {
+    if (event.pointerType === "mouse" && retainsEditingFocus?.()) event.preventDefault();
+  };
   const clearTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(clearTimer.current), []);
   // 面板元素：既要把 Radix Presence 的探测 ref 透传下去（见上方注释），本级还要拿它做贴边校正。
@@ -433,7 +440,7 @@ function MenuLevel({ variant, items, side, align, sideOffset, alignOffset, ancho
         <MenuLevel variant="sub" items={item.children} sideOffset={2} alignOffset={-5} />
       </DropdownPrimitive.Sub></Fragment>;
     }
-    return <Fragment key={item.key ?? index}>{separator}<DropdownPrimitive.Item className={item.destructive ? `${styles.item} ${styles.destructive}` : styles.item} data-tone={tone} data-selected={item.selected ? "" : undefined} style={style} disabled={item.disabled} title={item.title} onSelect={item.onSelect}>{inner}</DropdownPrimitive.Item></Fragment>;
+    return <Fragment key={item.key ?? index}>{separator}<DropdownPrimitive.Item className={item.destructive ? `${styles.item} ${styles.destructive}` : styles.item} data-tone={tone} data-selected={item.selected ? "" : undefined} style={style} disabled={item.disabled} title={item.title} onSelect={item.onSelect} onPointerMove={keepEditorOnHover} onPointerLeave={keepEditorOnHover}>{inner}</DropdownPrimitive.Item></Fragment>;
   }
 
   // 条目容器（本地修改 8）：高亮与条目同层——一起随内容滚动，offsetTop 也才有同一基准。
@@ -510,10 +517,14 @@ export function DropdownMenu(props: DropdownMenuProps) {
     ? cloneElement(trigger as ReactElement<{ ref?: Ref<HTMLElement> }>, { ref: setTriggerRef })
     : trigger;
 
+  const retainsEditingFocus = useContext(RetainEditingFocusContext)?.retainsFocus;
+  const openedWhileEditing = useRef(false);
   const handleOpenChange = useCallback((next: boolean) => {
+    if (next) openedWhileEditing.current = retainsEditingFocus?.() === true;
     if (!isControlled) setInternalOpen(next);
     onOpenChange?.(next);
-  }, [isControlled, onOpenChange]);
+  }, [isControlled, onOpenChange, retainsEditingFocus]);
+  useEditingTool(isOpen, () => handleOpenChange(false));
 
   // 本地修改 10——代理触发器的矩形（视口坐标）：贴落点时直接由落点算出；贴元素时是锚点元素的边框盒。
   // 元素会随布局动，开菜单时量一次，窗口尺寸与锚点自身尺寸变化时重量；关着的时候留着上一次的值——
@@ -552,6 +563,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
     },
     onInteractOutside() { interactedOutside.current = true; },
     onKeyDown: "onPanelKeyDown" in props ? props.onPanelKeyDown : undefined,
+  } : retainsEditingFocus ? {
+    onOpenAutoFocus(event) { if (openedWhileEditing.current) event.preventDefault(); },
+    onCloseAutoFocus(event) { if (openedWhileEditing.current) event.preventDefault(); },
   } : undefined;
   // 长按形态的压暗层：盖住其余内容，锚点元素那块留洞（洞跟着锚点走，见 useAnchorHole）
   const hole = useAnchorHole(pressAndHold && isOpen && anchor ? anchor : undefined);

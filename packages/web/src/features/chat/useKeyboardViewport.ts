@@ -132,6 +132,12 @@ function isVisuallyFocusable(el: Element): boolean {
 let storeState: KeyboardViewport = { keyboardInset: 0, layoutInset: 0 }
 const storeListeners = new Set<() => void>()
 const dismissalListeners = new Set<(target: Element | null) => void>()
+let measuredFocus: Element | null = null
+
+/** 判定某个输入框是否真的显示了键盘，不把布局预测当成已打开。 */
+export function hasMeasuredKeyboard(target: Element): boolean {
+    return measuredFocus === target
+}
 
 /** 只发布测得的键盘收起，不把预腾失败、focusout 或清理归零当作收起手势。 */
 export function subscribeKeyboardDismissal(listener: (target: Element | null) => void): () => void {
@@ -166,6 +172,7 @@ function storeSubscribe(listener: () => void): () => void {
         if (watcherRefs === 0 && stopWatchers) {
             stopWatchers()
             stopWatchers = null
+            measuredFocus = null
         }
     }
 }
@@ -206,7 +213,6 @@ function clearOverlayTimers(): void {
 function startWatchers(): () => void {
     // 只从几何采样推进，布局预测可以独立归零。记录最后看到键盘时的焦点，
     // 关闭晚到时不应误伤刚切换过去的另一个编辑器。
-    let measuredFocus: Element | null = null
     const sampleDismissal = (height: number) => {
         const previous = measuredFocus
         measuredFocus = height > 0 ? document.activeElement : null
@@ -294,24 +300,31 @@ function startWatchers(): () => void {
 
     const vv = window.visualViewport
     if (!vv) return () => {}
-    const baselineRef = { current: 0 }
+    let baselineHeight = 0
     let layoutWidth = window.innerWidth
+    let layoutHeight = window.innerHeight
     const update = () => {
-        // 旋转／改变窗口宽度不是键盘收起，不继承上一个视口的高度基线与键盘归属。
-        if (window.innerWidth !== layoutWidth) {
-            layoutWidth = window.innerWidth
-            baselineRef.current = 0
-            measuredFocus = null
+        const { innerWidth, innerHeight } = window
+        let carriedLayoutLoss = 0
+        if (innerWidth !== layoutWidth) {
+            // 宽度变了，旧的全高不能拿来判断开合。但 resizes-content 已实测的布局缩量
+            // 仍属于同一个键盘周期：把它带到新视口，只在后续同宽的高度恢复时确认收起。
+            const layoutLoss = baselineHeight - layoutHeight
+            if (measuredFocus && layoutLoss >= KEYBOARD_INSET_THRESHOLD) carriedLayoutLoss = layoutLoss
+            baselineHeight = innerHeight + carriedLayoutLoss
+            layoutWidth = innerWidth
+            if (!carriedLayoutLoss) measuredFocus = null
         }
-        baselineRef.current = isEditableFocus()
-            ? Math.max(baselineRef.current, window.innerHeight)
-            : window.innerHeight
-        const visible = Math.min(window.innerHeight, vv.offsetTop + vv.height)
-        const inset = Math.max(0, Math.round(baselineRef.current - visible))
+        layoutHeight = innerHeight
+        baselineHeight = carriedLayoutLoss || isEditableFocus()
+            ? Math.max(baselineHeight, innerHeight)
+            : innerHeight
+        const visible = Math.min(innerHeight, vv.offsetTop + vv.height)
+        const inset = Math.max(0, Math.round(baselineHeight - visible))
         const keyboardInset = inset >= KEYBOARD_INSET_THRESHOLD ? inset : 0
-        const layoutInset = keyboardInset > 0 ? Math.max(0, Math.round(window.innerHeight - visible)) : 0
+        const layoutInset = keyboardInset > 0 ? Math.max(0, Math.round(innerHeight - visible)) : 0
         storeUpdate({ keyboardInset, layoutInset })
-        sampleDismissal(keyboardInset)
+        if (!carriedLayoutLoss) sampleDismissal(keyboardInset)
     }
     update()
     vv.addEventListener('resize', update)
@@ -351,4 +364,5 @@ export function resetKeyboardViewportForTests(): void {
     storeState = { keyboardInset: 0, layoutInset: 0 }
     lastKnownKeyboardHeight = 0
     predictConfirmed = false
+    measuredFocus = null
 }

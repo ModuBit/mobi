@@ -30,6 +30,7 @@ import { renderHook, act, cleanup } from '@testing-library/react'
 import {
     useKeyboardViewportSelector,
     subscribeKeyboardDismissal,
+    hasMeasuredKeyboard,
     resetKeyboardViewportForTests,
     ensureKeyboardViewportWatchers,
     isKeyboardOverlayMode,
@@ -122,6 +123,26 @@ describe('useKeyboardViewportSelector（vv 模式：无 VirtualKeyboard API）',
         expect(layout.result.current).toBe(0)
     })
 
+    it('有焦点但没有键盘时，窗口宽高变化只更新全高基线', () => {
+        const vv = stubVisualViewport()
+        vi.stubGlobal('innerWidth', 390)
+        setViewport(vv, 800)
+        const keyboard = renderHook(() => useKeyboardViewportSelector(s => s.keyboardInset))
+        try {
+            const editor = focusInput()
+            vi.stubGlobal('innerWidth', 360)
+            vv.width = 360
+            setViewport(vv, 600)
+            expect(keyboard.result.current).toBe(0)
+            expect(hasMeasuredKeyboard(editor)).toBe(false)
+
+            setViewport(vv, 360)
+            expect(keyboard.result.current).toBe(240)
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('键盘收起（焦点仍在但可视高度恢复）→ inset 归零', () => {
         const vv = stubVisualViewport()
         Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 })
@@ -179,6 +200,37 @@ describe('确认收起通知', () => {
             expect(listener).toHaveBeenCalledExactlyOnceWith(editor)
         } finally {
             unsubscribe()
+        }
+    })
+
+    it.each([0, 90])('Android 键盘打开时，窄屏宽度变化（窗口高度变化 %ipx）保留周期，恢复高度后只通知原编辑器一次', (heightChange) => {
+        const vv = stubVisualViewport()
+        vi.stubGlobal('innerWidth', 390)
+        setViewport(vv, 800)
+        const keyboard = renderHook(() => useKeyboardViewportSelector(s => s.keyboardInset))
+        const listener = vi.fn()
+        const unsubscribe = subscribeKeyboardDismissal(listener)
+        try {
+            const editor = focusInput()
+            setViewport(vv, 520)
+            expect(keyboard.result.current).toBe(280)
+            expect(hasMeasuredKeyboard(editor)).toBe(true)
+
+            vi.stubGlobal('innerWidth', 360)
+            vv.width = 360
+            setViewport(vv, 520 + heightChange)
+            expect(listener).not.toHaveBeenCalled()
+            expect(hasMeasuredKeyboard(editor)).toBe(true)
+            expect(keyboard.result.current).toBe(280)
+
+            setViewport(vv, 800 + heightChange)
+            fire(vv, 'scroll')
+            expect(listener).toHaveBeenCalledExactlyOnceWith(editor)
+            expect(hasMeasuredKeyboard(editor)).toBe(false)
+            expect(keyboard.result.current).toBe(0)
+        } finally {
+            unsubscribe()
+            vi.unstubAllGlobals()
         }
     })
 })

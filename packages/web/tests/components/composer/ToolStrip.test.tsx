@@ -109,6 +109,75 @@ describe('平移与渐隐', () => {
     })
 })
 
+describe('简版和完整版的工具轨', () => {
+    const items: ToolStripItem[] = [
+        { key: 'model', fullOnly: true, content: <button>模型</button> },
+        { key: 'always', content: <button>常驻工具</button> },
+    ]
+
+    function expectModelUnavailable(model: HTMLElement) {
+        // jsdom 不做实际焦点遍历 / 命中测试，查无障碍暴露与指针样式；浏览器验收真实 Tab 和坐标命中。
+        expect(screen.queryByRole('button', { name: '模型' })).not.toBeInTheDocument()
+        expect(getComputedStyle(model).pointerEvents).toBe('none')
+        expect(getComputedStyle(screen.getByRole('button', { name: '常驻工具' })).pointerEvents).not.toBe('none')
+    }
+
+    it('收起时立即禁用模型，保留其布局占位与相邻工具的顺序', () => {
+        const { rerender } = render(<ToolStrip items={items} />)
+        const model = screen.getByRole('button', { name: '模型' })
+        const slot = model.parentElement!
+        const nextSlot = screen.getByRole('button', { name: '常驻工具' }).parentElement
+        const display = getComputedStyle(slot).display
+        rerender(<ToolStrip items={items} compact />)
+        expectModelUnavailable(model)
+        expect(slot).toContainElement(model)
+        expect(slot.nextElementSibling).toBe(nextSlot)
+        expect(getComputedStyle(slot).display).not.toBe('none')
+        expect(getComputedStyle(slot).display).toBe(display)
+    })
+
+    it('展开后零透明度期间仍不可交互，开始显形后恢复；快速反转不提前解锁', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+        try {
+            const { rerender } = render(<ToolStrip items={items} compact />)
+            const model = screen.getByText('模型')
+            const slot = model.parentElement!
+            // jsdom 不推进 CSS 淡入。用实际计算样式模拟延迟内、反转与淡入帧。
+            slot.style.opacity = '0'
+            rerender(<ToolStrip items={items} />)
+            expectModelUnavailable(model)
+            act(() => vi.advanceTimersToNextFrame())
+            expectModelUnavailable(model)
+
+            rerender(<ToolStrip items={items} compact />)
+            slot.style.opacity = '0.3'
+            act(() => vi.advanceTimersToNextFrame())
+            expectModelUnavailable(model)
+            slot.style.opacity = '0'
+            rerender(<ToolStrip items={items} />)
+            expectModelUnavailable(model)
+
+            slot.style.opacity = '0.3'
+            act(() => vi.advanceTimersToNextFrame())
+            expect(screen.getByRole('button', { name: '模型' })).toBe(model)
+            expect(getComputedStyle(model).pointerEvents).not.toBe('none')
+            model.focus()
+            expect(model).toHaveFocus()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('没有呈现延迟时，展开立即可用', () => {
+        const { rerender } = render(<ToolStrip items={items} compact />)
+        const model = screen.getByText('模型')
+        // jsdom 在展开提交时直接应用最终 CSS，对应浏览器减少动态效果时的无过渡路径。
+        rerender(<ToolStrip items={items} />)
+        expect(screen.getByRole('button', { name: '模型' })).toBe(model)
+        expect(getComputedStyle(model).pointerEvents).not.toBe('none')
+    })
+})
+
 describe('拖拽判据', () => {
     it('触摸端同样可拖（pointer 事件统一处理）', () => {
         const { root, row } = strip()

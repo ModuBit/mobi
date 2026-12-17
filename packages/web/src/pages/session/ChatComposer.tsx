@@ -73,7 +73,8 @@ import type { ClearRuntimeStateField } from '@/ui/base/interactive/ClearStateBut
 import { usePromptSuggestion, usePromptSuggestionStore } from '@/core/data/stores/promptSuggestionStore'
 import { SuggestionChip } from '@/features/composer/SuggestionChip'
 import { useSketchSession } from '@/features/composer/useSketchSession'
-import { subscribeKeyboardDismissal } from '@/features/chat/useKeyboardViewport'
+import { hasMeasuredKeyboard, subscribeKeyboardDismissal } from '@/features/chat/useKeyboardViewport'
+import { RetainEditingFocusContext, useEditingToolScope } from '@/ui/base/interactive/retainEditingFocus'
 import { useSenderFocus } from './useSenderFocus'
 
 // 画板载体懒加载：excalidraw 重依赖只进画板异步 chunk，不进主 bundle
@@ -256,7 +257,12 @@ const ComposerDock = styled.div`
         --sender-controls-height: 48px;
         --sender-controls-bottom: 12px;
         --sender-compact-height: max(56px, var(--sender-controls-height));
+        /* 两态共用动作轨，缩放视口只移动整张卡，动作相对卡底不参与形变。 */
+        --sender-controls-top: calc((var(--sender-controls-height) + var(--sender-controls-bottom) - var(--sender-compact-height)) / 2);
         --sender-motion: var(--duration-standard) var(--ease-enter);
+        /* 给编辑行让位后才淡入；收起时先淡到看不见，避免与回到同一排的文字叠读。 */
+        --sender-tool-enter-delay: 90ms;
+        --sender-tool-exit: 50ms;
         transition: border-radius var(--sender-motion);
     }
 
@@ -268,36 +274,32 @@ const ComposerDock = styled.div`
     }
 
     && .composer-card[data-sender] .chat-input {
+        /* 让上下限与占位一起连续变化；收起时若 max-height 先跳会把编辑器瞬间压扁。 */
         transition: margin var(--sender-motion), padding var(--sender-motion),
-            min-height var(--sender-motion);
+            min-height var(--sender-motion), max-height var(--sender-motion);
     }
 
     && .composer-card[data-sender] .sender-controls {
         min-height: 48px;
-        transition: padding-block-start var(--sender-motion), padding-block-end var(--sender-motion);
     }
 
     && .composer-card[data-sender='compact'] {
-        /* 编辑区域的上下内衬相等；动作行重分配底衬而不改总高，三者都以整张卡的中线为准。 */
-        --sender-compact-inset: calc((var(--sender-compact-height) - var(--sender-controls-height) + var(--sender-controls-bottom)) / 2);
-        --sender-controls-top: calc(var(--sender-controls-bottom) - var(--sender-compact-inset));
         border-radius: var(--radius-pill);
     }
 
     && .composer-card[data-sender='compact'] .chat-input {
         min-height: var(--sender-compact-height);
         max-height: var(--sender-compact-height);
-        padding-block: var(--sender-compact-inset);
+        /* 两态用同一个行盒画光标与占位；简版只把这行居中，不临时换一种定位方式。 */
+        padding-block: calc((var(--sender-compact-height) - 1lh) / 2);
         padding-inline: 0;
         margin-inline: var(--sender-leading, 0px) var(--sender-trailing, 0px);
         margin-block-end: calc(-1 * var(--sender-controls-height));
     }
 
-    && .composer-card[data-sender='compact'] .ProseMirror > p.is-editor-empty:first-of-type::before {
+    && .composer-card[data-sender] .ProseMirror > p.is-editor-empty:first-of-type::before {
         position: absolute;
-        inset-inline: 0;
-        inset-block-start: 50%;
-        transform: translateY(-50%);
+        inset: 0 0 auto;
         float: none;
         height: auto;
         overflow: hidden;
@@ -305,7 +307,7 @@ const ComposerDock = styled.div`
         white-space: nowrap;
     }
 
-    && .composer-card[data-sender='compact'] .ProseMirror {
+    && .composer-card[data-sender] .ProseMirror {
         position: relative;
     }
 
@@ -427,14 +429,32 @@ export function ChatComposer(props: ChatComposerProps) {
     const [attachMenuOpen, setAttachMenuOpen] = useState(false)
     const [toolPanelPresent, setToolPanelPresent] = useState(false)
     const [styleConfirmationOpen, setStyleConfirmationOpen] = useState(false)
-    const senderFocus = useSenderFocus(isMobile)
+    const getEditorElement = useCallback(() => {
+        const editor = shellRef.current?.getEditor()
+        return editor?.isEditable ? editor.view.dom : undefined
+    }, [])
+    const { focused: senderEditing, endEditing, retainsEditingFocus, focusHandlers } = useSenderFocus(isMobile, getEditorElement)
+    const editingTools = useEditingToolScope(retainsEditingFocus)
+    const pickerEditing = useRef<{ editor: HTMLElement; cancelReturn?: () => void } | null>(null)
+    const [pickerReturning, setPickerReturning] = useState(false)
+    const releasePickerEditing = useCallback(() => {
+        const editing = pickerEditing.current
+        pickerEditing.current = null
+        if (!editing?.cancelReturn) return
+        editing.cancelReturn()
+        setPickerReturning(false)
+    }, [])
+    useLayoutEffect(() => releasePickerEditing, [isMobile, sessionId, releasePickerEditing])
     useEffect(() => {
         if (!isMobile) return
         return subscribeKeyboardDismissal(target => {
-            const editor = shellRef.current?.getEditor()?.view.dom
-            if (editor && target === editor && document.activeElement === editor) editor.blur()
+            const editor = getEditorElement()
+            // 系统选择器盖住键盘不是退出编辑；其返回或用户下一次交互才结束接管。
+            if (editor && target === editor && pickerEditing.current?.editor !== editor && retainsEditingFocus()) {
+                endEditing()
+            }
         })
-    }, [isMobile])
+    }, [isMobile, getEditorElement, retainsEditingFocus, endEditing])
 
     // 结构化草稿同理：恢复的 rAF 早于编辑器就绪时先存这里，onReady 对账时再写入
     // （否则 setEditorStateJSON 因 shellRef 为 null 静默丢弃，只剩 text 降级文本）
@@ -562,6 +582,41 @@ export function ChatComposer(props: ChatComposerProps) {
         resetAttachments,
     } = attachmentHandling
 
+    const openAttachmentPicker = (source: 'file' | 'photo' | 'video' = 'file') => {
+        releasePickerEditing()
+        const editor = getEditorElement()
+        if (!editor || !retainsEditingFocus() || !hasMeasuredKeyboard(editor)) {
+            handleAttach(source)
+            return
+        }
+        const editing: NonNullable<typeof pickerEditing.current> = { editor }
+        pickerEditing.current = editing
+        handleAttach(source, returned => {
+            if (pickerEditing.current !== editing) return
+            if (!returned) {
+                releasePickerEditing()
+                return
+            }
+            // cancel/change 或窗口 focus 可以先于键盘 resize。等这一轮视口结算后再交还，
+            // 期间同一选取器引起的归零不算退出编辑；若用户已点走或切会话，就不再归还。
+            setPickerReturning(true)
+            const interaction = new AbortController()
+            const frame = requestAnimationFrame(() => {
+                releasePickerEditing()
+                if (!document.hidden && getEditorElement() === editor && document.activeElement === document.body) {
+                    editor.focus({ preventScroll: true })
+                }
+            })
+            editing.cancelReturn = () => {
+                cancelAnimationFrame(frame)
+                interaction.abort()
+            }
+            const options = { capture: true, signal: interaction.signal }
+            document.addEventListener('pointerdown', releasePickerEditing, options)
+            document.addEventListener('keydown', releasePickerEditing, options)
+        })
+    }
+
     // ── 画板（入口按钮 / 附件卡重编辑 / 气泡重编辑落回，spec D3/D4/D5）──
     // 会话状态机（everOpened 门控 / 完成语义 / 回源守卫）收在 useSketchSession
     const resolveContext = useMemo(
@@ -675,13 +730,12 @@ export function ChatComposer(props: ChatComposerProps) {
     const hasAttachments = attachments.length > 0
     const hasQuotes = quotes.length > 0
     const hasDraft = hasText || hasAttachments || hasQuotes
-    const isUsingTool = attachMenuOpen || toolPanelPresent || styleConfirmationOpen || isPickingFile
+    const isUsingTool = attachMenuOpen || toolPanelPresent || styleConfirmationOpen || isPickingFile || pickerReturning
         || sketch !== null || mention.isOpen || slash.isOpen
-    const { reconcile: reconcileSenderFocus } = senderFocus
-    useEffect(() => {
-        if (!isUsingTool) reconcileSenderFocus()
-    }, [isUsingTool, reconcileSenderFocus])
-    const compactSender = isMobile && !hasDraft && !isUsingTool && !senderFocus.focused
+    // 工具只能延续展开（包括面板退场期的锚点），不能让原本收起的输入栏展开。
+    const wasFull = useRef(false)
+    const compactSender = isMobile && !hasDraft && !senderEditing && !(isUsingTool && wasFull.current)
+    useLayoutEffect(() => { wasFull.current = isMobile && !compactSender }, [isMobile, compactSender])
     // 有 pending 权限请求时禁用发送
     const hasPendingPermission = Boolean(agentState?.requests && Object.keys(agentState.requests).length > 0)
     // 注意：running 时不禁用发送——运行中发送的消息会进入排队悬浮条（queued），
@@ -741,12 +795,18 @@ export function ChatComposer(props: ChatComposerProps) {
         setDraft(suggestion)
         dismissSuggestion()
     }, [suggestion, setDraft, dismissSuggestion])
-    // 建议是空编辑框的占位，不覆盖已输入的空格或换行，也不与候选面板争键。
-    const desktopSuggestion = !isMobile && !controlsDisabled && text === '' && !mention.isOpen && !slash.isOpen
+    // 页面只决定何时有建议；显示与采纳共用 ChatInput 的文档结构判据。
+    const desktopSuggestion = !isMobile && !controlsDisabled && !mention.isOpen && !slash.isOpen
         ? suggestion : undefined
 
     // 键盘导航（ChatInput 转发原生 KeyboardEvent；返回 true = 已消费，拦下内置 Enter 提交判定）
     const handleKeyDown = useCallback((e: KeyboardEvent): boolean => {
+        // 工具没接走编辑器焦点时也要先关最上层，不能把它的 Escape 误当作停止本轮。
+        if (e.key === 'Escape' && editingTools.dismissTop()) {
+            e.preventDefault()
+            e.stopPropagation()
+            return true
+        }
         // Ctrl+C：只拦 Ctrl 不拦 Cmd（Mac 上 Cmd+C 走原生复制）。
         // 有选中文本 → 放行复制；无选中 + 有内容 → 清空；无选中 + 无内容 + running → abort
         if (e.key === 'c' && e.ctrlKey) {
@@ -781,16 +841,6 @@ export function ChatComposer(props: ChatComposerProps) {
             return true
         }
 
-        // ChatInput 已先让输入法处理组合键。只消费无修饰键的 Tab / →，Shift+Tab 保留反向跳焦点。
-        if (desktopSuggestion && (e.key === 'Tab' || e.key === 'ArrowRight')
-            && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
-            && shellRef.current?.getWireText() === '') {
-            e.preventDefault()
-            e.stopPropagation()
-            acceptSuggestion()
-            return true
-        }
-
         // Escape：面板都未消费 → running 时 abort
         if (e.key === 'Escape' && running && onAbort && !abortPending) {
             e.preventDefault()
@@ -798,7 +848,7 @@ export function ChatComposer(props: ChatComposerProps) {
             return true
         }
         return false
-    }, [running, onAbort, abortPending, mention, slash, bridge, clearQuotes, desktopSuggestion, acceptSuggestion])
+    }, [running, onAbort, abortPending, mention, slash, bridge, clearQuotes, editingTools])
 
     const handleSubmit = useCallback(() => {
         // 正文用 getWireText（Markdown 序列化；纯段落文档退化为纯文本）；
@@ -818,6 +868,9 @@ export function ChatComposer(props: ChatComposerProps) {
             return
         }
 
+        // 键盘提交不会触发外点关闭；先收束操作，再由工具退场状态释放布局锚点。
+        editingTools.dismissForSubmit()
+        releasePickerEditing()
         onSend(resolution.segments)
         // 清空走编辑器程序化通道（onUpdate programmatic 回写镜像归零）；引用清桶
         shellRef.current?.clear()
@@ -825,10 +878,10 @@ export function ChatComposer(props: ChatComposerProps) {
         clearQuotes()
         // 发新消息即消失: 清空当前建议(生命周期"每轮结束显示, 发送后消失")
         usePromptSuggestionStore.getState().clearSession(sessionId)
-        // PC 发送后保持输入焦点（textarea 语义等价：清空后光标仍在原位）；触屏刻意不恢复
-        //（虚拟键盘不收起，现状语义平移）
+        // 指针能力决定提交后的焦点；窄窗鼠标仍可连续输入，宽度只决定形态。
         if (hasFinePointer) shellRef.current?.focus()
-    }, [canSend, onSend, mention.isOpen, slash.isOpen, attachments, quotes, t, feedback, resetAttachments, clearQuotes, sessionId, hasFinePointer])
+        else if (isMobile) endEditing()
+    }, [canSend, onSend, mention.isOpen, slash.isOpen, attachments, quotes, t, feedback, resetAttachments, clearQuotes, sessionId, hasFinePointer, isMobile, endEditing, editingTools, releasePickerEditing])
 
     const isBashMode = text.startsWith('! ')
 
@@ -903,9 +956,10 @@ export function ChatComposer(props: ChatComposerProps) {
                 />
             ) : null}
 
+            <RetainEditingFocusContext value={editingTools}>
             <div
                 ref={wrapperRef}
-                {...senderFocus.focusHandlers}
+                {...focusHandlers}
                 className={isBashMode ? 'bash-mode' : undefined}
                 style={{ position: 'relative' }}
                 onDragEnter={controlsDisabled ? undefined : handleDragEnter}
@@ -942,6 +996,7 @@ export function ChatComposer(props: ChatComposerProps) {
                             <span className="sr-only">{t('composer.acceptSuggestionKeys')}</span>
                         </SuggestionPlaceholder>
                     ) : undefined}
+                    onAcceptEmptyHint={acceptSuggestion}
                     submitKey={hasFinePointer ? 'enter' : 'shiftEnter'}
                     disabled={resolveSenderDisabled({ inactiveCover, localModeCover: showLocalModeCover })}
                     onUpdate={(ctx) => {
@@ -969,7 +1024,7 @@ export function ChatComposer(props: ChatComposerProps) {
                     {/* 附件面板：文件/拍照（移动端）/画板聚合入口（Codex 风格富面板）——左端固定锚 */}
                     <AttachPanel
                         disabled={controlsDisabled || hasPendingPermission}
-                        onAttach={handleAttach}
+                        onAttach={openAttachmentPicker}
                         onSketch={() => handleOpenSketch()}
                         onOpenChange={isMobile ? setAttachMenuOpen : undefined}
                     />
@@ -1131,6 +1186,7 @@ export function ChatComposer(props: ChatComposerProps) {
                     </div>
                 )}
             </div>
+            </RetainEditingFocusContext>
             </ComposerDock>
 
             {/* 画板载体：停靠/全屏共用单实例浮层（挂内容区全宽层）；sketchEverOpened 门控——

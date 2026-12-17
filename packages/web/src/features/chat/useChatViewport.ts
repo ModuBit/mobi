@@ -34,8 +34,8 @@ import { useStickToBottom } from './useStickToBottom'
  * - {@link ChatViewport.onSettled}：补偿结算窗口结束，消费方可重新判定是否继续加载。
  */
 
-/** prepend 历史后 scrollTop 补偿期间，屏蔽 scroll 事件的时间窗（覆盖 RO + rAF 双帧延迟） */
-const RESTORE_SCROLL_GUARD_MS = 100
+/** 前插补偿后的分页结算窗口：暂缓再次触发 prefetch/fill，不停止跟踪阅读位置。 */
+const PAGINATION_SETTLE_MS = 100
 /** 滚动停止后重拍锚点快照的防抖时长 */
 const ANCHOR_SNAPSHOT_DEBOUNCE_MS = 80
 /** 快照最多记几个视口内锚点（覆盖视口内可见项，个别灭失时退让下一个） */
@@ -219,9 +219,9 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
     const scrollerElRef = useRef<HTMLElement | null>(null)
     // 视口锚点快照：每次内容变化后的 layout effect 里重拍，下次内容变化时量残差补偿
     const anchorSnapshotRef = useRef<AnchorSnapshot | null>(null)
-    // restore 补偿期间屏蔽 scroll 判定（避免重复触发 prefetch / 误判 fill）
-    const isRestoringScrollRef = useRef(false)
-    const scrollRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    // 结算期间只暂缓分页判定；锚点仍须跟踪用户滚动，不能把手势当成插入位移补回去。
+    const isPaginationSettlingRef = useRef(false)
+    const paginationSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     // 滚动停止后重拍锚点快照的防抖定时器
     const anchorSnapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -269,7 +269,7 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         return false
     }, [])
 
-    const isSettling = useCallback(() => isRestoringScrollRef.current, [])
+    const isSettling = useCallback(() => isPaginationSettlingRef.current, [])
 
     /**
      * prepend 历史维持 scrollTop：按「锚点的视口位移残差」补偿 scrollTop，让用户正在看的
@@ -338,15 +338,15 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         anchorSnapshotRef.current = captureAnchors(scrollBox, false, bounds)
 
         if (armPrefetch) {
-            isRestoringScrollRef.current = true
-            if (scrollRestoreTimerRef.current) clearTimeout(scrollRestoreTimerRef.current)
-            scrollRestoreTimerRef.current = setTimeout(() => {
-                scrollRestoreTimerRef.current = null
-                isRestoringScrollRef.current = false
+            isPaginationSettlingRef.current = true
+            if (paginationSettleTimerRef.current) clearTimeout(paginationSettleTimerRef.current)
+            paginationSettleTimerRef.current = setTimeout(() => {
+                paginationSettleTimerRef.current = null
+                isPaginationSettlingRef.current = false
                 // 无条件交还判定权：消费方的加载判定自带「是否仍在顶部附近」的门控
                 //（prefetch 判 scrollTop < 阈值、fill 判未撑满视口），多一次调用是幂等的
                 onSettledRef.current?.()
-            }, RESTORE_SCROLL_GUARD_MS)
+            }, PAGINATION_SETTLE_MS)
         }
     }, [])
 
@@ -368,17 +368,20 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         const scroller = scrollerElRef.current
         if (!enabled || !scroller) return
         const onScroll = () => {
-            if (isRestoringScrollRef.current) return
             const snapshot = anchorSnapshotRef.current
-            if (snapshot && scroller.scrollHeight === snapshot.scrollHeight) {
-                const drift = scroller.scrollTop - snapshot.scrollTop
-                if (drift !== 0) {
+            if (snapshot) {
+                const scrollTop = scroller.scrollTop
+                const drift = scrollTop - snapshot.scrollTop
+                // 补偿写入后已同步重拍。迟到的 scroll 没有未入账位移时，即使后来内容已增高，
+                // 也不能重设基线；这段位移应由布局补偿结算。
+                if (drift === 0) return
+                if (scroller.scrollHeight === snapshot.scrollHeight) {
                     for (const anchor of snapshot.anchors) anchor.top -= drift
                     if (snapshot.tail) snapshot.tail.top -= drift
-                    snapshot.scrollTop = scroller.scrollTop
+                    snapshot.scrollTop = scrollTop
+                } else {
+                    rebaselineAnchors(scroller, snapshot)
                 }
-            } else if (snapshot) {
-                rebaselineAnchors(scroller, snapshot)
             }
 
             // 滚动停止后以当前视口重拍快照：连续滚动可能跨过大段内容（快照锚点滑出视口），
@@ -387,7 +390,6 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
             if (anchorSnapshotTimerRef.current) clearTimeout(anchorSnapshotTimerRef.current)
             anchorSnapshotTimerRef.current = setTimeout(() => {
                 anchorSnapshotTimerRef.current = null
-                if (isRestoringScrollRef.current) return
                 // 仍在贴底跟随（用户只是轻推了一下）时可见项在尾部，按倒扫取
                 anchorSnapshotRef.current = captureAnchors(scroller, followingRef.current)
             }, ANCHOR_SNAPSHOT_DEBOUNCE_MS)
@@ -415,14 +417,17 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
         let chasePending = false
         const ro = new ResizeObserver((entries) => {
             const next = readingInsets(scroller)
-            const viewportChanged = next.start !== lastInsets.start || next.end !== lastInsets.end || next.height !== lastInsets.height
+            const scrollerResized = next.height !== lastInsets.height
+            const insetsChanged = next.start !== lastInsets.start || next.end !== lastInsets.end
             lastInsets = next
             // 观察 border-box 才收得到占位变化；用不含 padding 的 content-box 区分消息真实增高。
             const height = entries.find(entry => entry.target === content)?.contentBoxSize?.[0]?.blockSize
             const contentChanged = height !== undefined && lastContentHeight !== undefined && height !== lastContentHeight
             lastContentHeight = height ?? lastContentHeight
-            if (viewportChanged && !contentChanged) {
-                // RO 在绘制前，末行必须与新占位同帧就位。真正的手势/平滑滚动由控制器让行。
+            if (scrollerResized || (insetsChanged && !contentChanged)) {
+                // 浏览器改变整块滚动盒时，即使同批发生文字重排，也按新尺寸在绘制前贴底。
+                // 只有内衬变化混着消息增长时仍走追赶，不截断流式动效；历史阅读和手势仍让位。
+                chasePending = false
                 pinIfFollowing()
             } else {
                 chasePending = true
@@ -441,10 +446,19 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
                 }
             })
         })
+        // Chrome 的窗口 resize 早于内容层的 RO：浏览器已切到新窗口时，别等下一轮布局再贴底。
+        // 若尺寸在事件之后才结算，仍由上面的 RO 接手；两者共用跟随/手势守卫。
+        const onWindowResize = () => {
+            if (scroller.clientHeight === lastInsets.height) return
+            chasePending = false
+            pinIfFollowing()
+        }
+        window.addEventListener('resize', onWindowResize)
         // 收起／展开输入栏时，变化的是滚动内容两端的占位。键盘也可能单独改变视口高度。
         ro.observe(content, { box: 'border-box' })
         ro.observe(scroller)
         return () => {
+            window.removeEventListener('resize', onWindowResize)
             ro.disconnect()
             if (raf) cancelAnimationFrame(raf)
         }
@@ -452,7 +466,7 @@ export function useChatViewport(enabled: boolean, options: ChatViewportOptions =
 
     // 卸载清孤儿定时器
     useEffect(() => () => {
-        if (scrollRestoreTimerRef.current) clearTimeout(scrollRestoreTimerRef.current)
+        if (paginationSettleTimerRef.current) clearTimeout(paginationSettleTimerRef.current)
         if (anchorSnapshotTimerRef.current) clearTimeout(anchorSnapshotTimerRef.current)
     }, [])
 

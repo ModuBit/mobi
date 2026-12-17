@@ -198,7 +198,7 @@ export function useAttachmentHandling(
      * - photo/video：移动端专属。accept 必须单一类型，Android Chrome 才尊重 capture
      *   直开相机/摄像机（混合类型如 image/*,video/* 会忽略 capture 落到媒体选择器）
      */
-    const handleAttach = useCallback((source: 'file' | 'photo' | 'video' = 'file') => {
+    const handleAttach = useCallback((source: 'file' | 'photo' | 'video' = 'file', onPickerExit?: (returned: boolean) => void) => {
         const input = document.createElement('input')
         input.type = 'file'
         input.multiple = source === 'file'
@@ -220,12 +220,15 @@ export function useAttachmentHandling(
 
         // 有些宿主取消或拦截选择器时不派发 cancel。用户回到页面或开始下一次交互
         // 就解除界面保持；不取消同一个选择事务，稍后到达的 change 仍能提交文件。
-        const releaseLayout = () => {
+        const releaseLayout = (returned: boolean) => {
+            if (pageReturn.signal.aborted) return
             pageReturn.abort()
+            onPickerExit?.(returned)
             setIsPickingFile(false)
         }
         let leftPage = false
-        const onPageReturn = () => { if (leftPage) releaseLayout() }
+        const onPageReturn = () => { if (leftPage && !document.hidden) releaseLayout(true) }
+        const onNextInteraction = () => releaseLayout(false)
         const pageOptions = { capture: true, signal: pageReturn.signal }
         window.addEventListener('blur', () => { leftPage = true }, { signal: pageReturn.signal })
         window.addEventListener('focus', onPageReturn, { signal: pageReturn.signal })
@@ -233,25 +236,25 @@ export function useAttachmentHandling(
             if (document.hidden) leftPage = true
             else onPageReturn()
         }, pageOptions)
-        document.addEventListener('pointerdown', releaseLayout, pageOptions)
-        document.addEventListener('keydown', releaseLayout, pageOptions)
+        document.addEventListener('pointerdown', onNextInteraction, pageOptions)
+        document.addEventListener('keydown', onNextInteraction, pageOptions)
 
-        const finish = () => {
+        const finish = (returned: boolean) => {
             if (pickerRef.current !== transaction) return false
             pickerRef.current = null
+            releaseLayout(returned)
             transaction.dispose()
-            setIsPickingFile(false)
             return true
         }
-        input.addEventListener('cancel', finish, { signal: selection.signal })
+        input.addEventListener('cancel', () => finish(true), { signal: selection.signal })
         input.addEventListener('change', () => {
-            if (finish() && input.files) processFiles(Array.from(input.files))
+            if (finish(true) && input.files) processFiles(Array.from(input.files))
         }, { signal: selection.signal })
         if (import.meta.env.DEV) console.log('[Upload] handleAttach → input.click()')
         try {
             input.click()
         } catch (err) {
-            finish()
+            finish(false)
             throw err
         }
     }, [processFiles, isMobile])

@@ -96,16 +96,18 @@ vi.mock('@/core/data/hooks/mutations/useSwitchOutputStyle', () => ({
 }))
 
 // vitest 未开 globals，渲染型测试必须显式 cleanup，否则 DOM 跨用例累积
-const { screenSize } = vi.hoisted(() => ({ screenSize: { mobile: false } }))
+const { screenSize } = vi.hoisted(() => ({ screenSize: { mobile: false, fine: undefined as boolean | undefined } }))
 vi.mock('@/core/data/hooks/useMediaQuery', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/core/data/hooks/useMediaQuery')>(),
     useIsMobile: () => screenSize.mobile,
+    useHasFinePointer: () => screenSize.fine ?? !screenSize.mobile,
 }))
 
 afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
     screenSize.mobile = false
+    screenSize.fine = undefined
     uploadFileSpy.mockClear()
     deleteUploadSpy.mockClear()
 })
@@ -175,6 +177,30 @@ describe('ChatComposer local 只读态附件闸', () => {
 })
 
 describe('桌面输入框建议', () => {
+    it.each(['Tab', 'ArrowRight'])('%s 不会用建议替换空代码块', async (key) => {
+        const sessionId = `empty-code-${key}`
+        const suggestion = '保留这个代码块'
+        const { unmount } = renderComposer({ sessionId })
+        try {
+            const editor = await screen.findByLabelText('composer.inputLabel')
+            act(() => editor.focus())
+            act(() => usePromptSuggestionStore.getState().setSuggestion(sessionId, suggestion))
+            expect(editor).toHaveAccessibleDescription(/保留这个代码块/)
+            // TipTap 的 Mod+Alt+C 把当前空段落变成空代码块，不经过整档回填或文本镜像。
+            if (fireEvent.keyDown(editor, { key: 'c', altKey: true, metaKey: true })) {
+                fireEvent.keyDown(editor, { key: 'c', altKey: true, ctrlKey: true })
+            }
+            await waitFor(() => expect(editor.querySelector('pre code')?.textContent).toBe(''))
+            fireEvent.keyDown(editor, { key })
+            expect(editor.querySelector('pre code')).toBeInTheDocument()
+            expect(editor).not.toHaveTextContent(suggestion)
+            expect(editor).not.toHaveAccessibleDescription()
+            expect(usePromptSuggestionStore.getState().bySession.has(sessionId)).toBe(true)
+        } finally {
+            unmount()
+            usePromptSuggestionStore.getState().clearSession(sessionId)
+        }
+    })
     it.each(['Tab', 'ArrowRight'])('空输入框显示迟到的建议，%s 只填入草稿', async (key) => {
         const sessionId = `desktop-suggestion-${key}`
         const suggestion = '请检查滚动效果'
@@ -302,6 +328,187 @@ describe('移动端输入栏', () => {
             if (getClientRects) Object.defineProperty(Range.prototype, 'getClientRects', getClientRects)
             else Reflect.deleteProperty(Range.prototype, 'getClientRects')
         }
+    })
+
+    it.each(['cancel', 'change'] as const)('简版打开附件与系统选择器均不展开，只有选到文件才展开：%s', async (result) => {
+        screenSize.mobile = true
+        vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect')
+            .mockReturnValue(DOMRect.fromRect({ x: 16, y: 200, width: 44, height: 32 }))
+        let picker: HTMLInputElement | undefined
+        vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+            picker = this
+        })
+        renderComposer({ sessionId: `mobile-compact-attach-${result}` })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        const card = editor.closest('.composer-card')
+        fireEvent.keyDown(screen.getByRole('button', { name: 'composer.attach' }), { key: 'ArrowDown' })
+        await screen.findByRole('menu')
+        expect(card).toHaveAttribute('data-sender', 'compact')
+        fireEvent.click(screen.getByRole('menuitem', { name: 'composer.attachFile' }))
+        expect(picker).toBeDefined()
+        expect(card).toHaveAttribute('data-sender', 'compact')
+        if (result === 'change') fireEvent.change(picker!, { target: { files: [makeFile()] } })
+        else fireEvent(picker!, new Event('cancel'))
+        await waitFor(() => expect(card).toHaveAttribute('data-sender', result === 'change' ? 'full' : 'compact'))
+        expect(editor).not.toHaveFocus()
+    })
+
+    it.each(['return', 'late-return', 'outside', 'closed'] as const)('完整态经过系统选择器只恢复原本打开的键盘：%s', async (scenario) => {
+        screenSize.mobile = true
+        vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect')
+            .mockReturnValue(DOMRect.fromRect({ x: 16, y: 200, width: 44, height: 32 }))
+        const vk = Object.assign(new EventTarget(), { overlaysContent: true, boundingRect: { height: 0 } })
+        const initial = Object.getOwnPropertyDescriptor(navigator, 'virtualKeyboard')
+        Object.defineProperty(navigator, 'virtualKeyboard', { configurable: true, value: vk })
+        let picker: HTMLInputElement | undefined
+        vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) { picker = this })
+        const { unmount } = renderComposer({ sessionId: `mobile-picker-${scenario}` })
+        try {
+            const editor = await screen.findByLabelText('composer.inputLabel')
+            act(() => editor.focus())
+            if (scenario !== 'closed') act(() => {
+                vk.boundingRect.height = 240
+                vk.dispatchEvent(new Event('geometrychange'))
+            })
+            const attach = screen.getByRole('button', { name: 'composer.attach' })
+            fireEvent(attach, new MouseEvent('pointerdown', { bubbles: true, cancelable: true, button: 0 }))
+            expect(await screen.findByRole('menu')).toBeVisible()
+            expect(editor).toHaveFocus()
+            fireEvent.click(screen.getByRole('menuitem', { name: 'composer.attachFile' }))
+            expect(picker).toBeDefined()
+            const dismissKeyboard = () => act(() => {
+                vk.boundingRect.height = 0
+                vk.dispatchEvent(new Event('geometrychange'))
+            })
+            if (scenario !== 'late-return') dismissKeyboard()
+            // 键盘归零发生在选择器开始后，不能当成用户主动清焦点。
+            expect(editor).toHaveFocus()
+            if (scenario !== 'late-return') act(() => editor.blur())
+            if (scenario === 'outside') fireEvent.pointerDown(document.body)
+            fireEvent(picker!, new Event('cancel'))
+            if (scenario === 'late-return') dismissKeyboard()
+            if (scenario === 'return' || scenario === 'late-return') {
+                await act(async () => { await new Promise(requestAnimationFrame) })
+                expect(editor).toHaveFocus()
+                act(() => {
+                    vk.boundingRect.height = 240
+                    vk.dispatchEvent(new Event('geometrychange'))
+                })
+                dismissKeyboard()
+                expect(editor).not.toHaveFocus()
+            } else expect(editor).not.toHaveFocus()
+        } finally {
+            unmount()
+            if (initial) Object.defineProperty(navigator, 'virtualKeyboard', initial)
+            else Reflect.deleteProperty(navigator, 'virtualKeyboard')
+        }
+    })
+
+    it('空编辑器切模型时不向面板交出焦点，选完就能继续输入', async () => {
+        screenSize.mobile = true
+        const onModelChange = vi.fn()
+        renderComposer({ sessionId: 'mobile-empty-model-focus', onModelChange })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        act(() => editor.focus())
+        const model = screen.getByRole('button', { name: 'composer.model' })
+        // 默认 mousedown 会把焦点转给按钮；点击本身必须继续派发。
+        expect(fireEvent.mouseDown(model, { button: 0 })).toBe(false)
+        fireEvent.click(model, { detail: 1 })
+        const select = screen.getByRole('combobox', { name: 'composer.modelPanel.selectModel' })
+        fireEvent.click(select, { detail: 1 })
+        expect(editor).toHaveFocus()
+        fireEvent.click(screen.getByRole('option', { name: /Sonnet/i }), { detail: 1 })
+        expect(onModelChange).toHaveBeenCalledTimes(1)
+        expect(editor).toHaveFocus()
+        expect(editor.closest('.composer-card')).toHaveAttribute('data-sender', 'full')
+    })
+
+    it('编辑时的 Escape 先关闭最上层工具，工具都已关闭才停止本轮', async () => {
+        screenSize.mobile = true
+        const onAbort = vi.fn()
+        renderComposer({ sessionId: 'mobile-escape-tools', running: true, onAbort, onModelChange: vi.fn() })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        act(() => editor.focus())
+        fireEvent.click(screen.getByRole('button', { name: 'composer.model' }), { detail: 1 })
+        const select = screen.getByRole('combobox', { name: 'composer.modelPanel.selectModel' })
+        fireEvent.click(select, { detail: 1 })
+        expect(editor).toHaveFocus()
+        fireEvent.keyDown(editor, { key: 'Escape' })
+        expect(onAbort).not.toHaveBeenCalled()
+        expect(select).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.getByRole('dialog', { name: 'composer.model' })).toBeInTheDocument()
+        fireEvent.keyDown(editor, { key: 'Escape' })
+        expect(onAbort).not.toHaveBeenCalled()
+        expect(screen.queryByRole('dialog', { name: 'composer.model' })).not.toBeInTheDocument()
+        fireEvent.keyDown(editor, { key: 'Escape' })
+        expect(onAbort).toHaveBeenCalledExactlyOnceWith('turn')
+    })
+
+    it('窄屏布局使用鼠标键盘时，Enter 发送后光标留在编辑器', async () => {
+        screenSize.mobile = true
+        screenSize.fine = true
+        const onSend = vi.fn()
+        renderComposer({ sessionId: 'narrow-fine-submit', onSend,
+            draftRequest: { nonce: 1, segments: { text: '第一条', files: [], images: [], quotes: [] } },
+        })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        await waitFor(() => expect(editor).toHaveTextContent('第一条'))
+        act(() => editor.focus())
+        fireEvent.keyDown(editor, { key: 'Enter' })
+        expect(onSend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: '第一条' }))
+        await act(async () => { await new Promise(requestAnimationFrame) })
+        expect(editor).toHaveFocus()
+    })
+
+    it('触屏编辑器按 Shift+Enter 时收起已打开的模型浮层', async () => {
+        screenSize.mobile = true
+        const onSend = vi.fn()
+        renderComposer({ sessionId: 'mobile-submit-with-tool', onSend, onModelChange: vi.fn(),
+            draftRequest: { nonce: 1, segments: { text: '第一条', files: [], images: [], quotes: [] } },
+        })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        await waitFor(() => expect(editor).toHaveTextContent('第一条'))
+        act(() => editor.focus())
+        fireEvent.click(screen.getByRole('button', { name: 'composer.model' }), { detail: 1 })
+        expect(screen.getByRole('dialog', { name: 'composer.model' })).toBeInTheDocument()
+        fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true })
+        expect(onSend).toHaveBeenCalledTimes(1)
+        expect(screen.queryByRole('dialog', { name: 'composer.model' })).not.toBeInTheDocument()
+        await waitFor(() => expect(editor.closest('.composer-card')).toHaveAttribute('data-sender', 'compact'))
+        expect(editor).not.toHaveFocus()
+    })
+
+    it.each([false, true])('接受发送后结束移动编辑，不等待回复（排队=%j）', async (running) => {
+        screenSize.mobile = true
+        const onSend = vi.fn()
+        renderComposer({ sessionId: `mobile-focused-submit-${running}`, onSend, running,
+            draftRequest: { nonce: 1, segments: { text: '下一条', files: [], images: [], quotes: [] } },
+        })
+        await waitFor(() => expect(screen.getByRole('button', { name: 'composer.send' })).toBeEnabled())
+        const editor = screen.getByLabelText('composer.inputLabel')
+        act(() => editor.focus())
+        fireEvent.click(screen.getByRole('button', { name: 'composer.send' }))
+        expect(onSend).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(editor.closest('.composer-card')).toHaveAttribute('data-sender', 'compact'))
+        expect(editor).not.toHaveFocus()
+    })
+
+    it('有效附件开始上传就展开，上传挡住提交时保留草稿和编辑焦点', async () => {
+        screenSize.mobile = true
+        uploadFileSpy.mockImplementationOnce(() => new Promise(() => {}))
+        const onSend = vi.fn()
+        renderComposer({ sessionId: 'mobile-upload-pending', onSend })
+        const editor = await screen.findByLabelText('composer.inputLabel')
+        const card = editor.closest('.composer-card')!
+        dispatchDrop(card, [makeFile()])
+        expect(screen.getByText('a.txt')).toBeVisible()
+        expect(card).toHaveAttribute('data-sender', 'full')
+        expect(editor).not.toHaveFocus()
+        act(() => editor.focus())
+        fireEvent.click(screen.getByRole('button', { name: 'composer.send' }))
+        expect(onSend).not.toHaveBeenCalled()
+        expect(screen.getByText('a.txt')).toBeVisible()
+        expect(editor).toHaveFocus()
     })
 
     it('空输入框聚焦展开，打开附件菜单时不收起，点到外部才收起', async () => {

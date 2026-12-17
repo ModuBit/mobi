@@ -119,6 +119,21 @@ describe('ModelSettingsSelect', () => {
         expect(screen.getByRole('slider')).toBeInTheDocument()
     })
 
+    it.each([false, true])('键盘关闭退场后归还焦点，不覆盖用户的新焦点（点走=%j）', async (moveFocus) => {
+        render(<><Harness /><button type="button">下一项</button></>)
+        const pill = screen.getByRole('button', { name: '模型' })
+        pill.focus()
+        openPanel()
+        const lid = screen.getByRole('button', { name: '模型' })
+        expect(lid).toHaveFocus()
+        fireEvent.keyDown(lid, { key: 'Escape' })
+        expect(pill).not.toHaveFocus()
+        const next = screen.getByRole('button', { name: '下一项' })
+        if (moveFocus) next.focus()
+        await waitFor(() => expect(pill).toBe(screen.getByRole('button', { name: '模型' })))
+        expect(moveFocus ? next : pill).toHaveFocus()
+    })
+
     it('展开后 pill 隐去、面板底部由 lid 承接同一份内容，收起后交还给 pill', async () => {
         render(<Harness />)
         const pill = screen.getByRole('button', { name: '模型' })
