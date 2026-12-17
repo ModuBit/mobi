@@ -20,12 +20,33 @@
  * 新的图片消费方经本组件即默认无遮罩；确需遮罩显式传 cover:true 覆写。
  * 配套：cover 层去除会丢掉挂在它上面的 pointer 光标，补偿规则在 antd.css
  * `.ant-image[role='button'] { cursor: pointer }`（与本决策同进退）。
+ *
+ * 预览的返回哨兵（图片 / mermaid 全屏预览的统一出口）：预览打开期间挂
+ * useHistoryGuard，移动端手势返回 / 浏览器 back 关预览而非穿透到路由层退出页面
+ * ——与 BottomSheet / 画板同一纪律（见 drawerHistoryGuard 头注释）。仅接管默认
+ * （非受控）preview；消费方自带 open/onOpenChange 时尊重其控制权，哨兵职责随
+ * 控制权走。
  */
 
+import { useState } from 'react'
 import { Image } from 'antd'
 import type { ImageProps } from 'antd'
+import { useHistoryGuard } from '@/core/hooks/useHistoryGuard'
 
 export function AppImage({ preview, ...rest }: ImageProps) {
-    const merged = typeof preview === 'object' && preview !== null ? { cover: false as const, ...preview } : { cover: false }
-    return <Image {...rest} preview={preview === false ? false : merged} />
+    // 受控开关：预览 open 期间为 true，驱动哨兵推/弹
+    const [open, setOpen] = useState(false)
+    const ownControl = typeof preview === 'object' && preview !== null
+        && (preview.open !== undefined || preview.onOpenChange !== undefined)
+    const merged = preview === false
+        ? false
+        : {
+            cover: false as const,
+            ...(typeof preview === 'object' && preview !== null ? preview : {}),
+            // 未自带受控才接管（true/undefined/对象无受控字段都算）：open/onOpenChange 落
+            // 本组件 state，antd 点击/遮罩/Esc 全经 onOpenChange
+            ...(ownControl ? {} : { open, onOpenChange: setOpen }),
+        }
+    useHistoryGuard(preview !== false && !ownControl && open, () => setOpen(false))
+    return <Image {...rest} preview={merged} />
 }
