@@ -17,6 +17,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ComponentRenderProps } from '@openuidev/react-lang'
+import { useIsStreaming } from '@openuidev/react-lang'
 import { openuiLibrary } from '@openuidev/react-ui'
 import { AppImage } from '@/ui/base/display/AppImage'
 import { TabStrip, TabStripList, TabStripPanel, TabStripTab } from '@/ui/base/interactive/tabStrip'
@@ -70,8 +71,10 @@ function OpenUICodeBlock({ props }: ComponentRenderProps) {
 }
 
 function OpenUIMarkdown({ props }: ComponentRenderProps) {
+    // 流式期间接 drip 打字机（与聊天正文观感一致）；文本逐帧跳变的生硬由 MarkdownDocument 平滑
+    const streaming = useIsStreaming()
     const variant = props.variant === 'card' ? ' openui-markdown-renderer-card' : props.variant === 'sunk' ? ' openui-markdown-renderer-card-sunk' : ''
-    return <MarkdownDocument className={`openui-markdown-adapter${variant}`} content={props.textMarkdown as string | undefined} />
+    return <MarkdownDocument className={`openui-markdown-adapter${variant}`} content={props.textMarkdown as string | undefined} streaming={streaming} />
 }
 
 function OpenUIImage({ props }: ComponentRenderProps) {

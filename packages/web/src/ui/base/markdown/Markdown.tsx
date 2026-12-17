@@ -36,22 +36,12 @@ import { MermaidDiagram } from '@/ui/base/markdown/MermaidDiagram'
 import { OpenUIBlock } from '@/ui/openui/OpenUIBlock'
 import { parseFenceIndexToken } from '@/ui/openui/fenceIndex'
 import { FootnoteContext, FootnoteRef, FootnoteSources } from '@/ui/base/markdown/footnoteComponents'
-import { MarkdownSurface, markdownCodeLanguage } from './MarkdownSurface'
+import { MarkdownSurface, markdownCodeLanguage, MARKDOWN_STREAMING_CONFIG } from './MarkdownSurface'
+import type { StreamingOption } from '@ant-design/x-markdown'
 
-/** 流式渲染选项类型（从 XMarkdownProps 推断，因 x-markdown 未顶层导出） */
-type StreamingOption = NonNullable<XMarkdownProps['streaming']>
-
-/** 流式渲染默认配置：逐字揭示 + 短淡入 */
-export const MARKDOWN_STREAMING_CONFIG: StreamingOption = {
-    hasNextChunk: true,
-    enableAnimation: true,
-    animationConfig: { fadeDuration: 100 },
-    // 块级 memo（流式时只重渲染最后一段）：x-markdown 2.10.0 的正式包已自带，不再需要仓库级补丁；
-    // 但只有 streaming={true} 的布尔预设会附加它，这里传的是对象配置，必须显式打开——
-    // 不要因为补丁撤了就删这一行（升级 x-markdown 时的核对项见
-    // upgrade-deps skill 的 references/x-markdown-patch.md）
-    incremental: true,
-}
+// 配置本体与对象类型已下沉 MarkdownSurface / 上游包（嵌套正文 MarkdownDocument 流式档共用）；re-export 保持既有引用兼容
+export { MARKDOWN_STREAMING_CONFIG }
+export type { StreamingOption }
 
 /** 默认启用的 x-markdown 扩展（LaTeX 公式渲染）。
  *  renderer 内部引用动态加载的 katex 实例——只有 ensureKatexLoaded 完成后
@@ -289,7 +279,8 @@ export const Markdown = memo(function Markdown({
 
     const streamingOption: StreamingOption | undefined = useMemo(() => {
         if (streaming === true) return MARKDOWN_STREAMING_CONFIG
-        return streaming || undefined
+        // 对象配置透传；false/undefined 非流式（StreamingOption 是纯对象接口，见 MarkdownSurface 注）
+        return typeof streaming === 'object' ? streaming : undefined
     }, [streaming])
 
     const mergedComponents = useMemo(

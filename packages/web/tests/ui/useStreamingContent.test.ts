@@ -195,6 +195,38 @@ describe('useStreamingContent', () => {
         expect(result.current).toBe(base + 'b'.repeat(50))
     })
 
+    it('内容整体重赋值（不以已揭示前缀开头）→ 立即全显新内容，不闪跳旧游标错位', () => {
+        // openui MarkDownRenderer 的文本是响应式程序变量，流中可被整体替换——
+        // append-only 假设外的输入形态：旧实现会把前 revealedRef 个字符瞬间跳现成
+        // 新文本再逐字打出（内容闪跳）；按替换处理应直接全显新内容
+        const { result, rerender } = renderHook(({ t }) => useStreamingContent(t, true), {
+            initialProps: { t: '# Draft' },
+        })
+        // 揭示部分增量（revealedRef 停在中间，display 是旧内容前缀）
+        rerender({ t: '# Draft' + 'x'.repeat(100) })
+        step(60)
+        expect(result.current.length).toBeLessThan(107)
+        const midReveal = result.current
+        expect(midReveal.startsWith('# Draft')).toBe(true)
+
+        // 整体重赋值为完全不同的更长文本
+        const replaced = '## Completely different report ' + 'y'.repeat(200)
+        rerender({ t: replaced })
+        expect(result.current).toBe(replaced)
+    })
+
+    it('前缀延续的 append 不误触发替换全显（正常流式不受影响）', () => {
+        const { result, rerender } = renderHook(({ t }) => useStreamingContent(t, true), {
+            initialProps: { t: 'abc' },
+        })
+        rerender({ t: 'abcdef' })
+        step(16)
+        // 揭示中（非全显）证明走了 drip 而非 snapToFull
+        expect(result.current.length).toBeLessThan(6)
+        flush(60)
+        expect(result.current).toBe('abcdef')
+    })
+
     it('每帧连续更新：连续两帧 display 都增长（无 20fps 节流的跳帧阶梯）', () => {
         // target 100 字符（>50 触发追赶）：追赶速率 100/500ms = 0.2 char/ms
         const target = 'a'.repeat(100)

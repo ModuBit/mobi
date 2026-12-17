@@ -13,8 +13,8 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest'
 import { Markdown } from '@/ui/base/markdown/Markdown'
 import OpenUIRenderer from '@/ui/openui/OpenUIRenderer'
@@ -90,6 +90,45 @@ b = TabItem(${JSON.stringify('\ud801')}, "Second tab", [TextContent("Second pane
         const { container } = render(<Markdown content={`${fence}openui\n${source}\n${fence}\n\n${fence}\nordinary code\n${fence}`} />)
         expect((await screen.findByText('config.ts', { selector: 'code' })).closest('pre')).toBeNull()
         expect(container.querySelector('pre')).toHaveTextContent('ordinary code')
+    })
+
+    it('流式期间嵌套 markdown 走 drip 渐进揭示（不全量瞬显），翻 false 后收敛', async () => {
+        // 锁 useIsStreaming 接线：streaming 时 MarkDownRenderer 内容经 useStreamingContent
+        // 速率揭示（与聊天正文观感一致），静态路径（非流式）不受影响
+        const mdSource = (md: string) => `root = Stack([MarkDownRenderer(${JSON.stringify(md)}, "sunk")])`
+        // jsdom 无 rAF：stub rAF + 假时钟 + act 泵（与 useStreamingContent.test.ts 同构）
+        let callback: FrameRequestCallback | null = null
+        let now = 0
+        vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => { callback = fn; return 1 })
+        vi.stubGlobal('cancelAnimationFrame', () => { callback = null })
+        vi.stubGlobal('performance', { now: () => now })
+        try {
+            const { rerender } = render(<OpenUIRenderer streaming code={mdSource('# Doc')} />)
+            await screen.findByRole('heading', { name: 'Doc' })
+            const grown = `# Doc\n\n${'paragraph text '.repeat(30)}`
+            rerender(<OpenUIRenderer streaming code={mdSource(grown)} />)
+            // 少量帧：增量在揭示中，未全显
+            for (let i = 0; i < 3; i++) {
+                now += 16
+                const fn = callback
+                callback = null
+                act(() => { fn?.(now) })
+            }
+            const body = screen.getByRole('heading', { name: 'Doc' }).parentElement ?? document.body
+            expect(body.textContent).not.toContain('paragraph text paragraph text paragraph text')
+            // 封口（streaming 翻 false）：drip 不被中断，继续逐字收敛到全显
+            rerender(<OpenUIRenderer code={mdSource(grown)} />)
+            // 持续泵帧收敛全显
+            for (let i = 0; i < 400; i++) {
+                now += 16
+                const fn = callback
+                callback = null
+                act(() => { fn?.(now) })
+            }
+            expect(screen.getByRole('heading', { name: 'Doc' }).parentElement!.textContent).toContain('paragraph text paragraph text paragraph text')
+        } finally {
+            vi.unstubAllGlobals()
+        }
     })
 
     it('单图加载失败时保留画框，换来源后不继承失败状态', async () => {

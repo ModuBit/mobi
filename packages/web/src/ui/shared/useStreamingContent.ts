@@ -135,6 +135,8 @@ export function useStreamingContent(target: string, streaming?: boolean): string
     const rafRef = useRef(0)
 
     useEffect(() => {
+        // 已揭示前缀必须在 targetRef 更新前采样（它此刻还指旧 target）
+        const revealedPrefix = targetRef.current.slice(0, revealedRef.current)
         targetRef.current = target
         streamingRef.current = !!streaming
 
@@ -155,10 +157,15 @@ export function useStreamingContent(target: string, streaming?: boolean): string
             setDisplay(targetRef.current)
         }
 
-        // 内容缩短 → 全显。不重置 wasStreamingRef：同 hook 实例内的内容缩短是
-        // full message 经 normalize/清洗后短于 snapshot 已揭示长度（收敛），而非新消息
-        // （新消息会 mount 新 hook 实例，wasStreaming 由其 mount 初值决定）
-        if (target.length < revealedRef.current) {
+        // 内容缩短或整体重赋值 → 全显。不重置 wasStreamingRef：
+        // - 缩短：同 hook 实例内的内容缩短是 full message 经 normalize/清洗后短于 snapshot
+        //   已揭示长度（收敛），而非新消息（新消息会 mount 新 hook 实例，wasStreaming 由其
+        //   mount 初值决定）
+        // - 重赋值：drip 的揭示游标按 append-only 建模（revealedRef 是 target 前缀长度），
+        //   新消费方 openui MarkDownRenderer 的文本是响应式程序变量、流中可被整体替换——
+        //   不以已揭示前缀开头时按内容替换处理，直接全显新内容；否则前 revealedRef 个字符
+        //   瞬间跳现成新文本再逐字打出（内容闪跳）
+        if (target.length < revealedRef.current || !target.startsWith(revealedPrefix)) {
             snapToFull()
             return
         }
