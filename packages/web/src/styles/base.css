@@ -271,12 +271,53 @@ pre, code {
     );
 }
 
+/* ==================== 渲染占位（骨架块） ====================
+ * 「内容正在生成」的图片占位形态：固定尺寸色块 + 扫光 + 中央 image 图标。
+ * 消息列表 MermaidDiagram、编辑器 mermaid decoration、OpenUIBlock 三处共用，
+ * 故放全局层（markdownOverride.css 只挂在 Markdown 管线，够不到编辑器）。
+ * 渐变与扫光节奏对齐 SkeletonBar（fillSecondary 底 + fill 扫光带，1.4s）。
+ * 宽度给固有值而非 100%：消费方气泡按内容定宽，百分比宽会与之互相依赖
+ * 塌成 0（与 mermaid img 固有宽同一死锁，见 mermaidRender.ts pinSvgRootWidth）。 */
+.render-placeholder {
+    position: relative;
+    width: 260px;
+    max-width: 100%;
+    height: 150px;
+    border-radius: var(--radius-control);
+    background: linear-gradient(
+        90deg,
+        var(--ant-color-fill-secondary, rgba(0, 0, 0, 0.06)) 25%,
+        var(--ant-color-fill, rgba(0, 0, 0, 0.15)) 37%,
+        var(--ant-color-fill-secondary, rgba(0, 0, 0, 0.06)) 63%
+    );
+    background-size: 400% 100%;
+    animation: render-placeholder-sweep 1.4s ease infinite;
+}
+/* 中央 image 图标（mask 着色随主题变量走）：传达「这是一块内容在生成」。
+   图标形状来自 lucide `image`（与全站图标族一致） */
+.render-placeholder::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 28px;
+    height: 28px;
+    background-color: var(--ant-color-fill, rgba(0, 0, 0, 0.15));
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect width='18' height='18' x='3' y='3' rx='2' ry='2'/%3E%3Ccircle cx='9' cy='9' r='2'/%3E%3Cpath d='m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+@keyframes render-placeholder-sweep {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+}
+
 /* 无障碍：尊重用户的减少动画偏好（状态点弧/扩散环 + 像素网格 + 微光扫过） */
 @media (prefers-reduced-motion: reduce) {
     .status-dot-arc,
     .status-dot-sonar::after,
     .pixel-loader-cell,
-    .shimmer-text {
+    .shimmer-text,
+    .render-placeholder {
         animation: none !important;
     }
     /* 动画格冻结到暗态而非全亮（beautifului 同款：静止但可辨认「非空闲」）；

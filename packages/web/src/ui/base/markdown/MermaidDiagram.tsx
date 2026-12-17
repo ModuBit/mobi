@@ -52,7 +52,8 @@ export function MermaidDiagram({ code, previewCode }: Props) {
     }
     const dataUrl = final?.dataUrl ?? (preview && code.startsWith(preview.code) ? preview.dataUrl : undefined)
     if (!dataUrl) {
-        return <div style={{ padding: 16, color: 'var(--ant-color-text-tertiary, gray)', fontSize: 12 }}>渲染中…</div>
+        // 骨架占位（全局 .render-placeholder）：视觉上是图片占位块，aria 补回原文字语义
+        return <div className="render-placeholder" role="status" aria-label={t('mermaid.rendering')} />
     }
     const previewLabel = t('mermaid.enlarge')
     return (

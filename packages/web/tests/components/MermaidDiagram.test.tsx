@@ -73,6 +73,19 @@ describe('MermaidDiagram', () => {
         expect(renderMock).toHaveBeenCalledTimes(1)
     })
 
+    it('渲染期间显示骨架占位（.render-placeholder，status 语义），完成后被图替换', async () => {
+        // 占位是图片占位形态的骨架块（与编辑器 decoration、OpenUIBlock 共用全局类）；
+        // 原文字占位读屏可读，换成空色块后 aria-label 必须补回「渲染中」语义
+        render(<MermaidDiagram code="graph TD; A-->B" />)
+        const placeholder = document.querySelector('.render-placeholder')
+        expect(placeholder).not.toBeNull()
+        expect(placeholder).toHaveAttribute('role', 'status')
+        expect(placeholder!.getAttribute('aria-label')).toBeTruthy()
+
+        await waitFor(() => expect(document.querySelector('img.mermaid-diagram')).not.toBeNull())
+        expect(document.querySelector('.render-placeholder')).toBeNull()
+    })
+
     it('渲染失败时保留错误提示，不出现预览入口', async () => {
         renderMock.mockRejectedValueOnce(new Error('Invalid diagram'))
         render(<MermaidDiagram code="not a diagram" />)

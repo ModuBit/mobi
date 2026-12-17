@@ -14,6 +14,8 @@ E2E 操作的「越用越熟」知识库。每次 E2E **前先读**相关条目�
 - [终端游离会话](terminal-session.md) — script 造 PTY 后台跑 CLI，会话入 Recent
 - [文件树验证](file-tree-verify.md) — 展开 inspector 文件树 / 虚拟滚动下数条目（看 network 响应非 DOM）/ 截断字段
 - [对话与验证](chat-verify.md) — 发消息 / 等待轮询 / 权限审批 / 排队消息 / 停止按钮（**必须按 `aria-label="停止"` 定位 + pointerdown→pointerup；`.ant-sender-actions-btn` 是 antd loading 占位**）/ 渲染验证
+
+- [渲染中间态验证](render-loading-state-verify.md) — CPU 节流抓占位短窗口帧 + 探针 computed style 双主题；**antd cssVar 挂 .ant-app 非 :root，探针挂 body 全落 fallback 误判「变量没注入」**（2026-12-17）
 - [composer 富文本粘贴验证](composer-rich-paste-verify.md) — 合成 ClipboardEvent 验文件/长文本转附件与上传落盘、Markdown 块转换、行内标记原样、URL autolink（2026-11-12）；**复制按钮双格式剪贴板真机捕获（主 world hook 注入 + DOM dataset 传结果；MCP evaluate 在 isolated world 改 clipboard 无效、clipboard.read 撞权限弹窗、受信 click 对 hover 显形钮 press 不触发）**（2026-12-03）
 - [工具调用 UI 验证](tool-ui-verify.md) — AskUserQuestion 页签一类「工具调用派生 UI」：会话必须走 spawn API（seed 的会话 daemon 认不到、消息静默不回）/ 提示词点名工具 / messages API 断言 tool_use
 - [附件上传验证](upload-verify.md) — AttachPanel「文件」按钮可直接 upload_file / 落盘 .mobi/uploads/YYYY-MM/ 去重断言 / DB document block / 模型回显；messages 表无 role 列用 rowid

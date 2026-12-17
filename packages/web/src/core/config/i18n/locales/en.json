@@ -7,7 +7,8 @@
   },
   "mermaid": {
     "diagram": "Mermaid diagram",
-    "enlarge": "Enlarge diagram"
+    "enlarge": "Enlarge diagram",
+    "rendering": "Rendering diagram"
   },
   "common": {
     "loading": "Loading...",

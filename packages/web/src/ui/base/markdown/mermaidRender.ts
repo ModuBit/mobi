@@ -24,6 +24,8 @@
  * DOM 节点，压成 1 个 img 节点后进 ProseMirror 文档无负担。
  */
 
+import i18n from '@/core/config/i18n'
+
 // mermaid 库懒加载（~1MB，首次遇 mermaid 图才加载），模块级单例
 let mermaidPromise: Promise<typeof import('mermaid')['default']> | null = null
 export function loadMermaid(): Promise<typeof import('mermaid')['default']> {
@@ -127,7 +129,8 @@ export function resetMermaidCache(): void {
 /**
  * 把 code 渲染进目标容器（decoration widget 用）。
  * - 缓存命中：立即注入 img
- * - 未命中：先显示「渲染中…」，异步渲染完成后注入（widget 已销毁则写入脱离文档的节点，无害）
+ * - 未命中：先显示骨架占位（全局 .render-placeholder，与消息列表 MermaidDiagram 同款），
+ *   异步渲染完成后注入（widget 已销毁则写入脱离文档的节点，无害）
  */
 export function renderMermaidInto(code: string, container: HTMLElement): void {
     const inject = () => {
@@ -140,7 +143,8 @@ export function renderMermaidInto(code: string, container: HTMLElement): void {
     }
     inject()
     if (readMermaid(code).status === 'loading') {
-        container.innerHTML = `<div style="padding:16px;color:var(--ant-color-text-tertiary,gray);font-size:12px">渲染中…</div>`
+        // aria-label 走 i18n 实例（非 React 语境，ui→core 依赖方向合法），与消息列表 MermaidDiagram 同键
+        container.innerHTML = `<div class="render-placeholder" role="status" aria-label="${String(i18n.t('mermaid.rendering'))}"></div>`
         void ensureRendered(code).then(inject)
     }
 }

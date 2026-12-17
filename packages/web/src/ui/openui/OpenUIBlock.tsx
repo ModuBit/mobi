@@ -21,6 +21,7 @@
  */
 
 import { lazy, Suspense } from 'react'
+import { useTranslation } from 'react-i18next'
 
 // 关停 OpenUI Inspect 调试面板的自动挂载：@openuidev/react-lang 有模块级 side effect，
 // NODE_ENV=development 时向 document.body 注入第三方调试挂件（含推广外链）。生产 build
@@ -41,9 +42,10 @@ export interface OpenUIBlockProps {
 }
 
 export function OpenUIBlock({ code, streaming, fenceIndex }: OpenUIBlockProps) {
+    const { t } = useTranslation()
     return (
         <Suspense
-            fallback={<div className="openui-block-loading" style={{ padding: 16, color: 'var(--ant-color-text-tertiary)', fontSize: 12 }}>渲染中…</div>}
+            fallback={<div className="openui-block-loading render-placeholder" role="status" aria-label={t('common.loading')} />}
         >
             <LazyOpenUIRenderer code={code} streaming={streaming} fenceIndex={fenceIndex ?? null} />
         </Suspense>
