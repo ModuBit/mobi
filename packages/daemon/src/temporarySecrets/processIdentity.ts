@@ -68,9 +68,21 @@ function darwinIdentity(): NativeIdentity {
     }
 }
 
-function readLinuxProcess(pid: number): ProcessInfo | null {
+const linuxBootIdPart = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/u
+const linuxBootIdPattern = new RegExp(`^${linuxBootIdPart.source}$`, 'u')
+// Darwin 保留原有的秒:微秒格式；Linux 遗留的纯 tick 不再是可恢复身份。
+export const storedProcessFingerprintPattern = new RegExp(`^(?:\\d+:\\d+|linux:${linuxBootIdPart.source}:\\d+)$`, 'u')
+
+/** starttime 是开机后的 tick，只能与同一次启动的 boot ID 一起识别进程。 */
+export function createLinuxProcessReader(read: (path: string) => string): NativeIdentity['readProcess'] | null {
+    let bootId: string
+    try { bootId = read('/proc/sys/kernel/random/boot_id').trim() } catch { return null }
+    if (!linuxBootIdPattern.test(bootId)) return null
+    return pid => parseLinuxProcessStat(pid, read(`/proc/${pid}/stat`), bootId)
+}
+
+function parseLinuxProcessStat(pid: number, stat: string, bootId: string): ProcessInfo | null {
     // /proc/<pid>/stat 的 comm 字段可以包含空格、换行和括号；只有最后一个右括号是字段边界。
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
     const endOfComm = stat.lastIndexOf(') ')
     if (!stat.startsWith(`${pid} (`) || endOfComm < `${pid} (`.length) return null
     const fields = stat.slice(endOfComm + 2).trimEnd().split(' ')
@@ -79,12 +91,14 @@ function readLinuxProcess(pid: number): ProcessInfo | null {
     if (!state || !/^[RSDTtIWP]$/.test(state) || !parent || !/^\d+$/.test(parent) || !startTicks || !/^\d+$/.test(startTicks)) return null
     const parentPid = Number(parent)
     if (parentPid !== 0 && !validPid(parentPid)) return null
-    return { pid, parentPid, startFingerprint: startTicks }
+    return { pid, parentPid, startFingerprint: `linux:${bootId}:${startTicks}` }
 }
 
 function linuxIdentity(): NativeIdentity | null {
     // SO_PEERCRED 按调用进程的 PID namespace 返回 PID；不能拿明显不对应的 procfs 去查。
     if (readlinkSync('/proc/self') !== String(process.pid)) return null
+    const readProcess = createLinuxProcessReader(path => readFileSync(path, 'utf8'))
+    if (!readProcess) return null
     const { symbols } = dlopen('libc.so.6', { getsockopt })
     const SOL_SOCKET = 1
     const SO_PEERCRED = 17
@@ -97,7 +111,7 @@ function linuxIdentity(): NativeIdentity | null {
             const [pid, uid] = credentials
             return status === 0 && length[0] === credentials.byteLength && uid === daemonUid && validPid(pid) ? pid : null
         },
-        readProcess: readLinuxProcess,
+        readProcess,
     }
 }
 
@@ -139,7 +153,7 @@ export function readPeerPid(socket: Socket): number | null {
     }
 }
 
-/** 只登记 daemon 自己 spawn 后得到的 PID；不接受客户端自报 PID。身份只在本次 daemon 生命周期内有效。 */
+/** 只登记 daemon 自己 spawn 后得到的 PID；不接受客户端自报 PID。重载登记时仍须与内核实时身份匹配。 */
 export function captureProcessIdentity(pid: number): ProcessIdentity | null {
     if (!validPid(pid)) return null
     try {

@@ -132,9 +132,7 @@ describe('聊天取值管道', () => {
         setupRunner(`process.stdout.write('{"names":["test-ref"],"path":"do not log"}\\ntrailing'); process.stdin.resume();`)
         const result = await run()
         expect(spawnMobiCli).not.toHaveBeenCalled()
-        expect(result.code).not.toBe(0)
-        expect(result.stdout).toBe('')
-        expect(result.stderr).not.toContain('do not log')
+        expect(result).toEqual({ stdout: '', stderr: '', diagnostic: '无法建立临时敏感信息取值管道', code: 1, signal: null, timedOut: false })
     })
 
     it('保留 runner 读取引用文件时的失败诊断，不调用 producer', async () => {

@@ -187,6 +187,78 @@ describe('确认收起通知', () => {
         }
     })
 
+    it.each(['overlay', 'visualViewport'] as const)('%s：键盘保持打开时转交给另一个编辑器，无须等几何再上报', source => {
+        const vk = source === 'overlay' ? stubVirtualKeyboard() : null
+        const vv = vk ? null : stubVisualViewport()
+        if (vv) setViewport(vv, 800)
+        const setKeyboardHeight = (height: number) => {
+            if (vk) fireGeometry(vk, height)
+            if (vv) setViewport(vv, 800, 800 - height)
+        }
+        const listener = vi.fn()
+        const unsubscribe = subscribeKeyboardDismissal(listener)
+        try {
+            const first = focusInput()
+            setKeyboardHeight(280)
+            expect(hasMeasuredKeyboard(first)).toBe(true)
+
+            const second = focusInput()
+            expect(hasMeasuredKeyboard(second)).toBe(true)
+            expect(hasMeasuredKeyboard(first)).toBe(false)
+            expect(listener).not.toHaveBeenCalled()
+
+            setKeyboardHeight(0)
+            expect(listener).toHaveBeenCalledExactlyOnceWith(second)
+        } finally {
+            unsubscribe()
+        }
+    })
+
+    it('overlay：旧键盘已归零但事件迟到，不把它交给新编辑器', () => {
+        const vk = stubVirtualKeyboard()
+        const listener = vi.fn()
+        const unsubscribe = subscribeKeyboardDismissal(listener)
+        try {
+            const first = focusInput()
+            fireGeometry(vk, 280)
+            expect(hasMeasuredKeyboard(first)).toBe(true)
+
+            vk.boundingRect.height = 0
+            const second = focusInput()
+            expect(hasMeasuredKeyboard(second)).toBe(false)
+            fireGeometry(vk, 0)
+            expect(listener).not.toHaveBeenCalled()
+        } finally {
+            unsubscribe()
+        }
+    })
+
+    it('同一编辑器重新获焦，旧键盘的迟到收起不通知新一轮编辑', () => {
+        const vv = stubVisualViewport()
+        setViewport(vv, 800)
+        const listener = vi.fn()
+        const unsubscribe = subscribeKeyboardDismissal(listener)
+        try {
+            const editor = focusInput()
+            setViewport(vv, 520)
+            expect(hasMeasuredKeyboard(editor)).toBe(true)
+
+            act(() => { editor.blur(); editor.focus() })
+            // 新焦点到达时，旧的视口几何可能先重复上报，再报告旧键盘收起。
+            fire(vv, 'scroll')
+            setViewport(vv, 800)
+            expect(listener).not.toHaveBeenCalled()
+            expect(hasMeasuredKeyboard(editor)).toBe(false)
+
+            setViewport(vv, 520)
+            expect(hasMeasuredKeyboard(editor)).toBe(true)
+            setViewport(vv, 800)
+            expect(listener).toHaveBeenCalledExactlyOnceWith(editor)
+        } finally {
+            unsubscribe()
+        }
+    })
+
     it('视觉视口恢复后，通知收起前的编辑器', () => {
         const vv = stubVisualViewport()
         setViewport(vv, 800)

@@ -20,16 +20,14 @@ import { open } from 'node:fs/promises'
 import { isAbsolute, sep } from 'node:path'
 import type { Readable } from 'node:stream'
 import { BUN_DEBUGGER_ENV_KEYS, childEnvWithoutDebugger } from '@mobi/node-core/utils/spawnMobiCli'
+import { TEMPORARY_SECRET_BATCH_BYTES, TemporarySecretNameSchema, TemporarySecretValueSchema } from '@mobi/shared/temporarySecrets'
 import { createSecretRedactor } from './secretsRedaction'
 
 const USAGE = '用法：mobi secrets run --env-file <引用文件> -- <命令> [参数…]'
 const MAX_REFS_BYTES = 64 * 1024
-const MAX_VALUE_BYTES = 16_384
-// 批次与注入分别设上限；大量别名也不能把一个大值放大成无界的环境。
-const MAX_BATCH_BYTES = 256 * 1024
+const MAX_INJECTED_ENV_BYTES = 256 * 1024
 const DEFAULT_ACQUIRE_TIMEOUT_MS = 5_000
-const NAME = /^[a-z][a-z0-9-]{0,63}$/u
-const MAPPING = /^[\t ]*([A-Za-z_][A-Za-z0-9_]*)[\t ]*=[\t ]*mobi-secret:\/\/([a-z][a-z0-9-]{0,63})[\t ]*$/u
+const MAPPING = /^[\t ]*([A-Za-z_][A-Za-z0-9_]*)[\t ]*=[\t ]*mobi-secret:\/\/([^\t ]+)[\t ]*$/u
 
 export type SecretsResolveInput = Readonly<{
     /** 去重后的引用名，不包含 URI 前缀、工作目录、命令、参数或调用方身份。 */
@@ -76,11 +74,6 @@ function failure(reason: ErrorReason, message: string, name?: string): SecretsRu
     return { status: 'error', reason, message, ...(name === undefined ? {} : { name }) }
 }
 
-function isSecretValue(value: unknown): value is string {
-    return typeof value === 'string' && value.length > 0 && value.length <= MAX_VALUE_BYTES
-        && !value.includes('\0') && !/[\uD800-\uDFFF]/u.test(value) && Buffer.byteLength(value) <= MAX_VALUE_BYTES
-}
-
 function validateBatch(names: readonly string[], result: SecretsAcquisition): SecretsAcquisition {
     switch (result.status) {
         case 'ready': {
@@ -89,11 +82,11 @@ function validateBatch(names: readonly string[], result: SecretsAcquisition): Se
             const values = new Map<string, string>()
             let size = 0
             for (const name of names) {
-                const value: unknown = received.get(name)
-                if (!isSecretValue(value)) return { status: 'failed' }
-                size += Buffer.byteLength(value)
-                if (size > MAX_BATCH_BYTES) return { status: 'failed' }
-                values.set(name, value)
+                const parsed = TemporarySecretValueSchema.safeParse(received.get(name))
+                if (!parsed.success) return { status: 'failed' }
+                size += Buffer.byteLength(parsed.data)
+                if (size > TEMPORARY_SECRET_BATCH_BYTES) return { status: 'failed' }
+                values.set(name, parsed.data)
             }
             return { status: 'ready', values }
         }
@@ -113,7 +106,7 @@ export function createSecretsAcquire(resolve: SecretsAcquire, { timeoutMs = DEFA
     return async ({ names, signal }) => {
         if (signal.aborted) return { status: 'cancelled' }
         const batch = Object.freeze([...new Set(names)])
-        if (!batch.length || batch.some(name => typeof name !== 'string' || !NAME.test(name))
+        if (!batch.length || batch.some(name => !TemporarySecretNameSchema.safeParse(name).success)
             || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) return { status: 'failed' }
 
         const controller = new AbortController()
@@ -176,6 +169,7 @@ function parseRefs(text: string): Map<string, string> | number {
         const match = MAPPING.exec(line)
         if (!match) return lineNumber
         const [, variable, name] = match
+        if (!TemporarySecretNameSchema.safeParse(name).success) return lineNumber
         const key = envKey(variable)
         if (seen.has(key) || DEBUGGER_KEYS.has(key)) return lineNumber
         seen.add(key)
@@ -216,8 +210,6 @@ async function pipeRedacted(stream: Readable, write: Output, redactor: ReturnTyp
         const safe = redactor.write(chunk)
         if (safe.length) await write(safe)
     }
-    const tail = redactor.end()
-    if (tail.length) await write(tail)
 }
 
 async function runTarget(plan: NonNullable<ReturnType<typeof parseArgs>>, options: SecretsRunOptions, refs: ReadonlyMap<string, string>, values: ReadonlyMap<string, string>): Promise<SecretsRunResult> {
@@ -229,7 +221,8 @@ async function runTarget(plan: NonNullable<ReturnType<typeof parseArgs>>, option
     for (const [variable, name] of refs) {
         const value = values.get(name)!
         size += variable.length + Buffer.byteLength(value) + 2 // '=' 与结尾 NUL
-        if (size > MAX_BATCH_BYTES) return failure('spawn_failed', '本次请求的敏感环境变量超过大小上限')
+        // 环境上限独立计算：同一值可映射到多个变量，且包含变量名。
+        if (size > MAX_INJECTED_ENV_BYTES) return failure('spawn_failed', '本次请求的敏感环境变量超过大小上限')
         merged.set(envKey(variable), [variable, value])
     }
     const redact = createSecretRedactor([...values.values()])
@@ -260,12 +253,23 @@ async function runTarget(plan: NonNullable<ReturnType<typeof parseArgs>>, option
         child.stdout.destroy()
         child.stderr.destroy()
     }
+    const stdoutRedactor = redact()
+    const stderrRedactor = redact()
     try {
         const [exit] = await Promise.all([
             closed,
-            pipeRedacted(child.stdout, options.stdout, redact()).catch(stopOnOutputError),
-            pipeRedacted(child.stderr, options.stderr, redact()).catch(stopOnOutputError),
+            pipeRedacted(child.stdout, options.stdout, stdoutRedactor).catch(stopOnOutputError),
+            pipeRedacted(child.stderr, options.stderr, stderrRedactor).catch(stopOnOutputError),
         ])
+        // 管道 EOF 不代表目标正常结束。取消或信号终止时仍可能暂扣着原文前缀。
+        if (!signal?.aborted && !spawnFailed && !outputFailed && exit.code !== null && exit.signal === null) {
+            const flush = async (write: Output, redactor: typeof stdoutRedactor) => {
+                const tail = redactor.end()
+                if (tail.length) await write(tail)
+            }
+            const tails = await Promise.allSettled([flush(options.stdout, stdoutRedactor), flush(options.stderr, stderrRedactor)])
+            outputFailed = tails.some(result => result.status === 'rejected')
+        }
         if (spawnFailed) return failure('spawn_failed', '无法启动或控制目标命令')
         if (outputFailed) return failure('output_failed', '无法安全转发目标命令输出')
         if (exit.code !== null) return { status: 'exited', code: exit.code, signal: null }

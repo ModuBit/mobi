@@ -57,6 +57,19 @@ export function unwrapRoleWrappedRecordEnvelope(value: unknown): RoleWrappedReco
     return null
 }
 
+/** 聊天本机命令的独立输出流；诊断留在原 tool_result，不与输出字节拼接。 */
+export const LocalShellStreamsSchema = z.object({
+    kind: z.literal('mobi-local-shell'),
+    stdout: z.string(),
+    stderr: z.string(),
+})
+export type LocalShellStreams = z.infer<typeof LocalShellStreamsSchema>
+
+export function readLocalShellStreams(value: unknown): LocalShellStreams | undefined {
+    if (!isObject(value) || value.kind !== 'mobi-local-shell') return undefined
+    return LocalShellStreamsSchema.safeParse(value).data
+}
+
 /** unwrapOutputMessage 的产物 */
 export interface UnwrappedOutputMessage {
     /** envelope 外层 role（'agent'/'user' 等，是否过滤由调用方按需决定） */

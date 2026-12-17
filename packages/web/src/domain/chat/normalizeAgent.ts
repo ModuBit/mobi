@@ -19,6 +19,7 @@ import { interpretInformational } from './systemNotice'
 import { readAutoDenial, readPermissionDenials } from './autoToolReview'
 import { asNumber, asString, classifyError, CROSS_SESSION_DELIVERY_SUBTYPE, getField, isAbortedTerminalReason, isObject, MODEL_CHANGE_EVENT_TYPE, MODEL_CHANGE_SYSTEM_SUBTYPE, parseCrossSessionDeliveryLine, parseGoalStatusAttachment, parseModelChangeLine, parseTaskDurationLine, readNativeSendMessageId, TASK_DURATION_EVENT_TYPE, TASK_DURATION_SYSTEM_SUBTYPE, type ErrorInput, type GoalStatus, type NormalizedErrorEvent, type StopKind } from '@mobi/shared'
 import { isClaudeChatVisibleMessage } from '@mobi/shared/messageClassification'
+import { readLocalShellStreams } from '@mobi/shared/messages'
 import { calcCacheHitRate } from '@/core/lib/cacheHitRate'
 
 // 中断合成消息判定的唯一定义（/simplify 收口：此前 domain 与 TextBlock 各持一份
@@ -322,11 +323,12 @@ const handleUserOutput: OutputHandler = (data, ctx) => {
                     }
                 }
 
+                const streams = readLocalShellStreams(nativeResult)
                 const result = buildToolResultBlock(
                     block as Record<string, unknown>,
                     uuid,
                     parentUUID,
-                    undefined,
+                    streams && { ...streams, diagnostic: asString(block.content) ?? '' },
                     permissions,
                     agentMetrics,
                     block.is_error ? undefined : extractStructuredPatches(nativeResult),

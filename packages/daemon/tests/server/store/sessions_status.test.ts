@@ -50,6 +50,15 @@ describe('setSessionStatus（唯一写入口）', () => {
         expect(store.sessions.setSessionStatus(s.id, 'other', { status: 'dormant' })).toBe(false)
     })
 
+    it('宿主路由只读当前命名空间和状态，删除后无路由', () => {
+        const session = store.sessions.getOrCreateSession('routing', { path: '/x' }, {}, 'ns')
+        expect(store.sessions.getSessionRouting(session.id)).toEqual({ namespace: 'ns', status: 'dormant' })
+        store.sessions.setSessionStatus(session.id, 'ns', { status: 'archived' })
+        expect(store.sessions.getSessionRouting(session.id)).toEqual({ namespace: 'ns', status: 'archived' })
+        store.sessions.deleteSession(session.id, 'ns')
+        expect(store.sessions.getSessionRouting(session.id)).toBeNull()
+    })
+
     it('非归档迁移清空 archived_at', () => {
         const s = store.sessions.getOrCreateSession('status-2', { path: '/x' }, {}, 'default')
         store.sessions.setSessionStatus(s.id, 'default', { status: 'archived', at: 1000 })

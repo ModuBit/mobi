@@ -171,7 +171,7 @@ flowchart TB
     webpush --> done
 ```
 
-`PushNotificationChannel` 按 `shouldUseToast = hasVisibleConnection(ns) || !hasSubscription(ns)` 分级选择投递路径：
+`PushNotificationChannel` 对完成提醒和权限请求按 `shouldUseToast = hasVisibleConnection(ns) || !hasSubscription(ns)` 分级选择投递路径：
 
 - **有可见连接**（用户在前台）→ SSE toast，不打扰正在使用的用户
 - **无 push 订阅**（无法走 Web Push，如未装推送服务的环境）→ SSE toast 兜底，由前端收到后转系统通知
@@ -184,6 +184,8 @@ flowchart TB
 | visible 且当前路由在该 session | 忽略（用户已看到） |
 | visible 但不在该 session | 回复完成显示页头胶囊，权限或提问显示可操作卡片；都加未读角标 |
 | hidden | 系统通知（Web Notification） |
+
+临时敏感信息申请单独发布 SSE 清单变更。只有新申请且该命名空间没有可见连接时，`PushNotificationChannel` 才尝试发通用 Web Push，不走 SSE toast 兜底；推送不包含引用名、申请用途或原文。
 
 ## 依赖关系
 

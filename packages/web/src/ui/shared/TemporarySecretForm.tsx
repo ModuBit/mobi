@@ -24,7 +24,8 @@ import { Button } from '@/ui/base/interactive/button/Button'
 const FIELD_CLASS = 'w-full rounded-(--radius-control) border border-(--mobi-hairline-strong) bg-(--mobi-paper) px-3 py-2 text-base text-(--mobi-ink) focus-visible:outline-2 focus-visible:outline-(--mobi-primary) aria-invalid:border-(--mobi-danger)'
 
 type FormError = { text: string; field?: 'name' | 'value' }
-type Submission = (name: string, value: string, signal: AbortSignal) => Promise<{ ok: true } | { ok: false; error: string }>
+export type TemporarySecretSubmitResult = { ok: true } | { ok: false; error: string }
+type Submission = (name: string, value: string, signal: AbortSignal) => Promise<TemporarySecretSubmitResult>
 
 /** 由活动交互持有的非持久草稿。放在自适应弹层外，切换壳形态不重发请求。 */
 export function useTemporarySecretForm() {
@@ -88,7 +89,6 @@ export function TemporarySecretDraftScope({ draft, children }: { draft: Temporar
 }
 
 interface TemporarySecretFormProps {
-    draft?: TemporarySecretDraft
     /** 申请和替换传固定引用名；新增不传，由用户填写。 */
     fixedName?: string
     submitLabel: string
@@ -99,15 +99,14 @@ interface TemporarySecretFormProps {
     autoFocus?: boolean
 }
 
-export function TemporarySecretForm({ draft: inlineDraft, fixedName, submitLabel, onSubmit, onSuccess, onCancel, extraActions, autoFocus }: TemporarySecretFormProps) {
-    const scopeDraft = useContext(DraftContext)
+export function TemporarySecretForm({ fixedName, submitLabel, onSubmit, onSuccess, onCancel, extraActions, autoFocus }: TemporarySecretFormProps) {
+    const draft = useContext(DraftContext)
     const { t } = useTranslation()
     const nameId = useId()
     const valueId = useId()
     const errorId = useId()
     const nameField = useRef<HTMLInputElement>(null)
     const valueField = useRef<HTMLTextAreaElement>(null)
-    const draft = inlineDraft ?? scopeDraft
     if (!draft) throw new Error('TemporarySecretForm requires an active draft')
     const name = fixedName ?? draft.name
     const canWrite = isTemporarySecretWriteOrigin()
@@ -152,7 +151,7 @@ export function TemporarySecretForm({ draft: inlineDraft, fixedName, submitLabel
                     aria-describedby={`${valueId}-hint${draft.error?.field === 'value' ? ` ${errorId}` : ''}`}
                     onChange={event => { draft.setValue(event.target.value); draft.setError(null) }} />
                 <p id={`${valueId}-hint`} className="text-xs text-(--mobi-ink-secondary) text-pretty">
-                    {t('temporarySecrets.form.scope')}
+                    {t('temporarySecrets.form.scope')}{' '}{t('temporarySecrets.form.lineEndingsHint')}
                 </p>
             </div>
             {(!canWrite || draft.error) && (

@@ -23,6 +23,7 @@ import type { MobiApi } from '@/core/data/api/client'
 import type { AgentState, TemporarySecretRequest } from '@/core/data/api/types'
 import { useAuthStore } from '@/core/data/stores/authStore'
 import { ComposerInfoPanel } from '@/pages/session/ComposerInfoPanel'
+import { TemporarySecretRequestCard } from '@/ui/shared/TemporarySecretRequestCard'
 
 const { diffView, useIsMobile } = vi.hoisted(() => ({ diffView: vi.fn(), useIsMobile: vi.fn(() => false) }))
 vi.mock('@/core/data/hooks/useMediaQuery', () => ({ useIsMobile }))
@@ -93,6 +94,25 @@ function requestsForComposer(status: () => number, serverNow = Date.now()) {
 }
 
 describe('ComposerInfoPanel 临时敏感信息', () => {
+    it('独立申请卡用注入的动作，拒绝等待结束前不可重复办理', async () => {
+        const denial = Promise.withResolvers<boolean>()
+        const onDeny = vi.fn(() => denial.promise)
+        const onSubmit = vi.fn(async () => ({ ok: true as const }))
+        render(<TemporarySecretRequestCard name="test-credential" purpose="访问测试环境" canWrite onDeny={onDeny} onSubmit={onSubmit} />)
+        const denyButton = screen.getByRole('button', { name: '拒绝申请' })
+        const fillButton = screen.getByRole('button', { name: '填写敏感值' })
+        fireEvent.click(denyButton)
+        expect(fillButton).toBeDisabled()
+        fireEvent.click(denyButton)
+        expect(onDeny).toHaveBeenCalledTimes(1)
+        expect(onSubmit).not.toHaveBeenCalled()
+
+        denial.resolve(false)
+        await waitFor(() => expect(fillButton).toBeEnabled())
+        fireEvent.click(fillButton)
+        expect(screen.getByLabelText(i18n.t('temporarySecrets.form.value'))).toHaveFocus()
+    })
+
     it('冷进会话独立加载；取消清空敏感输入且不改聊天草稿；拒绝不走审批 RPC', async () => {
         const { request, fetchSpy } = requestsForComposer(() => 204)
         const panel = await screen.findByRole('region', { name: new RegExp(request.name) })
@@ -100,6 +120,7 @@ describe('ComposerInfoPanel 临时敏感信息', () => {
         const fill = () => fireEvent.click(within(panel).getByRole('button', { name: '填写敏感值' }))
         fill()
         const value = within(panel).getByLabelText(i18n.t('temporarySecrets.form.value'))
+        expect(value).toHaveAccessibleDescription(expect.stringContaining('此输入框会把 CRLF 和 CR 换行转换为 LF 后提交。'))
         fireEvent.change(value, { target: { value: 'dummy-secret' } })
         fireEvent.click(within(panel).getByRole('button', { name: '取消' }))
         expect(within(panel).getByRole('button', { name: '填写敏感值' })).toHaveFocus()

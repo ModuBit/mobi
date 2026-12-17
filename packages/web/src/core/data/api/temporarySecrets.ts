@@ -81,6 +81,7 @@ export async function listTemporarySecrets(signal: AbortSignal): Promise<WithLoc
 export type TemporarySecretWriteFailure = 'insecureOrigin' | 'alreadyExists' | 'missing' | 'forbidden' | 'failed'
 
 type WriteFailure = { ok: false; reason: TemporarySecretWriteFailure }
+type WriteReceipt = { ok: true } | WriteFailure
 
 function writeFailure(response: Response | null): WriteFailure {
     if (response?.status === 409) return { ok: false, reason: 'alreadyExists' }
@@ -92,7 +93,7 @@ function writeFailure(response: Response | null): WriteFailure {
 
 export async function saveTemporarySecret(
     intent: 'create' | 'replace', name: string, value: string, signal: AbortSignal,
-): Promise<{ ok: true; entry: WithLocalSecretExpiry<TemporarySecretEntry> } | WriteFailure> {
+): Promise<WriteReceipt> {
     if (!isTemporarySecretWriteOrigin()) return { ok: false, reason: 'insecureOrigin' }
     const response = await temporarySecretFetch(PATH, {
         method: 'POST',
@@ -103,15 +104,13 @@ export async function saveTemporarySecret(
     if (response?.status === (intent === 'create' ? 201 : 200)) {
         const snapshot = await readTemporarySecretMetadata(response)
         const entry = parseEntry(snapshot?.payload.entry)
-        if (snapshot && entry?.name === name) {
-            return { ok: true, entry: { ...entry, localExpiry: snapshot.localExpiry(entry.expiresAt) } }
-        }
+        if (snapshot && entry?.name === name) return { ok: true }
     }
     // 错误响应体未读取，不传播服务端或代理返回的文本。
     return writeFailure(response)
 }
 
-export async function removeTemporarySecret(name: string, signal: AbortSignal): Promise<{ ok: true } | WriteFailure> {
+export async function removeTemporarySecret(name: string, signal: AbortSignal): Promise<WriteReceipt> {
     if (!isTemporarySecretWriteOrigin()) return { ok: false, reason: 'insecureOrigin' }
     const response = await temporarySecretFetch(`${PATH}/${encodeURIComponent(name)}`, { method: 'DELETE', signal })
     return response?.status === 204 ? { ok: true } : writeFailure(response)

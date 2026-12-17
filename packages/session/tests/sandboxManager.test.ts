@@ -14,9 +14,17 @@
  * limitations under the License.
  */
 
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+import { spawn } from 'node:child_process'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { getDefaultSandboxConfig, loadSandboxConfig } from '@/modules/sandbox/sandboxConfig'
+
+vi.mock('node:child_process', async importOriginal => ({
+    ...await importOriginal<typeof import('node:child_process')>(),
+    spawn: vi.fn(),
+}))
 
 vi.mock('@/modules/sandbox/sandboxConfig', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/modules/sandbox/sandboxConfig')>(),
@@ -39,6 +47,35 @@ beforeEach(() => {
     vi.mocked(SandboxManager.checkDependencies).mockReturnValue({ errors: [], warnings: [] })
     vi.mocked(SandboxManager.initialize).mockResolvedValue(undefined)
     vi.mocked(SandboxManager.wrapWithSandbox).mockResolvedValue('已隔离的命令')
+})
+
+describe('用户 Shell 停止回执', () => {
+    it.each(['stop', 'timeout'])('%s 后不无限等待输出流关闭', async reason => {
+        const { spawnWithTimeout } = await import('@/modules/sandbox/sandboxManager')
+        const child = Object.assign(new EventEmitter(), {
+            stdin: null, stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(),
+        })
+        vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>)
+        vi.useFakeTimers()
+        const controller = new AbortController()
+        const result = vi.fn()
+        const execution = spawnWithTimeout('true', { cwd: '/tmp', timeout: 30, signal: controller.signal }).then(result)
+        try {
+            child.stdout.write('fixture output')
+            if (reason === 'stop') controller.abort()
+            else await vi.advanceTimersByTimeAsync(30)
+            child.emit('exit', null, 'SIGTERM')
+            expect(result).not.toHaveBeenCalled()
+            await vi.advanceTimersByTimeAsync(4_000)
+            expect(result).toHaveBeenCalledExactlyOnceWith({ stdout: 'fixture output', stderr: '', code: null, signal: 'SIGTERM', timedOut: true })
+            expect(child.stdout.destroyed).toBe(true)
+            expect(child.stderr.destroyed).toBe(true)
+        } finally {
+            child.emit('close', null, 'SIGTERM')
+            await execution
+            vi.useRealTimers()
+        }
+    })
 })
 
 describe('用户 Shell 隔离策略', () => {

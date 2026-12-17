@@ -24,6 +24,7 @@ import {
     getSessionByClaudeSessionId,
     isNativeSessionIdBoundElsewhere,
     getSessionByNamespace,
+    getSessionRouting,
     getSessions,
     getRecentSessions,
     getSessionsByNamespace,
@@ -120,6 +121,10 @@ export class SessionStore {
 
     getSession(id: string): StoredSession | null {
         return getSession(this.db, id)
+    }
+
+    getSessionRouting(id: string): Pick<StoredSession, 'namespace' | 'status'> | null {
+        return getSessionRouting(this.db, id)
     }
 
     getSessionByClaudeSessionId(nativeSessionId: string, namespace: string): StoredSession | null {

@@ -33,7 +33,6 @@ import { SyncEngine, type SyncEvent } from './sync/syncEngine'
 import { BackgroundTaskTracker } from './sync/backgroundTaskTracker'
 import { RewindDeleteBoundTracker } from './sync/rewindDeleteBoundTracker'
 import { NotificationHub } from './notifications/notificationHub'
-import type { NotificationChannel } from './notifications/notificationTypes'
 import { startWebServer, startHostServer, createHostApp } from './web/server'
 import { getOrCreateJwtSecret } from './config/jwtSecret'
 import { getOrCreateOwnerId } from './config/ownerId'
@@ -178,6 +177,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     // Socket 输入、SSE 输出与 HTTP resync 共用同一个快照同步生命周期。
     const snapshotSync = new SnapshotSync({ stats: snapshotStats })
     const sseManager = new SSEManager(30_000, visibilityTracker, snapshotSync)
+    const pushChannel = new PushNotificationChannel(pushService, sseManager, config.publicUrl)
 
     // 活跃后台任务集合：CLI socket handler 写（background_tasks_changed replace）、
     // rewind API 路由读（闸门）——两端共用同一实例，在此组装层创建并注入
@@ -206,11 +206,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             const session = syncEngine?.getSession(sessionId)
             if (!session) return
             sseManager.broadcast({ type: 'temporary-secret-requests-changed', sessionId, namespace: session.namespace })
-            if (pending && !sseManager.hasVisibleConnection(session.namespace)) {
-                void pushService.sendToNamespace(session.namespace, {
-                    title: 'Mobi', body: 'A temporary secret request is waiting.', tag: `temporary-secret-${sessionId}`,
-                    data: { type: 'temporary-secret-request', sessionId, url: `/sessions/${encodeURIComponent(sessionId)}` },
-                }).catch(() => daemonLogger.warn('[TemporarySecrets] Push unavailable'))
+            if (pending) {
+                void pushChannel.sendTemporarySecretRequest(session).catch(() => daemonLogger.warn('[TemporarySecrets] Push unavailable'))
             }
         },
     )
@@ -280,12 +277,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     const initialExecutorState: ExecutorState = { status: 'running', pid: process.pid, startedAt: Date.now() }
     writeExecutorState(() => initialExecutorState)
 
-    const notificationChannels: NotificationChannel[] = [
-        // WEB端（SSE/WEB-PUSH)
-        new PushNotificationChannel(pushService, sseManager, config.publicUrl)
-    ]
-
-    const notificationHub = new NotificationHub(syncEngine, notificationChannels)
+    const notificationHub = new NotificationHub(syncEngine, [pushChannel])
 
     // warm-on-open 总开关（2026-10-20 暂停）：可见停留 2s 即冷 resume，收益只有
     // 首字延迟 ~600ms，成本却是「仅为翻历史」也起进程并常驻到 IdleTimer 默认 1 天。
@@ -345,7 +337,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     })
 
     const producers = new Map<number, { child: ProcessIdentity; host: ProcessIdentity; deadline: number }>()
-    const stopSecretDelivery = supportsSecretPeerIdentity() ? await startSecretDelivery(config.dataDir, secrets, {
+    const canIdentifySecretPeer = supportsSecretPeerIdentity()
+    const stopSecretDelivery = canIdentifySecretPeer ? await startSecretDelivery(config.dataDir, secrets, {
         registerProducer(peer, childPid) {
             const host = trustedHosts.getLive(peer)
             if (!host || producers.size >= 128) return false
@@ -368,9 +361,13 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             }
             return trustedHosts.hasDescendant(peer) ? scope : undefined
         },
-    }).catch(() => null) : null
+    }).catch((error: unknown) => {
+        const reason = error instanceof Error ? error.message : 'Unix socket startup failed'
+        daemonLogger.warn(`[TemporarySecrets] Local delivery unavailable: ${reason}`)
+        return null
+    }) : null
     deliveryAvailable = stopSecretDelivery !== null
-    if (!deliveryAvailable) daemonLogger.warn('[TemporarySecrets] Local delivery unavailable; secret commands are disabled')
+    if (!canIdentifySecretPeer) daemonLogger.warn('[TemporarySecrets] Local delivery unavailable: no supported peer identity')
 
     // 启动 settings.daemon.json 监听：webApiToken 轮换时热 reload，无需重启 daemon
     const settingsWatcher = startWebApiTokenWatcher()

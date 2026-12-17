@@ -24,7 +24,7 @@ import { _resetForTest, GAP_RESYNC_RETRY_DELAYS_MS } from '@/core/data/stores/me
 import { useMessages } from '@/core/data/hooks/queries/useMessages'
 import { useTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
 import { syncAuthGeneration } from '@/core/data/stores/authGeneration'
-import { TemporarySecretRequestCard } from '@/ui/shared/TemporarySecretRequestCard'
+import { TemporarySecretRequestCardBinding } from '@/features/chat/TemporarySecretRequestCardBinding'
 import { PageFeedbackHeader, PageFeedbackPlacement } from '@/features/layout/PageFeedbackPlacement'
 
 // 捕获 SSEClient.subscribe 注册的事件回调,测试可手动派发 SSE 事件
@@ -278,7 +278,7 @@ it('敏感值申请变更抢在首次拉取前仍可见；重连确认后补取�
 })
 
 function TemporarySecretCards() {
-    return useTemporarySecretRequests().map(request => <TemporarySecretRequestCard key={request.id} request={request} />)
+    return useTemporarySecretRequests().map(request => <TemporarySecretRequestCardBinding key={request.id} request={request} />)
 }
 
 it('办理后旧的申请清单晚到也不恢复已关闭的卡片', async () => {

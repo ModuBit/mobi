@@ -307,6 +307,19 @@ describe('normalizeAgentRecord', () => {
         }
     })
 
+    it('本机敏感命令的两条流和执行诊断各自保留', () => {
+        const streams = { kind: 'mobi-local-shell', stdout: 'fixture stdout', stderr: 'fixture stderr' }
+        const result = normalizeAgentRecord(baseParams.messageId, baseParams.localId, baseParams.createdAt, {
+            type: 'output',
+            data: {
+                type: 'user',
+                message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: '!bash_fixture', content: 'execution stopped', is_error: true }] },
+                tool_use_result: streams,
+            },
+        })
+        expect(result).toMatchObject({ role: 'agent', content: [{ type: 'tool-result', content: { ...streams, diagnostic: 'execution stopped' }, is_error: true }] })
+    })
+
     it('tool_use_result.structuredPatch 提取到 tool-result block（Edit 原生 diff 行号）', () => {
         const result = normalizeAgentRecord(
             baseParams.messageId,

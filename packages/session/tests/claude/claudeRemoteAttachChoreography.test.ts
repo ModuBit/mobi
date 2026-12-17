@@ -224,8 +224,9 @@ describe('用户发起的 !bash 回执', () => {
         }))
         expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
             message: expect.objectContaining({ content: [expect.objectContaining({
-                type: 'tool_result', is_error: true, content: 'target output\ntarget stderr\n命令执行失败（退出码 7）',
+                type: 'tool_result', is_error: true, content: '命令执行失败（退出码 7）',
             })] }),
+            tool_use_result: { kind: 'mobi-local-shell', stdout: 'target output', stderr: 'target stderr' },
         }))
     })
 

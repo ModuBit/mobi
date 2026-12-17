@@ -59,7 +59,7 @@ function setup(opts: { connections?: TestConnection[]; hasPush?: boolean }) {
             sendHeartbeat: conn.sendHeartbeat,
         })
     }
-    const sendToNamespace = mock(() => Promise.resolve())
+    const sendToNamespace = mock((..._args: Parameters<PushService['sendToNamespace']>) => Promise.resolve())
     const hasSubscription = mock(() => opts.hasPush ?? false)
     const pushService = { sendToNamespace, hasSubscription } as unknown as PushService
     const channel = new PushNotificationChannel(pushService, manager, 'https://app.test')
@@ -119,6 +119,21 @@ describe('PushNotificationChannel', () => {
 
             expect(sendToNamespace.mock.calls).toHaveLength(1)
         })
+    })
+
+    test.each(['visible', 'hidden'] as const)('临时敏感信息在 %s 连接下只在后台发通用系统通知', async visibility => {
+        const conn = makeConnection('c1', visibility)
+        const { channel, sendToNamespace } = setup({ connections: [conn], hasPush: true })
+        await channel.sendTemporarySecretRequest({ id: 's/1', namespace: 'ns1' })
+        expect(conn.calls).toHaveLength(0)
+        if (visibility === 'visible') {
+            expect(sendToNamespace).not.toHaveBeenCalled()
+        } else {
+            expect(sendToNamespace.mock.calls).toEqual([['ns1', {
+                title: 'Mobi', body: 'A temporary secret request is waiting.', tag: 'temporary-secret-s/1',
+                data: { type: 'temporary-secret-request', sessionId: 's/1', url: '/sessions/s%2F1' },
+            }]])
+        }
     })
 
     test('完成提醒携带独立的会话名，不需从系统通知正文提取', async () => {

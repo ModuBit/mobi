@@ -888,6 +888,7 @@
       "fixedNameHint": "The reference name cannot be changed.",
       "value": "Sensitive text",
       "scope": "Your Mobi sessions on this instance can use this value for 8 hours. It is not sent to chat and is cleared when the daemon restarts.",
+      "lineEndingsHint": "This text field converts CRLF and CR line endings to LF before submission.",
       "invalidName": "Enter a name that starts with a lowercase letter and has at most 64 lowercase letters, digits, or hyphens.",
       "invalidValue": "Enter valid text without NUL characters (16 KB maximum in UTF-8).",
       "insecureOrigin": "Open Mobi from a local loopback address or a trusted HTTPS entry point and try again.",

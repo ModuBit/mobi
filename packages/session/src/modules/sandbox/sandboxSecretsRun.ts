@@ -91,6 +91,7 @@ export function renderSandboxSecretsRunner(args: string[]): string {
 
 export const secretPipeExchange: ShellPipeExchange = {
     requestLimit: SECRET_REQUEST_FRAME_BYTES,
+    failureMessage: '无法建立临时敏感信息取值管道',
     respond(request, signal) {
         let decoded: unknown
         try {

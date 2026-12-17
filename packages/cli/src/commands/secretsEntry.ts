@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-import { createConnection } from 'node:net'
 import type { Writable } from 'node:stream'
 import {
     SECRET_DELIVERY_FRAME_BYTES,
@@ -26,7 +25,7 @@ import {
 } from '@mobi/shared/temporarySecrets'
 import { configuration } from '@mobi/node-core/configuration'
 import { readDaemonState } from '@mobi/node-core/persistence'
-import { SecretFrames, temporarySecretSocketPath } from '@mobi/node-core/utils/secretFrames'
+import { connectTemporarySecretSocket, SecretFrames } from '@mobi/node-core/utils/secretFrames'
 import { runSecretsCommand, type SecretsAcquire, type SecretsResolution } from './secrets'
 
 const failed = { status: 'failed' } as const
@@ -49,7 +48,8 @@ const resolveLocally = (entry: 'run' | 'producer'): SecretsAcquire => async ({ n
     const state = await readDaemonState()
     if (!state || !Number.isSafeInteger(state.pid) || state.pid <= 1) return failed
     if (signal.aborted) return { status: 'cancelled' }
-    const socket = createConnection({ path: temporarySecretSocketPath(configuration.mobiHomeDir, state.pid) })
+    const socket = connectTemporarySecretSocket(configuration.mobiHomeDir, state.pid)
+    if (!socket) return failed
     socket.on('error', () => {})
     const frames = new SecretFrames(socket)
     const abort = () => { socket.destroy() }

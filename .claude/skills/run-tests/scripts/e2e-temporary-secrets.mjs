@@ -3,16 +3,18 @@
 // 默认验聊天沙箱与停止；delivery 单独验证本机批量交付与 daemon 重启。
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { temporarySecretSocketPath } from '../../../../packages/node-core/src/utils/secretFrames.ts'
 
 if (process.platform !== 'darwin') throw new Error('此回归只验已核实的 macOS 沙箱；不代替 Linux 产品验收')
 const mode = process.argv[2] ?? 'shell'
 assert(['shell', 'delivery'].includes(mode), '仅支持 shell 或 delivery')
 const root = await mkdtemp(join(await realpath(tmpdir()), 'mobi-secret-e2e-'))
 const home = join(root, 'home')
-const data = join(home, 'data')
+// 批量交付与重启走超出 Darwin 地址上限的配置目录，由真实 daemon 和 CLI 共用短地址。
+const data = mode === 'delivery' ? join(home, 'nested-data-'.repeat(10), 'data') : join(home, 'data')
 const directory = join(home, 'work')
 const cli = join(import.meta.dir, '../../../../packages/cli/src/index.ts')
 const token = randomUUID()
@@ -65,6 +67,7 @@ const env = {
     ANTHROPIC_BASE_URL: model.url.origin, ANTHROPIC_API_KEY: 'local-fixture-only', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
 }
 let daemon
+const shortSockets = new Set()
 let cookie
 let stage = '启动隔离 daemon'
 
@@ -98,6 +101,11 @@ async function startDaemon() {
         if (state?.pid !== daemon.pid) return false
         return (await fetch(`${origin}/health`, { signal: AbortSignal.timeout(500) }).catch(() => null))?.ok
     })
+    if (mode === 'delivery') {
+        const socket = temporarySecretSocketPath(data, daemon.pid)
+        assert(socket.startsWith('/tmp/mobi-secret-'), '长配置目录应使用独立短地址')
+        shortSockets.add(socket)
+    }
     await api('/auth', { accessToken: token })
 }
 
@@ -114,7 +122,14 @@ async function messages(id) {
 }
 
 function blocks(contents) {
-    return contents.flatMap(entry => entry.content?.data?.message?.content ?? entry.content?.message?.content ?? [])
+    return contents.flatMap(entry => {
+        const data = entry.content?.data ?? entry.content
+        const content = data?.message?.content
+        if (!Array.isArray(content)) return []
+        return content.map(block => block.type === 'tool_result' && data.tool_use_result?.kind === 'mobi-local-shell'
+            ? { ...block, streams: data.tool_use_result }
+            : block)
+    })
 }
 
 async function idle(id) {
@@ -152,7 +167,7 @@ async function checkDelivery(sessionId) {
     await saveValue('e2e-second-value', values[1])
     const batch = await (await sendShell(sessionId, 'batch.refs', 'batch'))()
     assert.equal(batch.is_error, false)
-    assert(batch.content.includes('batch-ok'), '只有目标核对两项值后才输出成功标记')
+    assert(batch.streams?.stdout.includes('batch-ok'), '只有目标核对两项值后才输出成功标记')
     await idle(sessionId)
     console.log(stage + '：通过')
 
@@ -176,13 +191,13 @@ async function checkDelivery(sessionId) {
     assert.deepEqual(entries, [])
     const old = await (await sendShell(sessionId, 'complete.refs', 'old'))()
     assert.equal(old.is_error, true)
-    assert(old.content.includes(ref), '重启后旧引用应明确不可用')
+    assert(old.streams?.stderr.includes(ref), '重启后旧引用应明确不可用')
     assert.equal(await Bun.file(marker('old')).exists(), false)
     await idle(sessionId)
     await saveValue(ref, rotated)
     const fresh = await (await sendShell(sessionId, 'complete.refs', 'fresh'))()
     assert.equal(fresh.is_error, false)
-    assert(fresh.content.includes('fresh-ok'), '由目标校验注入的是新值，而不是旧值')
+    assert(fresh.streams?.stdout.includes('fresh-ok'), '由目标校验注入的是新值，而不是旧值')
     assert.equal((await api(sessionPath(sessionId))).session.metadata.hostPid, pid)
     console.log(stage + '：通过')
     await idle(sessionId)
@@ -193,7 +208,8 @@ async function checkShell(sessionId, workspaceId) {
     stage = '真实 ! 注入、沙箱保留和双流遮盖'
     const success = await (await sendShell(sessionId, 'complete.refs', 'ok'))()
     assert.equal(success.is_error, false)
-    assert(success.content.includes('stdout:[REDACTED]') && success.content.includes('stderr:[REDACTED]'), '两个输出流均须遮盖')
+    assert(success.streams?.stdout.includes('stdout:[REDACTED]') && success.streams?.stderr.includes('stderr:[REDACTED]'), '两个输出流均须独立遮盖')
+    assert.equal(success.content, '', '正常完成的回执不把输出拼接进诊断')
     assert(await Bun.file(marker('ok')).exists())
     await until('遮盖后的结果进入模型上下文', () => modelSawRedactedOutput)
     assert.equal(modelSawPlaintext, false, '回环模型不应收到假值原文')
@@ -238,7 +254,10 @@ async function checkStoppedCommand(sessionId, markerName, result) {
         await until(stage, () => !targetAlive(pid), 5000)
         const stopped = await result()
         assert.equal(stopped.is_error, true)
+        const output = stopped.streams?.stderr ?? ''
+        if (markerName === 'stop') assert(stopped.streams, '专用命令的回执不能退回拼接字符串')
         assert(stopped.content.includes('命令已停止') && !stopped.content.includes('超时'))
+        assert(!output.includes('命令已停止'), '诊断不能附加到输出流')
         await idle(sessionId)
     } finally {
         // 失败也等无害目标自行退出，避免使用可能已被重用的标记 PID 清理。
@@ -285,7 +304,7 @@ printf 'stderr:%s\n' "$MOBI_FIXTURE" >&2
     stage = '引用缺项时目标未启动'
     const missing = await (await sendShell(sessionId, 'missing.refs', 'missing'))()
     assert.equal(missing.is_error, true)
-    assert(missing.content.includes('e2e-not-provided'))
+    assert(missing.streams?.stderr.includes('e2e-not-provided'))
     assert.equal(await Bun.file(marker('missing')).exists(), false)
     await idle(sessionId)
     console.log(stage + '：通过')
@@ -311,6 +330,14 @@ printf 'stderr:%s\n' "$MOBI_FIXTURE" >&2
         }
     } finally {
         model.stop(true)
-        await rm(root, { recursive: true, force: true })
+        try {
+            // 用独有临时数据目录和本轮 PID 定位；只清本轮 socket 与已经空的目录。
+            for (const socket of shortSockets) await rm(socket, { force: true })
+            for (const folder of new Set([...shortSockets].map(dirname))) {
+                await rmdir(folder).catch(error => { if (error.code !== 'ENOENT') throw error })
+            }
+        } finally {
+            await rm(root, { recursive: true, force: true })
+        }
     }
 }

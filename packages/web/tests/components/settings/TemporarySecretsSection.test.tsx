@@ -107,7 +107,8 @@ describe('临时敏感信息设置', () => {
         expect(screen.queryByText('expired')).not.toBeInTheDocument()
         let panel = await openCreate()
         expect(screen.queryByTestId('bottom-sheet-surface')).not.toBeInTheDocument()
-        fillCreate(panel, 'service-token', FAKE_VALUE)
+        expect(panel.getByRole('textbox', { name: form('value') })).toHaveAccessibleDescription(`${form('scope')} ${form('lineEndingsHint')}`)
+        fillCreate(panel, 'service-token', 'example-only\r\n第二行🔑\rthird line')
         fireEvent.click(panel.getByRole('button', { name: manage('create') }))
         await waitClosed()
         expect(await screen.findByText('service-token')).toBeInTheDocument()
@@ -115,7 +116,7 @@ describe('临时敏感信息设置', () => {
         expect(writes()).toHaveLength(1)
         expect(writes()[0]).toEqual([PATH, expect.objectContaining({
             method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
-            body: JSON.stringify({ intent: 'create', name: 'service-token', value: FAKE_VALUE }),
+            body: JSON.stringify({ intent: 'create', name: 'service-token', value: `${FAKE_VALUE}\nthird line` }),
         })])
         expect(client.getQueryData<TemporarySecretEntry[]>(queryKeys.temporarySecrets(captureAuthGeneration()))?.find(entry => entry.name === 'service-token'))
             .toEqual({ name: 'service-token', expiresAt: expect.any(Number), localExpiry: expect.any(Number) })

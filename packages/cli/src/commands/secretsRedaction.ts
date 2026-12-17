@@ -127,13 +127,18 @@ export function createSecretRedactor(values: readonly string[]) {
 
         return {
             write(chunk: Uint8Array): Buffer {
-                const input = Buffer.concat([pending, chunk])
+                const input = pending.length === 0 && Buffer.isBuffer(chunk) ? chunk : Buffer.concat([pending, chunk])
                 for (let i = pending.length; i < input.length; i++) {
                     state = advance(state, input[i], root)
                     if (state.match) mark(i + 1 - state.match, i + 1)
                 }
                 // 已走到叶子时，只有其仍可扩展的后缀能参与下一个匹配。
                 while (!state.edges.size && state.fallback) state = state.fallback
+                // 整块确认无匹配、无未决后缀时直接转发，不复制输出。
+                if (pending.length === 0 && state === root && ranges.length === 0 && input.length > 0) {
+                    masked = false
+                    return input
+                }
                 return flush(input, input.length - state.depth)
             },
             end(): Buffer {

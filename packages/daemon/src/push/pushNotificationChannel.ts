@@ -70,6 +70,17 @@ export class PushNotificationChannel implements NotificationChannel {
         await this.pushService.sendToNamespace(session.namespace, payload)
     }
 
+    /** 待办清单已走独立 SSE；前台无需系统提醒，也不降级为普通 toast。 */
+    async sendTemporarySecretRequest({ id, namespace }: Pick<Session, 'id' | 'namespace'>): Promise<void> {
+        if (this.sseManager.hasVisibleConnection(namespace)) return
+        await this.pushService.sendToNamespace(namespace, {
+            title: 'Mobi',
+            body: 'A temporary secret request is waiting.',
+            tag: `temporary-secret-${id}`,
+            data: { type: 'temporary-secret-request', sessionId: id, url: `/sessions/${encodeURIComponent(id)}` },
+        })
+    }
+
     async sendReady(session: Session): Promise<void> {
         if (!session.active) {
             return

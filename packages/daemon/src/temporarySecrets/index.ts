@@ -38,6 +38,12 @@ export class TemporarySecrets {
 
     constructor(private readonly now: () => number = Date.now) {}
 
+    /** 单名查询只投影元数据，与清单和本机交付共用到期判断。 */
+    getEntry(scope: string, name: string): SecretRef | undefined {
+        const stored = this.findAvailable(scope, name, this.now())
+        return stored && { name, expiresAt: stored.expiresAt }
+    }
+
     list(scope: string): SecretRef[] {
         const bucket = this.scopes.get(scope)
         if (!bucket) return []

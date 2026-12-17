@@ -132,11 +132,33 @@ function isVisuallyFocusable(el: Element): boolean {
 let storeState: KeyboardViewport = { keyboardInset: 0, layoutInset: 0 }
 const storeListeners = new Set<() => void>()
 const dismissalListeners = new Set<(target: Element | null) => void>()
-let measuredFocus: Element | null = null
+let measuredFocus: { target: Element; left: boolean } | null = null
 
-/** 判定某个输入框是否真的显示了键盘，不把布局预测当成已打开。 */
+/** 非零几何可以交给另一个编辑器，但不能重新确认同节点失焦前的旧焦点。 */
+function claimMeasuredFocus() {
+    const target = document.activeElement
+    if (target && target !== measuredFocus?.target && target.matches(':read-write')) {
+        measuredFocus = { target, left: false }
+    }
+}
+
+/** 当前键盘仍打开时，换编辑器未必会再次产生几何事件；不从预测的布局高度认领。 */
+function watchMeasuredFocusHandoffs(readKeyboardHeight: () => number) {
+    const transfer = () => {
+        if (measuredFocus && readKeyboardHeight() > 0) claimMeasuredFocus()
+    }
+    document.addEventListener('focusin', transfer, true)
+    return () => document.removeEventListener('focusin', transfer, true)
+}
+
+/** 失焦结束这次编辑，但保留几何归属直到系统把旧键盘结清。 */
+function releaseMeasuredFocus(event: FocusEvent) {
+    if (measuredFocus && event.target === measuredFocus.target) measuredFocus.left = true
+}
+
+/** 判定某个输入框的当前焦点确实显示了键盘，不把预测或上次焦点的几何当成已打开。 */
 export function hasMeasuredKeyboard(target: Element): boolean {
-    return measuredFocus === target
+    return measuredFocus?.target === target && !measuredFocus.left
 }
 
 /** 只发布测得的键盘收起，不把预腾失败、focusout 或清理归零当作收起手势。 */
@@ -165,11 +187,15 @@ function storeUpdate(next: KeyboardViewport): void {
 function storeSubscribe(listener: () => void): () => void {
     storeListeners.add(listener)
     watcherRefs += 1
-    if (watcherRefs === 1) stopWatchers = startWatchers()
+    if (watcherRefs === 1) {
+        document.addEventListener('focusout', releaseMeasuredFocus, true)
+        stopWatchers = startWatchers()
+    }
     return () => {
         storeListeners.delete(listener)
         watcherRefs -= 1
         if (watcherRefs === 0 && stopWatchers) {
+            document.removeEventListener('focusout', releaseMeasuredFocus, true)
             stopWatchers()
             stopWatchers = null
             measuredFocus = null
@@ -211,12 +237,14 @@ function clearOverlayTimers(): void {
 
 /** 装事件监听（首个订阅者时一次）；返回拆除器。双源判定见顶部说明 */
 function startWatchers(): () => void {
-    // 只从几何采样推进，布局预测可以独立归零。记录最后看到键盘时的焦点，
-    // 关闭晚到时不应误伤刚切换过去的另一个编辑器。
     const sampleDismissal = (height: number) => {
+        if (height > 0) {
+            claimMeasuredFocus()
+            return
+        }
         const previous = measuredFocus
-        measuredFocus = height > 0 ? document.activeElement : null
-        if (height === 0 && previous) reportDismissal(previous)
+        measuredFocus = null
+        if (previous && !previous.left) reportDismissal(previous.target)
     }
     // overlay 模式判定读真实 flag（与 index.html 早期脚本、布局变量消费同一权威值）：
     // 只判 API 存在会在「带 API 但未开 overlay」的浏览器上走 geometrychange 源、
@@ -285,11 +313,13 @@ function startWatchers(): () => void {
             }, FOCUS_SWITCH_GRACE_MS)
         }
         const unsubscribeGeometry = subscribeKeyboardGeometry(onGeometry)
+        const unwatchHandoffs = watchMeasuredFocusHandoffs(getKeyboardOverlayHeight)
         document.addEventListener('focusin', onFocusIn)
         document.addEventListener('focusout', onFocusOut)
         return () => {
             clearOverlayTimers()
             unsubscribeGeometry()
+            unwatchHandoffs()
             document.removeEventListener('focusin', onFocusIn)
             document.removeEventListener('focusout', onFocusOut)
             // 末位订阅者离场：变量一并归零清除，避免残留值糊在布局上
@@ -303,6 +333,14 @@ function startWatchers(): () => void {
     let baselineHeight = 0
     let layoutWidth = window.innerWidth
     let layoutHeight = window.innerHeight
+    const readGeometry = (): KeyboardViewport => {
+        const { innerHeight } = window
+        const visible = Math.min(innerHeight, vv.offsetTop + vv.height)
+        const inset = Math.max(0, Math.round(baselineHeight - visible))
+        const keyboardInset = inset >= KEYBOARD_INSET_THRESHOLD ? inset : 0
+        const layoutInset = keyboardInset > 0 ? Math.max(0, Math.round(innerHeight - visible)) : 0
+        return { keyboardInset, layoutInset }
+    }
     const update = () => {
         const { innerWidth, innerHeight } = window
         let carriedLayoutLoss = 0
@@ -319,17 +357,16 @@ function startWatchers(): () => void {
         baselineHeight = carriedLayoutLoss || isEditableFocus()
             ? Math.max(baselineHeight, innerHeight)
             : innerHeight
-        const visible = Math.min(innerHeight, vv.offsetTop + vv.height)
-        const inset = Math.max(0, Math.round(baselineHeight - visible))
-        const keyboardInset = inset >= KEYBOARD_INSET_THRESHOLD ? inset : 0
-        const layoutInset = keyboardInset > 0 ? Math.max(0, Math.round(innerHeight - visible)) : 0
-        storeUpdate({ keyboardInset, layoutInset })
-        if (!carriedLayoutLoss) sampleDismissal(keyboardInset)
+        const next = readGeometry()
+        storeUpdate(next)
+        if (!carriedLayoutLoss) sampleDismissal(next.keyboardInset)
     }
     update()
+    const unwatchHandoffs = watchMeasuredFocusHandoffs(() => window.innerWidth === layoutWidth ? readGeometry().keyboardInset : 0)
     vv.addEventListener('resize', update)
     vv.addEventListener('scroll', update)
     return () => {
+        unwatchHandoffs()
         vv.removeEventListener('resize', update)
         vv.removeEventListener('scroll', update)
     }

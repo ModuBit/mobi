@@ -15,9 +15,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync } from 'node:fs'
+import { chmodSync } from 'node:fs'
 import { createServer, type Socket } from 'node:net'
-import { dirname } from 'node:path'
 import { SECRET_REQUEST_FRAME_BYTES, SecretAcquireSchema, SecretGrantSchema, SecretProducerRegistrationSchema, TEMPORARY_SECRET_BATCH_BYTES } from '@mobi/shared/temporarySecrets'
 import { SecretFrames, temporarySecretSocketPath } from '@mobi/node-core/utils/secretFrames'
 import type { TemporarySecrets } from './index'
@@ -36,11 +35,7 @@ type Authority = {
 
 /** 独立本机通道。只接引用批次，不接 argv、目录、namespace、PID 或外部转发。 */
 export async function startSecretDelivery(dataDir: string, secrets: TemporarySecrets, authorize: Authority): Promise<() => Promise<void>> {
-    const path = temporarySecretSocketPath(dataDir, process.pid)
-    const folder = dirname(path)
-    mkdirSync(folder, { recursive: true, mode: 0o700 })
-    const stat = lstatSync(folder)
-    if (!stat.isDirectory() || stat.uid !== process.geteuid?.() || (stat.mode & 0o077) !== 0) throw new Error('Secret delivery directory is not private')
+    const path = temporarySecretSocketPath(dataDir, process.pid, 'listen')
     const connections = new Set<Socket>()
     const server = createServer(socket => {
         if (connections.size >= maxConnections) { socket.destroy(); return }
@@ -60,7 +55,7 @@ export async function startSecretDelivery(dataDir: string, secrets: TemporarySec
             server.off('error', reject)
             resolve()
         })
-    })
+    }).catch(() => { throw new Error('Secret delivery Unix socket could not be bound') })
     server.on('error', () => { for (const socket of connections) socket.destroy() })
     const stop = () => new Promise<void>(resolve => {
         for (const socket of connections) socket.destroy()

@@ -56,7 +56,7 @@ export class TemporarySecretRequests {
             if (this.pending(item)) pendingCount++
             else receipts.push(item)
         }
-        const entry = this.secrets.list(caller.scope).find(item => item.name === name)
+        const entry = this.secrets.getEntry(caller.scope, name)
         if (!entry && pendingCount >= maxPendingPerHost) return interrupted
         for (const old of receipts.slice(0, Math.max(0, receipts.length - maxReceiptsPerHost + 1))) {
             clearTimeout(old.timer)
@@ -81,7 +81,7 @@ export class TemporarySecretRequests {
         if (this.pending(record)) {
             // 这里是原宿主主动查自己的调用。掉线时其余同名申请不依赖成功收到 RPC；
             // 活调用在原截止前回来即可拿到引用，已结束的记录不会进这一分支。
-            const entry = this.secrets.list(caller.scope).find(item => item.name === record.view.name)
+            const entry = this.secrets.getEntry(caller.scope, record.view.name)
             if (entry) this.finish(record, { status: 'ready', entry })
         }
         return record.terminal ?? { status: 'pending', deadline: record.view.deadline }
@@ -103,9 +103,19 @@ export class TemporarySecretRequests {
     }
 
     list(scope: string, canAccess: (sessionId: string) => boolean): SecretRequestView[] {
-        return [...this.records.values()]
-            .filter(record => record.caller.scope === scope && canAccess(record.caller.sessionId) && this.pending(record))
-            .map(record => record.view)
+        const accessBySession = new Map<string, boolean>()
+        const pending: SecretRequestView[] = []
+        for (const record of this.records.values()) {
+            if (record.caller.scope !== scope || record.terminal) continue
+            const { sessionId } = record.caller
+            let allowed = accessBySession.get(sessionId)
+            if (allowed === undefined) {
+                allowed = canAccess(sessionId)
+                accessBySession.set(sessionId, allowed)
+            }
+            if (allowed && this.pending(record)) pending.push(record.view)
+        }
+        return pending
     }
 
     async answer(scope: string, canAccess: (sessionId: string) => boolean, id: string, answer: SecretAnswer): Promise<'accepted' | 'closed' | 'retry'> {
@@ -122,8 +132,14 @@ export class TemporarySecretRequests {
             this.finish(record, { status: 'denied' })
             return 'accepted'
         }
+        // 原调用仍在等待时，设置或另一申请可能已经写入同名值；办结而不覆盖它。
+        const existing = this.secrets.getEntry(scope, record.view.name)
+        if (existing) {
+            this.finish(record, { status: 'ready', entry: existing })
+            return 'accepted'
+        }
         const stored = this.storeValue(scope, 'create', record.view.name, answer.value, record)
-        return stored.status === 'stored' ? 'accepted' : 'closed'
+        return stored.status === 'stored' ? 'accepted' : 'retry'
     }
 
     /** 设置不绑定原工具调用，但写入后仍由同一个入口推进同名等待。 */
@@ -149,7 +165,7 @@ export class TemporarySecretRequests {
             if (!this.pending(record)) return
             if (confirmation === 'gone') this.finish(record, interrupted)
             if (confirmation === 'waiting') {
-                const entry = this.secrets.list(scope).find(item => item.name === name)
+                const entry = this.secrets.getEntry(scope, name)
                 if (entry) this.finish(record, { status: 'ready', entry })
             }
         }))

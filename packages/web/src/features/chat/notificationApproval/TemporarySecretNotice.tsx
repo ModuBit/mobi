@@ -18,7 +18,7 @@ import { useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import type { TemporarySecretRequest } from '@/core/data/api/types'
-import { TemporarySecretRequestCard } from '@/ui/shared/TemporarySecretRequestCard'
+import { TemporarySecretRequestCardBinding } from '../TemporarySecretRequestCardBinding'
 import { ApprovalNoticeFrame } from './ApprovalNoticeFrame'
 
 export function TemporarySecretNotice({ request, currentSession, navigateAfterMenu }: {
@@ -45,7 +45,7 @@ export function TemporarySecretNotice({ request, currentSession, navigateAfterMe
             })}
             onDismiss={() => setDismissed(true)}
         >
-            <TemporarySecretRequestCard request={request} embedded />
+            <TemporarySecretRequestCardBinding request={request} embedded />
         </ApprovalNoticeFrame>
     )
 }

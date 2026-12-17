@@ -17,14 +17,9 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import styled from '@emotion/styled'
 import { useTranslation } from 'react-i18next'
-import { useQueryClient } from '@tanstack/react-query'
-import type { TemporarySecretRequest } from '@/core/data/api/types'
-import { isTemporarySecretWriteOrigin } from '@/core/data/api/temporarySecrets'
-import { decideTemporarySecretRequest, useTemporarySecretGeneration } from '@/core/data/temporarySecretProjection'
-import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { AwaitingConfirmBadge } from '@/ui/base/display/AwaitingConfirmBadge'
 import { Button } from '@/ui/base/interactive/button/Button'
-import { TemporarySecretForm, useTemporarySecretForm } from './TemporarySecretForm'
+import { TemporarySecretDraftScope, TemporarySecretForm, useTemporarySecretForm, type TemporarySecretSubmitResult } from './TemporarySecretForm'
 
 const Card = styled.section<{ $embedded: boolean }>`
     display: grid;
@@ -68,15 +63,16 @@ const Actions = styled.div`
     @media (pointer: coarse) { & button { min-height: 44px; } }
 `
 
-/** 输入区和跨会话通知共用同一个办理交互。明文仅交给活动表单与一次请求。 */
-export function TemporarySecretRequestCard({ request, embedded = false }: {
-    request: TemporarySecretRequest
+/** 输入区和跨会话通知共用同一个办理交互；由调用方注入提交及拒绝动作。 */
+export function TemporarySecretRequestCard({ name, purpose, canWrite, onSubmit, onDeny, embedded = false }: {
+    name: string
+    purpose: string
+    canWrite: boolean
+    onSubmit: (value: string, signal: AbortSignal) => Promise<TemporarySecretSubmitResult>
+    onDeny: () => Promise<boolean>
     embedded?: boolean
 }) {
     const { t } = useTranslation()
-    const feedback = usePageFeedback()
-    const client = useQueryClient()
-    const generation = useTemporarySecretGeneration()
     const draft = useTemporarySecretForm()
     const nameId = useId()
     const openButton = useRef<HTMLButtonElement>(null)
@@ -84,7 +80,6 @@ export function TemporarySecretRequestCard({ request, embedded = false }: {
     const [open, setOpen] = useState(false)
     const [denying, setDenying] = useState(false)
     const answering = useRef(false)
-    const secure = isTemporarySecretWriteOrigin()
 
     useLayoutEffect(() => {
         if (!open && returnFocus.current) {
@@ -93,59 +88,56 @@ export function TemporarySecretRequestCard({ request, embedded = false }: {
         }
     }, [open])
 
-    const decide = async (
-        answer: Parameters<typeof decideTemporarySecretRequest>[3],
-        signal?: AbortSignal,
-    ): Promise<{ ok: true } | { ok: false; error: string }> => {
-        if (answering.current) return { ok: false, error: t('temporarySecretRequests.unavailable') }
+    const withAnswerLock = async <T,>(action: () => Promise<T>) => {
+        if (answering.current) return
         answering.current = true
         try {
-            const result = await decideTemporarySecretRequest(client, generation, request.id, answer, signal)
-            if (result === 'gone') feedback.warning(t('temporarySecretRequests.gone'))
-            if (!result || result === 'gone' || result === 'settled') return { ok: true }
-            if (result === 'insecureOrigin') return { ok: false, error: t('temporarySecrets.form.insecureOrigin') }
-            return { ok: false, error: t(`temporarySecretRequests.${result}`) }
+            return await action()
         } finally {
             answering.current = false
         }
     }
 
-    const deny = async () => {
-        if (answering.current) return
+    const deny = () => withAnswerLock(async () => {
         setDenying(true)
-        const result = await decide({ action: 'deny' })
-        if (!result.ok) feedback.error(result.error)
-        else draft.clear()
-        setDenying(false)
-    }
+        try {
+            if (await onDeny()) draft.clear()
+        } finally {
+            setDenying(false)
+        }
+    })
+
+    const submit = async (_name: string, value: string, signal: AbortSignal): Promise<TemporarySecretSubmitResult> =>
+        await withAnswerLock(() => onSubmit(value, signal)) ?? { ok: false, error: t('temporarySecretRequests.unavailable') }
 
     return (
         <Card aria-labelledby={nameId} $embedded={embedded}>
             <Heading>
-                {embedded ? <Name id={nameId}>{request.name}</Name> : (
-                    <strong id={nameId}>{t('temporarySecretRequests.title')}{' · '}<Name>{request.name}</Name></strong>
+                {embedded ? <Name id={nameId}>{name}</Name> : (
+                    <strong id={nameId}>{t('temporarySecretRequests.title')}{' · '}<Name>{name}</Name></strong>
                 )}
                 {!embedded && <AwaitingConfirmBadge />}
             </Heading>
-            <Copy>{request.purpose}</Copy>
+            <Copy>{purpose}</Copy>
             {!open && <Copy>{t('temporarySecretRequests.scope')}</Copy>}
-            {!secure && <Copy>{t('temporarySecrets.form.insecureOrigin')}</Copy>}
-            {open && secure ? (
-                <TemporarySecretForm
-                    draft={draft}
-                    fixedName={request.name}
-                    submitLabel={t('temporarySecretRequests.submit')}
-                    autoFocus
-                    onCancel={() => { returnFocus.current = true; setOpen(false) }}
-                    onSuccess={() => setOpen(false)}
-                    onSubmit={(_name, value, signal) => decide({ action: 'submit', value }, signal)}
-                />
+            {!canWrite && <Copy>{t('temporarySecrets.form.insecureOrigin')}</Copy>}
+            {open && canWrite ? (
+                <TemporarySecretDraftScope draft={draft}>
+                    <TemporarySecretForm
+                        fixedName={name}
+                        submitLabel={t('temporarySecretRequests.submit')}
+                        autoFocus
+                        onCancel={() => { returnFocus.current = true; setOpen(false) }}
+                        onSuccess={() => setOpen(false)}
+                        onSubmit={submit}
+                    />
+                </TemporarySecretDraftScope>
             ) : (
                 <Actions>
-                    <Button type="button" variant="ghost" size="sm" loading={denying} disabled={!secure} onClick={() => void deny()}>
+                    <Button type="button" variant="ghost" size="sm" loading={denying} disabled={!canWrite} onClick={() => void deny()}>
                         {t('temporarySecretRequests.deny')}
                     </Button>
-                    <Button type="button" ref={openButton} variant="primary" size="sm" disabled={!secure || denying} onClick={() => setOpen(true)}>
+                    <Button type="button" ref={openButton} variant="primary" size="sm" disabled={!canWrite || denying} onClick={() => setOpen(true)}>
                         {t('temporarySecretRequests.fill')}
                     </Button>
                 </Actions>

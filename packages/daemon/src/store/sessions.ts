@@ -503,6 +503,12 @@ export function getSession(db: Database, id: string): StoredSession | null {
     return row ? toStoredSession(row) : null
 }
 
+/** 宿主路由只需命名空间和会话状态，不反序列化会话正文。 */
+export function getSessionRouting(db: Database, id: string): Pick<StoredSession, 'namespace' | 'status'> | null {
+    const row = db.query('SELECT namespace, status FROM sessions WHERE id = ?').get(id) as Pick<DbSessionRow, 'namespace' | 'status'> | null
+    return row ? { namespace: row.namespace, status: toSessionStatus(row.status) } : null
+}
+
 export function getSessionByNamespace(db: Database, id: string, namespace: string): StoredSession | null {
     const row = db.prepare(
         'SELECT * FROM sessions WHERE id = ? AND namespace = ?'

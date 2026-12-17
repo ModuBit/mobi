@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { z } from 'zod'
 import type { WebAppDeps } from '../appDeps'
@@ -74,6 +74,16 @@ async function readSmallJson(request: Request): Promise<{ status: 'ok'; data: un
     }
 }
 
+async function readSubmission<T>(c: Context<WebAppEnv>, schema: z.ZodType<T>): Promise<{ data: T } | { rejection: Response }> {
+    const body = await readSmallJson(c.req.raw)
+    if (body.status === 'too-large') return { rejection: c.json({ error: 'submission_too_large' }, 413) }
+    if (body.status === 'ok') {
+        const parsed = schema.safeParse(body.data)
+        if (parsed.success) return { data: parsed.data }
+    }
+    return { rejection: c.json({ error: 'invalid_submission' }, 400) }
+}
+
 type RouteDeps = Omit<NonNullable<WebAppDeps['temporarySecrets']>, 'canDeliver'> & {
     canDeliver?: () => boolean
     getSyncEngine?: () => Pick<SyncEngine, 'resolveSessionAccess'> | null
@@ -108,11 +118,8 @@ export function createTemporarySecretRoutes({ secrets, publicUrl, requests, getS
         if (!acceptsJson(c.req.header('content-type'))) {
             return c.json({ error: 'json_required' }, 415)
         }
-        const body = await readSmallJson(c.req.raw)
-        if (body.status === 'too-large') return c.json({ error: 'submission_too_large' }, 413)
-        if (body.status !== 'ok') return c.json({ error: 'invalid_submission' }, 400)
-        const parsed = submission.safeParse(body.data)
-        if (!parsed.success) return c.json({ error: 'invalid_submission' }, 400)
+        const parsed = await readSubmission(c, submission)
+        if ('rejection' in parsed) return parsed.rejection
         const { intent, name, value } = parsed.data
         const result = requests.saveFromSettings(String(c.get('userId')), intent, name, value)
         if (result.status === 'exists') return c.json({ error: 'already_exists' }, 409)
@@ -138,11 +145,8 @@ export function createTemporarySecretRoutes({ secrets, publicUrl, requests, getS
         if (!acceptsJson(c.req.header('content-type'))) return c.json({ error: 'json_required' }, 415)
         const id = z.uuid().safeParse(c.req.param('id'))
         if (!id.success) return c.json({ error: 'request_closed' }, 409)
-        const body = await readSmallJson(c.req.raw)
-        if (body.status === 'too-large') return c.json({ error: 'submission_too_large' }, 413)
-        if (body.status !== 'ok') return c.json({ error: 'invalid_submission' }, 400)
-        const parsed = answer.safeParse(body.data)
-        if (!parsed.success) return c.json({ error: 'invalid_submission' }, 400)
+        const parsed = await readSubmission(c, answer)
+        if ('rejection' in parsed) return parsed.rejection
         const result = await requests.answer(String(c.get('userId')), sid => canAccess(c.get('namespace'), sid), id.data, parsed.data)
         if (result === 'closed') return c.json({ error: 'request_closed' }, 409)
         if (result === 'retry') return c.json({ error: 'caller_unreachable' }, 503)

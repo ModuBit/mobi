@@ -148,7 +148,7 @@ function stripToolResultBlock(block: Record<string, unknown>): Record<string, un
 }
 
 /**
- * tool_use_result 的重内容字段（web 无消费方的死重）：stdout/stderr 截断保留头部、
+ * tool_use_result 的重内容字段：stdout/stderr 独立截断保留头部（亦供本机命令卡使用）、
  * file.content 占位（磁盘可重建）、file.base64 剥离。结构化字段（structuredPatch /
  * agentMetrics / filePath 等）不动。返回 null = 不需要改。
  */

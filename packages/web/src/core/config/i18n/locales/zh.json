@@ -879,6 +879,7 @@
       "fixedNameHint": "引用名不可修改。",
       "value": "敏感文本",
       "scope": "当前 Mobi 实例中你有权操作的会话可在 8 小时内使用该值。原文不会进入聊天，服务重启后会清空。",
+      "lineEndingsHint": "此输入框会把 CRLF 和 CR 换行转换为 LF 后提交。",
       "invalidName": "请输入以小写字母开头、最多 64 个字符的引用名，只能使用小写字母、数字或短横线。",
       "invalidValue": "请输入非空的有效文本，不含 NUL 字符，UTF-8 编码最多 16 KB。",
       "insecureOrigin": "请从本机回环地址或受信的 HTTPS 入口打开 Mobi 后再操作。",

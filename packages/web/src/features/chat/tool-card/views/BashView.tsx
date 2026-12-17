@@ -19,7 +19,8 @@ import { theme as antTheme } from 'antd'
 import hljs from 'highlight.js/lib/core'
 import bash from 'highlight.js/lib/languages/bash'
 import type { ToolViewProps } from './types'
-import { isObject } from '@mobi/shared'
+import { asString, isObject } from '@mobi/shared'
+import { readLocalShellStreams } from '@mobi/shared/messages'
 import { getInputStringAny } from '@/core/lib/toolInputUtils'
 import { ansiToHtml } from '@/core/lib/ansiUtils'
 import { placeholderForState } from '@/domain/tool/resultText'
@@ -56,8 +57,15 @@ export function BashView(props: ToolViewProps) {
 
     const command = typeof input === 'string' ? input : getInputStringAny(input, ['command', 'cmd'])
     const isFinished = state === 'completed' || state === 'error'
-    const output = isFinished ? extractTextFromResult(result) : null
     const isError = isFinished && (isErrorResult(result) || state === 'error')
+    const sections = useMemo(() => {
+        if (!isFinished) return []
+        const streams = readLocalShellStreams(result)
+        const entries = streams && isObject(result)
+            ? ([['stdout', streams.stdout], ['stderr', streams.stderr], ['diagnostic', asString(result.diagnostic)]] as const)
+            : ([['output', extractTextFromResult(result)]] as const)
+        return entries.flatMap(([key, text]) => text ? [{ key, html: ansiToHtml(text) }] : [])
+    }, [isFinished, result])
 
     const highlighted = useMemo(() => {
         if (!command) return ''
@@ -67,8 +75,6 @@ export function BashView(props: ToolViewProps) {
             return command
         }
     }, [command])
-
-    const outputHtml = useMemo(() => output ? ansiToHtml(output) : '', [output])
 
     const headerText = command || props.block.tool.description
 
@@ -84,8 +90,12 @@ export function BashView(props: ToolViewProps) {
                 </>
             )}
         >
-            {output ? (
-                <div style={outputStyle(isError, token)} dangerouslySetInnerHTML={{ __html: outputHtml }} />
+            {sections.length ? (
+                <div style={outputStyle(isError, token)}>
+                    {sections.map(({ key, html }) => (
+                        <div key={key} dangerouslySetInnerHTML={{ __html: html }} />
+                    ))}
+                </div>
             ) : (
                 <div style={{ padding: '6px 10px', fontSize: 12, color: token.colorTextTertiary }}>
                     {placeholderForState(state)}

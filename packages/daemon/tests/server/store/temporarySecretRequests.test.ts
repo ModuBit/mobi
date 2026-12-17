@@ -81,6 +81,23 @@ test('提交确认本申请，但另一同名申请的确认不阻塞回执', as
     }
 })
 
+test('设置先写入时，申请卡提交用已有值办结，不覆盖设置已保存的值', async () => {
+    const fromSettings = Promise.withResolvers<'waiting'>()
+    let confirmations = 0
+    const { requests, secrets } = setup(async () => ++confirmations === 1 ? fromSettings.promise : 'waiting')
+    requests.begin(first, 'id', name, purpose)
+    requests.saveFromSettings('42', 'create', name, value)
+    try {
+        expect(requests.list('42', canAccess)).toHaveLength(1)
+        expect(await requests.answer('42', canAccess, 'id', { action: 'submit', value: 'another dummy value' })).toBe('accepted')
+        expect(requests.list('42', canAccess)).toEqual([])
+        expect(requests.check(first, 'id')).toEqual({ status: 'ready', entry: { name, expiresAt: 28_800_010 } })
+        expect(secrets.resolveBatch('42', [name])).toEqual({ status: 'ready', values: new Map([[name, value]]) })
+    } finally {
+        fromSettings.resolve('waiting')
+    }
+})
+
 test('办理前须保有会话访问权与原调用活性，短断连可重试，与宿主换代区别', async () => {
     let confirmation: 'waiting' | 'gone' | 'unreachable' = 'unreachable'
     const { requests, secrets } = setup(async () => confirmation)

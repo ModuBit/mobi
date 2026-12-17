@@ -51,7 +51,7 @@ import { isQueuedInMobi } from '@/core/lib/messages'
 import { getMessageWindowState, subscribeMessageWindow } from '@/core/data/stores/messageWindowStore'
 import { QueuedMessagesBar } from '@/features/composer/QueuedMessagesBar'
 import { useTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
-import { TemporarySecretRequestCard } from '@/ui/shared/TemporarySecretRequestCard'
+import { TemporarySecretRequestCardBinding } from '@/features/chat/TemporarySecretRequestCardBinding'
 
 const { Text } = Typography
 const { useToken } = antTheme
@@ -478,7 +478,7 @@ export function ComposerInfoPanel({
                     )}
                     {secretRequests.length > 0 && (
                         <div key="temporary-secret-requests" className={styles.list}>
-                            {secretRequests.map(request => <TemporarySecretRequestCard key={request.id} request={request} />)}
+                            {secretRequests.map(request => <TemporarySecretRequestCardBinding key={request.id} request={request} />)}
                         </div>
                     )}
                     <QueuedMessagesSection key="queue" sessionId={sessionId} />

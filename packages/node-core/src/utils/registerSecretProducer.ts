@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import { createConnection } from 'node:net'
 import { SECRET_REQUEST_FRAME_BYTES, SecretProducerRegistrationSchema } from '@mobi/shared/temporarySecrets'
 import { configuration } from '../configuration'
 import { readDaemonState } from '../persistence'
-import { SecretFrames, temporarySecretSocketPath } from './secretFrames'
+import { connectTemporarySecretSocket, SecretFrames } from './secretFrames'
 
 /** 仅会话宿主在固定中继 spawn 后调用；daemon 根据内核确认登记者和实际子进程。 */
 export async function registerSecretProducer(pid: number, signal: AbortSignal): Promise<boolean> {
@@ -26,7 +25,8 @@ export async function registerSecretProducer(pid: number, signal: AbortSignal): 
     if (!registration.success || signal.aborted) return false
     const daemon = await readDaemonState()
     if (!daemon || !Number.isSafeInteger(daemon.pid) || daemon.pid <= 1 || signal.aborted) return false
-    const socket = createConnection(temporarySecretSocketPath(configuration.mobiHomeDir, daemon.pid))
+    const socket = connectTemporarySecretSocket(configuration.mobiHomeDir, daemon.pid)
+    if (!socket) return false
     const timeout = setTimeout(() => socket.destroy(), 1_500).unref()
     socket.on('error', () => {})
     const abort = () => { socket.destroy() }

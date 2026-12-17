@@ -149,6 +149,8 @@ type MessageCategory = 'discard' | 'ephemeral' | 'persistent'
 
 **工具完成耗时**：前台 Agent 的 `tool_use_result.totalDurationMs` 随原工具结果保存。普通前台 Shell 取执行后回调的 `duration_ms`，带后台任务 ID 的交接回调不记最终值。后台 Shell / Agent 取 `task_notification` 的顶层 / `usage.duration_ms`，恢复补记或缺字段不估算。后两路以 `system:mobi_task_duration` 持久化原调用 ID 与耗时，不把临时通知（含输出路径）改成历史正文，不新增可见消息行。
 
+**临时敏感信息命令回执**：宿主合成的专用聊天 `!` 结果用 `tool_use_result.kind = 'mobi-local-shell'` 分开保存已遮盖的 `stdout`、`stderr`，`tool_result.content` 只保留宿主诊断。出口按流裁剪，Web 按原工具结果槽位读取并分开渲染；普通命令和旧历史仍走原格式。
+
 ### 前台任务确认与交接
 
 `runtimeState.foregroundTasks` 仅在同一 SDK 进程中以 `tool_use_id` 配对两条原生消息后写入 `taskId` 和 `toolName`：主链 `assistant` 的 `tool_use` 必须精确命名 `Bash` 或 `Agent`，同调用的 `system:task_started` 必须明确 `is_backgrounded: false`。`task_type` 和工具入参不构成确认；`Skill`、`Monitor`、`PowerShell`、旧别名 `Task` 及子链不具备资格。旧 `Agent`/`Task` 调用仍可在等待确认时展示，但不带交接字段。

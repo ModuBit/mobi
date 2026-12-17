@@ -211,6 +211,17 @@ describe('secrets run', () => {
         expect(Buffer.concat(stderr).toString()).toBe('[REDACTED] handled')
     })
 
+    it('只有正常退出才刷新输出流的未决尾部', async () => {
+        const script = `process.stdout.write('ready:' + process.env.SECRET.slice(0, 1), () => {
+            if (process.argv.at(-1) === 'signal') process.kill(process.pid, 'SIGTERM');
+        })`
+        expect(await runSecretsCommand(argv(script, 'normal'), options())).toMatchObject({ code: 0 })
+        expect(Buffer.concat(stdout).toString()).toBe(`ready:${canary[0]}`)
+        stdout.length = 0
+        expect(await runSecretsCommand(argv(script, 'signal'), options())).toMatchObject({ signal: 'SIGTERM' })
+        expect(Buffer.concat(stdout).toString()).toBe('ready:')
+    })
+
     it('保留信号终止，不把携带原文的启动异常当作诊断', async () => {
         const killed = await runSecretsCommand(argv('process.kill(process.pid, "SIGTERM")'), options())
         expect(killed).toEqual({ status: 'exited', code: null, signal: 'SIGTERM' })

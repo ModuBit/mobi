@@ -49,6 +49,7 @@ import { buildAppendSystemPrompt } from "./utils/systemPrompt";
 import type { PermissionResult } from "@mobi/node-core/claudeSdk/types";
 import type { PermissionUpdate } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUIHints } from "@mobi/shared";
+import type { LocalShellStreams } from '@mobi/shared/messages'
 import { isAbortedTerminalReason, isObject, isTimedShellTool, type CommandLifecycleState, type TaskExecutionDuration } from "@mobi/shared";
 import { BUNDLED_PLUGINS, buildBundledPluginOptions } from "@mobi/node-core/runtime/bundledPlugins";
 import { getClaudeExecutablePath } from "@mobi/node-core/claudeSdk/claudeExecutable";
@@ -185,6 +186,7 @@ function createBashToolResultMessage(
     toolCallId: string,
     content: string,
     isError: boolean,
+    streams?: LocalShellStreams,
 ): SDKUserMessage {
     return {
         type: 'user',
@@ -192,6 +194,7 @@ function createBashToolResultMessage(
             role: 'user',
             content: [{ type: 'tool_result', tool_use_id: toolCallId, content, is_error: isError }],
         },
+        ...(streams && { tool_use_result: streams }),
         parent_tool_use_id: null,
         session_id: '',
     } as unknown as SDKUserMessage
@@ -214,7 +217,7 @@ function escapeXml(s: string): string {
  * 故改用一句简短的「已执行、无需重复执行」框定，既防止模型再用 Bash 工具重跑，
  * 又不与「期待模型响应」的语义冲突。
  */
-export function buildBashInjectionText(command: string, stdout: string, stderr: string, hasError: boolean): string {
+export function buildBashInjectionText(command: string, stdout: string, stderr: string, hasError: boolean, diagnostic?: string): string {
     const status = hasError ? '（执行失败/有错误输出）' : ''
     const out = stdout.trim()
     const err = stderr.trim()
@@ -224,6 +227,7 @@ export function buildBashInjectionText(command: string, stdout: string, stderr: 
         `用户在本地用 ! 前缀执行了以下 bash 命令${status}（已执行，无需重复执行）：`,
         `<bash-input>${escapeXml(command)}</bash-input>`,
         `${stdoutTag}${stderrTag}`,
+        ...(diagnostic ? [`<bash-diagnostic>${escapeXml(diagnostic)}</bash-diagnostic>`] : []),
     ].join('\n')
 }
 
@@ -1248,7 +1252,8 @@ export async function claudeRemote(
 
         // 在用户工作目录下执行命令（沙箱隔离 + 超时控制）
         let stdout = ''
-        let stderr: string
+        let stderr = ''
+        const diagnostics: string[] = []
         let hasError = false
         let canExecute = false
         try {
@@ -1263,30 +1268,35 @@ export async function claudeRemote(
             })
             stdout = result.stdout
             stderr = result.stderr
+            if (result.diagnostic) diagnostics.push(result.diagnostic)
             // stderr 可能只是警告；以进程的退出状态判断成败。停止与自然超时分别报告。
             if (signal.aborted || result.timedOut) {
                 hasError = true
-                stderr += (stderr ? '\n' : '') + (signal.aborted ? '命令已停止' : '命令执行超时（30s）')
+                diagnostics.push(signal.aborted ? '命令已停止' : '命令执行超时（30s）')
             } else if (result.code !== 0 || result.signal !== null) {
                 hasError = true
-                const reason = result.signal !== null
+                diagnostics.push(result.signal !== null
                     ? `命令因信号 ${result.signal} 终止`
-                    : result.code === null ? '未取得命令退出状态' : `命令执行失败（退出码 ${result.code}）`
-                stderr += (stderr ? '\n' : '') + reason
+                    : result.code === null ? '未取得命令退出状态' : `命令执行失败（退出码 ${result.code}）`)
             }
         } catch (error) {
             hasError = true
-            stderr = signal.aborted ? '命令已停止' : error instanceof Error ? error.message : String(error)
+            diagnostics.push(signal.aborted ? '命令已停止' : error instanceof Error ? error.message : String(error))
         } finally {
             unregisterStop?.()
             if (canExecute) cleanupSandbox()
         }
 
-        const output = stdout && stderr
-            ? `${stdout}\n${stderr}`
-            : stdout || stderr
-
-        events.onMessage(createBashToolResultMessage(toolCallId, output, hasError))
+        const diagnostic = diagnostics.join('\n')
+        if (secretsRun) {
+            // 遮盖按流完成；跨流或在流末追加诊断会重新拼接已检查过的独立文本。
+            events.onMessage(createBashToolResultMessage(toolCallId, diagnostic, hasError, {
+                kind: 'mobi-local-shell', stdout, stderr,
+            }))
+        } else {
+            if (diagnostic) stderr += (stderr ? '\n' : '') + diagnostic
+            events.onMessage(createBashToolResultMessage(toolCallId, [stdout, stderr].filter(Boolean).join('\n'), hasError))
+        }
 
         // 注入输出到 SDK context（默认开启，settings.cli.json 的 bashInjectContext 可关）。
         // 模型据此感知并响应；注入本身不回显（见 sink 注释）。高危拦截路径已 return，不会走到这。
@@ -1297,7 +1307,7 @@ export async function claudeRemote(
         // 沙箱拒绝或用户停止的命令只结束本地回执，不在模型里开启一轮新对话。
         const injected = canExecute && !signal.aborted && configuration.bashInjectContext && Boolean(bashInjectSink)
         const turnStarted = injected
-            ? bashInjectSink!(buildBashInjectionText(command, stdout, stderr, hasError), localIds)
+            ? bashInjectSink!(buildBashInjectionText(command, stdout, stderr, hasError, secretsRun ? diagnostic : undefined), localIds)
             : false
 
         // running 复位策略：

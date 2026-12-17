@@ -17,10 +17,9 @@
 import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { captureProcessIdentity, isInProcessTree, type ProcessIdentity } from './processIdentity'
+import { captureProcessIdentity, isInProcessTree, storedProcessFingerprintPattern, type ProcessIdentity } from './processIdentity'
 
-const storedHosts = z.array(z.strictObject({ pid: z.number().int().positive(), startFingerprint: z.string().regex(/^\d+(?::\d+)?$/u) })).max(2048)
-const stillAlive = (identity: ProcessIdentity) => captureProcessIdentity(identity.pid)?.startFingerprint === identity.startFingerprint
+const storedHosts = z.array(z.strictObject({ pid: z.number().int().positive(), startFingerprint: z.string().regex(storedProcessFingerprintPattern) })).max(2048)
 
 /**
  * 只持久化执行器亲自启动过的 PID 与内核启动指纹，供未重启的宿主重新使用新值。
@@ -30,7 +29,7 @@ export class SecretHostRegistry {
     private readonly hosts = new Map<number, ProcessIdentity>()
     private path: string | undefined
 
-    constructor(folder: string) {
+    constructor(folder: string, private readonly capture = captureProcessIdentity) {
         try {
             mkdirSync(folder, { recursive: true, mode: 0o700 })
             const dir = lstatSync(folder)
@@ -40,12 +39,12 @@ export class SecretHostRegistry {
             if (!file.isFile() || file.uid !== dir.uid || (file.mode & 0o077) !== 0 || file.size > 262_144) return
             const input: unknown = JSON.parse(readFileSync(this.path, 'utf8'))
             const parsed = storedHosts.safeParse(input)
-            if (parsed.success) for (const host of parsed.data) if (stillAlive(host)) this.hosts.set(host.pid, host)
+            if (parsed.success) for (const host of parsed.data) if (this.stillAlive(host)) this.hosts.set(host.pid, host)
         } catch { /* 没有可恢复的执行器身份时默认拒绝旧进程。 */ }
     }
 
     register(pid: number): (() => void) | undefined {
-        const identity = captureProcessIdentity(pid)
+        const identity = this.capture(pid)
         if (!identity) return
         this.hosts.set(pid, identity)
         this.save()
@@ -58,21 +57,25 @@ export class SecretHostRegistry {
 
     getLive(peer: ProcessIdentity): ProcessIdentity | undefined {
         const host = this.hosts.get(peer.pid)
-        return host?.startFingerprint === peer.startFingerprint && stillAlive(host) ? host : undefined
+        return host?.startFingerprint === peer.startFingerprint && this.stillAlive(host) ? host : undefined
     }
 
     hasDescendant(peer: ProcessIdentity): boolean {
-        if (!stillAlive(peer)) return false
+        if (!this.stillAlive(peer)) return false
         for (const host of this.hosts.values()) {
             if (isInProcessTree(peer.pid, host)) return true
         }
         return false
     }
 
+    private stillAlive(identity: ProcessIdentity): boolean {
+        return this.capture(identity.pid)?.startFingerprint === identity.startFingerprint
+    }
+
     private save(): void {
         if (!this.path) return
         try {
-            const entries = [...this.hosts.values()].filter(stillAlive)
+            const entries = [...this.hosts.values()].filter(host => this.stillAlive(host))
             // 临时文件仅含 OS 身份指纹，从不包含明文或许可。
             const next = `${this.path}.${process.pid}.next`
             writeFileSync(next, JSON.stringify(entries), { mode: 0o600 })

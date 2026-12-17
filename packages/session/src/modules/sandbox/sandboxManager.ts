@@ -71,6 +71,8 @@ export interface ShellResult {
     code: number | null
     signal: string | null
     timedOut: boolean
+    /** 专用取值管道的宿主诊断不能拼到已遮盖的目标输出中。 */
+    diagnostic?: string
 }
 
 function sandboxUnavailable(reason: string): { kind: 'unavailable'; reason: string } {
@@ -248,6 +250,8 @@ function detectShell(): string {
 
 export interface ShellPipeExchange {
     requestLimit: number
+    /** 只使用调用方给出的固定文案，不能把失败帧或异常写到工具输出。 */
+    failureMessage: string
     /** 首行是握手而非工具输出；无效请求返回 undefined，不启用后续的 stdout 收集。 */
     respond(request: Buffer, signal: AbortSignal): Promise<Buffer> | undefined
 }
@@ -376,7 +380,10 @@ export async function spawnWithTimeout(
         let stdout = ''
         let stderr = ''
         let timedOut = false
+        let finished = false
+        let exit: Pick<ShellResult, 'code' | 'signal'> = { code: null, signal: null }
         let killTimer: ReturnType<typeof setTimeout> | undefined
+        let drainTimer: ReturnType<typeof setTimeout> | undefined
 
         const terminateChild = (name: NodeJS.Signals) => {
             try { child.kill(name) } catch { /* 进程可能已退出。 */ }
@@ -391,12 +398,19 @@ export async function spawnWithTimeout(
                 terminateChild('SIGTERM')
                 killTimer = setTimeout(() => terminateChild('SIGKILL'), SHELL_KILL_GRACE_MS)
             }
+            // 停止等待不由继承了描述符的进程决定。宽限后只关闭本端管道，不扩大杀进程范围。
+            drainTimer = setTimeout(() => {
+                child.stdout?.destroy()
+                child.stderr?.destroy()
+                finish(exit.code, exit.signal)
+            }, SHELL_KILL_GRACE_MS)
         }
         const timer = setTimeout(onAbort, timeout)
         signal?.addEventListener('abort', onAbort, { once: true })
         const cleanup = () => {
             clearTimeout(timer)
             clearTimeout(killTimer)
+            clearTimeout(drainTimer)
             group?.finish()
             signal?.removeEventListener('abort', onAbort)
             pipeAbort?.abort()
@@ -408,31 +422,31 @@ export async function spawnWithTimeout(
         child.stderr?.on('data', (chunk: Buffer) => {
             stderr += stderrDecoder.write(chunk)
         })
-        child.once('exit', () => {
+        child.once('exit', (code, signal) => {
+            exit = { code, signal }
             pipeAbort?.abort()
             group?.leaderExited()
         })
 
-        child.on('close', (code, sig) => {
+        const finish = (code: number | null, signal: string | null, spawnError?: string) => {
+            if (finished) return
+            finished = true
             cleanup()
             stdout += stdoutDecoder.end()
             stderr += stderrDecoder.end()
-            if (!timedOut && pipeFailed?.(code)) {
-                stderr += (stderr ? '\n' : '') + '无法建立临时敏感信息取值管道'
+            let diagnostic: string | undefined
+            if (spawnError !== undefined) {
+                if (pipeExchange) diagnostic = spawnError
+                else stderr += (stderr ? '\n' : '') + spawnError
+            } else if (!timedOut && pipeExchange && pipeFailed?.(code)) {
+                diagnostic = pipeExchange.failureMessage
                 if (code === 0) code = 1
             }
-            resolve({ stdout, stderr, code, signal: sig, timedOut })
-        })
+            resolve({ stdout, stderr, code, signal, timedOut, ...(diagnostic !== undefined && { diagnostic }) })
+        }
 
-        child.on('error', (err) => {
-            cleanup()
-            resolve({
-                stdout,
-                stderr: stderr + (stderr ? '\n' : '') + err.message,
-                code: 1,
-                signal: null,
-                timedOut,
-            })
-        })
+        child.once('close', (code, signal) => finish(code, signal))
+        child.on('error', err => finish(1, null, err.message))
+        if (signal?.aborted) onAbort()
     })
 }

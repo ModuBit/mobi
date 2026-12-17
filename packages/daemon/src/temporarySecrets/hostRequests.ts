@@ -50,8 +50,9 @@ export function bindSecretRequests(socket: CliSocketWithData, sessionId: string,
     socket.on('session-end', interrupt)
     socket.on('temporary-secret', (input, ack) => {
         if (typeof ack !== 'function') return
-        const access = store.sessions.getSessionByNamespace(sessionId, namespace)
-        if (!state.canDeliver() || owners.get(sessionId) !== socket.id || !access || access.status === 'archived') return ack(interrupted)
+        if (!state.canDeliver() || owners.get(sessionId) !== socket.id) return ack(interrupted)
+        const session = store.sessions.getSessionRouting(sessionId)
+        if (!session || session.namespace !== namespace || session.status === 'archived') return ack(interrupted)
         const parsed = TemporarySecretActionSchema.safeParse(input)
         if (!parsed.success) return ack(interrupted)
         const request = parsed.data
@@ -67,7 +68,7 @@ export function bindSecretRequests(socket: CliSocketWithData, sessionId: string,
 /** 锁定当前附着连接，而不是把请求发给恰好注册了同名 RPC 的任意宿主。 */
 export async function confirmOriginalSecretCall(transport: TransportDeps, caller: SecretCaller, id: string): Promise<'waiting' | 'unreachable' | 'gone'> {
     const { io, rpcRegistry, owners, store } = transport
-    const session = store.sessions.getSession(caller.sessionId)
+    const session = store.sessions.getSessionRouting(caller.sessionId)
     if (!session || session.status === 'archived') return 'gone'
     const socketId = owners.get(caller.sessionId)
     const socket = socketId && io.of('/cli').sockets.get(socketId)

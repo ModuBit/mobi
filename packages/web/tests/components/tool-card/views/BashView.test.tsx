@@ -14,8 +14,27 @@
  * limitations under the License.
  */
 
-import { describe, it, expect } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, it, expect } from 'vitest'
 import { getInputStringAny } from '@/core/lib/toolInputUtils'
+import { BashView } from '@/features/chat/tool-card/views/BashView'
+import type { ToolViewProps } from '@/features/chat/tool-card/views/types'
+
+afterEach(cleanup)
+
+it('在不同输出块中显示敏感命令的两条流与退出诊断', () => {
+    const block = {
+        id: 'local-shell', type: 'tool_use', tool: {
+            name: 'Bash', input: { command: 'fixture' }, state: 'error', description: null,
+            startedAt: 0, createdAt: 0, permission: null,
+            result: { kind: 'mobi-local-shell', stdout: 'fixture out', stderr: 'fixture err', diagnostic: 'fixture diagnostic' },
+        },
+    } satisfies ToolViewProps['block']
+    render(<BashView block={block} metadata={null} />)
+    for (const text of ['fixture out', 'fixture err', 'fixture diagnostic']) {
+        expect(screen.getByText(text).textContent).toBe(text)
+    }
+})
 
 // 测试命令提取逻辑（使用 getInputStringAny）
 describe('command extraction via getInputStringAny', () => {
