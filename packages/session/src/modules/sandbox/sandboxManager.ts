@@ -358,14 +358,14 @@ export async function spawnWithTimeout(
     const { cwd, timeout, signal, pipeExchange } = options
     if (signal?.aborted) return { stdout: '', stderr: '', code: null, signal: null, timedOut: true }
     const shell = detectShell()
-    const ownProcessGroup = !!pipeExchange && process.platform !== 'win32'
+    const ownProcessGroup = process.platform !== 'win32' && (signal !== undefined || pipeExchange !== undefined)
 
     return new Promise<ShellResult>((resolve) => {
         const child = spawn(shell, ['-c', command], {
             cwd,
             env: buildSubprocessEnv(),
             stdio: [pipeExchange ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-            // 管道模式的 shell、沙箱包装器和 runner 必须能一起取消，不能只杀外层 shell。
+            // 可取消的本机命令需要一起停止外层 shell、沙箱包装器和目标。
             detached: ownProcessGroup,
         })
 

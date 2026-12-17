@@ -30,10 +30,15 @@ import type { TemporarySecretsView } from '../temporary-secrets/TemporarySecrets
 import { SETTINGS_WIDE_QUERY } from './registry'
 
 export function TemporarySecretsSection() {
+    const secrets = useTemporarySecrets()
+    // 登录身份更换时连同打开的填写表单和草稿一起退场。
+    return <TemporarySecretsSettings key={secrets.generation ?? 'signed-out'} {...secrets} />
+}
+
+function TemporarySecretsSettings({ entries, pending, failed, refresh, save, remove }: ReturnType<typeof useTemporarySecrets>) {
     const { t, i18n } = useTranslation()
     const mobile = !useMediaQuery(SETTINGS_WIDE_QUERY)
     const canWrite = isTemporarySecretWriteOrigin()
-    const { entries, pending, failed, refresh, save, remove } = useTemporarySecrets()
     const [view, setView] = useState<TemporarySecretsView | null>(null)
     const returnFocus = useRef<HTMLElement>(null)
     const addRef = useRef<HTMLButtonElement>(null)
@@ -93,7 +98,7 @@ export function TemporarySecretsSection() {
             <TemporarySecretsDialog view={view} mobile={mobile} onViewChange={setView} returnFocusRef={returnFocus} save={save}
                 remove={async (name, signal) => {
                     const result = await remove(name, signal)
-                    if (result.ok && !signal.aborted) returnFocus.current = addRef.current
+                    if (result?.ok && !signal.aborted) returnFocus.current = addRef.current
                     return result
                 }} />
         </section>

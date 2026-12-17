@@ -75,7 +75,7 @@ export function TemporarySecretsDialog({ view, onViewChange, mobile, returnFocus
                                 submitLabel={t(`temporarySecrets.manage.${view.kind}`)} onSuccess={complete} onCancel={close}
                                 onSubmit={async (name, value, signal) => {
                                     const result = await save(view.kind, name, value, signal)
-                                    return result.ok ? result : { ok: false, error: t(`temporarySecrets.manage.errors.${result.reason}`) }
+                                    return !result || result.ok ? { ok: true } : { ok: false, error: t(`temporarySecrets.manage.errors.${result.reason}`) }
                                 }} />
                         )}
                         {view.kind === 'remove' && (
@@ -87,7 +87,7 @@ export function TemporarySecretsDialog({ view, onViewChange, mobile, returnFocus
                                     <Button variant="danger" className="min-h-11" loading={draft.pending} onClick={async () => {
                                         const ok = await draft.submit(async signal => {
                                             const result = await remove(view.name, signal)
-                                            return result.ok ? result : { ok: false, error: t(`temporarySecrets.manage.errors.${result.reason}`) }
+                                            return !result || result.ok ? { ok: true } : { ok: false, error: t(`temporarySecrets.manage.errors.${result.reason}`) }
                                         }, t('temporarySecrets.manage.errors.failed'))
                                         if (ok) complete()
                                     }}>{t('temporarySecrets.manage.remove')}</Button>

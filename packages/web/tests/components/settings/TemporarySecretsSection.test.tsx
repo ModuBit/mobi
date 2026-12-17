@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TemporarySecretsSection } from '@/features/settings/sections/TemporarySecretsSection'
 import { queryKeys } from '@/core/lib/queryKeys'
+import { captureAuthGeneration, syncAuthGeneration } from '@/core/data/stores/authGeneration'
 import type { TemporarySecretEntry } from '@/core/data/api/types'
 
 const viewport = vi.hoisted(() => ({ mobile: false }))
@@ -85,10 +86,14 @@ function fillCreate(panel: ReturnType<typeof within>, name: string, value: strin
     fireEvent.change(panel.getByRole('textbox', { name: form('value') }), { target: { value } })
 }
 
-beforeEach(() => vi.spyOn(window, 'scrollTo').mockImplementation(() => {}))
+beforeEach(() => {
+    syncAuthGeneration(true)
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+})
 
 afterEach(() => {
     cleanup()
+    syncAuthGeneration(false)
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
@@ -112,7 +117,7 @@ describe('临时敏感信息设置', () => {
             method: 'POST', credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
             body: JSON.stringify({ intent: 'create', name: 'service-token', value: FAKE_VALUE }),
         })])
-        expect(client.getQueryData<TemporarySecretEntry[]>(queryKeys.temporarySecrets)?.find(entry => entry.name === 'service-token'))
+        expect(client.getQueryData<TemporarySecretEntry[]>(queryKeys.temporarySecrets(captureAuthGeneration()))?.find(entry => entry.name === 'service-token'))
             .toEqual({ name: 'service-token', expiresAt: expect.any(Number), localExpiry: expect.any(Number) })
         expect(client.getMutationCache().getAll()).toHaveLength(0)
         expect(document.body.textContent).not.toContain(FAKE_VALUE)
@@ -227,6 +232,67 @@ describe('临时敏感信息设置', () => {
         expect(screen.getByText(manage('empty'))).toBeInTheDocument()
         expect(screen.queryByText('expiring')).not.toBeInTheDocument()
         expect(network).toHaveBeenCalledTimes(1)
+    })
+
+    it('移除后，先前发出的读取即使晚到也不恢复该行', async () => {
+        const entry = { name: 'about-to-remove', expiresAt: Date.now() + 60_000 }
+        const { network, client } = setup([entry])
+        await screen.findByText(entry.name)
+        const oldRead = Promise.withResolvers<Response>()
+        network.mockImplementationOnce(() => oldRead.promise)
+        act(() => { void client.refetchQueries({ queryKey: queryKeys.temporarySecrets(captureAuthGeneration()) }) })
+        await waitFor(() => expect(network).toHaveBeenCalledTimes(2))
+        fireEvent.click(screen.getByRole('button', { name: `${manage('removeName')} ${entry.name}` }))
+        const panel = within(await screen.findByRole('dialog', { name: manage('removeTitle') }))
+        fireEvent.click(panel.getByRole('button', { name: manage('remove') }))
+        await screen.findByText(manage('empty'))
+        await act(async () => oldRead.resolve(Response.json({ entries: [entry], serverNow: Date.now() })))
+        expect(screen.queryByText(entry.name)).not.toBeInTheDocument()
+    })
+
+    it('另一端已移除的条目不因较早保存回执晚到而重新出现', async () => {
+        const { network } = setup()
+        await screen.findByText(manage('empty'))
+        const receipt = Promise.withResolvers<Response>()
+        const fresh = Promise.withResolvers<Response>()
+        network.mockImplementationOnce(() => receipt.promise).mockImplementationOnce(() => fresh.promise)
+        const panel = await openCreate()
+        fillCreate(panel, 'removed-elsewhere', FAKE_VALUE)
+        fireEvent.click(panel.getByRole('button', { name: manage('create') }))
+        const now = Date.now()
+        await act(async () => receipt.resolve(Response.json({ serverNow: now, entry: { name: 'removed-elsewhere', expiresAt: now + 60_000 } }, { status: 201 })))
+        try {
+            // 有意扣住重新读取的结果，检查旧回执本身没有让行重现。
+            await waitFor(() => expect(network).toHaveBeenCalledTimes(3))
+            expect(screen.queryByText('removed-elsewhere')).not.toBeInTheDocument()
+        } finally {
+            await act(async () => fresh.resolve(Response.json({ entries: [], serverNow: Date.now() })))
+        }
+        expect(await screen.findByText(manage('empty'))).toBeInTheDocument()
+    })
+
+    it('重新登录后不显示上一登录期的清单或迟到的保存结果', async () => {
+        const { network } = setup([{ name: 'old-login-item', expiresAt: Date.now() + 60_000 }])
+        await screen.findByText('old-login-item')
+        const receipt = Promise.withResolvers<Response>()
+        const newList = Promise.withResolvers<Response>()
+        network.mockImplementationOnce(() => receipt.promise).mockImplementation(() => newList.promise)
+        const panel = await openCreate()
+        fillCreate(panel, 'old-login-write', FAKE_VALUE)
+        fireEvent.click(panel.getByRole('button', { name: manage('create') }))
+        act(() => {
+            syncAuthGeneration(false)
+            syncAuthGeneration(true)
+        })
+        const now = Date.now()
+        await act(async () => receipt.resolve(Response.json({ serverNow: now, entry: { name: 'old-login-write', expiresAt: now + 60_000 } }, { status: 201 })))
+        try {
+            expect(screen.queryByText('old-login-item')).not.toBeInTheDocument()
+            expect(screen.queryByText('old-login-write')).not.toBeInTheDocument()
+        } finally {
+            await act(async () => newList.resolve(Response.json({ entries: [{ name: 'new-login-item', expiresAt: now + 60_000 }], serverNow: now })))
+        }
+        expect(await screen.findByText('new-login-item')).toBeInTheDocument()
     })
 
     it('离页时中止在途提交；晚到的响应不能恢复旧草稿或追加写入', async () => {

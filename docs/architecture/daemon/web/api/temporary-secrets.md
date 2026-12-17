@@ -12,7 +12,9 @@
 
 名称匹配 `[a-z][a-z0-9-]{0,63}`；非空 UTF-8 文本不超过 16 KiB、不含 NUL。所有回执都不含原文，并禁止缓存。值按实例所属用户存在 daemon 内存，自新增或替换起 8 小时，读取不续期。申请独立计时 10 分钟；办理前确认原宿主上的原工具仍在等待。SSE `temporary-secret-requests-changed` 只指明哪个会话的待办发生变化；浏览器接收后重拉元数据，系统推送只使用通用提醒和跳转位置。
 
-`mobi-core` 的 `request_secret` 和 `list_secrets` 通过宿主 Socket.IO 上的 `temporary-secret` 事件发送元数据，不通过普通权限请求的答案。完成只唤醒原工具调用。宿主短断线查原 ID；daemon 重启则中断旧申请、清掉原值。
+从申请卡提交时，先确认该申请的原工具仍在等待，值写入且该申请办结后即返回。设置写入和申请提交共用同名等待的推进规则：两者都不等待其他宿主确认；短断线的原调用可在原截止前按原 ID 补查，已办结、取消或超时的申请不会复活。
+
+`mobi-core` 的 `request_secret` 和 `list_secrets` 通过宿主 Socket.IO 上的 `temporary-secret` 事件发送元数据，不通过普通权限请求的答案。完成只唤醒原工具调用。daemon 重启则中断旧申请、清掉原值。
 
 原文只通过单独的[本机交付通道](/packages/daemon/src/temporarySecrets/delivery.ts)交给可验证的命令进程。daemon 从 Unix socket 的内核凭据认出请求进程，核对已登记的宿主及进程关系，再签发绑定当前连接及批次的一次性许可。磁盘上的宿主登记只记录 daemon 自己启动过的 PID 和内核启动指纹，用来识别 daemon 重启后仍存活的宿主；不保存值、申请或许可。通用 CLI token、请求来源、会话 ID 和引用名都不是明文读取权限。无交付能力的平台拒绝保存或办理。当前实现的内核凭据适配为 macOS 和 Linux；Linux 未完成端到端验证。
 

@@ -39,8 +39,8 @@ const mcpRoot = ['mcp'] as const
 export const queryKeys = {
     /** 所有会话列表 */
     sessions: ['sessions'] as const,
-    /** 临时敏感信息仅缓存引用名和到期时间。 */
-    temporarySecrets: ['temporary-secrets'] as const,
+    /** 仅缓存同一登录期内的引用名和到期时间。 */
+    temporarySecrets: (authGeneration: number | null) => ['temporary-secrets', authGeneration] as const,
     /** 本机 mobi worktree 列表（含孤儿；列表/处置动作共用失效前缀） */
     worktrees: ['worktrees'] as const,
     /** 单个会话 */

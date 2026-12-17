@@ -19,10 +19,8 @@ import styled from '@emotion/styled'
 import { useTranslation } from 'react-i18next'
 import { useQueryClient } from '@tanstack/react-query'
 import type { TemporarySecretRequest } from '@/core/data/api/types'
-import { answerTemporarySecretRequest } from '@/core/data/api/temporarySecretRequests'
 import { isTemporarySecretWriteOrigin } from '@/core/data/api/temporarySecrets'
-import { refreshTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
-import { captureAuthGeneration, isAuthGenerationCurrent } from '@/core/data/stores/authGeneration'
+import { decideTemporarySecretRequest, useTemporarySecretGeneration } from '@/core/data/temporarySecretProjection'
 import { usePageFeedback } from '@/core/feedback/usePageFeedback'
 import { AwaitingConfirmBadge } from '@/ui/base/display/AwaitingConfirmBadge'
 import { Button } from '@/ui/base/interactive/button/Button'
@@ -78,6 +76,7 @@ export function TemporarySecretRequestCard({ request, embedded = false }: {
     const { t } = useTranslation()
     const feedback = usePageFeedback()
     const client = useQueryClient()
+    const generation = useTemporarySecretGeneration()
     const draft = useTemporarySecretForm()
     const nameId = useId()
     const openButton = useRef<HTMLButtonElement>(null)
@@ -95,24 +94,16 @@ export function TemporarySecretRequestCard({ request, embedded = false }: {
     }, [open])
 
     const decide = async (
-        answer: Parameters<typeof answerTemporarySecretRequest>[1],
+        answer: Parameters<typeof decideTemporarySecretRequest>[3],
         signal?: AbortSignal,
     ): Promise<{ ok: true } | { ok: false; error: string }> => {
         if (answering.current) return { ok: false, error: t('temporarySecretRequests.unavailable') }
-        const generation = captureAuthGeneration()
-        if (generation === null) return { ok: false, error: t('temporarySecretRequests.unavailable') }
         answering.current = true
         try {
-            // 过期展示按 daemon 时间锚定；能否提交始终以 daemon 裁决为准。
-            const result = await answerTemporarySecretRequest(request.id, answer, signal)
-            if (!isAuthGenerationCurrent(generation)) return { ok: true }
-            if (result === 'gone' || result === 'settled') {
-                if (result === 'gone') feedback.warning(t('temporarySecretRequests.gone'))
-                void refreshTemporarySecretRequests(client, request.id)
-                return { ok: true }
-            }
+            const result = await decideTemporarySecretRequest(client, generation, request.id, answer, signal)
+            if (result === 'gone') feedback.warning(t('temporarySecretRequests.gone'))
+            if (!result || result === 'gone' || result === 'settled') return { ok: true }
             if (result === 'insecureOrigin') return { ok: false, error: t('temporarySecrets.form.insecureOrigin') }
-            if (result === 'uncertain') void refreshTemporarySecretRequests(client)
             return { ok: false, error: t(`temporarySecretRequests.${result}`) }
         } finally {
             answering.current = false

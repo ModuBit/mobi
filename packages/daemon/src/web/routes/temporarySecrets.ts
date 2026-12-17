@@ -17,8 +17,7 @@
 import { Hono } from 'hono'
 import { getCookie } from 'hono/cookie'
 import { z } from 'zod'
-import type { TemporarySecrets } from '../../temporarySecrets'
-import type { TemporarySecretRequests } from '../../temporarySecrets/requests'
+import type { WebAppDeps } from '../appDeps'
 import { TemporarySecretNameSchema, TemporarySecretValueSchema, TEMPORARY_SECRET_BYTES } from '@mobi/shared/temporarySecrets'
 import type { SyncEngine } from '../../sync/syncEngine'
 import { AUTH_COOKIE_NAME } from '../auth/session'
@@ -75,11 +74,8 @@ async function readSmallJson(request: Request): Promise<{ status: 'ok'; data: un
     }
 }
 
-type RouteDeps = {
-    secrets: TemporarySecrets
-    publicUrl: string
+type RouteDeps = Omit<NonNullable<WebAppDeps['temporarySecrets']>, 'canDeliver'> & {
     canDeliver?: () => boolean
-    requests?: TemporarySecretRequests
     getSyncEngine?: () => Pick<SyncEngine, 'resolveSessionAccess'> | null
 }
 
@@ -118,10 +114,9 @@ export function createTemporarySecretRoutes({ secrets, publicUrl, requests, getS
         const parsed = submission.safeParse(body.data)
         if (!parsed.success) return c.json({ error: 'invalid_submission' }, 400)
         const { intent, name, value } = parsed.data
-        const result = secrets.write(String(c.get('userId')), intent, name, value)
+        const result = requests.saveFromSettings(String(c.get('userId')), intent, name, value)
         if (result.status === 'exists') return c.json({ error: 'already_exists' }, 409)
         if (result.status !== 'stored') return c.json({ error: 'not_available' }, 404)
-        void requests?.available(String(c.get('userId')), name).catch(() => {})
         return c.json({ entry: result.entry, serverNow: Date.now() }, intent === 'create' ? 201 : 200)
     })
     app.delete(`${path}/:name`, c => {
@@ -135,11 +130,11 @@ export function createTemporarySecretRoutes({ secrets, publicUrl, requests, getS
         return access?.ok === true && access.session.status !== 'archived'
     }
     app.get(`${path}/requests`, c => {
-        if (!requests || !getSyncEngine?.()) return c.json({ error: 'temporary_secrets_unavailable' }, 503)
+        if (!getSyncEngine?.()) return c.json({ error: 'temporary_secrets_unavailable' }, 503)
         return c.json({ requests: requests.list(String(c.get('userId')), id => canAccess(c.get('namespace'), id)), serverNow: Date.now() })
     })
     app.post(`${path}/requests/:id`, async c => {
-        if (!requests || !getSyncEngine?.()) return c.json({ error: 'temporary_secrets_unavailable' }, 503)
+        if (!getSyncEngine?.()) return c.json({ error: 'temporary_secrets_unavailable' }, 503)
         if (!acceptsJson(c.req.header('content-type'))) return c.json({ error: 'json_required' }, 415)
         const id = z.uuid().safeParse(c.req.param('id'))
         if (!id.success) return c.json({ error: 'request_closed' }, 409)

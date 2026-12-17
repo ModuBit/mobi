@@ -61,5 +61,10 @@ export type WebAppDeps = {
     skills?: SkillsDeps
     /** mcp 域可注入依赖（读面扫描根 fixture；缺省生产值由路由解析） */
     mcp?: McpDeps
-    temporarySecrets?: { secrets: TemporarySecrets; requests: TemporarySecretRequests; publicUrl: string; canDeliver: () => boolean }
+    temporarySecrets?: {
+        secrets: Pick<TemporarySecrets, 'list' | 'remove'>
+        requests: Pick<TemporarySecretRequests, 'list' | 'answer' | 'saveFromSettings'>
+        publicUrl: string
+        canDeliver: () => boolean
+    }
 }

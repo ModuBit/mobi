@@ -105,6 +105,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
     private handleSessionFound: ((sessionId: string) => void) | null = null;
     // SDK Query 引用，用于 interrupt/close 控制
     private queryRef: Query | null = null;
+    private stopLocalShell: (() => void) | null = null;
     // steer sink：由 claudeRemote 启动循环时注入，把 steer 消息 payload push 进 SDK input stream
     // （payload 可为数组 content block——队列消息可能是带图片的 PromptPayload）
     private steerSink: ((payload: PromptPayload, localId?: string) => boolean) | null = null;
@@ -222,6 +223,12 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
      */
     private async handleAbortRequest(stopKind: StopKind): Promise<void> {
         logger.info(`[interrupt] mobi.request stopKind=${stopKind}`)
+        const stopLocalShell = this.stopLocalShell
+        if (stopLocalShell) {
+            stopLocalShell()
+            // ! 命令由宿主执行；仅停止当前命令时不能把它误当成 SDK turn 撤回。
+            if (stopKind === 'turn') return
+        }
         if (!this.queryRef) {
             await this.abort()   // Query 未创建：现状不变
             return
@@ -1183,6 +1190,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                                 logger.warn('[remote]: onAbortFlush failed', e);
                             }
                         },
+                        onLocalShellStopReady: (stop) => {
+                            this.stopLocalShell = stop
+                            return () => { if (this.stopLocalShell === stop) this.stopLocalShell = null }
+                        },
                         onSteerSinkReady: (push) => { this.steerSink = push },
                         // 跨会话消息 sink 与 steer sink 同生命周期：本轮的 input stream 关了就置空。
                         // 「能收消息」的上报与 sink 同进同出——装上去的同一刻报 true（daemon 拿它等
@@ -1265,6 +1276,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     this.abortFuture?.resolve(undefined);
                     this.abortFuture = null;
                     this.queryRef = null;
+                    this.stopLocalShell = null;
                     // 清空 steer sink：旧 SDK input stream 已 end，避免下一轮 claudeRemote 注入新 sink 前
                     // 命中 stale sink 导致 steer push 抛错（虽已 try/catch 回填，但清空让未就绪态更明确）
                     this.steerSink = null;

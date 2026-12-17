@@ -1027,6 +1027,8 @@ export interface RemoteSessionEvents {
     /** 旧记录无法加载，普通会话将以新的原生对话继续；不是 /clear 边界。 */
     onResumeHistoryUnavailable?: () => void
     onRunningChange?: (running: boolean) => void
+    /** 将当前本机 ! 命令的停止能力交给宿主；返回本次执行结束时撤销登记的函数。 */
+    onLocalShellStopReady?: (stop: () => void) => () => void
     onMessage: (message: SDKMessage) => void
     /** Snapshot 发送输出（delta 协议）：全量帧携带完整消息，增量帧只携带 op */
     onSnapshot: (out: import('./utils/streamSnapshotSender').SnapshotOut) => void
@@ -1212,7 +1214,7 @@ export async function claudeRemote(
     // 退化为纯本地执行——符合预期。注入消息不调 onMessage，SDK 也不回放 user 文本，UI 看不到。
     let bashInjectSink: ((text: string, localIds?: string[]) => boolean) | null = null
 
-    // SDK 输入、输出、本地取值管道与旁路观测共享同一轮的取消边界。
+    // SDK 输入、输出、本机命令与旁路观测共享轮次的退出信号；用户停止本机命令不结束整个 Query。
     const loopAbort = new AbortController()
 
     // !bash: 本地执行 shell 命令，不走 SDK，生成 tool_use/tool_result 消息对。
@@ -1237,6 +1239,10 @@ export async function claudeRemote(
             return
         }
 
+        const commandAbort = new AbortController()
+        const signal = AbortSignal.any([commandAbort.signal, loopAbort.signal])
+        // 先登记再显示运行中：沙箱尚在准备时收到停止，也不能再启动命令。
+        const unregisterStop = events.onLocalShellStopReady?.(() => commandAbort.abort())
         events.onRunningChange?.(true)
         events.onMessage(createBashToolUseMessage(toolCallId, command))
 
@@ -1248,17 +1254,19 @@ export async function claudeRemote(
         try {
             const sandboxedCommand = await wrapCommand(secretsRun ? renderSandboxSecretsRunner(secretsRun) : command)
             canExecute = true
+            signal.throwIfAborted()
             const result = await spawnWithTimeout(sandboxedCommand, {
                 cwd: params.path,
                 timeout: 30000,
-                ...(secretsRun && { pipeExchange: secretPipeExchange, signal: loopAbort.signal }),
+                signal,
+                ...(secretsRun && { pipeExchange: secretPipeExchange }),
             })
             stdout = result.stdout
             stderr = result.stderr
-            // stderr 可能只是警告；以进程的退出状态判断成败。
-            if (result.timedOut) {
+            // stderr 可能只是警告；以进程的退出状态判断成败。停止与自然超时分别报告。
+            if (signal.aborted || result.timedOut) {
                 hasError = true
-                stderr += (stderr ? '\n' : '') + '命令执行超时（30s）'
+                stderr += (stderr ? '\n' : '') + (signal.aborted ? '命令已停止' : '命令执行超时（30s）')
             } else if (result.code !== 0 || result.signal !== null) {
                 hasError = true
                 const reason = result.signal !== null
@@ -1268,8 +1276,9 @@ export async function claudeRemote(
             }
         } catch (error) {
             hasError = true
-            stderr = error instanceof Error ? error.message : String(error)
+            stderr = signal.aborted ? '命令已停止' : error instanceof Error ? error.message : String(error)
         } finally {
+            unregisterStop?.()
             if (canExecute) cleanupSandbox()
         }
 
@@ -1285,8 +1294,8 @@ export async function claudeRemote(
         // 注入文本不经 sanitizeUserMessage：它是 XML 标签包裹的结构化命令/输出（非用户自由文本），
         // LaTeX 化 $…$→\(…\) 会把 bash 输出里的货币/数学串（如 $5$）篡改成 \(5\)，让模型读到错误数据。
         // sink 返回 push 是否被接纳，据此判断注入是否真的会触发模型轮次。
-        // 沙箱拒绝的命令没有执行，不把它当已执行的命令交给模型。
-        const injected = canExecute && configuration.bashInjectContext && Boolean(bashInjectSink)
+        // 沙箱拒绝或用户停止的命令只结束本地回执，不在模型里开启一轮新对话。
+        const injected = canExecute && !signal.aborted && configuration.bashInjectContext && Boolean(bashInjectSink)
         const turnStarted = injected
             ? bashInjectSink!(buildBashInjectionText(command, stdout, stderr, hasError), localIds)
             : false

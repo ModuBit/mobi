@@ -17,6 +17,7 @@
 import { describe, expect, test } from 'bun:test'
 import { Hono } from 'hono'
 import { TemporarySecrets } from '../../../src/temporarySecrets'
+import { TemporarySecretRequests } from '../../../src/temporarySecrets/requests'
 import { createTemporarySecretRoutes } from '../../../src/web/routes/temporarySecrets'
 import { createAuthMiddleware, type WebAppEnv } from '../../../src/web/middleware/auth'
 import { AUTH_COOKIE_NAME, signSessionJwt } from '../../../src/web/auth/session'
@@ -25,12 +26,13 @@ const origin = 'https://mobi.example.test'
 const prefix = '/api/temporary-secrets'
 const value = ' first line\nsecond line \n'
 
-async function setup(publicUrl = origin) {
+async function setup(publicUrl = origin, confirm: ConstructorParameters<typeof TemporarySecretRequests>[1] = async () => 'waiting') {
     const app = new Hono<WebAppEnv>()
     const secret = new Uint8Array(32).fill(7)
     const secrets = new TemporarySecrets(() => 1000)
+    const requests = new TemporarySecretRequests(secrets, confirm, () => {}, () => 1000)
     app.use('/api/*', createAuthMiddleware(secret))
-    app.route('/api', createTemporarySecretRoutes({ secrets, publicUrl }))
+    app.route('/api', createTemporarySecretRoutes({ secrets, requests, publicUrl }))
     const token = await signSessionJwt(secret, 42, 'one')
     const cookieFor = async (uid: number, ns: string) => `${AUTH_COOKIE_NAME}=${await signSessionJwt(secret, uid, ns)}`
     const send = (method: string, path = prefix, body?: unknown, changes: Record<string, string> = {}, host = 'http://localhost:2222') => app.request(host + path, {
@@ -38,7 +40,7 @@ async function setup(publicUrl = origin) {
         headers: { cookie: `${AUTH_COOKIE_NAME}=${token}`, origin, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json', ...changes },
         ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     })
-    return { send, cookieFor, token }
+    return { send, cookieFor, token, requests }
 }
 
 const create = { intent: 'create', name: 'sample', value }
@@ -60,6 +62,22 @@ describe('临时敏感值管理', () => {
         expect((await send('DELETE', `${prefix}/sample`)).status).toBe(204)
         expect(await (await send('GET')).json()).toEqual({ entries: [], serverNow: expect.any(Number) })
         expect((await send('POST', prefix, { ...create, intent: 'replace' })).status).toBe(404)
+    })
+
+    test('设置落定后直接返回，同名等待在原宿主确认后办结', async () => {
+        const waiting = Promise.withResolvers<'waiting'>()
+        const { send, requests } = await setup(origin, () => waiting.promise)
+        const caller = { scope: '42', sessionId: 'session-a', host: 'host-a' }
+        requests.begin(caller, 'id-a', create.name, 'Run local fixture')
+        try {
+            expect((await send('POST', prefix, create)).status).toBe(201)
+            expect(requests.list('42', () => true).map(item => item.id)).toEqual(['id-a'])
+        } finally {
+            waiting.resolve('waiting')
+        }
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(requests.list('42', () => true)).toEqual([])
+        expect(requests.check(caller, 'id-a')).toEqual({ status: 'ready', entry: { name: create.name, expiresAt: 28_801_000 } })
     })
 
     test('缺登录 cookie、跨站、远程 HTTP 或伪造转发协议不能提交', async () => {

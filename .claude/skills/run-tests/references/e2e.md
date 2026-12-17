@@ -61,6 +61,7 @@ for i in $(seq 1 30); do test -f ~/.mobi-e2e/ready.flag && echo "READY" && break
 
 - 记忆主线：`bash .claude/skills/run-tests/scripts/e2e-memory.sh`（fake 服务桩四场景；recipe 见 `memory/memory-verify.md`）
 - 可用性冒烟：`.claude/skills/run-tests/scripts/smoke.sh`（见 SKILL.md「可用性门」）
+- 临时敏感信息（macOS API 集成，不需预启环境）：`bun .claude/skills/run-tests/scripts/e2e-temporary-secrets.mjs` 验证真实聊天 `!` 的注入、沙箱与停止；加 `delivery` 单独检查整批取值与 daemon 重启。脚本自建隔离 daemon、临时 HOME 和回环模型桩，不使用真实值或线上模型。
 
 ## 配置
 

@@ -24,6 +24,7 @@ import { _resetForTest, GAP_RESYNC_RETRY_DELAYS_MS } from '@/core/data/stores/me
 import { useMessages } from '@/core/data/hooks/queries/useMessages'
 import { useTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
 import { syncAuthGeneration } from '@/core/data/stores/authGeneration'
+import { TemporarySecretRequestCard } from '@/ui/shared/TemporarySecretRequestCard'
 import { PageFeedbackHeader, PageFeedbackPlacement } from '@/features/layout/PageFeedbackPlacement'
 
 // 捕获 SSEClient.subscribe 注册的事件回调,测试可手动派发 SSE 事件
@@ -269,6 +270,42 @@ it('敏感值申请变更抢在首次拉取前仍可见；重连确认后补取�
         requests = []
         fire(() => ackSubscription('after-reconnect'))
         await waitFor(() => expect(screen.queryByText(request.name)).not.toBeInTheDocument())
+    } finally {
+        cleanup()
+        syncAuthGeneration(false)
+        vi.unstubAllGlobals()
+    }
+})
+
+function TemporarySecretCards() {
+    return useTemporarySecretRequests().map(request => <TemporarySecretRequestCard key={request.id} request={request} />)
+}
+
+it('办理后旧的申请清单晚到也不恢复已关闭的卡片', async () => {
+    vi.useRealTimers()
+    const request = { id: 'dismissed', sessionId: 's-other', name: 'late-request', purpose: '测试用途', deadline: Date.now() + 60_000 }
+    const oldList = Promise.withResolvers<Response>()
+    let current = [request]
+    let fetchCount = 0
+    const network = vi.fn(async (_input: string, init?: RequestInit) => {
+        if (init?.method === 'POST') {
+            current = []
+            return new Response(null, { status: 204 })
+        }
+        if (++fetchCount === 2) return oldList.promise
+        return Response.json({ requests: current, serverNow: Date.now() })
+    })
+    vi.stubGlobal('fetch', network)
+    syncAuthGeneration(true)
+    try {
+        await renderProvider('none', <TemporarySecretCards />)
+        await screen.findByText(request.name)
+        fire(() => sseListener.current!({ type: 'temporary-secret-requests-changed', sessionId: request.sessionId }))
+        await waitFor(() => expect(fetchCount).toBeGreaterThanOrEqual(2))
+        fireEvent.click(screen.getByRole('button', { name: 'temporarySecretRequests.deny' }))
+        await waitFor(() => expect(screen.queryByText(request.name)).not.toBeInTheDocument())
+        await act(async () => oldList.resolve(Response.json({ requests: [request], serverNow: Date.now() })))
+        expect(screen.queryByText(request.name)).not.toBeInTheDocument()
     } finally {
         cleanup()
         syncAuthGeneration(false)

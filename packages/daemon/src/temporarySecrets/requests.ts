@@ -122,15 +122,25 @@ export class TemporarySecretRequests {
             this.finish(record, { status: 'denied' })
             return 'accepted'
         }
-        const { name } = record.view
-        const stored = this.secrets.write(scope, 'create', name, answer.value)
-        if (stored.status !== 'stored') return 'closed'
-        this.finish(record, { status: 'ready', entry: stored.entry })
-        await this.available(scope, name)
-        return 'accepted'
+        const stored = this.storeValue(scope, 'create', record.view.name, answer.value, record)
+        return stored.status === 'stored' ? 'accepted' : 'closed'
     }
 
-    async available(scope: string, name: string): Promise<void> {
+    /** 设置不绑定原工具调用，但写入后仍由同一个入口推进同名等待。 */
+    saveFromSettings(scope: string, intent: 'create' | 'replace', name: string, value: string) {
+        return this.storeValue(scope, intent, name, value)
+    }
+
+    private storeValue(scope: string, intent: 'create' | 'replace', name: string, value: string, submitting?: Record) {
+        const stored = this.secrets.write(scope, intent, name, value)
+        if (stored.status !== 'stored') return stored
+        if (submitting) this.finish(submitting, { status: 'ready', entry: stored.entry })
+        // 其余调用的确认不参与本次回执；短断线的原调用也可在截止前主动补查。
+        void this.advanceSameName(scope, name).catch(() => {})
+        return stored
+    }
+
+    private async advanceSameName(scope: string, name: string): Promise<void> {
         const candidates = [...this.records.values()].filter(record =>
             record.caller.scope === scope && record.view.name === name && this.pending(record),
         )

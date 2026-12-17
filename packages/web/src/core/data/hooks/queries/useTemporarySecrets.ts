@@ -15,17 +15,17 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { TemporarySecretEntry, WithLocalSecretExpiry } from '@/core/data/api/types'
 import { listTemporarySecrets, removeTemporarySecret, saveTemporarySecret } from '@/core/data/api/temporarySecrets'
 import { useUnexpiredTemporarySecrets } from '@/core/data/hooks/useUnexpiredTemporarySecrets'
+import { runTemporarySecretSettingsWrite, useTemporarySecretGeneration } from '@/core/data/temporarySecretProjection'
 import { queryKeys } from '@/core/lib/queryKeys'
-
-const LIST_QUERY = { queryKey: queryKeys.temporarySecrets, exact: true }
 
 export function useTemporarySecrets() {
     const client = useQueryClient()
+    const generation = useTemporarySecretGeneration()
     const query = useQuery({
-        queryKey: queryKeys.temporarySecrets,
+        queryKey: queryKeys.temporarySecrets(generation),
+        enabled: generation !== null,
         queryFn: ({ signal }) => listTemporarySecrets(signal),
         retry: false,
         gcTime: 0,
@@ -34,33 +34,11 @@ export function useTemporarySecrets() {
     })
     const entries = useUnexpiredTemporarySecrets(query.isError ? undefined : query.data)
 
-    const reconcile = (name: string, entry?: WithLocalSecretExpiry<TemporarySecretEntry>) => {
-        // 取消写入前的在途读取，避免该旧快照覆盖已确认写入的元数据。
-        void client.cancelQueries(LIST_QUERY)
-        client.setQueryData<WithLocalSecretExpiry<TemporarySecretEntry>[]>(queryKeys.temporarySecrets, previous => {
-            if (!previous) return previous
-            if (!entry) return previous.filter(item => item.name !== name)
-            return previous.some(item => item.name === name)
-                ? previous.map(item => item.name === name ? entry : item)
-                : [...previous, entry]
-        })
-    }
-
     // 明文只作直接调用的参数，不进入 Query mutation 的 variables 或重试队列。
-    const save = async (intent: 'create' | 'replace', name: string, value: string, signal: AbortSignal) => {
-        const result = await saveTemporarySecret(intent, name, value, signal)
-        if (signal.aborted) return result
-        if (result.ok) reconcile(name, result.entry)
-        void client.invalidateQueries(LIST_QUERY)
-        return result
-    }
-    const remove = async (name: string, signal: AbortSignal) => {
-        const result = await removeTemporarySecret(name, signal)
-        if (signal.aborted) return result
-        if (result.ok) reconcile(name)
-        void client.invalidateQueries(LIST_QUERY)
-        return result
-    }
+    const save = (intent: 'create' | 'replace', name: string, value: string, signal: AbortSignal) =>
+        runTemporarySecretSettingsWrite(client, generation, signal, () => saveTemporarySecret(intent, name, value, signal))
+    const remove = (name: string, signal: AbortSignal) =>
+        runTemporarySecretSettingsWrite(client, generation, signal, () => removeTemporarySecret(name, signal))
 
-    return { entries, pending: query.isPending, failed: query.isError, refresh: query.refetch, save, remove }
+    return { generation, entries, pending: query.isPending, failed: query.isError, refresh: query.refetch, save, remove }
 }

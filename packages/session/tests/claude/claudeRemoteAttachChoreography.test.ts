@@ -176,7 +176,35 @@ describe('用户发起的 !bash 回执', () => {
         resolveNext({ message, mode: MODE, localIds: ['l1'] })
         await promise
         expect(wrapCommand).toHaveBeenCalledExactlyOnceWith(message.slice(2))
-        expect(spawnWithTimeout).toHaveBeenCalledExactlyOnceWith('sandboxed', { cwd: '/work/dir', timeout: 30000 })
+        expect(spawnWithTimeout).toHaveBeenCalledExactlyOnceWith('sandboxed', { cwd: '/work/dir', timeout: 30000, signal: expect.any(AbortSignal) })
+    })
+
+    it('停止发生在沙箱包装期间时不启动命令，并回报停止而不是超时', async () => {
+        const wrapping = Promise.withResolvers<string>()
+        vi.mocked(wrapCommand).mockReturnValueOnce(wrapping.promise)
+        vi.mocked(spawnWithTimeout).mockResolvedValueOnce({ stdout: '', stderr: '', code: 0, signal: null, timedOut: false })
+        mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
+        const onLocalShellStopReady = vi.fn((_stop: () => void) => () => {})
+        const events = { ...makeEvents(), onLocalShellStopReady }
+        const { source, resolveNext } = makeSource()
+        const execution = claudeRemote(makeRound(), source, events)
+        try {
+            await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+            resolveNext({ message: '! mobi secrets run --env-file refs -- true', mode: MODE, localIds: ['l1'] })
+            await vi.waitFor(() => expect(wrapCommand).toHaveBeenCalled())
+            expect(onLocalShellStopReady).toHaveBeenCalledTimes(1)
+            onLocalShellStopReady.mock.calls[0][0]()
+        } finally {
+            wrapping.resolve('sandboxed')
+            await execution
+        }
+        expect(spawnWithTimeout).not.toHaveBeenCalled()
+        expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.objectContaining({ content: [expect.objectContaining({
+                type: 'tool_result', is_error: true, content: '命令已停止',
+            })] }),
+        }))
+        expect(events.onRunningChange).toHaveBeenLastCalledWith(false)
     })
 
     it('只在显式命令完成沙箱包装后连接管道，回执仍显示原始命令与退出状态', async () => {

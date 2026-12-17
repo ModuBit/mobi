@@ -42,6 +42,7 @@ test('同名的活调用共享一次填写，响应与投影均不含原文', as
     requests.begin(other, 'id-c', name, purpose)
     expect(requests.list('42', id => id === 'a')).toEqual([{ id: 'id-a', sessionId: 'a', name, purpose, deadline: 600_010 }])
     expect(await requests.answer('42', canAccess, 'id-a', { action: 'submit', value })).toBe('accepted')
+    await new Promise<void>(resolve => setImmediate(resolve))
     expect(requests.list('42', canAccess)).toEqual([])
     expect(requests.list('43', canAccess)).toHaveLength(1)
     const ready = { status: 'ready', entry: { name, expiresAt: 28_800_010 } } as const
@@ -50,6 +51,34 @@ test('同名的活调用共享一次填写，响应与投影均不含原文', as
     expect(requests.begin(first, 'new', name, purpose)).toEqual(ready)
     expect(secrets.resolveBatch('42', [name])).toEqual({ status: 'ready', values: new Map([[name, value]]) })
     expect(changes).toEqual(['a', 'b', 'a', 'a', 'b'])
+})
+
+test('提交确认本申请，但另一同名申请的确认不阻塞回执', async () => {
+    const original = Promise.withResolvers<'waiting'>()
+    const peer = Promise.withResolvers<'unreachable'>()
+    const { requests, secrets } = setup(caller => caller.sessionId === first.sessionId ? original.promise : peer.promise)
+    requests.begin(first, 'id-a', name, purpose)
+    requests.begin(second, 'id-b', name, purpose)
+
+    let receipt: Awaited<ReturnType<typeof requests.answer>> | undefined
+    const submitting = requests.answer('42', canAccess, 'id-a', { action: 'submit', value })
+        .then(result => { receipt = result })
+    try {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(receipt).toBeUndefined()
+        expect(secrets.list('42')).toEqual([])
+
+        original.resolve('waiting')
+        await new Promise<void>(resolve => setImmediate(resolve))
+        expect(receipt).toBe('accepted')
+        expect(requests.check(first, 'id-a').status).toBe('ready')
+        expect(requests.list('42', canAccess).map(item => item.id)).toEqual(['id-b'])
+        expect(requests.check(second, 'id-b').status).toBe('ready')
+    } finally {
+        original.resolve('waiting')
+        peer.resolve('unreachable')
+        await submitting
+    }
 })
 
 test('办理前须保有会话访问权与原调用活性，短断连可重试，与宿主换代区别', async () => {
@@ -95,12 +124,13 @@ test('办理等待期间再次校验截止、取消、授权以及同时提交',
 })
 
 test('设置新增可满足请求；拒绝后即使设置有值，旧调用也不可复活', async () => {
-    const { requests, secrets } = setup()
+    const { requests } = setup()
     requests.begin(first, 'id-a', name, purpose)
     requests.begin(second, 'id-b', name, purpose)
     expect(await requests.answer('42', canAccess, 'id-a', { action: 'deny' })).toBe('accepted')
-    secrets.write('42', 'create', name, value)
-    await requests.available('42', name)
+    expect(requests.saveFromSettings('42', 'create', name, value).status).toBe('stored')
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(requests.list('42', canAccess)).toEqual([])
     expect(requests.check(first, 'id-a')).toEqual({ status: 'denied' })
     expect(requests.check(second, 'id-b').status).toBe('ready')
     expect(setup().requests.check(second, 'id-b').status).toBe('interrupted')
