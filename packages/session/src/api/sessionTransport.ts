@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { randomUUID } from 'node:crypto'
 import { io, type Socket } from 'socket.io-client'
 import { logger } from '@mobi/node-core/logger'
 import type { ClientToServerEvents, EffortLevel, ServerToClientEvents, SessionAttachConfig, SessionGovernanceSnapshot, Update } from '@mobi/shared'
@@ -73,6 +74,8 @@ export class SessionTransport {
             token,
             clientType: 'session-scoped' as const,
             sessionId,
+            // 同一宿主重连不换代；此标识只供已认证会话区分宿主实例，不是授权凭证。
+            temporarySecretHost: randomUUID(),
             ...(callbacks.onAttachConfig && { requestAttachConfig: true }),
         }
         this.socket = io(`${configuration.apiUrl}/cli`, {

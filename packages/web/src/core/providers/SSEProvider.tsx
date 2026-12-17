@@ -23,6 +23,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router'
 import { queryKeys } from '@/core/lib/queryKeys'
 import { useSseDisconnectNoticeStore } from '@/core/data/stores/sseDisconnectNoticeStore'
 import { useMobiApi } from '@/core/data/api/client'
+import { refreshTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
 import { resetPermissionPrompt } from '@/core/notifications/permissionPrompt'
 import { useNotificationStore } from '@/core/data/stores/notificationStore'
 import type { Session, SyncEvent, DecryptedMessage, UserContentBlock } from '@mobi/shared'
@@ -535,6 +536,9 @@ export function SSEProvider({ children }: { children: ReactNode }) {
                 // session-updated 走 patchSessionCache，invalidateQueries 天然去重
                 scheduleInvalidation('workspaceViews')
                 break
+            case 'temporary-secret-requests-changed':
+                void refreshTemporarySecretRequests(qc)
+                break
             case 'heartbeat':
                 break
             case 'connection-changed':
@@ -551,6 +555,8 @@ export function SSEProvider({ children }: { children: ReactNode }) {
                     // 后续实时事件」之间没有空隙，断连缺口的消息补拉由此触发
                     noteSubscribed()
                     resyncMessageGaps()
+                    // 申请只同步失效信号，不做事件重放；首连与重连都在服务端确认后对账。
+                    void refreshTemporarySecretRequests(qc)
                 }
                 if (event.connected === false) {
                     subscriptionIdRef.current = null

@@ -9,6 +9,8 @@
 - `src/claude/runClaude.ts` — 会话进程主入口（cli `commands/claude.ts` 经 `@mobi/session/claude/runClaude` 动态 import）
 - `src/claude/utils/crossSessionDelivery.ts` — 原生 SendMessage 发送端通知：按 SDK hook 的 prompt ID 对账原生记录，确认系统来源后才上报状态
 - `src/api/apiSession.ts` — CLI↔hub 会话通道（ApiSessionClient.create）
+- `src/api/temporarySecrets.ts` / `src/mcp/temporarySecretTools.ts` — 临时敏感信息的原工具等待与元数据回执；明文不经会话通道
+- `src/modules/sandbox/sandboxSecretsRun.ts` — 聊天 `!` 命令在原沙箱中的专用管道交付
 - `src/mcp/mobiAppsServer.ts` / `mobiCoreServer.ts` — 会话侧 MCP 工具族
 
 ## 测试

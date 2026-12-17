@@ -82,6 +82,7 @@ export type SocketServerDeps = {
      *  生产组装层（index.ts）必须传入与 SyncEngine 共用的同一实例 */
     rewindDeleteBoundTracker?: RewindDeleteBoundTracker
     /** 快照同步 module。必传：CLI ingest 与 SSEManager 的订阅必须共享同一实例，漏传会静默脑裂 */
+    bindSecretRequests?: (socket: CliSocketWithData, sessionId: string) => void
     snapshotSync: SnapshotSync
     /** 会话归属与工作目录（终端 pty 的 cwd = metadata.path）。pty 由 daemon 持有
      *  （ticket-19），active 状态不再参与终端链路 */
@@ -229,6 +230,7 @@ export function createSocketServer(deps: SocketServerDeps): {
             store: deps.store,
             rpcRegistry,
             sessionSocketOwners,
+            bindSecretRequests: deps.bindSecretRequests,
             backgroundTaskTracker,
             snapshotSync,
             rewindDeleteBoundTracker: deps.rewindDeleteBoundTracker,

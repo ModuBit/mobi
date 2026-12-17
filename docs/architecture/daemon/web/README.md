@@ -27,6 +27,7 @@ HTTP 服务器，使用 Hono 框架。
 | `/manifest.webmanifest` | 无 | PWA Manifest |
 | `/api/messages/*` | [JWT](./auth.md) | [消息管理](./api/messages.md) |
 | `/api/permissions/*` | [JWT](./auth.md) | [权限操作](./api/permissions.md) |
+| `/api/temporary-secrets/*` | 同源登录 Cookie | [临时敏感信息与申请](./api/temporary-secrets.md)，不提供明文读取 |
 | `/api/files/*`、`/api/web-tools` | [JWT](./auth.md) | [宿主文件域](./api/web-tools.md)与 Web 工具配置 |
 | `/api/git/*` | [JWT](./auth.md) | [Git 与文件操作](./api/git.md) |
 | `/api/push/*` | [JWT](./auth.md) | [推送订阅](./api/push.md) |
@@ -54,6 +55,7 @@ flowchart TB
     submatch -->|/api/workspaces| workspaces[工作区]
     submatch -->|/api/messages| messages[消息]
     submatch -->|/api/permissions| permissions[权限]
+    submatch -->|/api/temporary-secrets| temporarySecrets[临时敏感信息]
     submatch -->|/api/files| files[文件域]
     submatch -->|/api/git| git[Git]
     submatch -->|/api/push| push[推送]

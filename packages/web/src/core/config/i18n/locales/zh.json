@@ -1,5 +1,15 @@
 {
   "siteTitle": "MOBI | 随时随地 Vibe Coding",
+  "temporarySecretRequests": {
+    "title": "临时敏感信息申请",
+    "scope": "提交后，同一 Mobi 实例中你有权操作的其他会话也可使用此值。请不要把它发到聊天里。",
+    "fill": "填写敏感值",
+    "deny": "拒绝申请",
+    "submit": "授权使用",
+    "gone": "这条申请已处理或已失效，未接受本次提交。",
+    "unavailable": "暂时无法处理申请，请稍后重试。",
+    "uncertain": "未能确认处理结果，已重新查询申请状态。若申请仍在，可重试。"
+  },
   "openuiTabs": {
     "label": "页签",
     "left": "向左滚动页签",
@@ -862,6 +872,43 @@
       }
     }
   },
+  "temporarySecrets": {
+    "form": {
+      "name": "引用名",
+      "nameHint": "以小写字母开头，仅用小写字母、数字或短横线，最多 64 个字符。",
+      "fixedNameHint": "引用名不可修改。",
+      "value": "敏感文本",
+      "scope": "当前 Mobi 实例中你有权操作的会话可在 8 小时内使用该值。原文不会进入聊天，服务重启后会清空。",
+      "invalidName": "请输入以小写字母开头、最多 64 个字符的引用名，只能使用小写字母、数字或短横线。",
+      "invalidValue": "请输入非空的有效文本，不含 NUL 字符，UTF-8 编码最多 16 KB。",
+      "insecureOrigin": "请从本机回环地址或受信的 HTTPS 入口打开 Mobi 后再操作。",
+      "failed": "提交失败，请重试。"
+    },
+    "manage": {
+      "description": "让你在当前 Mobi 实例中的会话在 8 小时内使用敏感文本。此处只显示引用名和到期时间，不显示已保存的原文。",
+      "empty": "暂无可用的临时敏感信息。",
+      "loadFailed": "无法加载临时敏感信息。",
+      "expiresAt": "{{date}} 到期",
+      "create": "新增",
+      "replace": "替换",
+      "remove": "移除",
+      "createTitle": "新增临时敏感信息",
+      "replaceTitle": "替换临时敏感信息",
+      "removeTitle": "移除临时敏感信息",
+      "actionsTitle": "临时敏感信息操作",
+      "actionsFor": "{{name}} 的操作",
+      "replaceName": "替换 {{name}}",
+      "removeName": "移除 {{name}}",
+      "removePrompt": "移除 {{name}}？后续命令将无法使用该值，已取得该值的命令会继续运行。",
+      "errors": {
+        "insecureOrigin": "请从本机回环地址或受信的 HTTPS 入口打开 Mobi 后再修改。",
+        "alreadyExists": "该引用名已存在。请选择其他名称，或对现有条目执行替换。",
+        "missing": "该引用已不可用。",
+        "forbidden": "当前连接无权管理临时敏感信息。",
+        "failed": "无法确认修改是否生效。请检查列表后再试。"
+      }
+    }
+  },
   "settings": {
     "title": "设置",
     "sections": {
@@ -875,6 +922,10 @@
         "statusEnabled": "已启用",
         "statusUnconfigured": "未配置",
         "statusOffline": "不在线"
+      },
+      "temporarySecrets": {
+        "title": "临时敏感信息",
+        "desc": "新增、替换或移除 Mobi 会话可用的敏感文本"
       },
       "skills": {
         "title": "技能",

@@ -50,6 +50,8 @@ import { useMessages } from '@/core/data/hooks/queries/useMessages'
 import { isQueuedInMobi } from '@/core/lib/messages'
 import { getMessageWindowState, subscribeMessageWindow } from '@/core/data/stores/messageWindowStore'
 import { QueuedMessagesBar } from '@/features/composer/QueuedMessagesBar'
+import { useTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
+import { TemporarySecretRequestCard } from '@/ui/shared/TemporarySecretRequestCard'
 
 const { Text } = Typography
 const { useToken } = antTheme
@@ -425,7 +427,8 @@ export function ComposerInfoPanel({
         }
         return { fileApprovals, fileRequestIds: fileApprovals.map(({ id }) => id), otherRequests: Object.fromEntries(otherEntries) }
     }, [requests])
-    const hasPendingRequests = fileApprovals.length > 0 || Object.keys(otherRequests).length > 0
+    const secretRequests = useTemporarySecretRequests().filter(request => request.sessionId === sessionId)
+    const hasPendingRequests = fileApprovals.length > 0 || Object.keys(otherRequests).length > 0 || secretRequests.length > 0
 
     // 只订阅「是否存在排队消息」布尔（hasContent 门禁信号，无第二个消费者）。
     // 不走 useMessages：它的 getSnapshot 返回 state 对象，messageWindowStore 每次 SSE
@@ -471,6 +474,11 @@ export function ComposerInfoPanel({
                                 <FileApprovalCard key={id} id={id} proposal={proposal} tool={tool} sessionId={sessionId}
                                     api={api} metadata={metadata} disabled={disabled} onDone={onRequestDone} />
                             ))}
+                        </div>
+                    )}
+                    {secretRequests.length > 0 && (
+                        <div key="temporary-secret-requests" className={styles.list}>
+                            {secretRequests.map(request => <TemporarySecretRequestCard key={request.id} request={request} />)}
                         </div>
                     )}
                     <QueuedMessagesSection key="queue" sessionId={sessionId} />

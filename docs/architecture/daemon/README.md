@@ -67,6 +67,10 @@ graph TB
     SE --> Store
 ```
 
+## 临时敏感信息
+
+浏览器的[专用接口](./web/api/temporary-secrets.md)把值交给 daemon 内存。执行器登记实际启动或移交的会话宿主，独立 Unix socket 据内核进程身份交付给命令；不复用通用宿主通道、Web API 或 SQLite 交付明文。
+
 ## 新建 Claude 会话的预热池
 
 执行器的 `SessionPrewarmPool` 管启动、就绪、领取和回收；`spawnSessionPrewarm` 用本机 stdin/stdout 控制每个待命宿主。daemon 启动后在资源预算内后台补位，不需要页面在线。没有就绪或适用的实例就走原启动流程；已尝试且失败的实例不归还。

@@ -20,7 +20,8 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18n from '@/core/config/i18n'
 import type { MobiApi } from '@/core/data/api/client'
-import type { AgentState } from '@/core/data/api/types'
+import type { AgentState, TemporarySecretRequest } from '@/core/data/api/types'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { ComposerInfoPanel } from '@/pages/session/ComposerInfoPanel'
 
 const { diffView, useIsMobile } = vi.hoisted(() => ({ diffView: vi.fn(), useIsMobile: vi.fn(() => false) }))
@@ -70,7 +71,94 @@ beforeEach(async () => {
 })
 afterEach(() => {
     cleanup()
+    useAuthStore.getState().logout()
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
+})
+
+function requestsForComposer(status: () => number, serverNow = Date.now()) {
+    const request = { id: 'secret-request', sessionId: 's1', name: 'test-credential', purpose: '访问测试环境', deadline: serverNow + 60_000 }
+    let pending: TemporarySecretRequest[] = [request, { ...request, id: 'another-request', sessionId: 's2', name: 'other-session' }]
+    const fetchSpy = vi.fn(async (_url: string, options: RequestInit) => {
+        if (options.method !== 'POST') return Response.json({ requests: pending, serverNow })
+        const responseStatus = status()
+        if (responseStatus === 0 || responseStatus === 204 || responseStatus === 409) pending = pending.filter(request => request.sessionId !== 's1')
+        if (responseStatus === 0) throw new Error('模拟已办结但连接断开，异常不应出现在界面')
+        return new Response(responseStatus === 204 ? null : '模拟不应显示的后端错误', { status: responseStatus })
+    })
+    vi.stubGlobal('fetch', fetchSpy)
+    useAuthStore.getState().setAuthenticated(true)
+    renderPanel(undefined, true)
+    return { request, fetchSpy }
+}
+
+describe('ComposerInfoPanel 临时敏感信息', () => {
+    it('冷进会话独立加载；取消清空敏感输入且不改聊天草稿；拒绝不走审批 RPC', async () => {
+        const { request, fetchSpy } = requestsForComposer(() => 204)
+        const panel = await screen.findByRole('region', { name: new RegExp(request.name) })
+        expect(screen.queryByText('other-session')).not.toBeInTheDocument()
+        const fill = () => fireEvent.click(within(panel).getByRole('button', { name: '填写敏感值' }))
+        fill()
+        const value = within(panel).getByLabelText(i18n.t('temporarySecrets.form.value'))
+        fireEvent.change(value, { target: { value: 'dummy-secret' } })
+        fireEvent.click(within(panel).getByRole('button', { name: '取消' }))
+        expect(within(panel).getByRole('button', { name: '填写敏感值' })).toHaveFocus()
+        fill()
+        expect(within(panel).getByLabelText(i18n.t('temporarySecrets.form.value'))).toHaveValue('')
+        fireEvent.click(within(panel).getByRole('button', { name: '取消' }))
+        fireEvent.click(within(panel).getByRole('button', { name: '拒绝申请' }))
+        await waitFor(() => expect(panel).not.toBeInTheDocument())
+        expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining(`/requests/${request.id}`), expect.objectContaining({
+            method: 'POST', body: JSON.stringify({ action: 'deny' }),
+        }))
+        expect(screen.getByRole('textbox', { name: '消息草稿' })).toHaveValue('尚未发送的草稿')
+        expect(approve).not.toHaveBeenCalled()
+        expect(deny).not.toHaveBeenCalled()
+    })
+
+    it('浏览器时钟快一小时仍可办理；403 提示换受信入口且不回显原始响应', async () => {
+        let status = 403
+        const { request, fetchSpy } = requestsForComposer(() => status, Date.now() - 3_600_000)
+        const panel = await screen.findByRole('region', { name: new RegExp(request.name) })
+        fireEvent.click(within(panel).getByRole('button', { name: '填写敏感值' }))
+        fireEvent.change(within(panel).getByLabelText(i18n.t('temporarySecrets.form.value')), { target: { value: 'dummy-secret' } })
+        const submit = () => fireEvent.click(within(panel).getByRole('button', { name: '授权使用' }))
+        submit()
+        expect(await within(panel).findByRole('alert')).toHaveTextContent(i18n.t('temporarySecrets.form.insecureOrigin'))
+        expect(screen.queryByText('模拟不应显示的后端错误')).not.toBeInTheDocument()
+        status = 204
+        submit()
+        await waitFor(() => expect(panel).not.toBeInTheDocument())
+        expect(fetchSpy.mock.calls.filter(([, options]) => options.method === 'POST')).toHaveLength(2)
+    })
+
+    it('503 允许重试而不丢本次输入；另一端先完成（409）立即收掉表单', async () => {
+        let status = 503
+        const { request } = requestsForComposer(() => status)
+        const panel = await screen.findByRole('region', { name: new RegExp(request.name) })
+        fireEvent.click(within(panel).getByRole('button', { name: '填写敏感值' }))
+        const value = within(panel).getByLabelText(i18n.t('temporarySecrets.form.value'))
+        fireEvent.change(value, { target: { value: 'dummy-secret' } })
+        const submit = () => fireEvent.click(within(panel).getByRole('button', { name: '授权使用' }))
+        submit()
+        expect(await within(panel).findByRole('alert')).toHaveTextContent('暂时无法处理申请，请稍后重试。')
+        expect(value).toHaveValue('dummy-secret')
+        status = 409
+        submit()
+        await waitFor(() => expect(panel).not.toBeInTheDocument())
+        expect(screen.queryByText('模拟不应显示的后端错误')).not.toBeInTheDocument()
+    })
+
+    it('提交回执丢失时用权威待办收起，不自动重发明文', async () => {
+        const { request, fetchSpy } = requestsForComposer(() => 0)
+        const panel = await screen.findByRole('region', { name: new RegExp(request.name) })
+        fireEvent.click(within(panel).getByRole('button', { name: '填写敏感值' }))
+        fireEvent.change(within(panel).getByLabelText(i18n.t('temporarySecrets.form.value')), { target: { value: 'dummy-secret' } })
+        fireEvent.click(within(panel).getByRole('button', { name: '授权使用' }))
+        await waitFor(() => expect(panel).not.toBeInTheDocument())
+        expect(fetchSpy.mock.calls.filter(([, options]) => options.method === 'POST')).toHaveLength(1)
+        expect(screen.queryByText(/异常不应出现在界面/)).not.toBeInTheDocument()
+    })
 })
 
 describe('ComposerInfoPanel 文件审批接力', () => {

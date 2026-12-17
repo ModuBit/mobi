@@ -196,6 +196,13 @@ describe('profile', () => {
             expect(args).toEqual(['hub', 'start'])
         })
 
+        it('不解析命令分隔符之后属于目标进程的 profile 参数', () => {
+            const args = ['secrets', 'run', '--env-file', '.refs', '--', 'tool', '--profile', 'target', '--profile=other']
+            const original = [...args]
+            expect(loadProfile(args, TEST_PROFILES_DIR)).toBeUndefined()
+            expect(args).toEqual(original)
+        })
+
         it('profile 文件不存在时抛错', () => {
             const args = ['--profile', 'nonexistent']
             expect(() => loadProfile(args, TEST_PROFILES_DIR)).toThrow(

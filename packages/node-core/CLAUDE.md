@@ -8,6 +8,10 @@
 
 → [docs/conventions/](../../docs/conventions/)（随 14 票同步细化）
 
+## 关键入口
+
+- `src/utils/secretFrames.ts` / `src/utils/registerSecretProducer.ts` — 临时敏感值本机通道的有界帧和可信宿主登记客户端
+
 ## 测试
 
 → [docs/conventions/testing.md](../../docs/conventions/testing.md)

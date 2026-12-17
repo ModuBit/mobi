@@ -58,6 +58,24 @@ export type PluginInventoryResponse = PluginListResponse
 export type PluginSkillDefinition = PluginListInstance['skills'][number]
 export type PluginMcpDefinition = PluginListInstance['mcpServers'][number]
 
+// ============ 临时敏感信息（仅公开元数据） ============
+
+/** 仅供页面内存使用：performance.now() 时间线上的到期点，不用于显示日期。 */
+export type WithLocalSecretExpiry<T> = T & { localExpiry: number }
+
+export interface TemporarySecretEntry {
+    name: string
+    expiresAt: number
+}
+
+export interface TemporarySecretRequest {
+    id: string
+    sessionId: string
+    name: string
+    purpose: string
+    deadline: number
+}
+
 // ============ 消息类型 ============
 
 // 消息发送状态

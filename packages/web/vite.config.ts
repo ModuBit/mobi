@@ -28,6 +28,12 @@ import { readMobiVersion } from './src/core/lib/version'
 // 从环境变量读取配置，支持 profile 机制覆盖
 const hubUrl = process.env.MOBI_API_URL || 'http://localhost:2222'
 const webPort = parseInt(process.env.MOBI_WEB_PORT || '5173', 10)
+// 敏感提交会核对浏览器 Origin 和 loopback Host；代理的字符串简写会改写 Host。
+const apiProxy = {
+    '/api/temporary-secrets': { target: hubUrl, changeOrigin: false },
+    '/api': hubUrl,
+    '/manifest.webmanifest': hubUrl,
+}
 
 // mobi 产品版本：构建期从 cli package.json 读取（与 `mobi --version` 同源），注入为全局常量
 const mobiVersion = readMobiVersion(resolve(__dirname, '../cli/package.json'))
@@ -194,18 +200,12 @@ export default defineConfig({
         port: webPort,
         // mkcert 插件在启用时自动填充 server.https 的 cert/key
         ...(useHttpsDev ? { https: true } : {}),
-        proxy: {
-            '/api': hubUrl,
-            '/manifest.webmanifest': hubUrl,
-        }
+        proxy: apiProxy
     },
     // prod 产物本地预览（vite preview）：与 server 同源代理，供性能基线等场景
     // 用真实 prod 构建对接 hub（如 MOBI_API_URL=http://localhost:2224 vite preview --port 5176）
     preview: {
         host: true,
-        proxy: {
-            '/api': hubUrl,
-            '/manifest.webmanifest': hubUrl,
-        }
+        proxy: apiProxy
     }
 })

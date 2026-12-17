@@ -39,6 +39,7 @@ const SettingsIndex = lazyRoute(routeChunkLoaders.SettingsIndex)
 const WebToolsSection = lazyRoute(routeChunkLoaders.WebToolsSection)
 const SkillsSection = lazyRoute(routeChunkLoaders.SkillsSection)
 const McpSection = lazyRoute(routeChunkLoaders.McpSection)
+const TemporarySecretsSection = lazyRoute(routeChunkLoaders.TemporarySecretsSection)
 const PluginsSection = lazyRoute(routeChunkLoaders.PluginsSection)
 const MemorySection = lazyRoute(routeChunkLoaders.MemorySection)
 const TelemetrySection = lazyRoute(routeChunkLoaders.TelemetrySection)
@@ -176,6 +177,11 @@ const settingsMcpRoute = createRoute({
     validateSearch: validateCapabilitySearch,
     component: McpSection,
 })
+const settingsTemporarySecretsRoute = createRoute({
+    getParentRoute: () => settingsRoute,
+    path: 'temporary-secrets',
+    component: TemporarySecretsSection,
+})
 const settingsPluginsRoute = createRoute({
     getParentRoute: () => settingsRoute,
     path: 'plugins',
@@ -257,6 +263,7 @@ export const router = createRouter({
                 settingsWebToolsRoute,
                 settingsSkillsRoute,
                 settingsMcpRoute,
+                settingsTemporarySecretsRoute,
                 settingsPluginsRoute,
                 settingsMemoryRoute,
                 settingsArchivedRoute,

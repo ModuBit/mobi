@@ -46,6 +46,7 @@ export type CliHandlersDeps = {
      * 由 server.ts 组装传入；缺省（部分单测直接调 registerCliHandlers）时跳过仲裁。
      */
     sessionSocketOwners?: SessionSocketOwners
+    bindSecretRequests?: (socket: CliSocketWithData, sessionId: string) => void
 } & Partial<SessionSocketCapabilities>
 
 export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlersDeps): void {
@@ -110,6 +111,7 @@ export function registerCliHandlers(socket: CliSocketWithData, deps: CliHandlers
     }
 
     registerRpcHandlers(socket, rpcRegistry)
+    if (sessionId !== null) deps.bindSecretRequests?.(socket, sessionId)
     registerSessionHandlers(socket, {
         store,
         resolveSessionAccess,

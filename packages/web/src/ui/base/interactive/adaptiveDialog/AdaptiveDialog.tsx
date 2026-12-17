@@ -33,6 +33,8 @@ import styles from './adaptiveDialog.module.css'
 
 export interface AdaptiveDialogProps {
     open: boolean
+    /** 在具有独立响应式断点的页面中，让入口与弹层使用同一端别。 */
+    mobile?: boolean
     /** 请求改变开合（关闭时可能被否决：保持 open=true 即不关） */
     onOpenChange: (open: boolean) => void
     /** 标题（两档同源；移动端走 sheet 头部居中栏） */
@@ -52,8 +54,9 @@ export interface AdaptiveDialogProps {
     className?: string
 }
 
-export function AdaptiveDialog({ open, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose, hideClose, className }: AdaptiveDialogProps) {
-    const isMobile = useIsMobile()
+export function AdaptiveDialog({ open, mobile, onOpenChange, title, body, footer, width, returnFocusRef, showMobileClose, hideClose, className }: AdaptiveDialogProps) {
+    const defaultMobile = useIsMobile()
+    const isMobile = mobile ?? defaultMobile
     // 两档共用层号分配器；移动端由 BottomSheet 自己领号，不在适配层重复领取。
     const desktopLayer = useOpenOverlayLayer(open && !isMobile)
 

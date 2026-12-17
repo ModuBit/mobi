@@ -61,6 +61,7 @@ import type {
     UserMessage,
 } from '@mobi/node-core/api/types'
 import type { SessionTransport } from './sessionTransport'
+import { SessionTemporarySecrets } from './temporarySecrets'
 
 /** rewind 回报 ack 等待上限（ms）：超时视为失败进可靠队列重试 */
 const REWIND_REPORT_ACK_TIMEOUT_MS = 5_000
@@ -140,6 +141,7 @@ export type SessionChannelOptions = {    token: string
  */
 export class SessionChannel {
     readonly sessionId: string
+    readonly temporarySecrets: SessionTemporarySecrets
     private readonly token: string
     private readonly transport: SessionTransport
     private readonly onMessage: (content: unknown) => void
@@ -172,6 +174,7 @@ export class SessionChannel {
         this.token = opts.token
         this.sessionId = opts.session.id
         this.transport = opts.transport
+        this.temporarySecrets = new SessionTemporarySecrets(opts.transport)
         this.onMessage = opts.onMessage
         this.metadata = opts.session.metadata
         this.metadataVersion = opts.session.metadataVersion
@@ -237,6 +240,7 @@ export class SessionChannel {
 
     /** 连接建立（first = 首连）：重放未确认回报、snapshot 重基线、断窗补拉、上报存活 */
     handleConnected(first: boolean): void {
+        this.temporarySecrets.onConnected()
         this.rewindReportQueue.onConnected()
         // snapshot delta 流重基线：断线期间的增量帧已丢，重发全量帧重建 daemon 侧基线
         this.onSnapshotTransportReset?.()

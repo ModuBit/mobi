@@ -16,14 +16,15 @@
 
 import { useCallback, useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ArrowRight, X } from 'lucide-react'
-import { useNavigate } from '@tanstack/react-router'
+import { useLocation, useNavigate } from '@tanstack/react-router'
 import styled from '@emotion/styled'
 import { useApprovalNotificationStore, type ApprovalNotificationItem } from '@/core/data/stores/approvalNotificationStore'
-import { Button } from '@/ui/base/interactive/button/Button'
-import { IconButton } from '@/ui/base/interactive/IconButton'
+import { useTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
+import { parseActiveSessionId } from '@/core/notifications/parseActiveSessionId'
 import { NotificationViewport, type NotificationPlacement } from '@/ui/base/layout/NotificationViewport'
 import { ApprovalNotificationCard } from './ApprovalNotificationCard'
+import { ApprovalNoticeFrame } from './ApprovalNoticeFrame'
+import { TemporarySecretNotice } from './TemporarySecretNotice'
 
 const Viewport = styled(NotificationViewport)`
     --approval-top: var(--mobi-page-feedback-top, calc(64px + env(safe-area-inset-top, 0px) + env(titlebar-area-height, 0px)));
@@ -52,45 +53,6 @@ const Viewport = styled(NotificationViewport)`
     }
 `
 
-const Surface = styled.article`
-    pointer-events: auto;
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: var(--space-2);
-    min-width: 0;
-    padding: var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-panel);
-    background: var(--surface-raised);
-    color: var(--foreground);
-    box-shadow: var(--shadow-resting);
-`
-
-const Heading = styled.header`
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-`
-
-const Title = styled.strong`
-    flex: 1;
-    min-width: 0;
-    font-size: var(--text-sm);
-    font-weight: 500;
-    overflow-wrap: anywhere;
-`
-
-const VisitButton = styled(Button)`
-    flex-shrink: 0;
-    @media (pointer: coarse) { min-height: 44px; }
-`
-
-const DismissButton = styled(IconButton)`
-    flex-shrink: 0;
-    @media (pointer: coarse) { min-width: 44px; min-height: 44px; }
-`
-
 interface ApprovalNotificationHostProps {
     placement?: NotificationPlacement
     /** 组装层注入布局的导航协调；菜单不在场就立即执行。 */
@@ -101,8 +63,12 @@ interface ApprovalNotificationHostProps {
 export function ApprovalNotificationHost({ navigateAfterMenu, placement }: ApprovalNotificationHostProps) {
     const { t } = useTranslation()
     const items = useApprovalNotificationStore(s => s.items)
+    const secretRequests = useTemporarySecretRequests()
+    const activeSessionId = useLocation({ select: location => parseActiveSessionId(location.pathname) })
     const viewportRef = useRef<HTMLDivElement>(null)
-    const hasItems = items.length > 0
+    const hasApprovals = items.length > 0
+    const hasOtherSecretRequests = secretRequests.some(request => request.sessionId !== activeSessionId)
+    const hasItems = hasApprovals || hasOtherSecretRequests
 
     useLayoutEffect(() => {
         const viewport = viewportRef.current
@@ -127,9 +93,20 @@ export function ApprovalNotificationHost({ navigateAfterMenu, placement }: Appro
     return (
         <Viewport ref={viewportRef} placement={placement}>
             <span className="sr-only" role="status">
-                {hasItems && `${t('chat.tool.waitingForApproval')}: ${items.map(item => item.body).join(' · ')}`}
+                {hasApprovals && `${t('chat.tool.waitingForApproval')}: ${items.map(item => item.body).join(' · ')}`}
+            </span>
+            <span className="sr-only" role="status">
+                {hasOtherSecretRequests && t('temporarySecretRequests.title')}
             </span>
             {items.map(item => <ApprovalNotice key={item.key} item={item} navigateAfterMenu={navigateAfterMenu} />)}
+            {secretRequests.map(request => (
+                <TemporarySecretNotice
+                    key={`temporary-secret:${request.id}`}
+                    request={request}
+                    currentSession={request.sessionId === activeSessionId}
+                    navigateAfterMenu={navigateAfterMenu}
+                />
+            ))}
         </Viewport>
     )
 }
@@ -149,21 +126,14 @@ function ApprovalNotice({ item, navigateAfterMenu }: ApprovalNotificationHostPro
     const title = t('chat.tool.waitingForApproval')
 
     return (
-        <Surface aria-label={item.body ? `${title}: ${item.body}` : title} onClick={openSession}>
-            <Heading>
-                <Title>{title}</Title>
-                <VisitButton variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openSession() }}>
-                    {t('notification.openSession')} <ArrowRight size={14} aria-hidden="true" />
-                </VisitButton>
-                <DismissButton
-                    type="button"
-                    size={32}
-                    icon={<X size={16} strokeWidth={1.75} aria-hidden="true" />}
-                    aria-label={t('common.close')}
-                    onClick={e => { e.stopPropagation(); dismiss() }}
-                />
-            </Heading>
+        <ApprovalNoticeFrame
+            title={title}
+            label={item.body ? `${title}: ${item.body}` : title}
+            onOpen={openSession}
+            onDismiss={dismiss}
+            openOnCardClick
+        >
             <ApprovalNotificationCard item={item} onResolved={dismiss} onOpen={openSession} />
-        </Surface>
+        </ApprovalNoticeFrame>
     )
 }

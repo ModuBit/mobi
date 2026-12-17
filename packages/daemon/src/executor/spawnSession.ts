@@ -61,6 +61,7 @@ export type SpawnSessionDeps = {
     governor?: { acquireSlot: (reason: GovernorAcquireReason) => SlotAcquisition };
     /** 宿主通道端口（求值归 startExecutor：daemon 配置优先，直跑回退默认派生） */
     hostPort: number;
+    onTrustedHostSpawn?: (child: SpawnedCliProcess) => void;
     reportOutcome?: (outcome: SpawnOutcome) => void;
     fs: {
         access(path: string): Promise<void>;
@@ -424,6 +425,7 @@ export async function spawnSession(options: SpawnRequest, deps: SpawnSessionDeps
             MobiProcess.removeListener('error', captureSpawnErrorBeforePidCheck);
 
             const pid = MobiProcess.pid;
+            deps.onTrustedHostSpawn?.(MobiProcess);
             logger.debug(`[EXECUTOR] Spawned process with PID ${pid}`);
             const observed = { exitCode: null as number | null, exitSignal: null as NodeJS.Signals | null };
             const buildFailure = (reason: 'timeout' | 'exit-before-webhook' | 'process-error-before-webhook') =>

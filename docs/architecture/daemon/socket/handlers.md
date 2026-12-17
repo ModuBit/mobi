@@ -77,7 +77,7 @@ flowchart TB
 
 这个函数实现了多租户隔离：同一个 sessionId，只有匹配 namespace 的客户端才能访问。
 
-**房间加入**：从 `handshake.auth` 中提取 `sessionId`，按当前库行检查归属和归档状态；不存在或已归档时不加入，也不补投。编辑预启动的宿主要求 `session-attach-config`，daemon 在补投之前下发当前持久配置；宿主未收到有效配置则退出，不采用旧启动参数。后续 `socket.to(room).emit(...)` 实现同房间广播。
+**房间加入**：从 `handshake.auth` 中提取 `sessionId`，按当前库行检查归属和归档状态；不存在或已归档时不加入，也不补投。当前会话连接可登记[临时敏感信息申请](../web/api/temporary-secrets.md)；此通道只传元数据，办理前用原连接上的 RPC 确认原工具仍在等待。编辑预启动的宿主要求 `session-attach-config`，daemon 在补投之前下发当前持久配置；宿主未收到有效配置则退出，不采用旧启动参数。后续 `socket.to(room).emit(...)` 实现同房间广播。
 
 ### 2. 处理器注册
 

@@ -28,6 +28,10 @@ describe('DEFAULT_HELP_TEXT', () => {
         expect(DEFAULT_HELP_TEXT).toContain('mobi daemon start')
     })
 
+    it('列出临时敏感信息命令的公开用法', () => {
+        expect(DEFAULT_HELP_TEXT).toContain('mobi secrets run --env-file <refs> -- <command>')
+    })
+
     it('不再宣传终端隐式创建会话，也不暴露内部 claude 入口', () => {
         expect(DEFAULT_HELP_TEXT).not.toContain('mobi claude')
         expect(DEFAULT_HELP_TEXT).not.toContain('Start Claude with remote control')

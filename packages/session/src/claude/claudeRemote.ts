@@ -53,6 +53,7 @@ import { isAbortedTerminalReason, isObject, isTimedShellTool, type CommandLifecy
 import { BUNDLED_PLUGINS, buildBundledPluginOptions } from "@mobi/node-core/runtime/bundledPlugins";
 import { getClaudeExecutablePath } from "@mobi/node-core/claudeSdk/claudeExecutable";
 import { wrapCommand, cleanupSandbox, spawnWithTimeout } from "../modules/sandbox/sandboxManager";
+import { parseSandboxSecretsRun, renderSandboxSecretsRunner, secretPipeExchange } from '../modules/sandbox/sandboxSecretsRun'
 import { StreamSnapshotSender, type ContentBlock } from './utils/streamSnapshotSender'
 import { AssistantPartialAssembler } from './utils/assistantPartialAssembler'
 import { MOBI_CORE_SERVER_NAME } from '@mobi/shared'
@@ -1211,6 +1212,9 @@ export async function claudeRemote(
     // 退化为纯本地执行——符合预期。注入消息不调 onMessage，SDK 也不回放 user 文本，UI 看不到。
     let bashInjectSink: ((text: string, localIds?: string[]) => boolean) | null = null
 
+    // SDK 输入、输出、本地取值管道与旁路观测共享同一轮的取消边界。
+    const loopAbort = new AbortController()
+
     // !bash: 本地执行 shell 命令，不走 SDK，生成 tool_use/tool_result 消息对。
     // localIds：触发本条 !cmd 的用户消息批 localId，注入时绑定到注入消息的 native_id
     const executeBashCommand = async (command: string, localIds: string[] = []): Promise<void> => {
@@ -1218,8 +1222,10 @@ export async function claudeRemote(
 
         const toolCallId = `${BASH_TOOL_CALL_PREFIX}${randomUUID()}`
 
-        // 高危命令拦截
-        const dangerCheck = checkDangerousCommand(command)
+        // 保留原始命令检查；管道路径还检查解引号后的目标，防止把高危命令拆成字面片段绕过。
+        let dangerCheck = checkDangerousCommand(command)
+        const secretsRun = dangerCheck.isDangerous ? undefined : parseSandboxSecretsRun(command)
+        if (secretsRun) dangerCheck = checkDangerousCommand(secretsRun.slice(4).join(' '))
         if (dangerCheck.isDangerous) {
             logger.warn(`[claudeRemote] Dangerous command blocked: ${command} (${dangerCheck.reason})`)
             events.onMessage(createBashToolUseMessage(toolCallId, command))
@@ -1240,11 +1246,12 @@ export async function claudeRemote(
         let hasError = false
         let canExecute = false
         try {
-            const sandboxedCommand = await wrapCommand(command)
+            const sandboxedCommand = await wrapCommand(secretsRun ? renderSandboxSecretsRunner(secretsRun) : command)
             canExecute = true
             const result = await spawnWithTimeout(sandboxedCommand, {
                 cwd: params.path,
                 timeout: 30000,
+                ...(secretsRun && { pipeExchange: secretPipeExchange, signal: loopAbort.signal }),
             })
             stdout = result.stdout
             stderr = result.stderr
@@ -1301,8 +1308,6 @@ export async function claudeRemote(
     let warmRef: WarmQuery | null = null
 
     const baseConfig = params.getSessionConfig()
-    // SDK 输入、输出与旁路观测共享同一轮的取消边界。
-    const loopAbort = new AbortController()
     const callbacks: RemoteSdkCallbacks = {
         canUseTool: params.canCallTool,
         onElicitation: params.onElicitation,

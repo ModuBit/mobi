@@ -33,10 +33,10 @@ describe('registry 分组视图', () => {
         debugUnlocked.value = false
     })
 
-    it('默认可见分区归入三组：通用=通知/Web工具/技能/MCP/插件/记忆/归档，工具=遥测/地图/Worktree', () => {
+    it('临时敏感信息随其它通用分区出现，保持分组和顺序', () => {
         const groups = groupedSettingsSections()
         expect(groups.map((g) => g.id)).toEqual(['general', 'tools'])
-        expect(groups[0].sections.map((s) => s.id)).toEqual(['notifications', 'web-tools', 'skills', 'mcp', 'plugins', 'memory', 'archived'])
+        expect(groups[0].sections.map((s) => s.id)).toEqual(['notifications', 'web-tools', 'temporary-secrets', 'skills', 'mcp', 'plugins', 'memory', 'archived'])
         expect(groups[1].sections.map((s) => s.id)).toEqual(['telemetry', 'map', 'worktrees'])
     })
 

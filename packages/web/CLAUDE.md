@@ -25,6 +25,7 @@
 | 文件 | 职责 |
 |------|------|
 | `src/app/router.tsx` | 路由配置 |
+| `src/ui/shared/TemporarySecretForm.tsx` | 临时敏感信息的独立表单；设置、会话与通知共用，不进聊天草稿 |
 | `src/core/providers/SSEProvider.tsx` | SSE 连接管理与通知分派 |
 | `src/core/data/stores/authGeneration.ts` | 登录代次信号；退登时使旧异步反馈失效 |
 | `src/core/feedback/usePageFeedback.ts` | React 页面捕获当前登录代次的发布器 |

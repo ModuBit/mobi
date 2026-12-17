@@ -1,5 +1,15 @@
 {
   "siteTitle": "MOBI | Vibe Coding Anywhere",
+  "temporarySecretRequests": {
+    "title": "Temporary secret request",
+    "scope": "Other sessions you can manage on this Mobi instance can use this value. Do not send it in chat.",
+    "fill": "Enter secret",
+    "deny": "Decline request",
+    "submit": "Authorize use",
+    "gone": "This request was already handled or is no longer active. Your response was not accepted.",
+    "unavailable": "The request is temporarily unavailable. Please try again shortly.",
+    "uncertain": "Could not confirm the outcome. Checking the request again. If it is still pending, you can retry."
+  },
   "openuiTabs": {
     "label": "Tabs",
     "left": "Scroll tabs left",
@@ -871,6 +881,43 @@
       }
     }
   },
+  "temporarySecrets": {
+    "form": {
+      "name": "Reference name",
+      "nameHint": "Start with a lowercase letter. Use up to 64 lowercase letters, digits, or hyphens.",
+      "fixedNameHint": "The reference name cannot be changed.",
+      "value": "Sensitive text",
+      "scope": "Your Mobi sessions on this instance can use this value for 8 hours. It is not sent to chat and is cleared when the daemon restarts.",
+      "invalidName": "Enter a name that starts with a lowercase letter and has at most 64 lowercase letters, digits, or hyphens.",
+      "invalidValue": "Enter valid text without NUL characters (16 KB maximum in UTF-8).",
+      "insecureOrigin": "Open Mobi from a local loopback address or a trusted HTTPS entry point and try again.",
+      "failed": "Could not submit. Please try again."
+    },
+    "manage": {
+      "description": "Make sensitive text available to your Mobi sessions for 8 hours. This page only shows reference names and expiration times, never the saved text.",
+      "empty": "No temporary secrets are available.",
+      "loadFailed": "Could not load temporary secrets.",
+      "expiresAt": "Expires {{date}}",
+      "create": "Add",
+      "replace": "Replace",
+      "remove": "Remove",
+      "createTitle": "Add temporary secret",
+      "replaceTitle": "Replace temporary secret",
+      "removeTitle": "Remove temporary secret",
+      "actionsTitle": "Temporary secret actions",
+      "actionsFor": "Actions for {{name}}",
+      "replaceName": "Replace {{name}}",
+      "removeName": "Remove {{name}}",
+      "removePrompt": "Remove {{name}}? New commands will no longer be able to use this value. Commands that already received it will keep running.",
+      "errors": {
+        "insecureOrigin": "Make changes from a local loopback address or a trusted HTTPS entry point.",
+        "alreadyExists": "That reference name already exists. Choose another name or explicitly replace the existing entry.",
+        "missing": "This reference is no longer available.",
+        "forbidden": "This connection is not authorized to manage temporary secrets.",
+        "failed": "Could not confirm the change. Check the list and try again."
+      }
+    }
+  },
   "settings": {
     "title": "Settings",
     "sections": {
@@ -884,6 +931,10 @@
         "statusEnabled": "Enabled",
         "statusUnconfigured": "Not configured",
         "statusOffline": "Offline"
+      },
+      "temporarySecrets": {
+        "title": "Temporary Secrets",
+        "desc": "Add, replace, or remove sensitive text for your Mobi sessions"
       },
       "skills": {
         "title": "Skills",

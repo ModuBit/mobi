@@ -246,86 +246,182 @@ function detectShell(): string {
 
 // ─── Spawn 执行器（参考 Shell.ts:259-393） ───
 
+export interface ShellPipeExchange {
+    requestLimit: number
+    /** 首行是握手而非工具输出；无效请求返回 undefined，不启用后续的 stdout 收集。 */
+    respond(request: Buffer, signal: AbortSignal): Promise<Buffer> | undefined
+}
+
+function bindShellPipe(child: ChildProcess, exchange: ShellPipeExchange, signal: AbortSignal, captureStdout: (chunk: Buffer) => void) {
+    const { stdin, stdout } = child
+    let pending = Buffer.alloc(0)
+    let accepted = false
+    let failed = false
+    const fail = () => {
+        if (signal.aborted || failed) return
+        failed = true
+        pending = Buffer.alloc(0)
+        if (stdin?.writable) stdin.end()
+    }
+    // 管道错误可能与响应的写入同时发生；不得把底层的异常或帧转成工具输出。
+    stdin?.on('error', fail)
+    stdout?.on('data', (chunk: Buffer) => {
+        if (failed) return
+        if (accepted) {
+            captureStdout(chunk)
+            return
+        }
+        const lineEnd = chunk.indexOf(10)
+        const head = lineEnd === -1 ? chunk : chunk.subarray(0, lineEnd)
+        if (pending.length + head.length > exchange.requestLimit) return fail()
+        pending = Buffer.concat([pending, head])
+        if (lineEnd === -1) return
+        // runner 先发名单再等 stdin；响应不能进入 stdout 的解码或日志链。
+        const response = signal.aborted ? undefined : exchange.respond(pending, signal)
+        pending = Buffer.alloc(0)
+        if (!response) return fail()
+        accepted = true
+        if (lineEnd + 1 < chunk.length) captureStdout(chunk.subarray(lineEnd + 1))
+        void response.then(frame => {
+            if (!signal.aborted && !failed) stdin?.end(frame)
+        }).catch(fail)
+    })
+    // runner 可能因无效的引用文件直接以非零退出，届时保留 runner 自己的 stderr。
+    return (code: number | null) => failed || (code === 0 && !accepted)
+}
+
+const SHELL_KILL_GRACE_MS = 3000
+
+/** 私有组的寿命不等于启动它的 shell：后代可关闭所有输出管道后继续运行。 */
+function watchDetachedShellGroup(pid: number) {
+    let leaderReaped = false
+    let released = false
+    let checkTimer: ReturnType<typeof setInterval> | undefined
+    let killTimer: ReturnType<typeof setTimeout> | undefined
+
+    const release = () => {
+        released = true
+        clearInterval(checkTimer)
+        clearTimeout(killTimer)
+    }
+    const leaderPidReused = () => {
+        if (!leaderReaped) return false
+        try {
+            process.kill(pid, 0)
+            return true
+        } catch (error) {
+            // exit 事件之后组长已经 wait/reap；同号进程重新出现时，不能再对该号发信号。
+            return (error as NodeJS.ErrnoException).code !== 'ESRCH'
+        }
+    }
+    const signalGroup = (signal: 0 | NodeJS.Signals): boolean => {
+        if (released) return false
+        if (!leaderPidReused()) {
+            try {
+                process.kill(-pid, signal)
+                return true
+            } catch { /* 原组已消失，或已无法确认可操作。 */ }
+        }
+        // 一旦观测到原组消失，绝不让后来重用同号的组重新进入收割路径。
+        release()
+        return false
+    }
+    return {
+        leaderExited() {
+            leaderReaped = true
+            if (signalGroup(0)) checkTimer = setInterval(() => signalGroup(0), 100).unref()
+        },
+        terminate() {
+            if (!signalGroup('SIGTERM')) return
+            killTimer = setTimeout(() => {
+                signalGroup('SIGKILL')
+                release()
+            }, SHELL_KILL_GRACE_MS)
+        },
+        finish() {
+            // 已安排的组级 SIGKILL 独立于工具回执。若组仍存在，继续等待原宽限期。
+            if (killTimer === undefined) release()
+            else signalGroup(0)
+        },
+    }
+}
+
 export async function spawnWithTimeout(
     command: string,
     options: {
         cwd: string
         timeout: number
         signal?: AbortSignal
+        pipeExchange?: ShellPipeExchange
     }
 ): Promise<ShellResult> {
-    const { cwd, timeout, signal } = options
+    const { cwd, timeout, signal, pipeExchange } = options
+    if (signal?.aborted) return { stdout: '', stderr: '', code: null, signal: null, timedOut: true }
     const shell = detectShell()
+    const ownProcessGroup = !!pipeExchange && process.platform !== 'win32'
 
     return new Promise<ShellResult>((resolve) => {
-        const child: ChildProcess = spawn(shell, ['-c', command], {
+        const child = spawn(shell, ['-c', command], {
             cwd,
             env: buildSubprocessEnv(),
-            stdio: ['ignore', 'pipe', 'pipe'],
+            stdio: [pipeExchange ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+            // 管道模式的 shell、沙箱包装器和 runner 必须能一起取消，不能只杀外层 shell。
+            detached: ownProcessGroup,
         })
 
         const stdoutDecoder = new StringDecoder('utf-8')
         const stderrDecoder = new StringDecoder('utf-8')
+        const pipeAbort = pipeExchange ? new AbortController() : undefined
+        const group = ownProcessGroup && child.pid ? watchDetachedShellGroup(child.pid) : undefined
         let stdout = ''
         let stderr = ''
         let timedOut = false
-        let timer: ReturnType<typeof setTimeout> | null = null
+        let killTimer: ReturnType<typeof setTimeout> | undefined
 
-        const cleanup = () => {
-            if (timer) {
-                clearTimeout(timer)
-                timer = null
-            }
-            if (signal) {
-                signal.removeEventListener('abort', onAbort)
-            }
+        const terminateChild = (name: NodeJS.Signals) => {
+            try { child.kill(name) } catch { /* 进程可能已退出。 */ }
         }
-
         const onAbort = () => {
+            if (timedOut) return
             timedOut = true
-            child.kill('SIGTERM')
-            // SIGKILL 升级：3s 后进程仍存活则强制终止
-            setTimeout(() => { try { child.kill('SIGKILL') } catch { /* 错误可忽略：进程可能已退出 */ } }, 3000)
-        }
-
-        // 超时
-        timer = setTimeout(() => {
-            timedOut = true
-            child.kill('SIGTERM')
-            // SIGKILL 升级：3s 后进程仍存活则强制终止
-            setTimeout(() => { try { child.kill('SIGKILL') } catch { /* 错误可忽略：进程可能已退出 */ } }, 3000)
-        }, timeout)
-
-        // Abort signal
-        if (signal) {
-            if (signal.aborted) {
-                cleanup()
-                resolve({ stdout: '', stderr: '', code: null, signal: null, timedOut: true })
-                return
+            pipeAbort?.abort()
+            child.stdin?.destroy()
+            if (group) group.terminate()
+            else {
+                terminateChild('SIGTERM')
+                killTimer = setTimeout(() => terminateChild('SIGKILL'), SHELL_KILL_GRACE_MS)
             }
-            signal.addEventListener('abort', onAbort, { once: true })
+        }
+        const timer = setTimeout(onAbort, timeout)
+        signal?.addEventListener('abort', onAbort, { once: true })
+        const cleanup = () => {
+            clearTimeout(timer)
+            clearTimeout(killTimer)
+            group?.finish()
+            signal?.removeEventListener('abort', onAbort)
+            pipeAbort?.abort()
         }
 
-        // 收集输出
-        child.stdout?.on('data', (chunk: Buffer) => {
-            stdout += stdoutDecoder.write(chunk)
-        })
+        const captureStdout = (chunk: Buffer) => { stdout += stdoutDecoder.write(chunk) }
+        const pipeFailed = pipeExchange && pipeAbort ? bindShellPipe(child, pipeExchange, pipeAbort.signal, captureStdout) : undefined
+        if (!pipeFailed) child.stdout?.on('data', captureStdout)
         child.stderr?.on('data', (chunk: Buffer) => {
             stderr += stderrDecoder.write(chunk)
+        })
+        child.once('exit', () => {
+            pipeAbort?.abort()
+            group?.leaderExited()
         })
 
         child.on('close', (code, sig) => {
             cleanup()
-            // flush decoder 残余
             stdout += stdoutDecoder.end()
             stderr += stderrDecoder.end()
-            resolve({
-                stdout,
-                stderr,
-                code,
-                signal: sig,
-                timedOut,
-            })
+            if (!timedOut && pipeFailed?.(code)) {
+                stderr += (stderr ? '\n' : '') + '无法建立临时敏感信息取值管道'
+                if (code === 0) code = 1
+            }
+            resolve({ stdout, stderr, code, signal: sig, timedOut })
         })
 
         child.on('error', (err) => {
@@ -335,7 +431,7 @@ export async function spawnWithTimeout(
                 stderr: stderr + (stderr ? '\n' : '') + err.message,
                 code: 1,
                 signal: null,
-                timedOut: false,
+                timedOut,
             })
         })
     })

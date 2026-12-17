@@ -50,6 +50,10 @@ sequenceDiagram
     Server->>SSEManager: unsubscribe()
 ```
 
+### 临时敏感信息待办
+
+`temporary-secret-requests-changed` 只带 `sessionId` 和用于路由的 `namespace`；浏览器通过[专用接口](./temporary-secrets.md)重拉元数据。事件不带申请用途、办理答案或敏感文本。
+
 ### 事件格式
 
 ```typescript

@@ -21,9 +21,11 @@ import { loadProfile } from '@mobi/shared/profile'
 import { installExitLogger, installExitHandlers, resolveMobiLogsDir } from '@mobi/shared/exitLogger'
 import { ensureLoopbackBypassesProxy } from '@mobi/node-core/utils/proxyEnv'
 import { SESSION_PREWARM_COMMAND, type SessionPrewarmEvent } from '@mobi/shared/hostProtocol'
+import { SECRET_PIPE_COMMAND, SECRET_PRODUCER_COMMAND } from '@mobi/shared/temporarySecrets'
 
 // 源码入口和编译入口均须早于 profile/日志初始化截住 stdout；只给待命协议原始写端。
-const prewarmMode = process.argv.slice(2).includes(SESSION_PREWARM_COMMAND)
+const separatorIndex = process.argv.indexOf('--', 2)
+const prewarmMode = process.argv.slice(2, separatorIndex < 0 ? undefined : separatorIndex).includes(SESSION_PREWARM_COMMAND)
 const writePrewarmEvent = prewarmMode ? process.stdout.write.bind(process.stdout) : undefined
 if (prewarmMode) {
     const { installStdioEpipeGuard } = await import('@mobi/node-core/utils/stdioEpipeGuard')
@@ -45,6 +47,18 @@ const argvSlice = process.argv.slice(2)
 loadProfile(argvSlice)
 // 同步修改 process.argv，确保下游 getCliArgs() 不再看到 --profile
 process.argv = [process.argv[0], process.argv[1], ...argvSlice]
+
+// 敏感值短命入口不安装通用退出记录器或打印异常。producer 的 stdout 仅交给匿名管道。
+if (argvSlice[0] === SECRET_PRODUCER_COMMAND) {
+    if (argvSlice.length !== 1 || process.stdin.isTTY || process.stdout.isTTY) process.exit(1)
+    const { runSecretProducer } = await import('./commands/secretsEntry')
+    process.exit(await runSecretProducer())
+}
+if (argvSlice[0] === 'secrets' || argvSlice[0] === SECRET_PIPE_COMMAND) {
+    const { runSecretsEntry } = await import('./commands/secretsEntry')
+    await runSecretsEntry(argvSlice.slice(1), argvSlice[0] === SECRET_PIPE_COMMAND)
+    process.exit(process.exitCode ?? 0)
+}
 
 // loopback 自访（健康门 / API 调用）永不走代理：shell 常驻 http_proxy 且无 no_proxy
 // 时，loopback fetch 会被本地代理劫持回 502（restart 误报 health check failed）。

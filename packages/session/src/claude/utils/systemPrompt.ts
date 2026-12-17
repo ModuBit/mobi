@@ -31,10 +31,13 @@ import { ENVELOPE_TAG } from "./crossSessionEnvelope";
  *    并约定非项目交付物的
  *    存放目录。契约常驻（不依赖 skill 加载，失效面收窄的根基），细则由内置
  *    visualize 插件的 skill 承载（分发见 ticket 05）
+ * 4. 临时敏感信息：仅提示按需调用申请工具，不索要聊天原文。
  * 这段始终追加在 claude_code 默认 system prompt 之后。
  */
 const BASE_SYSTEM_PROMPT = (() => trimIdent(`
     Set a short, specific title for each new chat with mcp__${MOBI_CORE_SERVER_NAME}__change_title so the user can find it later. Update it when the focus changes or the current title no longer identifies the chat well.
+
+    When you need a sensitive value, use mcp__${MOBI_CORE_SERVER_NAME}__request_secret instead of asking the user to paste the value into chat.
 
     When your responses mention files the user may want to open directly (e.g. "compared src/a.ts with src/b.ts"), render them as clickable links. The href MUST use the mobi URI scheme - a plain relative path does NOT work: [a.ts](mobi://file/open?path=src/a.ts) is correct, [a.ts](src/a.ts) is NOT.
     - path accepts a path relative to the current working directory, or an absolute path; URL-encode non-ASCII characters.
@@ -51,7 +54,7 @@ const BASE_SYSTEM_PROMPT = (() => trimIdent(`
 `))();
 
 /**
- * mobi 注入的基础 system prompt（仅 change_title 指令）。
+ * mobi 注入的基础 system prompt，不含动态追加段。
  * 保留导出供需要纯 base 内容的场景使用；动态拼接请用 {@link buildAppendSystemPrompt}。
  */
 export const systemPrompt = BASE_SYSTEM_PROMPT;

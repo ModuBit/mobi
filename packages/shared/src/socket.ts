@@ -368,6 +368,8 @@ export interface NativeMessageMetadata {
 }
 
 export interface ClientToServerEvents {
+    /** 临时敏感信息申请与查询只传元数据；原文不经过会话 socket。 */
+    'temporary-secret': (data: unknown, ack: (response: unknown) => void) => void
     /** CLI→daemon 会话消息落库主通道（agent output / agent event / snapshot 透传，按 content 判别） */
     'session-message': (data: {
         sid: string

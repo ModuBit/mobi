@@ -59,6 +59,7 @@ vi.mock('socket.io-client', () => ({ io: vi.fn(() => mockSocket) }))
 
 import { SessionTransport } from '@/api/sessionTransport'
 import { ApiSessionClient } from '@/api/apiSession'
+import { io } from 'socket.io-client'
 import type { Session } from '@mobi/shared'
 
 type Callbacks = Parameters<typeof SessionTransport.prototype.constructor>[2]
@@ -96,9 +97,46 @@ describe('ApiSessionClient：严格恢复', () => {
         await failed
         expect(mockSocket.disconnect).toHaveBeenCalledTimes(1)
     })
+
+    it('会话 socket 承载敏感信息动作；入站 RPC 只证明原申请是否仍等待', async () => {
+        const client = ApiSessionClient.create('token', registration)
+        mockSocket.connected = true
+        mockSocket.fire('connect')
+        const method = 's1:temporary-secret:waiting'
+        expect(mockSocket.emit).toHaveBeenCalledWith('rpc-register', { method })
+        const beginAck = Promise.withResolvers<unknown>()
+        const ack = vi.fn((_event: string, _body: { id: string }) => beginAck.promise)
+        mockSocket.timeout.mockReturnValueOnce({ emitWithAck: ack })
+        const request = client.temporarySecrets.request({ name: 'demo-key', purpose: 'Demo' }, new AbortController().signal)
+        expect(ack).toHaveBeenCalledWith('temporary-secret', { action: 'begin', id: expect.any(String), name: 'demo-key', purpose: 'Demo' })
+        const [, { id }] = ack.mock.calls[0]
+        const check = async () => {
+            const reply = Promise.withResolvers<unknown>()
+            mockSocket.fire('rpc-request', { method, params: { id, unexpected: 'not echoed' } }, reply.resolve)
+            return reply.promise
+        }
+        expect(await check()).toEqual({ waiting: true })
+        client.close()
+        expect(await check()).toEqual({ waiting: false })
+        await expect(request).resolves.toMatchObject({ status: 'interrupted' })
+        beginAck.resolve({ status: 'interrupted' })
+        mockSocket.connected = false
+    })
 })
 
 describe('SessionTransport：连接生命周期', () => {
+    it('同一会话传输的握手标识在重连时不变，新传输生成不同标识', () => {
+        makeTransport()
+        const getAuth = () => vi.mocked(io).mock.lastCall?.[1]?.auth
+        const firstAuth = getAuth()
+        expect(firstAuth).toMatchObject({ temporarySecretHost: expect.stringMatching(/^[\da-f-]{36}$/) })
+        mockSocket.fire('disconnect', 'io server disconnect')
+        vi.advanceTimersByTime(500)
+        expect(connectSpy).toHaveBeenCalledTimes(2)
+        expect(getAuth()).toBe(firstAuth)
+        makeTransport()
+        expect(getAuth()).not.toEqual(firstAuth)
+    })
     it('connect 回调携带 first 标记（首连 true，重连 false）', () => {
         const { callbacks } = makeTransport()
         expect(connectSpy).toHaveBeenCalledTimes(1) // 构造尾部主动建连

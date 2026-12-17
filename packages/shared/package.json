@@ -16,6 +16,7 @@
     "./exitLogger": "./src/exitLogger.ts",
     "./logger": "./src/logger.ts",
     "./hostProtocol": "./src/hostProtocol.ts",
+    "./temporarySecrets": "./src/temporarySecrets.ts",
     "./transcriptTap": "./src/transcriptTap.ts"
   },
   "scripts": {

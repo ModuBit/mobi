@@ -25,6 +25,7 @@
  */
 
 import { totalmem } from 'node:os'
+import { join } from 'node:path'
 import { configuration, createConfiguration } from './configuration'
 import { daemonLogger } from './logger'
 import { Store } from './store'
@@ -35,6 +36,14 @@ import { NotificationHub } from './notifications/notificationHub'
 import type { NotificationChannel } from './notifications/notificationTypes'
 import { startWebServer, startHostServer, createHostApp } from './web/server'
 import { getOrCreateJwtSecret } from './config/jwtSecret'
+import { getOrCreateOwnerId } from './config/ownerId'
+import { TemporarySecrets } from './temporarySecrets'
+import { TemporarySecretRequests } from './temporarySecrets/requests'
+import { bindSecretRequests, confirmOriginalSecretCall } from './temporarySecrets/hostRequests'
+import { startSecretDelivery } from './temporarySecrets/delivery'
+import { SecretHostRegistry } from './temporarySecrets/SecretHostRegistry'
+import { supportsSecretPeerIdentity, captureProcessIdentity, isInProcessTree, type ProcessIdentity } from './temporarySecrets/processIdentity'
+import type { SpawnSessionDeps } from './executor/spawnSession'
 import { startWebApiTokenWatcher } from './config/settingsWatcher'
 import type { SessionGovernor } from './executor/sessionGovernor'
 import { evaluateMemoryPressure, readAvailableMemoryBytes } from './executor/sessionGovernor'
@@ -83,6 +92,7 @@ export interface ServerHandle {
      * daemon-status。
      */
     updateExecutorState(handler: (state: ExecutorState | null) => ExecutorState): void
+    onTrustedHostSpawn: NonNullable<SpawnSessionDeps['onTrustedHostSpawn']>
     /** 优雅关停：清 state → 通知/SSE/engine/web 逐层停。幂等（二次调用为 no-op） */
     stop(): Promise<void>
 }
@@ -181,7 +191,32 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     const capabilityCatalog = createCapabilityCatalog()
 
     let syncEngine: SyncEngine | null = null
-    const socketServer = createSocketServer({
+    const scope = String(await getOrCreateOwnerId())
+    const secrets = new TemporarySecrets()
+    const trustedHosts = new SecretHostRegistry(join(config.dataDir, 'secret-ipc'))
+    const onTrustedHostSpawn: ServerHandle['onTrustedHostSpawn'] = child => {
+        // 只接执行器 spawn/预热移交持有的 ChildProcess，不接 webhook / socket 的 PID。
+        const forget = child.pid ? trustedHosts.register(child.pid) : undefined
+        if (forget) child.on('exit', forget)
+    }
+    let deliveryAvailable = false
+    const requests: TemporarySecretRequests = new TemporarySecretRequests(secrets,
+        (caller, id) => confirmOriginalSecretCall(secretTransport(), caller, id),
+        ({ sessionId }, pending) => {
+            const session = syncEngine?.getSession(sessionId)
+            if (!session) return
+            sseManager.broadcast({ type: 'temporary-secret-requests-changed', sessionId, namespace: session.namespace })
+            if (pending && !sseManager.hasVisibleConnection(session.namespace)) {
+                void pushService.sendToNamespace(session.namespace, {
+                    title: 'Mobi', body: 'A temporary secret request is waiting.', tag: `temporary-secret-${sessionId}`,
+                    data: { type: 'temporary-secret-request', sessionId, url: `/sessions/${encodeURIComponent(sessionId)}` },
+                }).catch(() => daemonLogger.warn('[TemporarySecrets] Push unavailable'))
+            }
+        },
+    )
+    const secretTransport = () => ({ store, io: socketServer.io, owners: socketServer.sessionSocketOwners, rpcRegistry: socketServer.rpcRegistry })
+    const socketServer: ReturnType<typeof createSocketServer> = createSocketServer({
+        bindSecretRequests: (socket, sessionId) => bindSecretRequests(socket, sessionId, secretTransport(), { scope, secrets, requests, canDeliver: () => deliveryAvailable }),
         store,
         jwtSecret,
         corsOrigins: config.corsOrigins,
@@ -295,6 +330,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         socketEngine: socketServer.engine,
         corsOrigins: config.corsOrigins,
         backgroundTaskTracker,
+        temporarySecrets: { secrets, requests, publicUrl: config.publicUrl, canDeliver: () => deliveryAvailable },
         mcp: { onUserMcpConfigChanged: () => localExecutor.clearSessionPrewarm() },
     })
 
@@ -307,6 +343,34 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         }),
         hostEngine: socketServer.hostEngine,
     })
+
+    const producers = new Map<number, { child: ProcessIdentity; host: ProcessIdentity; deadline: number }>()
+    const stopSecretDelivery = supportsSecretPeerIdentity() ? await startSecretDelivery(config.dataDir, secrets, {
+        registerProducer(peer, childPid) {
+            const host = trustedHosts.getLive(peer)
+            if (!host || producers.size >= 128) return false
+            const child = captureProcessIdentity(childPid)
+            if (!child || !isInProcessTree(child.pid, host, true)) return false
+            const registration = { child, host, deadline: performance.now() + 5_000 }
+            producers.set(childPid, registration)
+            setTimeout(() => { if (producers.get(childPid) === registration) producers.delete(childPid) }, 5_000).unref()
+            return true
+        },
+        authorize(peer, entry, consume) {
+            if (captureProcessIdentity(peer.pid)?.startFingerprint !== peer.startFingerprint) return undefined
+            if (entry === 'producer') {
+                // 仅固定中继经宿主副通道登记的真实子进程可写原文管道。普通 shell 即使 exec 也无登记。
+                const registered = producers.get(peer.pid)
+                if (!registered || registered.child.startFingerprint !== peer.startFingerprint
+                    || registered.deadline <= performance.now() || !isInProcessTree(peer.pid, registered.host, true)) return undefined
+                if (consume) producers.delete(peer.pid)
+                return scope
+            }
+            return trustedHosts.hasDescendant(peer) ? scope : undefined
+        },
+    }).catch(() => null) : null
+    deliveryAvailable = stopSecretDelivery !== null
+    if (!deliveryAvailable) daemonLogger.warn('[TemporarySecrets] Local delivery unavailable; secret commands are disabled')
 
     // 启动 settings.daemon.json 监听：webApiToken 轮换时热 reload，无需重启 daemon
     const settingsWatcher = startWebApiTokenWatcher()
@@ -372,6 +436,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         setExecutorBridge,
         wireGovernor,
         updateExecutorState,
+        onTrustedHostSpawn,
         stop: async () => {
             if (stopped) return
             stopped = true
@@ -380,7 +445,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
             syncEngine?.stop()
             sseManager?.stop()
             hostServer?.stop()
-            await webServer.stop()
+            await Promise.all([webServer.stop(), stopSecretDelivery?.()])
+            producers.clear()
             settingsWatcher.stop()
             store.close()
             daemonLogger.info('Shutdown complete.')

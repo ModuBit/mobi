@@ -14,6 +14,7 @@
 |------|------|
 | `src/index.ts` | 主入口 |
 | `src/commands/runCli.ts` | CLI 启动流程 |
+| `src/commands/secretsEntry.ts` | 临时敏感值短命入口；取值、目标注入和输出遮盖，不接聊天传输 |
 | `src/commands/registry.ts` | 命令注册表 |
 | `src/commands/claude.ts` | 默认命令，启动 Claude 会话 |
 | `src/commands/claudeArgs.ts` | claude 命令参数解析（`parseStartOptions`，含 `--workspace`） |

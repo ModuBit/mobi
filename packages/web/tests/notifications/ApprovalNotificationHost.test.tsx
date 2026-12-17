@@ -19,6 +19,7 @@ import { render, cleanup, act, fireEvent, screen, waitFor, within } from '@testi
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useApprovalNotificationStore } from '@/core/data/stores/approvalNotificationStore'
+import { useAuthStore } from '@/core/data/stores/authStore'
 import { useUiStore } from '@/core/data/stores/uiStore'
 import { queryKeys } from '@/core/lib/queryKeys'
 import type { PendingRequest } from '@/domain/tool/pendingRequest'
@@ -32,7 +33,10 @@ const { navigateSpy, api } = vi.hoisted(() => ({
         permissions: { approve: vi.fn(), deny: vi.fn() },
     },
 }))
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => navigateSpy }))
+vi.mock('@tanstack/react-router', () => ({
+    useNavigate: () => navigateSpy,
+    useLocation: ({ select }: { select: (location: { pathname: string }) => unknown }) => select(window.location),
+}))
 vi.mock('@/core/data/api/client', () => ({ useMobiApi: () => api }))
 vi.mock('react-i18next', async (importOriginal) => ({
     ...await importOriginal<typeof import('react-i18next')>(),
@@ -200,6 +204,44 @@ describe('ApprovalNotificationHost', () => {
         fireEvent.click(first)
         expect(navigateSpy).toHaveBeenCalledExactlyOnceWith({ to: FIRST.url })
         expect(first).not.toBeInTheDocument()
+    })
+
+    it('只提醒其他会话，通知内可用独立接口授权，明文不进入当前聊天草稿或通知文案', async () => {
+        window.history.replaceState({}, '', '/sessions/s1')
+        const otherRequest = { id: 'secret-other', sessionId: 's2', name: 'remote-check', purpose: '验证远程服务', deadline: Date.now() + 60_000 }
+        let requests = [otherRequest, { ...otherRequest, id: 'secret-current', sessionId: 's1', name: 'current-only' }]
+        const fetchSpy = vi.fn(async (_input: string, options: RequestInit) => {
+            if (options.method === 'POST') {
+                requests = requests.filter(request => request.id !== otherRequest.id)
+                return new Response(null, { status: 204 })
+            }
+            return Response.json({ requests, serverNow: Date.now() })
+        })
+        vi.stubGlobal('fetch', fetchSpy)
+        useAuthStore.getState().setAuthenticated(true)
+        try {
+            renderHost()
+            const notice = await screen.findByRole('article', { name: /remote-check/ })
+            expect(screen.queryByRole('article', { name: /current-only/ })).not.toBeInTheDocument()
+            expect(within(notice).getByText(otherRequest.purpose)).toBeVisible()
+            fireEvent.click(within(notice).getByRole('button', { name: 'temporarySecretRequests.fill' }))
+            const value = within(notice).getByLabelText('temporarySecrets.form.value')
+            fireEvent.change(value, { target: { value: 'test-secret\nsecond line' } })
+            fireEvent.click(within(notice).getByRole('button', { name: 'temporarySecretRequests.submit' }))
+            await waitFor(() => expect(notice).not.toBeInTheDocument())
+            expect(fetchSpy).toHaveBeenCalledWith(`${window.location.origin}/api/temporary-secrets/requests/${otherRequest.id}`, expect.objectContaining({
+                method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                body: JSON.stringify({ action: 'submit', value: 'test-secret\nsecond line' }),
+            }))
+            expect(screen.getByRole('textbox', { name: '当前草稿' })).toHaveValue('')
+            expect(screen.queryByText(/test-secret/)).not.toBeInTheDocument()
+            expect(navigateSpy).not.toHaveBeenCalled()
+        } finally {
+            cleanup()
+            useAuthStore.getState().logout()
+            vi.unstubAllGlobals()
+            window.history.replaceState({}, '', '/')
+        }
     })
 
     it('等菜单离场期间如果关掉了卡片，不再提交旧导航', () => {

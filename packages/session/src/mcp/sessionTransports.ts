@@ -25,7 +25,7 @@
  * 基础能力）：
  * - mobi-apps：agent 触达 mobi 应用的工具族，含 A 类 UI 呈现（open_in_mobi）与
  *   B 类系统操作（list_sessions 等会话操作）。
- * - mobi-core：内置基础能力（change_title / web_search / web_fetch）。
+ * - mobi-core：内置基础能力（改标题、web 工具、OpenUI 签名和临时敏感信息引用）。
  */
 
 import type { Settings } from '@anthropic-ai/claude-agent-sdk'

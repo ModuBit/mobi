@@ -26,15 +26,18 @@
  */
 
 import { tool, type AnyZodRawShape, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk'
+import { isObject } from '@mobi/shared'
 import type { MobiToolTextResult } from './toolResult'
 
 export function toSdkTool<Shape extends AnyZodRawShape>(definition: {
     name: string
     description: string
     inputSchema: { shape: Shape }
-    execute: (args: unknown) => Promise<MobiToolTextResult>
+    execute: (args: unknown, signal?: AbortSignal) => Promise<MobiToolTextResult>
 }): SdkMcpToolDefinition<Shape> {
-    return tool(definition.name, definition.description, definition.inputSchema.shape, async (args: unknown) =>
-        definition.execute(args)
-    )
+    return tool(definition.name, definition.description, definition.inputSchema.shape, async (args: unknown, extra: unknown) => {
+        // SDK 对 extra 不承诺公开类型；0.3.337 已实测 interrupt/close 会 abort 此信号。
+        const signal = isObject(extra) ? extra.signal : undefined
+        return definition.execute(args, signal instanceof AbortSignal ? signal : undefined)
+    })
 }

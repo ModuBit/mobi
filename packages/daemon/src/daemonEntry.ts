@@ -103,7 +103,10 @@ export async function startDaemon(opts: StartDaemonOptions = {}): Promise<void> 
     let executor: ExecutorHandle
     try {
         // executor 运行时事实直写同进程 server（ticket-20 machine 通道删除后的本地直调）
-        executor = await startExecutor({ updateExecutorState: (handler) => server.updateExecutorState(handler) })
+        executor = await startExecutor({
+            updateExecutorState: (handler) => server.updateExecutorState(handler),
+            onTrustedHostSpawn: server.onTrustedHostSpawn,
+        })
     } catch (error) {
         if (error instanceof ExecutorLockHeldError) {
             logger.debug('[DAEMON] Another executor holds the lock; stopping server and exiting')

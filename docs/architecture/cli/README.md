@@ -78,6 +78,7 @@ resolveCommand(args) → { command, context }
 | [`daemon`](./commands/daemon) | `service daemon` | ✅ | 启动/管理单机 daemon（经 supervisor 托管） |
 | [`sessions`](./commands/sessions) | — | ✅ | 会话管理工具族（list 直读只读 SQLite / stop；进程级操作走 `mobi daemon`） |
 | `fork` | — | ✅ | 终端接续：只读 SQLite 选会话 → `claude --resume <nativeId> --fork-session` |
+| [`secrets run`](./commands/secrets/README.md) | — | ❌ | 在获准的会话命令中按引用注入临时敏感值，走独立短命入口 |
 | [`mcp`](./commands/mcp) | — | ❌ | MCP stdio bridge，把 `change_title` 调用转发给已有 HTTP MCP（当前无实际场景） |
 | [`doctor`](./commands/doctor) | — | ✅ | 系统诊断与故障排除 |
 | [`service`](./commands/service) | — | ✅ | supervisor 托管 daemon（start / stop / restart / status） |

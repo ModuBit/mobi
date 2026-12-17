@@ -46,6 +46,11 @@ export class SessionSocketOwners {
         }
     }
 
+    /** 当前连接 ID 供必须绑定原宿主的请求核验；离线不是换代。 */
+    get(key: string): string | undefined {
+        return this.owners.get(key)
+    }
+
     /** 该会话此刻是否有 CLI 连接附着（断连/被踢都会走 release，故这里反映的是实时连接事实） */
     has(key: string): boolean {
         return this.owners.has(key)

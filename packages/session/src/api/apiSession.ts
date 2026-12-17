@@ -64,6 +64,8 @@ import { readFastModeState } from '@mobi/node-core/claudeSdk/capabilityCatalog'
 import { IdleTimer } from '../modules/common/idleTimer'
 import { SessionTransport } from './sessionTransport'
 import { SessionChannel, type SessionEventPayload } from './sessionChannel'
+import { TEMPORARY_SECRET_WAITING_RPC } from '@mobi/shared/temporarySecrets'
+import type { SessionTemporarySecrets } from './temporarySecrets'
 
 /**
  * 治理水位 rss：wrapper 自身 + 直接子进程（真正驻留数百 MB 的 claude CLI）。
@@ -214,6 +216,11 @@ export class ApiSessionClient extends EventEmitter {
             // 被无限期清零（同样的自我击败语义见 RpcHandlerOptions）。用户活动只认
             // 消息出队 / 显式 RPC / 终端输入三类信号。
         })
+        this.rpcHandlerManager.registerHandler(TEMPORARY_SECRET_WAITING_RPC, params => this.channel.temporarySecrets.confirmWaiting(params))
+    }
+
+    get temporarySecrets(): Pick<SessionTemporarySecrets, 'request' | 'list'> {
+        return this.channel.temporarySecrets
     }
 
     // ── 入站 ──
@@ -580,6 +587,7 @@ export class ApiSessionClient extends EventEmitter {
     }
 
     close(): void {
+        this.channel.temporarySecrets.close()
         this.rpcHandlerManager.setOnRpcCalled(undefined)
         this.rpcHandlerManager.onSocketDisconnect()
         this.idleTimer?.destroy()

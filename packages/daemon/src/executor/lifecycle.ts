@@ -116,6 +116,7 @@ export interface ExecutorHandle {
 export interface ExecutorCoreDeps {
     /** 本机 runnerState 直写（spawn 结果上报 / httpPort / 关停状态） */
     updateExecutorState: (handler: (state: ExecutorState | null) => ExecutorState) => void
+    onTrustedHostSpawn?: SpawnSessionDeps['onTrustedHostSpawn']
 }
 
 /** 锁已被占用：另一 executor 实例在跑（daemonEntry 据此停服退出，非错误） */
@@ -304,6 +305,7 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
         const { child, releaseSlot } = lease.resource;
         const pid = child.pid;
         if (pid) {
+          deps?.onTrustedHostSpawn?.(child);
           trackingTable.registerDaemon({ startedBy: 'daemon', pid, childProcess: child,
             registeredAt: Date.now(), MobiSessionId: sessionId });
           child.once('exit', () => trackingTable.remove(pid));
@@ -329,6 +331,7 @@ export async function startExecutor(deps?: ExecutorCoreDeps): Promise<ExecutorHa
     hostPort: resolveSpawnHostPort(),
     resolveMemoryEnv: makeResolveMemoryEnv(),
     resolveTelemetryEnv: makeResolveTelemetryEnv(),
+    onTrustedHostSpawn: deps?.onTrustedHostSpawn,
     reportOutcome: (outcome: SpawnOutcome) => { reportSpawnOutcomeToHub?.(outcome); },
     fs,
     spawn: spawnMobiCli,

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Bell, Globe, Bug, Brain, Activity, MapPin, FolderTree, Archive, Sparkles, Server, Puzzle, type LucideIcon } from 'lucide-react'
+import { Bell, Globe, Bug, Brain, Activity, MapPin, FolderTree, Archive, Sparkles, Server, Puzzle, KeyRound, type LucideIcon } from 'lucide-react'
 import { isDebugUnlocked } from '@/core/lib/debug'
 import { WEB_TOOL_PROVIDER_IDS, type WebToolProviderId } from '@mobi/shared'
 import { normalizeNeedle } from '@/ui/base/interactive/optionSearch'
@@ -50,7 +50,7 @@ export const SETTINGS_SECTION_GROUPS: SettingsSectionGroup[] = [
 /** 设置分区定义：入口列表（mobile）与分区导航（PC）共用的单一真相 */
 export interface SettingsSection {
     /** 分区 id（同时是子路由段） */
-    id: 'notifications' | 'web-tools' | 'skills' | 'mcp' | 'plugins' | 'memory' | 'archived' | 'telemetry' | 'map' | 'worktrees' | 'debug'
+    id: 'notifications' | 'web-tools' | 'temporary-secrets' | 'skills' | 'mcp' | 'plugins' | 'memory' | 'archived' | 'telemetry' | 'map' | 'worktrees' | 'debug'
     /** i18n 标题 key */
     titleKey: string
     /** i18n 副标题 key */
@@ -74,6 +74,7 @@ export interface SettingsSection {
 export const SETTINGS_SECTIONS: SettingsSection[] = [
     { id: 'notifications', titleKey: 'settings.sections.notifications.title', descKey: 'settings.sections.notifications.desc', icon: Bell, visible: () => true, groupId: 'general' },
     { id: 'web-tools', titleKey: 'settings.sections.webTools.title', descKey: 'settings.sections.webTools.desc', icon: Globe, visible: () => true, badge: 'web-tools-status', groupId: 'general' },
+    { id: 'temporary-secrets', titleKey: 'settings.sections.temporarySecrets.title', descKey: 'settings.sections.temporarySecrets.desc', icon: KeyRound, visible: () => true, groupId: 'general', layout: 'fill' },
     { id: 'skills', titleKey: 'settings.sections.skills.title', descKey: 'settings.sections.skills.desc', icon: Sparkles, visible: () => true, groupId: 'general' },
     { id: 'mcp', titleKey: 'settings.sections.mcp.title', descKey: 'settings.sections.mcp.desc', icon: Server, visible: () => true, groupId: 'general' },
     { id: 'plugins', titleKey: 'settings.sections.plugins.title', descKey: 'settings.sections.plugins.desc', icon: Puzzle, visible: () => true, groupId: 'general' },

@@ -1031,6 +1031,7 @@ export const UiCommandActionSchema = z.discriminatedUnion('action', [
 export type UiCommandAction = z.infer<typeof UiCommandActionSchema>
 
 export const SyncEventSchema = z.discriminatedUnion('type', [
+    SessionChangedSchema.extend({ type: z.literal('temporary-secret-requests-changed') }),
     SessionChangedSchema.extend({
         type: z.literal('session-added'),
         data: z.unknown().optional()

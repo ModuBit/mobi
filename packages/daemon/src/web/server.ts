@@ -40,6 +40,7 @@ import { createWorktreesRoutes } from './routes/worktrees'
 import { createSkillsRoutes } from './routes/skills'
 import { createMcpRoutes, type McpRoutesAssembly } from './routes/mcp'
 import { createMemoryRoutes } from './routes/memory'
+import { createTemporarySecretRoutes } from './routes/temporarySecrets'
 import { createTelemetryRoutes } from './routes/telemetry'
 import { createMapRoutes } from './routes/map'
 import { createCliRoutes } from './routes/cli'
@@ -185,6 +186,9 @@ export function createWebApp(options: WebAppDeps, assembly: WebAppAssembly = {})
     app.route('/api', createWebToolsRoutes(options.getSyncEngine))
     // 记忆设置（真相源本进程 settings.daemon.json，无 executor 依赖）
     app.route('/api', createMemoryRoutes())
+    if (options.temporarySecrets) {
+        app.route('/api', createTemporarySecretRoutes({ ...options.temporarySecrets, getSyncEngine: options.getSyncEngine }))
+    }
     // 会话遥测设置（OpenTelemetry；同上，spawn 时注入会话子进程）
     app.route('/api', createTelemetryRoutes())
     // 地图设置 + 静态图代理（key 只在服务端；静态图按参数缓存）

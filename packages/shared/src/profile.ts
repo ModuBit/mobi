@@ -129,8 +129,8 @@ export function loadProfile(
     let profileIndex = -1
     let removeCount = 0
 
-    for (let i = 0; i < args.length; i++) {
-        if (args[i] === '--profile' && i + 1 < args.length) {
+    for (let i = 0; i < args.length && args[i] !== '--'; i++) {
+        if (args[i] === '--profile' && i + 1 < args.length && args[i + 1] !== '--') {
             profileName = args[i + 1]
             profileIndex = i
             removeCount = 2

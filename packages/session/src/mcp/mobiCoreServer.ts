@@ -17,7 +17,7 @@
 /**
  * mobi-core MCP server（SDK createSdkMcpServer 壳，进程内唯一 transport）。
  *
- * 定位：mobi 内置基础能力（change_title / web_search / web_fetch）。
+ * 定位：mobi 内置基础能力（改标题、web 工具、OpenUI 签名和临时敏感信息引用）。
  * agent 触达 mobi 应用的工具族在 mobi-apps（mobiAppsServer）。
  *
  * web 工具经 claudeRemote 的 toolAliases 由内置名 WebSearch/WebFetch 重定向调用，
@@ -33,8 +33,9 @@ import { CHANGE_TITLE_TOOL_NAME, createChangeTitleToolForSession } from './chang
 import { webSearchTool, webFetchTool } from '../webtools/server'
 import { OPENUI_COMPONENTS_TOOL_NAME, openuiComponentsTool } from './openuiComponentsTool'
 import { toSdkTool } from './sdkTool'
+import { LIST_SECRETS_TOOL_NAME, REQUEST_SECRET_TOOL_NAME, createListSecretsTool, createRequestSecretTool } from './temporarySecretTools'
 
-type CoreClient = Pick<ApiSessionClient, 'sendClaudeSessionMessage'>
+type CoreClient = Pick<ApiSessionClient, 'sendClaudeSessionMessage' | 'temporarySecrets'>
 
 /**
  * mobi-core 工具族：**一行 = 一个名字 + 怎么造**（与 mobi-apps 同形，见那边的说明）。
@@ -65,6 +66,14 @@ const MOBI_CORE_TOOLS = [
         name: OPENUI_COMPONENTS_TOOL_NAME,
         build: (_getClient: () => CoreClient, _getAgentLocator: () => AgentSessionLocator | null) =>
             toSdkTool(openuiComponentsTool),
+    },
+    {
+        name: REQUEST_SECRET_TOOL_NAME,
+        build: (getClient: () => CoreClient) => toSdkTool(createRequestSecretTool(() => getClient().temporarySecrets)),
+    },
+    {
+        name: LIST_SECRETS_TOOL_NAME,
+        build: (getClient: () => CoreClient) => toSdkTool(createListSecretsTool(() => getClient().temporarySecrets)),
     },
 ]
 

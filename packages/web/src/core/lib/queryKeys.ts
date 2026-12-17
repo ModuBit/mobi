@@ -39,6 +39,8 @@ const mcpRoot = ['mcp'] as const
 export const queryKeys = {
     /** 所有会话列表 */
     sessions: ['sessions'] as const,
+    /** 临时敏感信息仅缓存引用名和到期时间。 */
+    temporarySecrets: ['temporary-secrets'] as const,
     /** 本机 mobi worktree 列表（含孤儿；列表/处置动作共用失效前缀） */
     worktrees: ['worktrees'] as const,
     /** 单个会话 */
@@ -63,6 +65,8 @@ export const queryKeys = {
     machines: ['machines'] as const,
     /** daemon 状态（单机：GET /api/daemon/status，取代机器列表作为宿主身份/就绪源） */
     daemonStatus: ['daemon-status'] as const,
+    /** 申请投影按登录代际隔离，切换账号不读旧名单。 */
+    temporarySecretRequests: (authGeneration: number | null) => ['temporary-secret-requests', authGeneration] as const,
     /** 机器 SDK 元数据（machine 通道过渡；203 后宿主元数据走 hostMetadata） */
     /** 宿主 SDK 元数据（单机：cwd 单维度，原 machineMetadata 去 machineId） */
     hostMetadata: (cwd: string) => ['hostMetadata', cwd] as const,

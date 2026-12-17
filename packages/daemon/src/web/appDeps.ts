@@ -33,6 +33,8 @@ import type { BackgroundTaskTracker } from '../sync/backgroundTaskTracker'
 import type { SkillsDeps } from '../skills/skillDeps'
 import type { McpDeps } from '../mcp/mcpDeps'
 import type { EmbeddedWebAsset } from './embeddedAssets'
+import type { TemporarySecrets } from '../temporarySecrets'
+import type { TemporarySecretRequests } from '../temporarySecrets/requests'
 
 /** warm-on-open 信号出口（WarmOnOpenCoordinator 的消费面；装配缺省 noop） */
 export type WarmOnOpenSignal = {
@@ -59,4 +61,5 @@ export type WebAppDeps = {
     skills?: SkillsDeps
     /** mcp 域可注入依赖（读面扫描根 fixture；缺省生产值由路由解析） */
     mcp?: McpDeps
+    temporarySecrets?: { secrets: TemporarySecrets; requests: TemporarySecretRequests; publicUrl: string; canDeliver: () => boolean }
 }

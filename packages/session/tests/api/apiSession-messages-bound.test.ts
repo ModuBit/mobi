@@ -36,6 +36,7 @@ vi.mock('@mobi/node-core/configuration', () => ({
 
 vi.mock('@mobi/node-core/rpc/RpcHandlerManager', () => ({
     RpcHandlerManager: class {
+        registerHandler = vi.fn()
         setOnRpcCalled = vi.fn()
         onSocketConnect = vi.fn()
         onSocketDisconnect = vi.fn()

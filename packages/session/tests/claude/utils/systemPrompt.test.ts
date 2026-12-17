@@ -59,6 +59,12 @@ describe('buildAppendSystemPrompt', () => {
     expect(result).toContain('change_title');
   });
 
+  it('临时敏感信息只提醒用申请工具，不要求把值贴进聊天', () => {
+    const prompt = buildAppendSystemPrompt({});
+    expect(prompt).toMatch(/mcp__mobi-core__request_secret instead of asking the user to paste the value into chat/);
+    expect(prompt).not.toContain('mobi secrets run');
+  });
+
   it('把 customSystemPrompt 作为追加内容（不替换 base）', () => {
     const result = buildAppendSystemPrompt({ customSystemPrompt: 'You are concise.' });
     // custom 在前，base 在后，\n\n 连接

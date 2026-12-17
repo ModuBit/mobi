@@ -15,12 +15,15 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, cleanup, act, screen, fireEvent, within } from '@testing-library/react'
+import { render, cleanup, act, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider } from 'antd'
 import { _resetForTest, GAP_RESYNC_RETRY_DELAYS_MS } from '@/core/data/stores/messageWindowStore'
 import { useMessages } from '@/core/data/hooks/queries/useMessages'
+import { useTemporarySecretRequests } from '@/core/data/hooks/queries/useTemporarySecretRequests'
+import { syncAuthGeneration } from '@/core/data/stores/authGeneration'
 import { PageFeedbackHeader, PageFeedbackPlacement } from '@/features/layout/PageFeedbackPlacement'
 
 // 捕获 SSEClient.subscribe 注册的事件回调,测试可手动派发 SSE 事件
@@ -73,13 +76,14 @@ vi.mock('react-i18next', () => ({
     useTranslation: () => ({ t: (k: string) => k }),
 }))
 
-async function renderProvider(mode: 'chat' | 'shell' | 'none' = 'none') {
+async function renderProvider(mode: 'chat' | 'shell' | 'none' = 'none', children?: ReactNode) {
     const { SSEProvider } = await import('@/core/providers/SSEProvider')
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const makeTree = (slot: typeof mode) => (
         <QueryClientProvider client={qc}>
             <ConfigProvider>
                 <SSEProvider>
+                    {children}
                     {slot !== 'none' && (
                         <PageFeedbackPlacement>
                             <section aria-label="聊天区">
@@ -240,6 +244,37 @@ describe('SSEProvider 断连后状态对账(渲染集成)', () => {
 function ackSubscription(subscriptionId: string) {
     sseListener.current!({ type: 'connection-changed', data: { status: 'connected', subscriptionId } })
 }
+
+function TemporarySecretProbe() {
+    return <ul>{useTemporarySecretRequests().map(request => <li key={request.id}>{request.name}</li>)}</ul>
+}
+
+it('敏感值申请变更抢在首次拉取前仍可见；重连确认后补取离线期间的办结', async () => {
+    vi.useRealTimers()
+    const stale = Promise.withResolvers<Response>()
+    const request = { id: 'r1', sessionId: 's-other', name: 'receipt-key', purpose: '测试用途', deadline: Date.now() + 60_000 }
+    let requests = [request]
+    const fetchSpy = vi.fn(async () => Response.json({ requests, serverNow: Date.now() })).mockImplementationOnce(() => stale.promise)
+    vi.stubGlobal('fetch', fetchSpy)
+    syncAuthGeneration(true)
+    try {
+        await renderProvider('none', <TemporarySecretProbe />)
+        await waitFor(() => expect(fetchSpy).toHaveBeenCalled())
+        fire(() => sseListener.current!({ type: 'temporary-secret-requests-changed', sessionId: request.sessionId }))
+        expect(await screen.findByText(request.name)).toBeVisible()
+        await act(async () => stale.resolve(Response.json({ requests: [], serverNow: Date.now() })))
+        expect(screen.getByText(request.name)).toBeVisible()
+
+        fire(reconnect)
+        requests = []
+        fire(() => ackSubscription('after-reconnect'))
+        await waitFor(() => expect(screen.queryByText(request.name)).not.toBeInTheDocument())
+    } finally {
+        cleanup()
+        syncAuthGeneration(false)
+        vi.unstubAllGlobals()
+    }
+})
 
 /** 一次完整的「断线 → 重连」:onerror 通知 + onopen 的重连通知(响应头到达)。不含服务端的订阅确认 */
 function reconnect() {

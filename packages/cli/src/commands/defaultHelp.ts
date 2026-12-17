@@ -17,15 +17,15 @@
 /**
  * `mobi` 无参与 `--help` 的默认帮助文本（tui-fork 票 03）。
  *
- * 收敛后 CLI 不再隐式创建会话：托管会话从 Web 创建，终端侧只负责
- * `mobi fork` 接续与 daemon 运维。`mobi claude` 是 daemon spawn 的内部入口，
- * 刻意不出现在帮助里。
+ * 托管会话从 Web 创建。`mobi claude` 是 daemon spawn 的内部入口，刻意不出现在帮助里。
  */
 export const DEFAULT_HELP_TEXT = `mobi - Claude Code on the go
 
 Usage:
   mobi fork [id|title]     Fork a hosted session into a local Claude TUI
   mobi sessions list       List hosted sessions
+  mobi secrets run --env-file <refs> -- <command>
+                           Run a hosted command with temporary sensitive values
   mobi daemon <action>     Manage the single-process daemon
   mobi service <action>    Manage the mobi service
   mobi setup               Interactive setup wizard

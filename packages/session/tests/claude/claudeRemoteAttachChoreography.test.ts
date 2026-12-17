@@ -167,14 +167,65 @@ describe('用户发起的 !bash 回执', () => {
         }))
     })
 
-    it('沙箱拒绝时不启动子进程，回报失败并恢复空闲', async () => {
+    it.each(['! true', '! mobi secrets run --env-file refs -- true && true'])('按普通沙箱路径运行 %s，不连接取值管道', async message => {
+        vi.mocked(spawnWithTimeout).mockResolvedValueOnce({ stdout: '', stderr: '', code: 0, signal: null, timedOut: false })
+        mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
+        const { source, resolveNext } = makeSource()
+        const promise = claudeRemote(makeRound(), source, makeEvents())
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message, mode: MODE, localIds: ['l1'] })
+        await promise
+        expect(wrapCommand).toHaveBeenCalledExactlyOnceWith(message.slice(2))
+        expect(spawnWithTimeout).toHaveBeenCalledExactlyOnceWith('sandboxed', { cwd: '/work/dir', timeout: 30000 })
+    })
+
+    it('只在显式命令完成沙箱包装后连接管道，回执仍显示原始命令与退出状态', async () => {
+        const message = '! mobi secrets run --env-file "refs file" -- ./target'
+        vi.mocked(spawnWithTimeout).mockResolvedValueOnce({ stdout: 'target output', stderr: 'target stderr', code: 7, signal: null, timedOut: false })
+        mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const promise = claudeRemote(makeRound(), source, events)
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message, mode: MODE, localIds: ['l1'] })
+        await promise
+        expect(wrapCommand).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("'--internal-secrets-pipe' 'run' '--env-file' 'refs file' '--' './target'"))
+        expect(spawnWithTimeout).toHaveBeenCalledExactlyOnceWith('sandboxed', expect.objectContaining({ cwd: '/work/dir', pipeExchange: expect.any(Object) }))
+        expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.objectContaining({ content: [expect.objectContaining({ type: 'tool_use', input: { command: message.slice(2) } })] }),
+        }))
+        expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.objectContaining({ content: [expect.objectContaining({
+                type: 'tool_result', is_error: true, content: 'target output\ntarget stderr\n命令执行失败（退出码 7）',
+            })] }),
+        }))
+    })
+
+    it.each(['rm', 'r"m"'])('高危目标 %s 不进入沙箱或取值管道', async target => {
+        mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
+        const events = makeEvents()
+        const { source, resolveNext } = makeSource()
+        const promise = claudeRemote(makeRound(), source, events)
+        await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
+        resolveNext({ message: `! mobi secrets run --env-file refs -- ${target} some-file`, mode: MODE, localIds: ['l1'] })
+        await promise
+        expect(wrapCommand).not.toHaveBeenCalled()
+        expect(spawnWithTimeout).not.toHaveBeenCalled()
+        expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
+            message: expect.objectContaining({ content: [expect.objectContaining({
+                type: 'tool_result', is_error: true, content: expect.stringContaining('命令已拦截'),
+            })] }),
+        }))
+    })
+
+    it.each(['! true', '! mobi secrets run --env-file refs -- true'])('沙箱拒绝 %s 时不启动子进程，回报失败并恢复空闲', async message => {
         vi.mocked(wrapCommand).mockRejectedValueOnce(new Error('沙箱不可用，命令未执行'))
         mockedStartup.mockResolvedValueOnce(makeWarmRef() as never)
         const events = makeEvents()
         const { source, resolveNext } = makeSource()
         const promise = claudeRemote(makeRound(), source, events)
         await vi.waitFor(() => expect(source.nextMessage).toHaveBeenCalledTimes(1))
-        resolveNext({ message: '! true', mode: MODE, localIds: ['l1'] })
+        resolveNext({ message, mode: MODE, localIds: ['l1'] })
         await promise
         expect(spawnWithTimeout).not.toHaveBeenCalled()
         expect(events.onMessage).toHaveBeenCalledWith(expect.objectContaining({
